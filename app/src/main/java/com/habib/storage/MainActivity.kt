@@ -1,6 +1,11 @@
 package com.habib.storage
 
 import android.os.Bundle
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -352,44 +357,138 @@ private fun BackupScreen(navigate: (String) -> Unit) {
     }
 }
 
+private data class SelectedLocalFile(
+    val uri: Uri,
+    val name: String,
+    val sizeBytes: Long?
+)
+
 @Composable
 private fun UploadScreen() {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader("Upload Manager", "Track your upload destinations")
-        Column(Modifier.padding(16.dp)) {
-            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(color = Color(0xFFE7F1FF), shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.VideoFile, null, tint = Blue, modifier = Modifier.padding(13.dp).size(28.dp)) }
-                    Spacer(Modifier.width(12.dp))
-                    Column { Text("Nature_Trip.mp4", color = Ink, fontWeight = FontWeight.Bold); Text("245 MB • Preview item", color = Muted, fontSize = 12.sp) }
+    val context = LocalContext.current
+    var selectedFiles by remember { mutableStateOf(emptyList<SelectedLocalFile>()) }
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val resolver = context.contentResolver
+        selectedFiles = uris.map { uri ->
+            try {
+                resolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Some document providers do not offer persistable permissions.
+            } catch (_: IllegalArgumentException) {
+                // Keep the selected URI usable for this app session if persistence is unsupported.
+            }
+            var displayName = "Selected file"
+            var sizeBytes: Long? = null
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIndex >= 0) displayName = cursor.getString(nameIndex) ?: displayName
+                    if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) sizeBytes = cursor.getLong(sizeIndex)
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            Text("Destination Progress", color = Ink, fontWeight = FontWeight.Bold)
-            listOf(
-                Triple("Telegram Account 01", 1f, "telegram"),
-                Triple("Telegram Account 02", .72f, "telegram"),
-                Triple("Google Drive", 1f, "drive"),
-                Triple("Dropbox", .48f, "dropbox"),
-                Triple("OneDrive", .12f, "onedrive")
-            ).forEach { (name, progress, brand) ->
-                Column(Modifier.padding(vertical = 8.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        BrandIcon(brand, Modifier.size(24.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(name, Modifier.weight(1f), color = Ink, fontSize = 12.sp)
-                        Text("${(progress * 100).toInt()}%", color = Muted, fontSize = 11.sp)
-                    }
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape), color = if (progress == 1f) Green else Blue, trackColor = Color(0xFFE8EDF5))
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text("Overall Progress 76%", color = Ink, fontWeight = FontWeight.Bold)
-            LinearProgressIndicator(progress = { .76f }, modifier = Modifier.fillMaxWidth().height(8.dp), color = Blue)
-            Spacer(Modifier.height(12.dp))
-            Text("Design preview only. No files are uploaded in this build.", color = Muted, fontSize = 11.sp)
+            SelectedLocalFile(uri, displayName, sizeBytes)
         }
     }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PageHeader("Upload Manager", "Choose files from your device")
+        Column(Modifier.padding(16.dp)) {
+            Button(
+                onClick = { filePicker.launch(arrayOf("*/*")) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Choose Files")
+            }
+            Spacer(Modifier.height(14.dp))
+            Text("Selected Files (${selectedFiles.size})", color = Ink, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            if (selectedFiles.isEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(Icons.Default.FolderOpen, null, tint = Blue, modifier = Modifier.size(38.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text("No files selected", color = Ink, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Choose one or more files to add them to this upload session.",
+                            color = Muted,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                selectedFiles.forEachIndexed { index, file ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.InsertDriveFile, null, tint = Blue, modifier = Modifier.size(28.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(file.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(
+                                    file.sizeBytes?.let { formatFileSize(it) } ?: "Size unavailable",
+                                    color = Muted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            IconButton(onClick = {
+                                selectedFiles = selectedFiles.filterIndexed { itemIndex, _ -> itemIndex != index }
+                            }) {
+                                Icon(Icons.Default.Close, contentDescription = "Remove file", tint = Muted)
+                            }
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = { filePicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Add, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add More Files")
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Files are selected from your device. Cloud upload will be added in the next stage.",
+                    color = Muted,
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unitIndex = -1
+    do {
+        value /= 1024.0
+        unitIndex++
+    } while (value >= 1024.0 && unitIndex < units.lastIndex)
+    return String.format(java.util.Locale.US, "%.1f %s", value, units[unitIndex])
 }
 
 @Composable
