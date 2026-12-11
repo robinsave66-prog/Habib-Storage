@@ -1,0 +1,396 @@
+package com.habib.storage
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val Blue = Color(0xFF0866E8)
+private val DeepBlue = Color(0xFF0645B5)
+private val Gold = Color(0xFFFFC928)
+private val Ink = Color(0xFF17243A)
+private val Muted = Color(0xFF718096)
+private val Pale = Color(0xFFF3F7FF)
+private val Green = Color(0xFF13B981)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { HabibStorageApp() }
+    }
+}
+
+@Composable
+private fun HabibStorageApp() {
+    var page by remember { mutableStateOf("Home") }
+    var tab by remember { mutableIntStateOf(0) }
+    MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold, background = Color(0xFFF7F9FE), surface = Color.White)) {
+        Scaffold(
+            containerColor = Color(0xFFF7F9FE),
+            bottomBar = {
+                NavigationBar(containerColor = Color.White, tonalElevation = 5.dp) {
+                    val names = listOf("Home", "Gallery", "Folders", "Backup", "Settings")
+                    val icons = listOf(Icons.Default.Home, Icons.Default.Photo, Icons.Default.Folder, Icons.Default.CloudUpload, Icons.Default.Settings)
+                    names.forEachIndexed { i, name ->
+                        NavigationBarItem(
+                            selected = tab == i,
+                            onClick = { tab = i; page = name },
+                            icon = { Icon(icons[i], contentDescription = name) },
+                            label = { Text(name, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+                        )
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (page == "Home" || page == "Gallery" || page == "Folders") {
+                    FloatingActionButton(onClick = { page = "Upload Manager" }, containerColor = Blue, contentColor = Color.White) {
+                        Icon(Icons.Default.Add, contentDescription = "Upload")
+                    }
+                }
+            }
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                when (page) {
+                    "Home" -> HomeScreen { page = it }
+                    "Gallery" -> GalleryScreen()
+                    "Folders" -> FoldersScreen()
+                    "Backup" -> BackupScreen { page = it }
+                    "Settings" -> SettingsScreen { page = it }
+                    "Cloud Accounts" -> CloudAccountsScreen()
+                    "Upload Manager" -> UploadScreen()
+                    "Private Vault" -> VaultScreen()
+                    else -> HomeScreen { page = it }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(navigate: (String) -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Blue, DeepBlue))).padding(20.dp)) {
+            Column {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(color = Color.White, shape = RoundedCornerShape(14.dp)) {
+                            Icon(Icons.Default.Cloud, null, tint = Blue, modifier = Modifier.size(44.dp).padding(9.dp))
+                        }
+                        Spacer(Modifier.width(11.dp))
+                        Column {
+                            Text("Habib Storage", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                            Text("Your Data, Always Safe", color = Color.White.copy(alpha = .85f), fontSize = 12.sp)
+                        }
+                    }
+                    Icon(Icons.Default.Notifications, null, tint = Color.White)
+                }
+                Spacer(Modifier.height(22.dp))
+                Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Row(Modifier.fillMaxWidth().padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(84.dp).clip(CircleShape).background(Pale), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(progress = { .78f }, modifier = Modifier.fillMaxSize(), strokeWidth = 8.dp, color = Green, trackColor = Color(0xFFE6EDF7))
+                            Text("78%", color = Ink, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                        }
+                        Spacer(Modifier.width(15.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Used Space", color = Muted, fontSize = 12.sp)
+                            Text("156 GB / 200 GB", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
+                            Button(onClick = { navigate("Cloud Accounts") }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                                Text("Manage Storage", fontSize = 11.sp)
+                                Spacer(Modifier.width(4.dp)); Icon(Icons.Default.ArrowForward, null, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(15.dp))
+            val shortcuts = listOf(
+                Triple("Gallery", "24,560 items", Icons.Default.Photo),
+                Triple("Folders", "1,240 files", Icons.Default.Folder),
+                Triple("Backup", "Active", Icons.Default.VerifiedUser),
+                Triple("Private Vault", "Locked", Icons.Default.Lock)
+            )
+            shortcuts.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pair.forEach { item ->
+                        Card(Modifier.weight(1f).padding(bottom = 10.dp).clickable { navigate(item.first) }, shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Column(Modifier.fillMaxWidth().padding(15.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(item.third, null, tint = if (item.first == "Private Vault") Color(0xFFFF9C25) else Blue, modifier = Modifier.size(28.dp))
+                                Spacer(Modifier.height(7.dp))
+                                Text(item.first, color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(item.second, color = Muted, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Connected Accounts", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                TextButton(onClick = { navigate("Cloud Accounts") }) { Text("See All") }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                listOf("Telegram 01", "Telegram 02", "Drive", "Dropbox", "OneDrive").forEach { label ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Surface(color = Color(0xFFE9F2FF), shape = CircleShape) {
+                            Icon(if (label.startsWith("Telegram")) Icons.Default.Send else Icons.Default.Cloud, null, tint = Blue, modifier = Modifier.padding(9.dp).size(19.dp))
+                        }
+                        Text(label, fontSize = 9.sp, color = Ink)
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun PageHeader(title: String, subtitle: String) {
+    Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 18.dp)) {
+        Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Text(subtitle, color = Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun GalleryScreen() {
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("Gallery", "Your photos and videos in one place")
+        var selected by remember { mutableStateOf("Photos") }
+        Row(Modifier.fillMaxWidth().background(Color.White), horizontalArrangement = Arrangement.SpaceEvenly) {
+            listOf("Photos", "Videos", "Albums").forEach { label ->
+                TextButton(onClick = { selected = label }) { Text(label, color = if (selected == label) Blue else Muted, fontWeight = FontWeight.Bold) }
+            }
+        }
+        LazyVerticalGrid(columns = GridCells.Fixed(3), contentPadding = PaddingValues(10.dp), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            items((1..24).toList()) { index ->
+                Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(11.dp)).background(listOf(Color(0xFFB8D9F7), Color(0xFFA7DCCB), Color(0xFFFFD9A8), Color(0xFFC9C3F5), Color(0xFFB9D3E8))[index % 5]), contentAlignment = Alignment.Center) {
+                    Icon(if (selected == "Videos") Icons.Default.PlayArrow else Icons.Default.Image, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoldersScreen() {
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("Folders", "Browse and organize your files")
+        val folders = listOf("Camera" to "3.2 GB • 1,240 items", "Downloads" to "2.1 GB • 856 items", "Documents" to "1.8 GB • 720 items", "Movies" to "6.4 GB • 124 items", "Music" to "1.2 GB • 210 items", "Screenshots" to "1.1 GB • 460 items")
+        LazyVerticalGrid(columns = GridCells.Fixed(2), contentPadding = PaddingValues(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+            items(folders) { folder ->
+                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Icon(Icons.Default.Folder, null, tint = listOf(Blue, Green, Color(0xFFFF9D27), Color(0xFF9466E8))[folders.indexOf(folder) % 4], modifier = Modifier.size(34.dp))
+                        Spacer(Modifier.height(13.dp))
+                        Text(folder.first, color = Ink, fontWeight = FontWeight.Bold)
+                        Text(folder.second, color = Muted, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+        OutlinedButton(onClick = {}, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
+            Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Create New Folder")
+        }
+    }
+}
+
+@Composable
+private fun AccountRow(name: String, status: String, icon: ImageVector) {
+    var enabled by remember { mutableStateOf(true) }
+    Card(Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(color = Color(0xFFE8F2FF), shape = CircleShape) { Icon(icon, null, tint = Blue, modifier = Modifier.padding(10.dp).size(22.dp)) }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(status, color = Green, fontSize = 11.sp)
+            }
+            Switch(checked = enabled, onCheckedChange = { enabled = it })
+        }
+    }
+}
+
+@Composable
+private fun CloudAccountsScreen() {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PageHeader("Cloud Accounts", "Manage your connected storage destinations")
+        Column(Modifier.padding(16.dp)) {
+            Text("Telegram Accounts", color = Ink, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            AccountRow("Telegram Account 01", "Connected • Online", Icons.Default.Send)
+            AccountRow("Telegram Account 02", "Connected • Online", Icons.Default.Send)
+            Spacer(Modifier.height(14.dp))
+            Text("Other Cloud Providers", color = Ink, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            AccountRow("Google Drive", "Connected • 15 GB free", Icons.Default.Cloud)
+            AccountRow("Dropbox", "Connected • 2.5 GB free", Icons.Default.CloudQueue)
+            AccountRow("OneDrive", "Connected • 5 GB free", Icons.Default.Cloud)
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F1FF)), shape = RoundedCornerShape(16.dp)) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Security, null, tint = Blue); Spacer(Modifier.width(10.dp))
+                    Text("Connect your accounts to enable real cloud storage.", color = DeepBlue, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupScreen(navigate: (String) -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PageHeader("Backup Settings", "Choose how and where to back up")
+        Column(Modifier.padding(18.dp)) {
+            Text("Backup Mode", color = Ink, fontWeight = FontWeight.Bold)
+            var mode by remember { mutableStateOf("Manual + Automatic Backup") }
+            listOf("Manual Backup Only", "Automatic Backup Only", "Manual + Automatic Backup").forEach { option ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = mode == option, onClick = { mode = option })
+                    Text(option, color = Ink, fontSize = 13.sp)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 10.dp))
+            Text("Backup Conditions", color = Ink, fontWeight = FontWeight.Bold)
+            var wifi by remember { mutableStateOf(true) }
+            var charging by remember { mutableStateOf(false) }
+            var mobile by remember { mutableStateOf(true) }
+            listOf("Backup on Wi-Fi" to wifi, "Backup while Charging" to charging, "Backup on Mobile Data" to mobile).forEachIndexed { index, pair ->
+                val checked = when (index) { 0 -> wifi; 1 -> charging; else -> mobile }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked, { if (index == 0) wifi = it else if (index == 1) charging = it else mobile = it })
+                    Text(pair.first, color = Ink, fontSize = 13.sp)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 10.dp))
+            Text("Select Destinations", color = Ink, fontWeight = FontWeight.Bold)
+            listOf("Telegram Account 01", "Telegram Account 02", "Google Drive", "Dropbox", "OneDrive").forEach { destination ->
+                var checked by remember { mutableStateOf(true) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked, { checked = it }); Text(destination, color = Ink, fontSize = 13.sp)
+                }
+            }
+            Button(onClick = { navigate("Upload Manager") }, modifier = Modifier.fillMaxWidth()) { Text("Save Settings") }
+        }
+    }
+}
+
+@Composable
+private fun UploadScreen() {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PageHeader("Upload Manager", "Track your upload destinations")
+        Column(Modifier.padding(16.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(color = Color(0xFFE7F1FF), shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.VideoFile, null, tint = Blue, modifier = Modifier.padding(13.dp).size(28.dp)) }
+                    Spacer(Modifier.width(12.dp))
+                    Column { Text("Nature_Trip.mp4", color = Ink, fontWeight = FontWeight.Bold); Text("245 MB • Preview item", color = Muted, fontSize = 12.sp) }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("Destination Progress", color = Ink, fontWeight = FontWeight.Bold)
+            listOf("Telegram Account 01" to 1f, "Telegram Account 02" to .72f, "Google Drive" to 1f, "Dropbox" to .48f, "OneDrive" to .12f).forEach { (name, progress) ->
+                Column(Modifier.padding(vertical = 8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(name, color = Ink, fontSize = 12.sp)
+                        Text("${(progress * 100).toInt()}%", color = Muted, fontSize = 11.sp)
+                    }
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape), color = if (progress == 1f) Green else Blue, trackColor = Color(0xFFE8EDF5))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Overall Progress 76%", color = Ink, fontWeight = FontWeight.Bold)
+            LinearProgressIndicator(progress = { .76f }, modifier = Modifier.fillMaxWidth().height(8.dp), color = Blue)
+            Spacer(Modifier.height(12.dp))
+            Text("Design preview only. No files are uploaded in this build.", color = Muted, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun VaultScreen() {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B))))) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 30.dp).align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(color = Blue, shape = RoundedCornerShape(26.dp)) {
+                Icon(Icons.Default.Lock, null, tint = Color.White, modifier = Modifier.padding(22.dp).size(54.dp))
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("Private Vault", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("Your personal files are protected", color = Color.White.copy(alpha = .75f), textAlign = TextAlign.Center, fontSize = 13.sp)
+            Spacer(Modifier.height(24.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(4) {
+                    Surface(color = Color.White.copy(alpha = .13f), shape = RoundedCornerShape(12.dp)) {
+                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(Icons.Default.Circle, null, tint = Color.White, modifier = Modifier.size(8.dp)) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+            Text("SECURE SPACE", color = Gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("PIN protection and encryption will be implemented in a later phase.", color = Color.White.copy(alpha = .7f), textAlign = TextAlign.Center, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(navigate: (String) -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PageHeader("Settings", "Personalize your Habib Storage app")
+        Column(Modifier.padding(16.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(color = Color(0xFFE7F1FF), shape = CircleShape) { Icon(Icons.Default.AccountCircle, null, tint = Blue, modifier = Modifier.padding(11.dp).size(30.dp)) }
+                    Spacer(Modifier.width(12.dp))
+                    Column { Text("Habib Storage User", color = Ink, fontWeight = FontWeight.Bold); Text("Personal Cloud Space", color = Muted, fontSize = 12.sp) }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            val rows = listOf(
+                "Storage Management" to Icons.Default.Storage,
+                "Backup & Sync" to Icons.Default.CloudUpload,
+                "Cloud Accounts" to Icons.Default.Cloud,
+                "Security & Privacy" to Icons.Default.Security,
+                "Notifications" to Icons.Default.Notifications,
+                "Appearance" to Icons.Default.Palette,
+                "Private Vault" to Icons.Default.Lock
+            )
+            rows.forEach { item ->
+                Card(Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
+                    navigate(when (item.first) { "Cloud Accounts" -> "Cloud Accounts"; "Private Vault" -> "Private Vault"; else -> "Backup" })
+                }, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+                    Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(item.second, null, tint = Blue); Spacer(Modifier.width(12.dp))
+                        Text(item.first, Modifier.weight(1f), color = Ink, fontWeight = FontWeight.Medium)
+                        Icon(Icons.Default.ChevronRight, null, tint = Muted)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("About Habib Storage • Version 1.0.0", color = Muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+        }
+    }
+}
