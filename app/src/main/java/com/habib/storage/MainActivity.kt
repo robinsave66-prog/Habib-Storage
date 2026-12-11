@@ -34,6 +34,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.habib.storage.cloud.CloudAccount
+import com.habib.storage.cloud.CloudConnectionState
+import com.habib.storage.cloud.CloudProvider
+import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 
 private val Blue = Color(0xFF0866E8)
 private val DeepBlue = Color(0xFF0645B5)
@@ -287,23 +291,135 @@ private fun BrandIcon(brand: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun CloudAccountsScreen() {
+    val context = LocalContext.current
+    val repository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
+    var accounts by remember { mutableStateOf(repository.getAccounts()) }
+
+    fun addAccount(provider: CloudProvider) {
+        val number = accounts.count { it.provider == provider } + 1
+        val label = when (provider) {
+            CloudProvider.TELEGRAM -> "Telegram Account %02d".format(number)
+            CloudProvider.GOOGLE_DRIVE -> if (number == 1) "Google Drive" else "Google Drive %02d".format(number)
+            CloudProvider.DROPBOX -> if (number == 1) "Dropbox" else "Dropbox %02d".format(number)
+            CloudProvider.ONE_DRIVE -> if (number == 1) "OneDrive" else "OneDrive %02d".format(number)
+        }
+        val account = CloudAccount.new(provider, label)
+        repository.saveAccount(account)
+        accounts = repository.getAccounts()
+    }
+
+    fun providerLabel(provider: CloudProvider): String = when (provider) {
+        CloudProvider.TELEGRAM -> "Telegram"
+        CloudProvider.GOOGLE_DRIVE -> "Google Drive"
+        CloudProvider.DROPBOX -> "Dropbox"
+        CloudProvider.ONE_DRIVE -> "OneDrive"
+    }
+
+    fun providerBrand(provider: CloudProvider): String = when (provider) {
+        CloudProvider.TELEGRAM -> "telegram"
+        CloudProvider.GOOGLE_DRIVE -> "drive"
+        CloudProvider.DROPBOX -> "dropbox"
+        CloudProvider.ONE_DRIVE -> "onedrive"
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader("Cloud Accounts", "Manage your connected storage destinations")
+        PageHeader("Cloud Accounts", "Manage multiple storage destinations independently")
         Column(Modifier.padding(16.dp)) {
-            Text("Telegram Accounts", color = Ink, fontWeight = FontWeight.Bold)
+            Text("Add Storage Account", color = Ink, fontWeight = FontWeight.Bold)
+            Text("You can add more than one account from the same provider.", color = Muted, fontSize = 12.sp)
+            Spacer(Modifier.height(10.dp))
+            listOf(
+                CloudProvider.TELEGRAM,
+                CloudProvider.GOOGLE_DRIVE,
+                CloudProvider.DROPBOX,
+                CloudProvider.ONE_DRIVE
+            ).forEach { provider ->
+                OutlinedButton(
+                    onClick = { addAccount(provider) },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Add ${providerLabel(provider)} Account")
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            Text("Your Accounts (${accounts.size})", color = Ink, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            AccountRow("Telegram Account 01", "Connected • Online", "telegram")
-            AccountRow("Telegram Account 02", "Connected • Online", "telegram")
-            Spacer(Modifier.height(14.dp))
-            Text("Other Cloud Providers", color = Ink, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            AccountRow("Google Drive", "Connected • 15 GB free", "drive")
-            AccountRow("Dropbox", "Connected • 2.5 GB free", "dropbox")
-            AccountRow("OneDrive", "Connected • 5 GB free", "onedrive")
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F1FF)), shape = RoundedCornerShape(16.dp)) {
+            if (accounts.isEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(Icons.Default.CloudOff, null, tint = Muted, modifier = Modifier.size(34.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text("No accounts added", color = Ink, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Add a provider above. Account sign-in and secure connection will be implemented in the authentication stage.",
+                            color = Muted,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                accounts.forEach { account ->
+                    Card(
+                        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BrandIcon(providerBrand(account.provider), Modifier.size(42.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(account.displayName, color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                val status = when (account.connectionState) {
+                                    CloudConnectionState.CONNECTED -> "Connected"
+                                    CloudConnectionState.NEEDS_REAUTHENTICATION -> "Sign-in required"
+                                    CloudConnectionState.ERROR -> "Connection error"
+                                    CloudConnectionState.DISCONNECTED -> "Not connected yet"
+                                }
+                                Text(status, color = if (account.connectionState == CloudConnectionState.CONNECTED) Green else Muted, fontSize = 11.sp)
+                                Text(if (account.enabled) "Destination enabled" else "Destination disabled", color = Muted, fontSize = 10.sp)
+                            }
+                            Switch(
+                                checked = account.enabled,
+                                onCheckedChange = { enabled ->
+                                    repository.setEnabled(account.id, enabled)
+                                    accounts = repository.getAccounts()
+                                }
+                            )
+                            IconButton(onClick = {
+                                repository.removeAccount(account.id)
+                                accounts = repository.getAccounts()
+                            }) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Remove account", tint = Muted)
+                            }
+                        }
+                    }
+                }
+            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F1FF)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Security, null, tint = Blue); Spacer(Modifier.width(10.dp))
-                    Text("Connect your accounts to enable real cloud storage.", color = DeepBlue, fontSize = 12.sp)
+                    Icon(Icons.Default.Security, null, tint = Blue)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Account details are saved on this device. Sign-in credentials and cloud uploads are not stored or activated in this stage.",
+                        color = DeepBlue,
+                        fontSize = 12.sp
+                    )
                 }
             }
         }
