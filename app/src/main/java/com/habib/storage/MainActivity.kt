@@ -332,10 +332,19 @@ private fun BackupScreen(navigate: (String) -> Unit) {
             }
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
             Text("Select Destinations", color = Ink, fontWeight = FontWeight.Bold)
-            listOf("Telegram Account 01", "Telegram Account 02", "Google Drive", "Dropbox", "OneDrive").forEach { destination ->
-                var checked by remember { mutableStateOf(true) }
+            listOf(
+                Triple("Telegram Account 01", "telegram", true),
+                Triple("Telegram Account 02", "telegram", true),
+                Triple("Google Drive", "drive", true),
+                Triple("Dropbox", "dropbox", true),
+                Triple("OneDrive", "onedrive", true)
+            ).forEach { destination ->
+                var checked by remember { mutableStateOf(destination.third) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked, { checked = it }); Text(destination, color = Ink, fontSize = 13.sp)
+                    Checkbox(checked, { checked = it })
+                    BrandIcon(destination.second, Modifier.size(25.dp))
+                    Spacer(Modifier.width(9.dp))
+                    Text(destination.first, color = Ink, fontSize = 13.sp)
                 }
             }
             Button(onClick = { navigate("Upload Manager") }, modifier = Modifier.fillMaxWidth()) { Text("Save Settings") }
@@ -357,10 +366,18 @@ private fun UploadScreen() {
             }
             Spacer(Modifier.height(16.dp))
             Text("Destination Progress", color = Ink, fontWeight = FontWeight.Bold)
-            listOf("Telegram Account 01" to 1f, "Telegram Account 02" to .72f, "Google Drive" to 1f, "Dropbox" to .48f, "OneDrive" to .12f).forEach { (name, progress) ->
+            listOf(
+                Triple("Telegram Account 01", 1f, "telegram"),
+                Triple("Telegram Account 02", .72f, "telegram"),
+                Triple("Google Drive", 1f, "drive"),
+                Triple("Dropbox", .48f, "dropbox"),
+                Triple("OneDrive", .12f, "onedrive")
+            ).forEach { (name, progress, brand) ->
                 Column(Modifier.padding(vertical = 8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(name, color = Ink, fontSize = 12.sp)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        BrandIcon(brand, Modifier.size(24.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(name, Modifier.weight(1f), color = Ink, fontSize = 12.sp)
                         Text("${(progress * 100).toInt()}%", color = Muted, fontSize = 11.sp)
                     }
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape), color = if (progress == 1f) Green else Blue, trackColor = Color(0xFFE8EDF5))
