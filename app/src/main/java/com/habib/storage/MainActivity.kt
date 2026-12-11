@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.habib.storage.cloud.CloudAccount
 import com.habib.storage.cloud.CloudConnectionState
 import com.habib.storage.cloud.CloudProvider
+import com.habib.storage.cloud.BackupDestinationRepository
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 
 private val Blue = Color(0xFF0866E8)
@@ -428,6 +429,15 @@ private fun CloudAccountsScreen() {
 
 @Composable
 private fun BackupScreen(navigate: (String) -> Unit) {
+    val context = LocalContext.current
+    val accountRepository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
+    val destinationRepository = remember(context) { BackupDestinationRepository(context) }
+    val accounts = remember(context) { accountRepository.getAccounts() }
+    var selectedIds by remember {
+        mutableStateOf(destinationRepository.getSelectedAccountIds())
+    }
+    var saved by remember { mutableStateOf(false) }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Backup Settings", "Choose how and where to back up")
         Column(Modifier.padding(18.dp)) {
@@ -452,23 +462,68 @@ private fun BackupScreen(navigate: (String) -> Unit) {
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
-            Text("Select Destinations", color = Ink, fontWeight = FontWeight.Bold)
-            listOf(
-                Triple("Telegram Account 01", "telegram", true),
-                Triple("Telegram Account 02", "telegram", true),
-                Triple("Google Drive", "drive", true),
-                Triple("Dropbox", "dropbox", true),
-                Triple("OneDrive", "onedrive", true)
-            ).forEach { destination ->
-                var checked by remember { mutableStateOf(destination.third) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked, { checked = it })
-                    BrandIcon(destination.second, Modifier.size(25.dp))
-                    Spacer(Modifier.width(9.dp))
-                    Text(destination.first, color = Ink, fontSize = 13.sp)
+            Text("Automatic Backup Destinations", color = Ink, fontWeight = FontWeight.Bold)
+            Text(
+                "Choose which connected accounts receive future automatic backups.",
+                color = Muted,
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            if (accounts.isEmpty()) {
+                Text(
+                    "No accounts added yet. Add storage accounts in Cloud Accounts first.",
+                    color = Muted,
+                    fontSize = 12.sp
+                )
+            } else {
+                accounts.forEach { account ->
+                    val providerName = when (account.provider) {
+                        CloudProvider.TELEGRAM -> "Telegram"
+                        CloudProvider.GOOGLE_DRIVE -> "Google Drive"
+                        CloudProvider.DROPBOX -> "Dropbox"
+                        CloudProvider.ONE_DRIVE -> "OneDrive"
+                    }
+                    val isConnected = account.connectionState == CloudConnectionState.CONNECTED
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = account.id in selectedIds,
+                            onCheckedChange = { checked ->
+                                selectedIds = if (checked) selectedIds + account.id else selectedIds - account.id
+                                saved = false
+                            },
+                            enabled = account.enabled && isConnected
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(account.displayName, color = Ink, fontSize = 13.sp)
+                            Text(
+                                if (!account.enabled) "Destination disabled"
+                                else if (isConnected) providerName
+                                else "Connect this account before selecting it",
+                                color = Muted,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
                 }
             }
-            Button(onClick = { navigate("Upload Manager") }, modifier = Modifier.fillMaxWidth()) { Text("Save Settings") }
+            Button(
+                onClick = {
+                    destinationRepository.saveSelectedAccountIds(
+                        selectedIds.filter { id ->
+                            accounts.any { it.id == id && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }
+                        }.toSet()
+                    )
+                    saved = true
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Save Settings") }
+            if (saved) {
+                Text("Automatic backup destinations saved.", color = Green, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = { navigate("Cloud Accounts") }, modifier = Modifier.fillMaxWidth()) {
+                Text("Manage Cloud Accounts")
+            }
         }
     }
 }
