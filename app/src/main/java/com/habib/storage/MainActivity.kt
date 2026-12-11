@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -21,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -155,12 +157,11 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                 TextButton(onClick = { navigate("Cloud Accounts") }) { Text("See All") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf("Telegram 01", "Telegram 02", "Drive", "Dropbox", "OneDrive").forEach { label ->
+                listOf("Telegram 01" to "telegram", "Telegram 02" to "telegram", "Google Drive" to "drive", "Dropbox" to "dropbox", "OneDrive" to "onedrive").forEach { item ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Surface(color = Color(0xFFE9F2FF), shape = CircleShape) {
-                            Icon(if (label.startsWith("Telegram")) Icons.Default.Send else Icons.Default.Cloud, null, tint = Blue, modifier = Modifier.padding(9.dp).size(19.dp))
-                        }
-                        Text(label, fontSize = 9.sp, color = Ink)
+                        BrandIcon(item.second, Modifier.size(34.dp))
+                        Spacer(Modifier.height(5.dp))
+                        Text(item.first, fontSize = 9.sp, color = Ink, textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -221,11 +222,11 @@ private fun FoldersScreen() {
 }
 
 @Composable
-private fun AccountRow(name: String, status: String, icon: ImageVector) {
+private fun AccountRow(name: String, status: String, brand: String) {
     var enabled by remember { mutableStateOf(true) }
     Card(Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(color = Color(0xFFE8F2FF), shape = CircleShape) { Icon(icon, null, tint = Blue, modifier = Modifier.padding(10.dp).size(22.dp)) }
+            BrandIcon(brand, Modifier.size(42.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(name, color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -237,20 +238,63 @@ private fun AccountRow(name: String, status: String, icon: ImageVector) {
 }
 
 @Composable
+private fun BrandIcon(brand: String, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        when (brand) {
+            "telegram" -> {
+                drawCircle(Color(0xFF229ED9))
+                val plane = Path().apply {
+                    moveTo(w*.20f,h*.48f); lineTo(w*.80f,h*.24f); lineTo(w*.62f,h*.78f)
+                    lineTo(w*.47f,h*.61f); lineTo(w*.37f,h*.70f); lineTo(w*.39f,h*.54f); close()
+                }
+                drawPath(plane, Color.White)
+                val fold = Path().apply { moveTo(w*.39f,h*.54f); lineTo(w*.80f,h*.24f); lineTo(w*.47f,h*.61f); close() }
+                drawPath(fold, Color(0xFFD7F2FF))
+            }
+            "drive" -> {
+                val top=Path().apply { moveTo(w*.38f,h*.10f); lineTo(w*.58f,h*.10f); lineTo(w*.94f,h*.76f); lineTo(w*.74f,h*.76f); close() }
+                val left=Path().apply { moveTo(w*.38f,h*.10f); lineTo(w*.58f,h*.10f); lineTo(w*.23f,h*.76f); lineTo(w*.03f,h*.76f); close() }
+                val base=Path().apply { moveTo(w*.23f,h*.76f); lineTo(w*.94f,h*.76f); lineTo(w*.84f,h*.93f); lineTo(w*.13f,h*.93f); close() }
+                drawPath(top,Color(0xFFFFBA00)); drawPath(left,Color(0xFF2684FC)); drawPath(base,Color(0xFF00AC47))
+            }
+            "dropbox" -> {
+                val blue=Color(0xFF0061FF)
+                fun diamond(x:Float,y:Float)=Path().apply { moveTo(x,y-h*.13f); lineTo(x+w*.17f,y); lineTo(x,y+h*.13f); lineTo(x-w*.17f,y); close() }
+                drawPath(diamond(w*.32f,h*.35f),blue); drawPath(diamond(w*.68f,h*.35f),blue)
+                drawPath(diamond(w*.32f,h*.66f),blue); drawPath(diamond(w*.68f,h*.66f),blue)
+            }
+            else -> {
+                val cloud=Path().apply {
+                    moveTo(w*.20f,h*.72f); cubicTo(w*.04f,h*.72f,w*.04f,h*.46f,w*.25f,h*.42f)
+                    cubicTo(w*.29f,h*.16f,w*.68f,h*.12f,w*.78f,h*.42f)
+                    cubicTo(w*.99f,h*.45f,w*.99f,h*.73f,w*.78f,h*.73f); close()
+                }
+                drawPath(cloud,Color(0xFF0078D4))
+                drawCircle(Color.White,w*.045f,androidx.compose.ui.geometry.Offset(w*.40f,h*.57f))
+                drawCircle(Color.White,w*.045f,androidx.compose.ui.geometry.Offset(w*.60f,h*.57f))
+                drawLine(Color.White,androidx.compose.ui.geometry.Offset(w*.38f,h*.65f),androidx.compose.ui.geometry.Offset(w*.62f,h*.65f),w*.045f)
+            }
+        }
+    }
+}
+
+@Composable
 private fun CloudAccountsScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Cloud Accounts", "Manage your connected storage destinations")
         Column(Modifier.padding(16.dp)) {
             Text("Telegram Accounts", color = Ink, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            AccountRow("Telegram Account 01", "Connected • Online", Icons.Default.Send)
-            AccountRow("Telegram Account 02", "Connected • Online", Icons.Default.Send)
+            AccountRow("Telegram Account 01", "Connected • Online", "telegram")
+            AccountRow("Telegram Account 02", "Connected • Online", "telegram")
             Spacer(Modifier.height(14.dp))
             Text("Other Cloud Providers", color = Ink, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            AccountRow("Google Drive", "Connected • 15 GB free", Icons.Default.Cloud)
-            AccountRow("Dropbox", "Connected • 2.5 GB free", Icons.Default.CloudQueue)
-            AccountRow("OneDrive", "Connected • 5 GB free", Icons.Default.Cloud)
+            AccountRow("Google Drive", "Connected • 15 GB free", "drive")
+            AccountRow("Dropbox", "Connected • 2.5 GB free", "dropbox")
+            AccountRow("OneDrive", "Connected • 5 GB free", "onedrive")
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F1FF)), shape = RoundedCornerShape(16.dp)) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Security, null, tint = Blue); Spacer(Modifier.width(10.dp))
