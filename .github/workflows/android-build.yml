@@ -49,10 +49,7 @@ jobs:
             exit 0
           fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/habib-storage-release.jks"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/habib-storage-release.jks" >> "$GITHUB_ENV"
-          echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-          echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
-          echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/habib-storage-release.jks"
           gradle --no-daemon :app:assembleRelease
           echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Upload signed release APK
