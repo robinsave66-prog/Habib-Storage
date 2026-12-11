@@ -105,6 +105,10 @@ private fun HabibStorageApp() {
 
 @Composable
 private fun HomeScreen(navigate: (String) -> Unit) {
+    val context = LocalContext.current
+    val accountRepository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
+    val accounts = remember(context) { accountRepository.getAccounts() }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Blue, DeepBlue))).padding(20.dp)) {
             Column {
@@ -165,15 +169,39 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Connected Accounts", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                TextButton(onClick = { navigate("Cloud Accounts") }) { Text("See All") }
+                Text("Cloud Accounts", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                TextButton(onClick = { navigate("Cloud Accounts") }) { Text("Manage") }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf("Telegram 01" to "telegram", "Telegram 02" to "telegram", "Google Drive" to "drive", "Dropbox" to "dropbox", "OneDrive" to "onedrive").forEach { item ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        BrandIcon(item.second, Modifier.size(34.dp))
-                        Spacer(Modifier.height(5.dp))
-                        Text(item.first, fontSize = 9.sp, color = Ink, textAlign = TextAlign.Center)
+            if (accounts.isEmpty()) {
+                Text("No accounts added yet", color = Muted, fontSize = 12.sp)
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    accounts.forEach { account ->
+                        val brand = when (account.provider) {
+                            CloudProvider.TELEGRAM -> "telegram"
+                            CloudProvider.GOOGLE_DRIVE -> "drive"
+                            CloudProvider.DROPBOX -> "dropbox"
+                            CloudProvider.ONE_DRIVE -> "onedrive"
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(68.dp)) {
+                            BrandIcon(brand, Modifier.size(34.dp))
+                            Spacer(Modifier.height(5.dp))
+                            Text(account.displayName, fontSize = 9.sp, color = Ink, textAlign = TextAlign.Center, maxLines = 2)
+                            Text(
+                                when (account.connectionState) {
+                                    CloudConnectionState.CONNECTED -> "Connected"
+                                    CloudConnectionState.NEEDS_REAUTHENTICATION -> "Sign-in needed"
+                                    CloudConnectionState.ERROR -> "Error"
+                                    CloudConnectionState.DISCONNECTED -> "Not connected"
+                                },
+                                fontSize = 8.sp,
+                                color = if (account.connectionState == CloudConnectionState.CONNECTED) Green else Muted,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
