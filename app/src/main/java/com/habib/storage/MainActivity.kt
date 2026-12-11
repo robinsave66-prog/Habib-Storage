@@ -38,6 +38,8 @@ import com.habib.storage.cloud.CloudAccount
 import com.habib.storage.cloud.CloudConnectionState
 import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.BackupDestinationRepository
+import com.habib.storage.cloud.BackupSettings
+import com.habib.storage.cloud.BackupSettingsRepository
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 
 private val Blue = Color(0xFF0866E8)
@@ -432,17 +434,22 @@ private fun BackupScreen(navigate: (String) -> Unit) {
     val context = LocalContext.current
     val accountRepository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     val destinationRepository = remember(context) { BackupDestinationRepository(context) }
+    val settingsRepository = remember(context) { BackupSettingsRepository(context) }
     val accounts = remember(context) { accountRepository.getAccounts() }
     var selectedIds by remember {
         mutableStateOf(destinationRepository.getSelectedAccountIds())
     }
+    val initialSettings = remember(context) { settingsRepository.getSettings() }
+    var mode by remember { mutableStateOf(initialSettings.mode) }
+    var wifi by remember { mutableStateOf(initialSettings.wifiEnabled) }
+    var charging by remember { mutableStateOf(initialSettings.chargingRequired) }
+    var mobile by remember { mutableStateOf(initialSettings.mobileDataEnabled) }
     var saved by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Backup Settings", "Choose how and where to back up")
         Column(Modifier.padding(18.dp)) {
             Text("Backup Mode", color = Ink, fontWeight = FontWeight.Bold)
-            var mode by remember { mutableStateOf("Manual + Automatic Backup") }
             listOf("Manual Backup Only", "Automatic Backup Only", "Manual + Automatic Backup").forEach { option ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = mode == option, onClick = { mode = option })
@@ -451,9 +458,6 @@ private fun BackupScreen(navigate: (String) -> Unit) {
             }
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
             Text("Backup Conditions", color = Ink, fontWeight = FontWeight.Bold)
-            var wifi by remember { mutableStateOf(true) }
-            var charging by remember { mutableStateOf(false) }
-            var mobile by remember { mutableStateOf(true) }
             listOf("Backup on Wi-Fi" to wifi, "Backup while Charging" to charging, "Backup on Mobile Data" to mobile).forEachIndexed { index, pair ->
                 val checked = when (index) { 0 -> wifi; 1 -> charging; else -> mobile }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -512,6 +516,14 @@ private fun BackupScreen(navigate: (String) -> Unit) {
                         selectedIds.filter { id ->
                             accounts.any { it.id == id && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }
                         }.toSet()
+                    )
+                    settingsRepository.saveSettings(
+                        BackupSettings(
+                            mode = mode,
+                            wifiEnabled = wifi,
+                            chargingRequired = charging,
+                            mobileDataEnabled = mobile
+                        )
                     )
                     saved = true
                 },
