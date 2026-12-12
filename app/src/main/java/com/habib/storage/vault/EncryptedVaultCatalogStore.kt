@@ -138,7 +138,7 @@ object VaultCatalogUsage {
 }
 
 /**
- * Atomic encrypted catalogue persistence. Mutations are serialized per store instance.
+ * Atomic encrypted catalogue persistence. Mutations are serialized across store instances and app processes.
  * The temp file is in the same directory so rename is atomic on supported filesystems.
  */
 class EncryptedVaultCatalogStore(
@@ -180,19 +180,20 @@ class EncryptedVaultCatalogStore(
             withCatalogLock(createParent = true) {
                 val parent = requireNotNull(catalogFile.absoluteFile.parentFile)
                 plaintext = encode(catalog)
-                temp = File(parent, catalogFile.name + ".tmp")
-                FileOutputStream(temp).use { output ->
+                val tempFile = File(parent, catalogFile.name + ".tmp")
+                temp = tempFile
+                FileOutputStream(tempFile).use { output ->
                     crypto.encrypt(ByteArrayInputStream(requireNotNull(plaintext)), output, passphrase)
                     output.fd.sync()
                 }
                 try {
                     Files.move(
-                        requireNotNull(temp).toPath(), catalogFile.toPath(),
+                        tempFile.toPath(), catalogFile.toPath(),
                         StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
                     )
                 } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
                     Files.move(
-                        requireNotNull(temp).toPath(), catalogFile.toPath(),
+                        tempFile.toPath(), catalogFile.toPath(),
                         StandardCopyOption.REPLACE_EXISTING
                     )
                 }
@@ -330,8 +331,8 @@ class EncryptedVaultCatalogStore(
         val size = readInt()
         if (size !in 1..MAX_STRING_BYTES) throw IOException("Invalid catalogue string length.")
         val encoded = ByteArray(size)
-        readFully(encoded)
         return try {
+            readFully(encoded)
             Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
