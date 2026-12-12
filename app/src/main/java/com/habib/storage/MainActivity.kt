@@ -501,6 +501,9 @@ private fun FoldersScreen() {
                             )
                         }
                     }
+                    (mimeType == "application/zip" || entry.name.substringAfterLast('.', "").equals("zip", ignoreCase = true)) && documentUri != null -> {
+                        ArchiveDocumentPreview(uri = documentUri, modifier = Modifier.weight(1f).fillMaxWidth())
+                    }
                     (mimeType.startsWith("audio/") || entry.name.substringAfterLast('.', "").lowercase() in setOf("mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "amr", "3gp")) && documentUri != null -> {
                         AudioDocumentPreview(uri = documentUri, modifier = Modifier.weight(1f).fillMaxWidth())
                     }
@@ -1177,6 +1180,67 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
     }
 }
 
+
+@Composable
+private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val contents by produceState<String?>(initialValue = null, uri) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val lines = mutableListOf<String>()
+                var totalExpanded = 0L
+                var count = 0
+                context.contentResolver.openInputStream(uri)?.use { source ->
+                    java.util.zip.ZipInputStream(java.io.BufferedInputStream(source)).use { zip ->
+                        var entry = zip.nextEntry
+                        while (entry != null && count < 2000 && totalExpanded <= 50L * 1024L * 1024L) {
+                            count++
+                            val name = entry.name
+                            val isDirectory = entry.isDirectory || name.endsWith("/")
+                            var actualSize = 0L
+                            if (!isDirectory) {
+                                val buffer = ByteArray(8192)
+                                while (true) {
+                                    val read = zip.read(buffer)
+                                    if (read < 0) break
+                                    actualSize += read
+                                    totalExpanded += read
+                                    if (totalExpanded > 50L * 1024L * 1024L) break
+                                }
+                            }
+                            lines += (if (isDirectory) "📁 " else "📄 ") +
+                                name + if (isDirectory) "" else "  •  " + formatFileSize(actualSize)
+                            zip.closeEntry()
+                            if (totalExpanded > 50L * 1024L * 1024L) break
+                            entry = zip.nextEntry
+                        }
+                    }
+                } ?: error("Cannot open ZIP archive")
+                buildString {
+                    append("Archive contents (")
+                    append(lines.size)
+                    append(if (count >= 2000) "+ items)\n\n" else " items)\n\n")
+                    append(lines.joinToString("\n").ifBlank { "This archive is empty." })
+                    if (totalExpanded > 50L * 1024L * 1024L) append("\n\nPreview stopped at the 50 MB safety limit.")
+                    if (count >= 2000) append("\n\nPreview limited to the first 2,000 entries.")
+                }
+            }.getOrElse {
+                "Unable to read this ZIP archive. It may be damaged, encrypted, or unsupported."
+            }
+        }
+    }
+    if (contents == null) {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color(0xFF8AB4FF))
+        }
+    } else {
+        Text(
+            contents!!,
+            color = Color.White,
+            modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
+        )
+    }
+}
 
 @Composable
 private fun AudioDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
