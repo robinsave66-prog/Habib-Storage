@@ -55,14 +55,15 @@ class VaultKeyDerivation(
         val saltCopy = header.salt.copyOf()
         var parameters: Argon2Parameters? = null
         try {
-            parameters = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+            val builtParameters = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
                 .withVersion(Argon2Parameters.ARGON2_VERSION_13)
                 .withSalt(saltCopy)
                 .withIterations(ITERATIONS)
                 .withMemoryAsKB(MEMORY_KIB)
                 .withParallelism(PARALLELISM)
                 .build()
-            Argon2BytesGenerator().apply { init(parameters) }
+            parameters = builtParameters
+            Argon2BytesGenerator().apply { init(builtParameters) }
                 .generateBytes(passphrase, output)
             return output
         } catch (error: Exception) {
