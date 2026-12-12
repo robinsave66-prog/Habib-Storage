@@ -48,7 +48,14 @@ class AndroidVaultImportServiceFactory(context: Context) {
      * Decrypts an image only into this app's private cache for an in-app preview.
      * The caller must delete the returned file when the preview closes.
      */
-    fun decryptImagePreview(objectId: String, vaultPassphrase: CharArray): File {
+    fun decryptImagePreview(
+        objectId: String,
+        previewExtension: String,
+        vaultPassphrase: CharArray
+    ): File {
+        check(previewExtension in setOf("jpg", "jpeg", "png", "webp", "gif", "img")) {
+            "Unsupported private preview image format."
+        }
         val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
         try {
             if (!directory.exists() && !directory.mkdirs()) {
@@ -64,7 +71,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
             directory.listFiles().orEmpty().forEach { stale ->
                 if (stale.isFile && !java.nio.file.Files.isSymbolicLink(stale.toPath())) stale.delete()
             }
-            val preview = File.createTempFile("vault-preview-", ".img", directory)
+            val preview = File.createTempFile("vault-preview-", ".$previewExtension", directory)
             try {
                 val staged = VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
                 staged.openEncrypted(objectId).use { encrypted ->
