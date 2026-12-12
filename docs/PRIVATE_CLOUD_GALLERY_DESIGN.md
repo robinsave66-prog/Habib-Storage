@@ -6,6 +6,7 @@
 - Show local photos and videos as large thumbnail grid cards, with albums/folders as navigable groupings.
 - Keep all remotely stored personal files inside the existing Private Vault. Do not add a separate Cloud Gallery screen or second gallery entry point.
 - Store cloud objects as client-side encrypted opaque blobs so Telegram/other provider access alone does not reveal file contents or meaningful filenames.
+- Adding an item to Private Vault must trigger upload according to the saved Backup Mode: automatic mode queues it to each enabled, connected, selected destination; manual mode keeps it in the vault until the user explicitly starts upload and chooses destinations.
 - Support viewing cloud media without saving a permanent plaintext copy to device storage; explicit Save to device performs a normal decrypted export.
 
 ## Current repository findings (main)
@@ -20,7 +21,8 @@
 2. Device Folders: clearly label as local device folders. Folder browsing is optional; users can select files from any accessible folder using Android's document picker.
 3. Selection: tap to preview; enter Select mode to choose one or many items; provide Select All only within the current filtered view/folder. Upload action receives only explicitly selected items.
 4. Cloud Gallery: a separate top-level destination with Photos, Videos, Documents, Other, Collections/Folders, search, and account/destination filters. Display encrypted cloud catalogue metadata only after successful vault unlock.
-5. Upload history/status: each file has its own queued/uploading/verified/failed state and destination list; retries do not create confusing duplicate entries.
+5. Upload history/status: each file has an independent task per destination, with queued/uploading/verifying/success/failed/paused states, byte progress and percentage, retry, and timestamp. Show a Google Drive-style in-app notification/progress card for each destination; report success only after remote upload completion and integrity verification. A failure on one provider must not falsely mark the other destination copies as failed or successful.
+6. Backup Settings: provide Manual Only, Automatic Only, and Manual + Automatic modes. Automatic destinations are explicitly selected from enabled, connected accounts and saved separately from account connection. In automatic mode, adding files to Private Vault queues separate encrypted uploads to all selected destinations without another prompt. In manual mode, adding files only adds them to the vault; the user starts upload and selects one, several, or all connected destinations. In combined mode, automatic destinations run on add, while manual upload remains available for other destinations. Respect Wi-Fi/mobile-data/charging conditions for automatic tasks, and persist queue state for restart/resume.
 6. Folder meaning: folders/collections in Cloud Gallery are logical encrypted catalogue groupings, independent from Android's local filesystem folders.
 
 ## Zero-knowledge encryption model
@@ -52,4 +54,4 @@
 3. Implement the Private Vault repository and encrypted upload/download pipeline with integrity verification and per-destination status. Gallery selection must support adding one or many selected items directly to the Private Vault.
 4. Integrate Telegram TDLib as the first provider; add other providers later using the same ciphertext objects.
 5. Add offline/online viewing, streaming preview, explicit export, restore-on-new-device, and security regression tests.
-6. Run unit/instrumentation/security tests and standard debug CI. Build a signed release APK only at the final release stage.
+7. Run unit/instrumentation/security tests and standard debug CI. Build a signed release APK only at the final release stage.
