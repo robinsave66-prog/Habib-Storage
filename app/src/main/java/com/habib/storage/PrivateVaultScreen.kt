@@ -235,70 +235,17 @@ fun VaultScreen() {
     }
 
     if (previewContentFile != null && previewFile != null) {
-        Dialog(onDismissRequest = {
-            previewContentFile?.delete()
-            previewContentFile = null
-            previewFile = null
-            previewPassword = ""
-        }) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = Color(0xFF101827)
-            ) {
-                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            previewFile!!.encryptedName,
-                            modifier = Modifier.weight(1f),
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                        TextButton(onClick = {
-                            previewContentFile?.delete()
-                            previewContentFile = null
-                            previewFile = null
-                            previewPassword = ""
-                        }) { Text("Close", color = Color.White) }
-                    }
-                    if (previewFile!!.encryptedMimeType?.equals("application/pdf", ignoreCase = true) == true) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 420.dp, max = 620.dp),
-                            factory = { viewContext -> PrivatePdfPreviewView(viewContext, previewContentFile!!) },
-                            onRelease = { pdfView -> pdfView.close() }
-                        )
-                    } else if (previewFile!!.encryptedMimeType?.startsWith("video/") == true) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 560.dp),
-                            factory = { viewContext ->
-                                VideoView(viewContext).apply {
-                                    setMediaController(MediaController(viewContext).also { it.setAnchorView(this) })
-                                    setVideoPath(previewContentFile!!.absolutePath)
-                                    setOnPreparedListener { player ->
-                                        player.isLooping = false
-                                        start()
-                                    }
-                                }
-                            },
-                            onRelease = { videoView -> videoView.stopPlayback() }
-                        )
-                    } else {
-                        AsyncImage(
-                            model = previewContentFile,
-                            contentDescription = "Private image preview",
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
-                            contentScale = ContentScale.Fit
-                        )
-                    }
-                    Text(
-                        "Temporary decrypted preview — stored only in app-private cache.",
-                        color = Color.White.copy(alpha = .7f),
-                        fontSize = 10.sp
-                    )
-                }
-            }
-        }
+        SharedMediaPreviewDialog(
+            source = PreviewMediaSource.FileSource(previewContentFile!!),
+            displayName = previewFile!!.encryptedName,
+            onDismiss = {
+                previewContentFile?.delete()
+                previewContentFile = null
+                previewFile = null
+                previewPassword = ""
+            },
+            footerText = "Temporary decrypted preview — stored only in app-private cache."
+        )
     }
 
     if (showPasswordDialog) {
@@ -428,67 +375,6 @@ fun VaultScreen() {
             Spacer(Modifier.height(10.dp))
             Text(it, color = Color(0xFFFFB4AB), fontSize = 12.sp)
         }
-    }
-}
-
-
-/** Small in-app PDF reader; owns and closes its PdfRenderer and file descriptor. */
-private class PrivatePdfPreviewView(
-    context: android.content.Context,
-    file: java.io.File
-) : LinearLayout(context) {
-    private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-    private val renderer = PdfRenderer(descriptor)
-    private val pageImage = ImageView(context)
-    private val pageLabel = TextView(context)
-    private var pageIndex = 0
-    private var closed = false
-
-    init {
-        orientation = VERTICAL
-        setBackgroundColor(android.graphics.Color.WHITE)
-        pageImage.adjustViewBounds = true
-        pageImage.scaleType = ImageView.ScaleType.FIT_CENTER
-        addView(pageImage, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        val controls = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(8, 8, 8, 8)
-        }
-        val previous = android.widget.Button(context).apply {
-            text = "Previous"
-            setOnClickListener { showPage(pageIndex - 1) }
-        }
-        val next = android.widget.Button(context).apply {
-            text = "Next"
-            setOnClickListener { showPage(pageIndex + 1) }
-        }
-        pageLabel.setTextColor(android.graphics.Color.DKGRAY)
-        controls.addView(previous)
-        controls.addView(pageLabel, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        controls.addView(next)
-        addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        showPage(0)
-    }
-
-    private fun showPage(index: Int) {
-        if (closed || index !in 0 until renderer.pageCount) return
-        pageIndex = index
-        val page = renderer.openPage(index)
-        val bitmap = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(android.graphics.Color.WHITE)
-        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-        page.close()
-        pageImage.setImageBitmap(bitmap)
-        pageLabel.text = "Page ${index + 1} / ${renderer.pageCount}"
-    }
-
-    fun close() {
-        if (closed) return
-        closed = true
-        pageImage.setImageDrawable(null)
-        renderer.close()
-        descriptor.close()
     }
 }
 
