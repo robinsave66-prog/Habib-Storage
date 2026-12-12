@@ -46,7 +46,9 @@ data class VaultCatalogFile(
     val encryptedObjectSizeBytes: Long,
     /** HMAC of normalized content, keyed with a vault-derived secret; never a plain hash. */
     val contentFingerprintHmac: ByteArray? = null,
-    val destinations: List<VaultDestinationCopy> = emptyList()
+    val destinations: List<VaultDestinationCopy> = emptyList(),
+    /** Null means manual-only/legacy; otherwise the automatic generation active when added. */
+    val automaticEnrollmentGenerationAtAdd: Long? = null
 ) {
     init {
         require(fileId.isNotBlank())
@@ -55,6 +57,7 @@ data class VaultCatalogFile(
         require(originalSizeBytes >= 0)
         require(encryptedObjectSizeBytes >= 0)
         require(contentFingerprintHmac == null || contentFingerprintHmac.size == 32)
+        require(automaticEnrollmentGenerationAtAdd == null || automaticEnrollmentGenerationAtAdd >= 1L)
         require(destinations.map { it.accountId }.distinct().size == destinations.size) {
             "A file can have only one copy record per destination account."
         }
@@ -259,6 +262,7 @@ class EncryptedVaultCatalogStore(
                         out.writeNullableLong(copy.lastVerifiedAtEpochMillis)
                         out.writeNullableString(copy.lastErrorCode)
                     }
+                    out.writeNullableLong(file.automaticEnrollmentGenerationAtAdd)
                 }
             }
             return bytes.copyBytes()
@@ -272,7 +276,9 @@ class EncryptedVaultCatalogStore(
             DataInputStream(ByteArrayInputStream(bytes)).use { input ->
             if (input.readInt() != MAGIC) throw IOException("Invalid encrypted Vault catalogue.")
             val version = input.readInt()
-            if (version != FORMAT_VERSION) throw IOException("Unsupported Vault catalogue version: $version")
+            if (version !in MIN_SUPPORTED_FORMAT_VERSION..FORMAT_VERSION) {
+                throw IOException("Unsupported Vault catalogue version: $version")
+            }
             val fileCount = input.readBoundedCount(MAX_FILES, "file")
             val files = ArrayList<VaultCatalogFile>(fileCount)
             repeat(fileCount) {
@@ -301,9 +307,10 @@ class EncryptedVaultCatalogStore(
                         accountId, remoteId, status, uploaded, remoteSize, verifiedAt, error
                     )
                 }
+                val automaticGeneration = if (version >= 2) input.readNullableLong() else null
                 files += VaultCatalogFile(
                     fileId, name, folder, mime, created, originalSize,
-                    encryptedSize, fingerprint, copies
+                    encryptedSize, fingerprint, copies, automaticGeneration
                 )
             }
             if (input.read() != -1) throw IOException("Unexpected trailing catalogue data.")
@@ -385,7 +392,8 @@ class EncryptedVaultCatalogStore(
 
     companion object {
         private const val MAGIC = 0x48424331 // HBC1
-        private const val FORMAT_VERSION = 1
+        private const val MIN_SUPPORTED_FORMAT_VERSION = 1
+        private const val FORMAT_VERSION = 2
         private const val MAX_FILES = 100_000
         private const val MAX_DESTINATIONS_PER_FILE = 128
         private const val MAX_STRING_BYTES = 1_048_576
