@@ -7,10 +7,7 @@ import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
 import java.io.File
 
-/**
- * Creates the Private Vault pipeline in Android no-backup app-private storage.
- * The caller supplies the password for each operation; it is never persisted.
- */
+/** Private Vault pipeline backed only by Android no-backup app-private storage. */
 class AndroidVaultImportServiceFactory(context: Context) {
     private val appContext = context.applicationContext
 
@@ -31,12 +28,20 @@ class AndroidVaultImportServiceFactory(context: Context) {
         )
     }
 
-    /** Loads the encrypted index only after the user supplies the Vault password. */
-    fun loadCatalog(vaultPassphrase: CharArray): VaultCatalog =
-        EncryptedVaultCatalogStore(
-            File(privateRoot(), CATALOG_FILE),
-            VaultFileCrypto()
-        ).load(vaultPassphrase)
+    /**
+     * Opens an existing encrypted catalogue or creates an empty one on first use.
+     * The supplied password is consumed and cleared by the store.
+     */
+    fun openCatalog(vaultPassphrase: CharArray): VaultCatalog {
+        val file = File(privateRoot(), CATALOG_FILE)
+        val store = EncryptedVaultCatalogStore(file, VaultFileCrypto())
+        return if (file.isFile) store.load(vaultPassphrase) else {
+            store.save(VaultCatalog(), vaultPassphrase)
+            VaultCatalog()
+        }
+    }
+
+    fun hasVault(): Boolean = File(privateRoot(), CATALOG_FILE).isFile
 
     private fun privateRoot(): File {
         val root = File(appContext.noBackupFilesDir, VAULT_DIRECTORY)
