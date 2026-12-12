@@ -227,15 +227,44 @@ private fun GalleryScreen() {
         var selected by remember { mutableStateOf("Photos") }
         Row(Modifier.fillMaxWidth().background(Color.White), horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf("Photos", "Videos", "Albums").forEach { label ->
-                TextButton(onClick = { selected = label }) { Text(label, color = if (selected == label) Blue else Muted, fontWeight = FontWeight.Bold) }
-            }
-        }
-        LazyVerticalGrid(columns = GridCells.Fixed(3), contentPadding = PaddingValues(10.dp), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            items((1..24).toList()) { index ->
-                Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(11.dp)).background(listOf(Color(0xFFB8D9F7), Color(0xFFA7DCCB), Color(0xFFFFD9A8), Color(0xFFC9C3F5), Color(0xFFB9D3E8))[index % 5]), contentAlignment = Alignment.Center) {
-                    Icon(if (selected == "Videos") Icons.Default.PlayArrow else Icons.Default.Image, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                TextButton(onClick = { selected = label }) {
+                    Text(label, color = if (selected == label) Blue else Muted, fontWeight = FontWeight.Bold)
                 }
             }
+        }
+        Column(
+            Modifier.fillMaxSize().padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                when (selected) {
+                    "Videos" -> Icons.Default.VideoLibrary
+                    "Albums" -> Icons.Default.Collections
+                    else -> Icons.Default.PhotoLibrary
+                },
+                contentDescription = null,
+                tint = Blue,
+                modifier = Modifier.size(56.dp)
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                when (selected) {
+                    "Videos" -> "Device video browsing is not available yet"
+                    "Albums" -> "Device albums are not available yet"
+                    else -> "Device photo browsing is not available yet"
+                },
+                color = Ink,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Your actual media will appear here when Gallery access is implemented. No sample items are shown.",
+                color = Muted,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
