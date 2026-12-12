@@ -121,7 +121,7 @@ class VaultUploadOperationCoordinator(
 
             val verified = linkedSetOf<String>()
             val failed = linkedSetOf<String>()
-            val skipped = linkedSetOf<String>()
+            val skipped = plan.skipped.keys.filter { it.first == fileId }.map { it.second }.toMutableSet()
 
             // Existing verified copies count as complete for this selected operation.
             selectedFile.destinations.filter {
