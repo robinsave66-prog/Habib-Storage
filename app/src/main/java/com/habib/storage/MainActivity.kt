@@ -234,6 +234,8 @@ private fun FoldersScreen() {
         mutableStateOf(treeUri?.let { runCatching { android.provider.DocumentsContract.getTreeDocumentId(it) }.getOrNull() })
     }
     var entries by remember { mutableStateOf<List<DeviceDocumentEntry>>(emptyList()) }
+    var folderSearch by remember { mutableStateOf("") }
+    var folderSort by remember { mutableStateOf("Name A–Z") }
     var folderName by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -290,6 +292,18 @@ private fun FoldersScreen() {
         } else emptyList()
     }
 
+    val visibleEntries = entries.filter { it.name.contains(folderSearch.trim(), ignoreCase = true) }
+        .sortedWith(
+            compareByDescending<DeviceDocumentEntry> { it.isDirectory }
+                .thenComparator { first, second ->
+                    when (folderSort) {
+                        "Name Z–A" -> second.name.compareTo(first.name, ignoreCase = true)
+                        "Largest first" -> second.sizeBytes.compareTo(first.sizeBytes)
+                        else -> first.name.compareTo(second.name, ignoreCase = true)
+                    }
+                }
+        )
+
     Column(Modifier.fillMaxSize()) {
         PageHeader("Folders", "Browse files in a folder you choose")
         if (treeUri == null) {
@@ -315,13 +329,38 @@ private fun FoldersScreen() {
                 TextButton(onClick = { refresh++ }) { Text("Refresh") }
             }
             errorMessage?.let { Text(it, color = Color(0xFFB42318), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+            OutlinedTextField(
+                value = folderSearch,
+                onValueChange = { folderSearch = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                singleLine = true,
+                placeholder = { Text("Search files and folders") }
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Sort:", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = {
+                    folderSort = when (folderSort) {
+                        "Name A–Z" -> "Name Z–A"
+                        "Name Z–A" -> "Largest first"
+                        else -> "Name A–Z"
+                    }
+                }) { Text(folderSort, color = Blue) }
+            }
             if (entries.isEmpty() && errorMessage == null) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text("This folder is empty", color = Muted)
                 }
+            } else if (visibleEntries.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("No matching files or folders", color = Muted)
+                }
             } else {
                 androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
-                    items(entries, key = { it.documentId }) { entry ->
+                    items(visibleEntries, key = { it.documentId }) { entry ->
                         Card(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
                                 if (entry.isDirectory) currentDocumentId = entry.documentId
