@@ -70,6 +70,7 @@ private data class DeviceMediaItem(
 internal fun DeviceGalleryScreen() {
     val context = LocalContext.current
     var selectedTab by remember { mutableStateOf("Photos") }
+    var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
@@ -129,13 +130,68 @@ internal fun DeviceGalleryScreen() {
             when (selectedTab) {
                 "Albums" -> {
                     val albums = media.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
-                    if (albums.isEmpty()) {
+                    if (selectedAlbum != null) {
+                        val albumMedia = media.filter { it.album == selectedAlbum }
+                        Column(Modifier.fillMaxSize()) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(onClick = { selectedAlbum = null }) {
+                                    Text("Back to Albums")
+                                }
+                                Text(
+                                    selectedAlbum.orEmpty(),
+                                    color = Color(0xFF17243A),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (albumMedia.isEmpty()) {
+                                GalleryEmptyState("This album has no accessible media")
+                            } else {
+                                LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                                    items(albumMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
+                                        Card(
+                                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                                            shape = RoundedCornerShape(14.dp)
+                                        ) {
+                                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                if (item.isVideo) {
+                                                    Icon(
+                                                        Icons.Default.VideoLibrary,
+                                                        null,
+                                                        tint = Color(0xFF0866E8),
+                                                        modifier = Modifier.size(64.dp).background(Color(0xFFEAF2FF), RoundedCornerShape(10.dp)).padding(18.dp)
+                                                    )
+                                                } else {
+                                                    AsyncImage(
+                                                        model = item.uri,
+                                                        contentDescription = item.name,
+                                                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
+                                                        contentScale = ContentScale.Crop
+                                                    )
+                                                }
+                                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                                    Text(item.name, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(item.album, color = Color(0xFF718096), fontSize = 11.sp)
+                                                }
+                                                Text(formatGallerySize(item.sizeBytes), color = Color(0xFF718096), fontSize = 10.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (albums.isEmpty()) {
                         GalleryEmptyState("No albums found on this device")
                     } else {
                         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
                             items(albums, key = { it.first }) { (album, entries) ->
                                 Card(
-                                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                    Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable { selectedAlbum = album },
                                     colors = CardDefaults.cardColors(containerColor = Color.White),
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
