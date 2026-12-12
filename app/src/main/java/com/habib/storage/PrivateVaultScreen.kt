@@ -183,6 +183,7 @@ fun VaultScreen() {
                                         runCatching {
                                             factory.decryptImagePreview(
                                                 selected.localEncryptedObjectId!!,
+                                                previewExtensionForMime(selected.encryptedMimeType),
                                                 entered.copyOf()
                                             )
                                         }
@@ -408,4 +409,12 @@ private fun formatVaultSize(bytes: Long): String {
     var index = -1
     do { value /= 1024.0; index++ } while (value >= 1024.0 && index < units.lastIndex)
     return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
+}
+
+private fun previewExtensionForMime(mimeType: String?): String = when (mimeType?.lowercase()) {
+    "image/jpeg" -> "jpg"
+    "image/png" -> "png"
+    "image/webp" -> "webp"
+    "image/gif" -> "gif"
+    else -> "img"
 }
