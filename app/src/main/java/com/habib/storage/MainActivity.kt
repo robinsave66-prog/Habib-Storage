@@ -6,6 +6,13 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import android.widget.VideoView
+import android.widget.MediaController
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -240,6 +247,7 @@ private fun FoldersScreen() {
     var showCreateDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
+    var previewEntry by remember { mutableStateOf<DeviceDocumentEntry?>(null) }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -367,23 +375,8 @@ private fun FoldersScreen() {
                                     currentDocumentId = entry.documentId
                                     errorMessage = null
                                 } else {
-                                    val selectedTree = treeUri
-                                    if (selectedTree != null) {
-                                        val documentUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
-                                            selectedTree,
-                                            entry.documentId
-                                        )
-                                        val mimeType = context.contentResolver.getType(documentUri) ?: "*/*"
-                                        runCatching {
-                                            val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                                                setDataAndType(documentUri, mimeType)
-                                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            }
-                                            context.startActivity(android.content.Intent.createChooser(viewIntent, "Open file with"))
-                                        }.onFailure {
-                                            errorMessage = "Unable to open this file. Install an app that supports this file type or check its access permission."
-                                        }
-                                    }
+                                    previewEntry = entry
+                                    errorMessage = null
                                 }
                             },
                             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -406,6 +399,108 @@ private fun FoldersScreen() {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)
             ) {
                 Icon(Icons.Default.CreateNewFolder, null); Spacer(Modifier.width(6.dp)); Text("Create New Folder")
+            }
+        }
+    }
+
+    previewEntry?.let { entry ->
+        val selectedTree = treeUri
+        val documentUri = remember(selectedTree, entry.documentId) {
+            selectedTree?.let { android.provider.DocumentsContract.buildDocumentUriUsingTree(it, entry.documentId) }
+        }
+        val mimeType = remember(documentUri) {
+            documentUri?.let { context.contentResolver.getType(it) } ?: "*/*"
+        }
+        Dialog(
+            onDismissRequest = { previewEntry = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(Modifier.fillMaxSize().background(Color(0xFF101318))) {
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF202630)).padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { previewEntry = null }) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
+                    Text(entry.name, Modifier.weight(1f), color = Color.White, maxLines = 1)
+                    TextButton(onClick = {
+                        val uri = documentUri
+                        if (uri != null) runCatching {
+                            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, mimeType)
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(intent, "Open with another app"))
+                        }.onFailure {
+                            errorMessage = "No compatible external app is available for this file."
+                        }
+                    }) { Text("Open with", color = Color(0xFF8AB4FF)) }
+                }
+                when {
+                    mimeType.startsWith("image/") && documentUri != null -> {
+                        AsyncImage(
+                            model = documentUri,
+                            contentDescription = entry.name,
+                            modifier = Modifier.fillMaxSize().weight(1f),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                    mimeType.startsWith("video/") && documentUri != null -> {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize().weight(1f),
+                            factory = { viewContext ->
+                                VideoView(viewContext).apply {
+                                    val controller = MediaController(viewContext)
+                                    controller.setAnchorView(this)
+                                    setMediaController(controller)
+                                    setVideoURI(documentUri)
+                                    setOnPreparedListener { start() }
+                                }
+                            },
+                            onRelease = { it.stopPlayback() }
+                        )
+                    }
+                    (mimeType.startsWith("text/") || mimeType == "application/json" ||
+                        entry.name.substringAfterLast('.', "").lowercase() in setOf("txt", "csv", "log", "json", "xml", "md")) && documentUri != null -> {
+                        val textContent by produceState<String?>(initialValue = null, documentUri) {
+                            value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                runCatching {
+                                    context.contentResolver.openInputStream(documentUri)?.bufferedReader()?.use { reader ->
+                                        val buffer = CharArray(256 * 1024)
+                                        val count = reader.read(buffer)
+                                        if (count < 0) "" else String(buffer, 0, count)
+                                    }
+                                }.getOrNull()
+                            }
+                        }
+                        if (textContent == null) {
+                            Box(Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = Color.White)
+                            }
+                        } else {
+                            Text(
+                                textContent!!.ifBlank { "This file is empty." },
+                                color = Color.White,
+                                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.InsertDriveFile, null, tint = Color.White, modifier = Modifier.size(52.dp))
+                            Spacer(Modifier.height(12.dp))
+                            Text("An in-app viewer for this file type is coming in the next viewer update.", color = Color.White, textAlign = TextAlign.Center)
+                            Text(mimeType, color = Color.LightGray, fontSize = 11.sp)
+                            Spacer(Modifier.height(12.dp))
+                            Text("You can use Open with to view it in another installed app.", color = Color.LightGray, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
             }
         }
     }
