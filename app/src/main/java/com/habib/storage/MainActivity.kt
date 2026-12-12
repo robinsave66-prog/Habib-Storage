@@ -130,16 +130,17 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                 Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Row(Modifier.fillMaxWidth().padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(84.dp).clip(CircleShape).background(Pale), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(progress = { .78f }, modifier = Modifier.fillMaxSize(), strokeWidth = 8.dp, color = Green, trackColor = Color(0xFFE6EDF7))
-                            Text("78%", color = Ink, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                            Icon(Icons.Default.CloudQueue, null, tint = Blue, modifier = Modifier.size(42.dp))
                         }
                         Spacer(Modifier.width(15.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Used Space", color = Muted, fontSize = 12.sp)
-                            Text("156 GB / 200 GB", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("Storage Overview", color = Muted, fontSize = 12.sp)
+                            Text("Usage not available yet", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Text("Connect a cloud account to view storage usage.", color = Muted, fontSize = 11.sp)
                             Spacer(Modifier.height(8.dp))
                             Button(onClick = { navigate("Cloud Accounts") }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
-                                Text("Manage Storage", fontSize = 11.sp)
+                                Text("Manage Accounts", fontSize = 11.sp)
                                 Spacer(Modifier.width(4.dp)); Icon(Icons.Default.ArrowForward, null, modifier = Modifier.size(14.dp))
                             }
                         }
@@ -150,10 +151,10 @@ private fun HomeScreen(navigate: (String) -> Unit) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(15.dp))
             val shortcuts = listOf(
-                Triple("Gallery", "24,560 items", Icons.Default.Photo),
-                Triple("Folders", "1,240 files", Icons.Default.Folder),
-                Triple("Backup", "Active", Icons.Default.VerifiedUser),
-                Triple("Private Vault", "Locked", Icons.Default.Lock)
+                Triple("Gallery", "Browse device media", Icons.Default.Photo),
+                Triple("Folders", "Browse local files", Icons.Default.Folder),
+                Triple("Backup", "Not configured", Icons.Default.VerifiedUser),
+                Triple("Private Vault", "Setup pending", Icons.Default.Lock)
             )
             shortcuts.chunked(2).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
