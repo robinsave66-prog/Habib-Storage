@@ -5,7 +5,6 @@ import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
