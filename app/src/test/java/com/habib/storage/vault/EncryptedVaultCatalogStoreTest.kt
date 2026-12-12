@@ -73,6 +73,36 @@ class EncryptedVaultCatalogStoreTest {
     }
 
     @Test
+    fun passphraseIsClearedWhenLoadOrSaveFailsBeforeCryptoRuns() {
+        val directory = Files.createTempDirectory("habib-vault-catalog-cleanup").toFile()
+        val blockingParent = File(directory, "not-a-directory")
+        blockingParent.writeText("block")
+        val savePassphrase = "long enough test passphrase".toCharArray()
+        assertThrows(Exception::class.java) {
+            EncryptedVaultCatalogStore(File(blockingParent, "catalog.bin"))
+                .save(VaultCatalog(), savePassphrase)
+        }
+        assertTrue(savePassphrase.all { it == 0.toChar() })
+
+        val loadPassphrase = "another long enough passphrase".toCharArray()
+        val missingParentPassphrase = "missing parent passphrase".toCharArray()
+        assertEquals(
+            VaultCatalog(),
+            EncryptedVaultCatalogStore(File(File(directory, "missing"), "catalog.bin"))
+                .load(missingParentPassphrase)
+        )
+        assertTrue(missingParentPassphrase.all { it == 0.toChar() })
+
+        val corruptFile = File(directory, "corrupt.catalog")
+        corruptFile.writeBytes(byteArrayOf(1, 2, 3, 4))
+        assertThrows(Exception::class.java) {
+            EncryptedVaultCatalogStore(corruptFile).load(loadPassphrase)
+        }
+        assertTrue(loadPassphrase.all { it == 0.toChar() })
+        directory.deleteRecursively()
+    }
+
+    @Test
     fun confirmedDeleteRemovesOnlyTheSelectedRemoteCopy() {
         val file = VaultCatalogFile(
             fileId = "local-original",
