@@ -476,7 +476,7 @@ private fun FoldersScreen() {
                     (mimeType == "application/pdf" || entry.name.substringAfterLast('.', "").equals("pdf", ignoreCase = true)) && documentUri != null -> {
                         PdfDocumentPreview(uri = documentUri)
                     }
-                    entry.name.substringAfterLast('.', "").lowercase() in setOf("docx", "xlsx", "pptx", "rtf") && documentUri != null -> {
+                    entry.name.substringAfterLast('.', "").lowercase() in setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf") && documentUri != null -> {
                         OfficeDocumentPreview(uri = documentUri, extension = entry.name.substringAfterLast('.', "").lowercase(), modifier = Modifier.weight(1f).fillMaxWidth())
                     }
                     (mimeType.startsWith("text/") || mimeType == "application/json" ||
@@ -1175,6 +1175,23 @@ private fun readOfficeDocumentPreview(
     uri: Uri,
     extension: String
 ): String {
+    if (extension in setOf("doc", "xls", "ppt")) {
+        val source = context.contentResolver.openInputStream(uri) ?: error("Cannot open legacy Office file")
+        val extracted = source.use { raw ->
+            java.io.BufferedInputStream(raw).use { input ->
+                when (extension) {
+                    "doc" -> org.apache.poi.hwpf.extractor.WordExtractor(input).use { it.text }
+                    "xls" -> org.apache.poi.poifs.filesystem.POIFSFileSystem(input).use { fs ->
+                        org.apache.poi.hssf.extractor.ExcelExtractor(fs).use { it.text }
+                    }
+                    "ppt" -> org.apache.poi.hslf.extractor.PowerPointExtractor(input).use { it.text }
+                    else -> error("Unsupported legacy Office format")
+                }
+            }
+        }
+        return extracted.take(1_000_000).ifBlank { "This Office file contains no readable text." }
+    }
+
     if (extension == "rtf") {
         val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             ?: error("Cannot open RTF")
