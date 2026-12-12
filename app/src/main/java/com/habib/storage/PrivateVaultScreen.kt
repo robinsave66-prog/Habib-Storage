@@ -54,7 +54,7 @@ fun VaultScreen() {
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var previewFile by remember { mutableStateOf<VaultCatalogFile?>(null) }
-    var previewPassword by remember { mutableStateOf(\"\") }
+    var previewPassword by remember { mutableStateOf("") }
     var previewing by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewContentFile by remember { mutableStateOf<java.io.File?>(null) }
@@ -190,7 +190,7 @@ fun VaultScreen() {
                                     result.onSuccess { previewContentFile = it }
                                         .onFailure { previewError = it.message ?: "Unable to decrypt this image." }
                                 } finally {
-                                    entered.fill('\\u0000')
+                                    entered.fill('\u0000')
                                     previewing = false
                                 }
                             }
@@ -358,7 +358,7 @@ fun VaultScreen() {
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(catalog!!.files, key = { it.fileId }) { file -> VaultFileRow(file) { previewFile = file; previewPassword = \"\"; previewError = null } }
+                    items(catalog!!.files, key = { it.fileId }) { file -> VaultFileRow(file) { previewFile = file; previewPassword = ""; previewError = null } }
                 }
             }
             TextButton(onClick = { catalog = null; message = null; error = null }) {
