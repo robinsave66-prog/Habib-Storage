@@ -11,6 +11,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import android.media.MediaPlayer
 import android.widget.VideoView
 import android.widget.MediaController
 import android.graphics.Bitmap
@@ -499,6 +500,9 @@ private fun FoldersScreen() {
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
+                    }
+                    (mimeType.startsWith("audio/") || entry.name.substringAfterLast('.', "").lowercase() in setOf("mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "amr", "3gp")) && documentUri != null -> {
+                        AudioDocumentPreview(uri = documentUri, modifier = Modifier.weight(1f).fillMaxWidth())
                     }
                     (mimeType == "application/pdf" || entry.name.substringAfterLast('.', "").equals("pdf", ignoreCase = true)) && documentUri != null -> {
                         PdfDocumentPreview(uri = documentUri)
@@ -1173,6 +1177,115 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
     }
 }
 
+
+@Composable
+private fun AudioDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var player by remember(uri) { mutableStateOf<MediaPlayer?>(null) }
+    var prepared by remember(uri) { mutableStateOf(false) }
+    var isPlaying by remember(uri) { mutableStateOf(false) }
+    var duration by remember(uri) { mutableIntStateOf(0) }
+    var position by remember(uri) { mutableIntStateOf(0) }
+    var playbackError by remember(uri) { mutableStateOf(false) }
+
+    DisposableEffect(uri) {
+        val mediaPlayer = MediaPlayer()
+        player = mediaPlayer
+        try {
+            mediaPlayer.setDataSource(context, uri)
+            mediaPlayer.setOnPreparedListener {
+                duration = it.duration.coerceAtLeast(0)
+                prepared = true
+            }
+            mediaPlayer.setOnCompletionListener {
+                isPlaying = false
+                position = duration
+            }
+            mediaPlayer.setOnErrorListener { _, _, _ ->
+                playbackError = true
+                isPlaying = false
+                true
+            }
+            mediaPlayer.prepareAsync()
+        } catch (_: Exception) {
+            playbackError = true
+        }
+        onDispose {
+            runCatching { mediaPlayer.stop() }
+            mediaPlayer.release()
+            player = null
+        }
+    }
+
+    LaunchedEffect(player, prepared, isPlaying) {
+        while (prepared && isPlaying) {
+            position = player?.currentPosition?.coerceAtLeast(0) ?: position
+            kotlinx.coroutines.delay(400)
+        }
+    }
+
+    fun timeLabel(milliseconds: Int): String {
+        val totalSeconds = (milliseconds / 1000).coerceAtLeast(0)
+        return String.format(java.util.Locale.US, "%d:%02d", totalSeconds / 60, totalSeconds % 60)
+    }
+
+    Column(
+        modifier = modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(Icons.Default.AudioFile, contentDescription = null, tint = Color(0xFF8AB4FF), modifier = Modifier.size(76.dp))
+        Spacer(Modifier.height(18.dp))
+        Text(uri.lastPathSegment?.substringAfterLast('/') ?: "Audio file", color = Color.White, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(22.dp))
+        when {
+            playbackError -> Text("Unable to play this audio file. Try Open with another app.", color = Color(0xFFFFB4AB), textAlign = TextAlign.Center)
+            !prepared -> CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            else -> {
+                Slider(
+                    value = position.coerceIn(0, duration.coerceAtLeast(1)).toFloat(),
+                    onValueChange = { value ->
+                        position = value.toInt()
+                        player?.seekTo(position)
+                    },
+                    valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+                    enabled = duration > 0
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(timeLabel(position), color = Color.LightGray, fontSize = 12.sp)
+                    Text(timeLabel(duration), color = Color.LightGray, fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+                FilledIconButton(
+                    onClick = {
+                        val activePlayer = player ?: return@FilledIconButton
+                        runCatching {
+                            if (activePlayer.isPlaying) {
+                                activePlayer.pause()
+                                isPlaying = false
+                            } else {
+                                if (position >= duration && duration > 0) {
+                                    activePlayer.seekTo(0)
+                                    position = 0
+                                }
+                                activePlayer.start()
+                                isPlaying = true
+                            }
+                        }.onFailure { playbackError = true }
+                    },
+                    enabled = prepared,
+                    modifier = Modifier.size(60.dp)
+                ) {
+                    Icon(
+                        if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause audio" else "Play audio",
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun OfficeDocumentPreview(uri: Uri, extension: String, modifier: Modifier = Modifier) {
