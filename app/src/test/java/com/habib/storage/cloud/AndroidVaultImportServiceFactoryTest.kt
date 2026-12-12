@@ -1,0 +1,50 @@
+package com.habib.storage.cloud
+
+import androidx.test.core.app.ApplicationProvider
+import android.content.Context
+import com.habib.storage.vault.EncryptedVaultCatalogStore
+import com.habib.storage.vault.VaultFileCrypto
+import java.io.ByteArrayInputStream
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AndroidVaultImportServiceFactoryTest {
+    @Test
+    fun importUsesNoBackupPrivateStorageAndPersistsEncryptedCatalogueReference() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val service = AndroidVaultImportServiceFactory(context).create()
+        val password = "correct horse battery".toCharArray()
+
+        val imported = service.import(
+            source = ByteArrayInputStream("private vault import test".toByteArray()),
+            displayName = "private-photo.jpg",
+            mimeType = "image/jpeg",
+            vaultPassphrase = password
+        )
+
+        val root = File(context.noBackupFilesDir, "private_vault")
+        val stagedDirectory = File(root, "staged")
+        val catalogFile = File(root, "catalog.enc")
+        assertTrue(root.isDirectory)
+        assertTrue(stagedDirectory.isDirectory)
+        assertTrue(catalogFile.isFile)
+        assertTrue(stagedDirectory.listFiles().orEmpty().any { it.extension == "vault" })
+        assertEquals(0, password.count { it != '\u0000' })
+
+        val catalog = EncryptedVaultCatalogStore(catalogFile, VaultFileCrypto())
+            .load("correct horse battery".toCharArray())
+        val saved = catalog.files.single { it.fileId == imported.fileId }
+        assertNotNull(saved.localEncryptedObjectId)
+        assertEquals("private-photo.jpg", saved.encryptedName)
+        assertEquals("image/jpeg", saved.encryptedMimeType)
+        assertEquals(25L, saved.originalSizeBytes)
+    }
+}
