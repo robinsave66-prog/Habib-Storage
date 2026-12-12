@@ -1184,61 +1184,130 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
 @Composable
 private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val contents by produceState<String?>(initialValue = null, uri) {
+    var selectedEntry by remember(uri) { mutableStateOf<String?>(null) }
+    val entries by produceState<List<Pair<String, Boolean>>?>(initialValue = null, uri) {
         value = withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                val lines = mutableListOf<String>()
-                var totalExpanded = 0L
-                var count = 0
+                val result = mutableListOf<Pair<String, Boolean>>()
+                var expanded = 0L
                 context.contentResolver.openInputStream(uri)?.use { source ->
-                    java.util.zip.ZipInputStream(java.io.BufferedInputStream(source)).use { zip ->
+                    ZipInputStream(java.io.BufferedInputStream(source)).use { zip ->
                         var entry = zip.nextEntry
-                        while (entry != null && count < 2000 && totalExpanded <= 50L * 1024L * 1024L) {
-                            count++
-                            val name = entry.name
-                            val isDirectory = entry.isDirectory || name.endsWith("/")
-                            var actualSize = 0L
-                            if (!isDirectory) {
+                        while (entry != null && result.size < 2000 && expanded <= 50L * 1024L * 1024L) {
+                            val directory = entry.isDirectory || entry.name.endsWith("/")
+                            result += entry.name to directory
+                            if (!directory) {
                                 val buffer = ByteArray(8192)
                                 while (true) {
-                                    val read = zip.read(buffer)
-                                    if (read < 0) break
-                                    actualSize += read
-                                    totalExpanded += read
-                                    if (totalExpanded > 50L * 1024L * 1024L) break
+                                    val count = zip.read(buffer)
+                                    if (count < 0) break
+                                    expanded += count
+                                    if (expanded > 50L * 1024L * 1024L) break
                                 }
                             }
-                            lines += (if (isDirectory) "📁 " else "📄 ") +
-                                name + if (isDirectory) "" else "  •  " + formatFileSize(actualSize)
                             zip.closeEntry()
-                            if (totalExpanded > 50L * 1024L * 1024L) break
+                            if (expanded > 50L * 1024L * 1024L) break
                             entry = zip.nextEntry
                         }
                     }
                 } ?: error("Cannot open ZIP archive")
-                buildString {
-                    append("Archive contents (")
-                    append(lines.size)
-                    append(if (count >= 2000) "+ items)\n\n" else " items)\n\n")
-                    append(lines.joinToString("\n").ifBlank { "This archive is empty." })
-                    if (totalExpanded > 50L * 1024L * 1024L) append("\n\nPreview stopped at the 50 MB safety limit.")
-                    if (count >= 2000) append("\n\nPreview limited to the first 2,000 entries.")
-                }
-            }.getOrElse {
-                "Unable to read this ZIP archive. It may be damaged, encrypted, or unsupported."
-            }
+                result
+            }.getOrNull()
         }
     }
-    if (contents == null) {
-        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = Color(0xFF8AB4FF))
+    val selectedBytes by produceState<ByteArray?>(initialValue = null, uri, selectedEntry) {
+        value = null
+        val target = selectedEntry ?: return@produceState
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { source ->
+                    ZipInputStream(java.io.BufferedInputStream(source)).use { zip ->
+                        var entry = zip.nextEntry
+                        while (entry != null) {
+                            if (entry.name == target && !entry.isDirectory) {
+                                val output = java.io.ByteArrayOutputStream()
+                                val buffer = ByteArray(8192)
+                                var total = 0
+                                while (true) {
+                                    val count = zip.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    require(total <= 20 * 1024 * 1024) { "Entry exceeds the 20 MB preview limit" }
+                                    output.write(buffer, 0, count)
+                                }
+                                return@use output.toByteArray()
+                            }
+                            zip.closeEntry()
+                            entry = zip.nextEntry
+                        }
+                    }
+                } ?: error("Cannot open ZIP archive")
+            }.getOrNull()
         }
-    } else {
-        Text(
-            contents!!,
-            color = Color.White,
-            modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
-        )
+    }
+    Column(modifier.fillMaxSize()) {
+        if (selectedEntry != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { selectedEntry = null }) { Text("← Archive contents", color = Color(0xFF8AB4FF)) }
+            }
+            if (selectedBytes == null) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color(0xFF8AB4FF))
+                }
+            } else {
+                val extension = selectedEntry!!.substringAfterLast('.', "").lowercase()
+                when {
+                    extension in setOf("txt", "md", "csv", "log", "json", "xml", "html", "htm") -> {
+                        val text = remember(selectedBytes) {
+                            runCatching { selectedBytes!!.toString(Charsets.UTF_8) }.getOrDefault("Unable to decode text.")
+                        }
+                        Text(text.ifBlank { "This file is empty." }, color = Color.White,
+                            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp))
+                    }
+                    extension in setOf("png", "jpg", "jpeg", "webp", "gif") -> {
+                        val bitmap = remember(selectedBytes) {
+                            selectedBytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+                        }
+                        if (bitmap != null) {
+                            Image(bitmap.asImageBitmap(), contentDescription = selectedEntry,
+                                modifier = Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Fit)
+                        } else {
+                            Text("This image could not be decoded.", color = Color.White, modifier = Modifier.padding(16.dp))
+                        }
+                    }
+                    else -> Text("This ZIP entry is selected, but its in-app preview format is not supported yet. Return to the archive or use Open with another app for the original ZIP.",
+                        color = Color.White, modifier = Modifier.padding(16.dp))
+                }
+            }
+        } else if (entries == null) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            }
+        } else if (entries!!.isEmpty()) {
+            Text("Unable to read this ZIP archive. It may be empty, damaged, encrypted, or exceed the preview safety limits.",
+                color = Color.White, modifier = Modifier.padding(16.dp))
+        } else {
+            Text("Archive contents • " + entries!!.size + " entries", color = Color.White,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp))
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                items(entries!!, key = { it.first }) { item ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .then(if (item.second) Modifier else Modifier.clickable { selectedEntry = item.first })
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(if (item.second) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                            contentDescription = null, tint = Color(0xFF8AB4FF))
+                        Text(item.first, color = Color.White, modifier = Modifier.padding(start = 12.dp).weight(1f))
+                        if (!item.second) Icon(Icons.Default.ChevronRight, contentDescription = "Preview entry", tint = Color.LightGray)
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                }
+            }
+            Text("Tap a text or image file to preview it. Individual entry preview is limited to 20 MB.",
+                color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.padding(12.dp))
+        }
     }
 }
 
