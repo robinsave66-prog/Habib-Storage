@@ -58,3 +58,14 @@
 4. Integrate Telegram TDLib as the first provider; add other providers later using the same ciphertext objects.
 5. Add offline/online viewing, streaming preview, explicit export, restore-on-new-device, and security regression tests.
 7. Run unit/instrumentation/security tests and standard debug CI. Build a signed release APK only at the final release stage.
+
+
+## App-entry lock (separate from Private Vault passwords)
+
+- The entire Habib Storage application is protected by a separate app-entry password, distinct from the real vault password and decoy/fake vault password.
+- On first launch, require the user to create and confirm the app-entry password before showing any app screen.
+- On every subsequent launch, require that password before showing Home, Gallery, Folders, Backup, Settings, cloud-account details, upload status, or any private content.
+- When the device locks and the activity leaves the foreground, lock the app. Returning to Habib Storage after unlocking the device must show the app-entry password gate again. Also re-lock after the app is sent to background.
+- Store no plaintext password. Derive a verifier with the existing versioned Argon2id KDF and a fresh random salt; compare verifiers in constant time. Clear temporary password/key byte arrays where possible.
+- App-entry lock is not the vault encryption key and does not replace real/fake vault authentication. A correct app-entry password only opens the application shell; Private Vault still requires its own real or fake password.
+- If the app-entry password is forgotten, do not silently bypass the lock. A future recovery/reset flow must be explicitly designed and must not expose encrypted vault contents.
