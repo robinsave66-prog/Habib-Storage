@@ -138,6 +138,49 @@ class AndroidVaultImportServiceFactory(context: Context) {
         }
     }
 
+
+    /**
+     * Decrypts a PDF only into app-private cache for in-app rendering.
+     * The caller must close its PdfRenderer and delete the returned file.
+     */
+    fun decryptPdfPreview(
+        objectId: String,
+        vaultPassphrase: CharArray
+    ): File {
+        val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
+        try {
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw IllegalStateException("Unable to create private preview cache.")
+            }
+            check(directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath())) {
+                "Preview cache is not a safe directory."
+            }
+            check(directory.canonicalFile.parentFile == appContext.cacheDir.canonicalFile) {
+                "Preview cache escaped app-private storage."
+            }
+            directory.listFiles().orEmpty().forEach { stale ->
+                if (stale.isFile && !java.nio.file.Files.isSymbolicLink(stale.toPath())) stale.delete()
+            }
+            val preview = File.createTempFile("vault-pdf-preview-", ".pdf", directory)
+            try {
+                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
+                staged.openEncrypted(objectId).use { encrypted ->
+                    FileOutputStream(preview).use { output ->
+                        VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                        output.fd.sync()
+                    }
+                }
+                check(preview.isFile && preview.length() > 0L) { "The encrypted PDF is empty." }
+                return preview
+            } catch (failure: Exception) {
+                preview.delete()
+                throw failure
+            }
+        } finally {
+            vaultPassphrase.fill('\\u0000')
+        }
+    }
+
     private fun privateRoot(): File {
         val root = File(appContext.noBackupFilesDir, VAULT_DIRECTORY)
         if (!root.exists() && !root.mkdirs()) {
