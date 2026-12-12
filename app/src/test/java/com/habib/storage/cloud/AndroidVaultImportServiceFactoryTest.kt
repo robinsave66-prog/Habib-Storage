@@ -9,6 +9,7 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -46,5 +47,24 @@ class AndroidVaultImportServiceFactoryTest {
         assertEquals("private-photo.jpg", saved.encryptedName)
         assertEquals("image/jpeg", saved.encryptedMimeType)
         assertEquals(25L, saved.originalSizeBytes)
+    }
+
+    @Test
+    fun firstOpenCreatesEncryptedVaultAndWrongPasswordCannotOpenIt() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val first = factory.openCatalog("correct horse battery".toCharArray())
+        assertTrue(first.files.isEmpty())
+        assertTrue(factory.hasVault())
+
+        val reopened = factory.openCatalog("correct horse battery".toCharArray())
+        assertTrue(reopened.files.isEmpty())
+
+        try {
+            factory.openCatalog("incorrect horse battery".toCharArray())
+            fail("Wrong Vault password must not unlock the encrypted catalogue.")
+        } catch (_: SecurityException) {
+            // Expected: authenticated encryption rejects the wrong password.
+        }
     }
 }
