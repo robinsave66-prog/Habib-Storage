@@ -1280,6 +1280,12 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
                             Text("This image could not be decoded.", color = Color.White, modifier = Modifier.padding(16.dp))
                         }
                     }
+                    extension == "pdf" -> {
+                        ArchivePdfEntryPreview(selectedBytes!!)
+                    }
+                    extension in setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf") -> {
+                        ArchiveOfficeEntryPreview(selectedBytes!!, extension)
+                    }
                     else -> Text("This ZIP entry is selected, but its in-app preview format is not supported yet. Return to the archive or use Open with another app for the original ZIP.",
                         color = Color.White, modifier = Modifier.padding(16.dp))
                 }
@@ -1314,6 +1320,140 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
                 color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.padding(12.dp))
         }
     }
+}
+
+@Composable
+private fun ArchivePdfEntryPreview(bytes: ByteArray) {
+    val context = LocalContext.current
+    val tempFile by produceState<java.io.File?>(initialValue = null, bytes) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                java.io.File.createTempFile("habib_zip_pdf_", ".pdf", context.cacheDir).also { file ->
+                    file.writeBytes(bytes)
+                }
+            }.getOrNull()
+        }
+    }
+    DisposableEffect(tempFile) {
+        onDispose { tempFile?.delete() }
+    }
+    val pageCount by produceState(initialValue = 0, tempFile) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val file = tempFile ?: return@withContext 0
+            runCatching {
+                android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                    PdfRenderer(descriptor).use { it.pageCount }
+                }
+            }.getOrDefault(-1)
+        }
+    }
+    when {
+        tempFile == null || pageCount == 0 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color(0xFF8AB4FF))
+        }
+        pageCount < 0 -> Text("Unable to render this PDF entry. It may be damaged or encrypted.", color = Color.White, modifier = Modifier.padding(16.dp))
+        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(pageCount) { pageIndex ->
+                val bitmap by produceState<Bitmap?>(initialValue = null, tempFile, pageIndex) {
+                    value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            android.os.ParcelFileDescriptor.open(tempFile!!, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                                PdfRenderer(descriptor).use { renderer ->
+                                    renderer.openPage(pageIndex).use { page ->
+                                        val width = 1200
+                                        val height = (page.height * (width.toFloat() / page.width)).toInt().coerceAtLeast(1)
+                                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                                            page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                        }
+                                    }
+                                }
+                            }
+                        }.getOrNull()
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    bitmap?.let { Image(it.asImageBitmap(), contentDescription = "PDF page ${pageIndex + 1}", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.Fit) }
+                        ?: Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color(0xFF8AB4FF)) }
+                    Text("Page ${pageIndex + 1} of $pageCount", color = Color.LightGray, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveOfficeEntryPreview(bytes: ByteArray, extension: String) {
+    val preview by produceState<String?>(initialValue = null, bytes, extension) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { readArchiveOfficeText(bytes, extension) }
+                .getOrElse { "Unable to preview this Office entry. The file may be damaged, encrypted, or unsupported. You can open the original ZIP with another app." }
+        }
+    }
+    if (preview == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color(0xFF8AB4FF)) }
+    } else {
+        Text(preview!!, color = Color.White, modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp))
+    }
+}
+
+private fun readArchiveOfficeText(bytes: ByteArray, extension: String): String {
+    if (extension in setOf("doc", "xls", "ppt")) {
+        val extractor = org.apache.poi.extractor.ExtractorFactory.createExtractor(ByteArrayInputStream(bytes))
+        return extractor.use { it.text }.take(1_000_000).ifBlank { "This Office file contains no readable text." }
+    }
+    if (extension == "rtf") {
+        return bytes.toString(Charsets.UTF_8)
+            .replace(Regex("(?i)\\\\par[d]?\\\\b"), "\\n")
+            .replace(Regex("\\\\'[0-9a-fA-F]{2}"), " ")
+            .replace(Regex("\\\\[a-zA-Z]+-?\\\\d* ?"), "")
+            .replace(Regex("[{}]"), "").take(1_000_000)
+            .ifBlank { "This RTF file contains no readable text." }
+    }
+    val relevant = mutableListOf<Pair<String, ByteArray>>()
+    ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+        var entry = zip.nextEntry
+        var total = 0
+        while (entry != null && relevant.size < 300) {
+            val name = entry.name
+            val include = !entry.isDirectory && name.endsWith(".xml") && (
+                name == "word/document.xml" || name == "xl/sharedStrings.xml" ||
+                name.startsWith("xl/worksheets/sheet") || name.matches(Regex("ppt/slides/slide\\\\d+\\\\.xml"))
+            )
+            if (include) {
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = zip.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    require(total <= 12 * 1024 * 1024) { "Office XML preview exceeds safety limit" }
+                    output.write(buffer, 0, count)
+                }
+                relevant += name to output.toByteArray()
+            }
+            zip.closeEntry()
+            entry = zip.nextEntry
+        }
+    }
+    require(relevant.isNotEmpty()) { "No supported Office content found" }
+    return relevant.sortedBy { it.first }.joinToString("\\n\\n") { (name, xml) ->
+        val parser = Xml.newPullParser()
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+        parser.setInput(ByteArrayInputStream(xml), "UTF-8")
+        val text = StringBuilder()
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.TEXT) text.append(parser.text ?: "")
+            event = parser.next()
+        }
+        val label = when {
+            name == "word/document.xml" -> "WORD DOCUMENT"
+            name.startsWith("ppt/slides/") -> name.substringAfterLast("/")
+            name.startsWith("xl/worksheets/") -> name.substringAfterLast("/")
+            else -> name.substringAfterLast("/")
+        }
+        "$label\\n${text.toString().trim()}"
+    }.take(1_000_000).ifBlank { "This Office file contains no readable text." }
 }
 
 @Composable
