@@ -223,6 +223,11 @@ internal fun DeviceGalleryScreen() {
                     val albums = filteredMedia.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
                     if (selectedAlbum != null) {
                         val albumMedia = filteredMedia.filter { it.album == selectedAlbum }
+                        val sortedAlbumMedia = when (sortOrder) {
+                            "Oldest" -> albumMedia.sortedBy { it.dateAdded }
+                            "Name" -> albumMedia.sortedBy { it.name.lowercase() }
+                            else -> albumMedia.sortedByDescending { it.dateAdded }
+                        }
                         Column(Modifier.fillMaxSize()) {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
@@ -233,17 +238,29 @@ internal fun DeviceGalleryScreen() {
                                 }
                                 Text(
                                     selectedAlbum.orEmpty(),
+                                    modifier = Modifier.weight(1f),
                                     color = Color(0xFF17243A),
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                TextButton(
+                                    onClick = {
+                                        sortOrder = when (sortOrder) {
+                                            "Newest" -> "Oldest"
+                                            "Oldest" -> "Name"
+                                            else -> "Newest"
+                                        }
+                                    }
+                                ) {
+                                    Text("Sort: $sortOrder", color = Color(0xFF0866E8), fontSize = 11.sp)
+                                }
                             }
-                            if (albumMedia.isEmpty()) {
+                            if (sortedAlbumMedia.isEmpty()) {
                                 GalleryEmptyState("This album has no accessible media")
                             } else {
                                 LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 4.dp)) {
-                                    items(albumMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
+                                    items(sortedAlbumMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
                                         Card(
                                             Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
                                                 previewItem = item
