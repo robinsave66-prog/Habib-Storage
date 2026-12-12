@@ -42,11 +42,12 @@ class VaultFileCrypto(
                 "Vault passphrase must contain at least ${VaultKeyDerivation.MIN_PASSPHRASE_CHARACTERS} characters."
             }
             val kdfHeader = keyDerivation.createHeader()
-            saltForHeader = kdfHeader.copySalt()
+            val headerSalt = kdfHeader.copySalt()
+            saltForHeader = headerSalt
             val masterKey = try {
                 keyDerivation.deriveKey(passphrase, kdfHeader)
             } catch (error: Exception) {
-                saltForHeader.fill(0)
+                headerSalt.fill(0)
                 throw error
             } finally {
                 kdfHeader.salt.fill(0)
@@ -67,7 +68,7 @@ class VaultFileCrypto(
                 data.write(MAGIC)
                 data.writeInt(FORMAT_VERSION)
                 data.writeInt(kdfHeader.formatVersion)
-                data.write(saltForHeader ?: throw IllegalStateException("Missing header salt."))
+                data.write(headerSalt)
                 data.write(fileId)
                 data.write(wrapNonce)
                 data.write(wrappedKey)

@@ -129,6 +129,25 @@ class VaultFileCryptoTest {
         assertArrayEquals(CharArray(wrongPassword.size), wrongPassword)
     }
 
+
+    @Test
+    fun clearsPassphraseWhenHeaderIsValidButEncryptedBodyIsTruncated() {
+        val crypto = VaultFileCrypto()
+        val encrypted = ByteArrayOutputStream()
+        crypto.encrypt(
+            ByteArrayInputStream(ByteArray(1024 * 1024 + 9) { it.toByte() }),
+            encrypted,
+            "a sufficiently long vault passphrase".toCharArray()
+        )
+        val truncated = encrypted.toByteArray().copyOf(encrypted.size() - 7)
+        val password = "a sufficiently long vault passphrase".toCharArray()
+        assertThrows(Exception::class.java) {
+            crypto.decrypt(ByteArrayInputStream(truncated), ByteArrayOutputStream(), password)
+        }
+        assertArrayEquals(CharArray(password.size), password)
+        truncated.fill(0)
+    }
+
     @Test
     fun clearsPassphraseWhenEncryptRejectsShortPassword() {
         val crypto = VaultFileCrypto()

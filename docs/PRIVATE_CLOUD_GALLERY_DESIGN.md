@@ -50,7 +50,7 @@
 - For large videos and resumable uploads, use a vetted chunked/streaming authenticated-encryption format with independent nonce derivation and per-chunk authentication. Do not invent a custom cryptographic protocol.
 - Keep decrypted keys and plaintext buffers in memory only as long as required; clear decrypted memory buffers and active playback keys on vault lock/logout, but retain authenticated encrypted smart-cache files in app-private storage so they remain available after unlock/offline use. Clear encrypted cache only through explicit cache clearing, cache eviction, or removal of the associated vault data. Avoid plaintext files in public storage and avoid sensitive logs.
 - Store a separately wrapped local convenience key in Android Keystore only as an optional device unlock aid. It must not replace the passphrase-derived recovery path, because a new phone must be able to unlock the same cloud vault.
-- New-phone restore: install app, reconnect provider account(s), enter vault passphrase (or separately saved recovery key), fetch encrypted manifest, decrypt it, and browse objects. If the passphrase and recovery key are both lost, encrypted data is intentionally unrecoverable.
+- New-phone restore: install app, reconnect provider account(s), enter the previous Vault Password, fetch the encrypted manifest, decrypt it, and browse objects. No separate Recovery Key is part of the approved recovery design. If the Vault Password is lost, encrypted data is intentionally unrecoverable.
 
 ## Cloud viewing, persistent smart cache, and offline playback
 - Remote-first is the default: the original encrypted object remains on the connected cloud provider. Do not permanently download or retain a plaintext original on the phone merely to browse or play it.
