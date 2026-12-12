@@ -80,7 +80,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 throw failure
             }
         } finally {
-            vaultPassphrase.fill('\\u0000')
+            vaultPassphrase.fill('\u0000')
         }
     }
 
@@ -98,6 +98,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
     private companion object {
         const val VAULT_DIRECTORY = "private_vault"
         const val STAGED_DIRECTORY = "staged"
-        const val CATALOG_FILE = "catalog.enc"\n        const val PREVIEW_DIRECTORY = "private_vault_previews"
+        const val CATALOG_FILE = "catalog.enc"
+        const val PREVIEW_DIRECTORY = "private_vault_previews"
     }
 }
