@@ -1,6 +1,7 @@
 package com.habib.storage.cloud
 
 import android.content.Context
+import java.security.MessageDigest
 
 /**
  * A provider adapter must locate only app-owned manifests and verify their
@@ -41,6 +42,7 @@ sealed interface VaultRecoveryDiscoveryResult {
     data object NoExistingVault : VaultRecoveryDiscoveryResult
     data class Suggestions(val candidates: List<VaultRecoveryCandidate>) : VaultRecoveryDiscoveryResult
     data class SkippedPreviously(val vaultIds: Set<String>) : VaultRecoveryDiscoveryResult
+    data class AlreadyAccepted(val vaultIds: Set<String>) : VaultRecoveryDiscoveryResult
 }
 
 /** Persists the user's non-destructive choice per stable provider account and Vault. */
@@ -69,8 +71,9 @@ class SharedPreferencesVaultRecoveryDecisionStore(context: Context) : VaultRecov
 
     private fun key(accountIdentity: String, vaultId: String): String {
         require(accountIdentity.isNotBlank() && vaultId.isNotBlank())
-        return "decision_" + accountIdentity.hashCode().toUInt().toString(16) +
-            "_" + vaultId.hashCode().toUInt().toString(16)
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest((accountIdentity + "\u0000" + vaultId).toByteArray(Charsets.UTF_8))
+        return "decision_" + digest.joinToString("") { "%02x".format(it) }
     }
 }
 
@@ -99,7 +102,7 @@ class VaultRecoveryDiscoveryCoordinator(
             VaultRecoveryDecision.SKIPPED ->
                 VaultRecoveryDiscoveryResult.SkippedPreviously(setOf(manifest.vaultId))
             VaultRecoveryDecision.RECOVERY_ACCEPTED ->
-                VaultRecoveryDiscoveryResult.SkippedPreviously(setOf(manifest.vaultId))
+                VaultRecoveryDiscoveryResult.AlreadyAccepted(setOf(manifest.vaultId))
             VaultRecoveryDecision.NOT_DECIDED ->
                 VaultRecoveryDiscoveryResult.Suggestions(
                     listOf(

@@ -81,6 +81,24 @@ class CloudAccountConnectionManagerTest {
         assertEquals(CloudConnectionState.DISCONNECTED, accounts.getAccounts().single().connectionState)
     }
 
+
+    @Test
+    fun markConnectedPersistsStableProviderAccountIdentity() {
+        val account = CloudAccount.new(CloudProvider.TELEGRAM, "Telegram One")
+        val accounts = FakeAccounts(listOf(account))
+        val manager = CloudAccountConnectionManager(accounts, FakeVault())
+        manager.markConnected(
+            account.id,
+            "token".toByteArray(),
+            accountHint = "Telegram One",
+            providerAccountId = "provider-stable-user-123"
+        )
+        assertEquals(
+            "provider-stable-user-123",
+            accounts.getAccounts().single().providerAccountId
+        )
+    }
+
     @Test
     fun disconnectClearsCredentialAndConnectionMetadata() {
         val account = CloudAccount.new(CloudProvider.DROPBOX, "Dropbox").copy(
