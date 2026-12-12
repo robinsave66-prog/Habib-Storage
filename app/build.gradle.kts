@@ -54,6 +54,8 @@ dependencies {
     implementation("io.coil-kt:coil-video:2.7.0")
     implementation("org.apache.poi:poi:5.5.1")
     implementation("org.apache.poi:poi-scratchpad:5.5.1")
+    // RFC 9106 Argon2id implementation (pure Java LTS distribution).
+    implementation("org.bouncycastle:bcprov-lts8on:2.73.14")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
