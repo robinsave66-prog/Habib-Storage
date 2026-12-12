@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -459,19 +460,45 @@ private fun FoldersScreen() {
                         )
                     }
                     mimeType.startsWith("video/") && documentUri != null -> {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize().weight(1f),
-                            factory = { viewContext ->
-                                VideoView(viewContext).apply {
-                                    val controller = MediaController(viewContext)
-                                    controller.setAnchorView(this)
-                                    setMediaController(controller)
-                                    setVideoURI(documentUri)
-                                    setOnPreparedListener { start() }
+                        var folderVideoView by remember(documentUri) { mutableStateOf<VideoView?>(null) }
+                        Box(Modifier.fillMaxSize().weight(1f)) {
+                            AndroidView(
+                                modifier = Modifier.fillMaxSize().pointerInput(documentUri) {
+                                    detectTapGestures(
+                                        onDoubleTap = { offset ->
+                                            val player = folderVideoView
+                                            if (player != null && player.duration > 0) {
+                                                val delta = if (offset.x < size.width / 2f) -5_000 else 5_000
+                                                player.seekTo((player.currentPosition + delta).coerceIn(0, player.duration))
+                                            }
+                                        }
+                                    )
+                                },
+                                factory = { viewContext ->
+                                    VideoView(viewContext).apply {
+                                        folderVideoView = this
+                                        val controller = MediaController(viewContext)
+                                        controller.setAnchorView(this)
+                                        setMediaController(controller)
+                                        setVideoURI(documentUri)
+                                        setOnPreparedListener { start() }
+                                    }
+                                },
+                                onRelease = {
+                                    it.stopPlayback()
+                                    folderVideoView = null
                                 }
-                            },
-                            onRelease = { it.stopPlayback() }
-                        )
+                            )
+                            Text(
+                                "Double-tap left/right to seek 5 seconds",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                                    .padding(12.dp)
+                                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                     (mimeType == "application/pdf" || entry.name.substringAfterLast('.', "").equals("pdf", ignoreCase = true)) && documentUri != null -> {
                         PdfDocumentPreview(uri = documentUri)
