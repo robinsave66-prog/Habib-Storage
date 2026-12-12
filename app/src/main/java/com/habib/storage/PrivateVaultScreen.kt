@@ -84,7 +84,7 @@ fun VaultScreen() {
                                 }
                                 val displayName = metadata?.takeIf { it.isNotBlank() } ?: "Imported file"
                                 val mime = resolver.getType(uri)
-                                val input = resolver.openInputStream(uri) ?: error("Cannot open $displayName")
+                                val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Cannot open $displayName")
                                 service.import(
                                     source = input,
                                     displayName = displayName,
