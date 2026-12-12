@@ -248,6 +248,34 @@ private fun GalleryScreen() = DeviceGalleryScreen()
 
 @Composable
 private fun FoldersScreen() {
+    var showManualFolders by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Phone Folders", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(
+                    if (showManualFolders) "Browse other folders with Android permission"
+                    else "Photo and video folders detected automatically",
+                    color = Muted,
+                    fontSize = 10.sp
+                )
+            }
+            TextButton(onClick = { showManualFolders = !showManualFolders }) {
+                Text(if (showManualFolders) "Auto folders" else "Other folders", color = Blue)
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (showManualFolders) ManualFoldersScreen() else DeviceGalleryScreen(startInAlbums = true)
+        }
+    }
+}
+
+@Composable
+private fun ManualFoldersScreen() {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("device_folder_browser", android.content.Context.MODE_PRIVATE) }
     var treeUri by remember { mutableStateOf(preferences.getString("tree_uri", null)?.let(Uri::parse)) }
