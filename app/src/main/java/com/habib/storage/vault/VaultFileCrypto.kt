@@ -111,7 +111,7 @@ class VaultFileCrypto(
             fileId.fill(0)
             wrapNonce.fill(0)
             chunkNoncePrefix.fill(0)
-            passphrase.fill('\\u0000')
+            passphrase.fill('\u0000')
         }
     }
 
@@ -164,7 +164,7 @@ class VaultFileCrypto(
                 throw GeneralSecurityException("Invalid encrypted file key.")
             }
         } catch (error: Exception) {
-            passphrase.fill('\\u0000')
+            passphrase.fill('\u0000')
             throw error
         }
 
@@ -232,7 +232,7 @@ class VaultFileCrypto(
             fileKey.fill(0)
             fileId.fill(0)
             noncePrefix.fill(0)
-            passphrase.fill('\\u0000')
+            passphrase.fill('\u0000')
         }
     }
 
