@@ -1292,6 +1292,7 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
                     extension in setOf("mp4", "3gp", "mkv", "webm") -> {
                         ArchiveVideoEntryPreview(selectedBytes!!, extension)
                     }
+                    extension == "zip" -> ArchiveNestedZipEntryPreview(selectedBytes!!, 1)
                     else -> Text("This ZIP entry is selected, but its in-app preview format is not supported yet. Return to the archive or use Open with another app for the original ZIP.",
                         color = Color.White, modifier = Modifier.padding(16.dp))
                 }
@@ -1324,6 +1325,126 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
             }
             Text("Tap a text or image file to preview it. Individual entry preview is limited to 20 MB.",
                 color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.padding(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
+    var selected by remember(bytes) { mutableStateOf<String?>(null) }
+    val entries by produceState<List<Pair<String, Boolean>>?>(initialValue = null, bytes) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val found = mutableListOf<Pair<String, Boolean>>()
+                var expanded = 0L
+                ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null && found.size < 2000 && expanded <= 50L * 1024L * 1024L) {
+                        val directory = entry.isDirectory || entry.name.endsWith("/")
+                        found += entry.name to directory
+                        if (!directory) {
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val count = zip.read(buffer)
+                                if (count < 0) break
+                                expanded += count
+                                if (expanded > 50L * 1024L * 1024L) break
+                            }
+                        }
+                        zip.closeEntry()
+                        if (expanded > 50L * 1024L * 1024L) break
+                        entry = zip.nextEntry
+                    }
+                }
+                found
+            }.getOrNull()
+        }
+    }
+    val selectedBytes by produceState<ByteArray?>(initialValue = null, bytes, selected) {
+        value = null
+        val target = selected ?: return@produceState
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+                    var entry = zip.nextEntry
+                    var result: ByteArray? = null
+                    while (entry != null) {
+                        if (entry.name == target && !entry.isDirectory) {
+                            val output = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            var size = 0
+                            while (true) {
+                                val count = zip.read(buffer)
+                                if (count < 0) break
+                                size += count
+                                require(size <= 20 * 1024 * 1024) { "Nested ZIP entry exceeds preview limit" }
+                                output.write(buffer, 0, count)
+                            }
+                            result = output.toByteArray()
+                            break
+                        }
+                        zip.closeEntry()
+                        entry = zip.nextEntry
+                    }
+                    result ?: error("Nested ZIP entry not found")
+                }
+            }.getOrNull()
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (selected != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { selected = null }) { Text("← Archive contents", color = Color(0xFF8AB4FF)) }
+            }
+            if (selectedBytes == null) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color(0xFF8AB4FF))
+                }
+            } else {
+                val extension = selected!!.substringAfterLast('.', "").lowercase()
+                when {
+                    extension in setOf("txt", "md", "csv", "log", "json", "xml", "html", "htm") ->
+                        Text(selectedBytes!!.toString(Charsets.UTF_8).ifBlank { "This file is empty." }, color = Color.White,
+                            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp))
+                    extension in setOf("png", "jpg", "jpeg", "webp", "gif") -> {
+                        val bitmap = remember(selectedBytes) { BitmapFactory.decodeByteArray(selectedBytes, 0, selectedBytes!!.size) }
+                        if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = selected,
+                            modifier = Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Fit)
+                        else Text("This image could not be decoded.", color = Color.White, modifier = Modifier.padding(16.dp))
+                    }
+                    extension == "pdf" -> ArchivePdfEntryPreview(selectedBytes!!)
+                    extension in setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf") ->
+                        ArchiveOfficeEntryPreview(selectedBytes!!, extension)
+                    extension in setOf("mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "amr") ->
+                        ArchiveAudioEntryPreview(selectedBytes!!, extension, selected!!.substringAfterLast('/'))
+                    extension in setOf("mp4", "3gp", "mkv", "webm") -> ArchiveVideoEntryPreview(selectedBytes!!, extension)
+                    extension == "zip" && depth < 3 -> ArchiveNestedZipEntryPreview(selectedBytes!!, depth + 1)
+                    extension == "zip" -> Text("Nested ZIP preview is limited to 3 archive levels.", color = Color.White, modifier = Modifier.padding(16.dp))
+                    else -> Text("In-app preview is not supported for this entry. You can return to the archive and use Open with another app.", color = Color.White, modifier = Modifier.padding(16.dp))
+                }
+            }
+        } else if (entries == null) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            }
+        } else if (entries!!.isEmpty()) {
+            Text("Unable to read this nested ZIP. It may be empty, damaged, encrypted, or exceed the preview safety limits.",
+                color = Color.White, modifier = Modifier.padding(16.dp))
+        } else {
+            Text("Nested archive • ${entries!!.size} entries", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp))
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                items(entries!!) { item ->
+                    Row(Modifier.fillMaxWidth().then(if (item.second) Modifier else Modifier.clickable { selected = item.first })
+                        .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (item.second) Icons.Default.Folder else Icons.Default.InsertDriveFile, null, tint = Color(0xFF8AB4FF))
+                        Text(item.first, color = Color.White, modifier = Modifier.padding(start = 12.dp).weight(1f))
+                        if (!item.second) Icon(Icons.Default.ChevronRight, "Preview entry", tint = Color.LightGray)
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                }
+            }
+            Text("Nested ZIP preview supports up to 3 archive levels; each entry is limited to 20 MB.", color = Color.LightGray,
+                fontSize = 11.sp, modifier = Modifier.padding(12.dp))
         }
     }
 }
