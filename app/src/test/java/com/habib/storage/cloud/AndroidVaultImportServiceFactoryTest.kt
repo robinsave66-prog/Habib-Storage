@@ -2,6 +2,8 @@ package com.habib.storage.cloud
 
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.util.Base64
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultFileCrypto
 import java.io.ByteArrayInputStream
@@ -72,7 +74,10 @@ class AndroidVaultImportServiceFactoryTest {
     fun imagePreviewDecryptsOnlyIntoPrivateCacheAndCanBeDeleted() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val factory = AndroidVaultImportServiceFactory(context)
-        val payload = "private image preview bytes".toByteArray()
+        val payload = Base64.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+            Base64.DEFAULT
+        )
         val imported = factory.create().import(
             source = ByteArrayInputStream(payload),
             displayName = "private-photo.jpg",
@@ -82,10 +87,12 @@ class AndroidVaultImportServiceFactoryTest {
         val catalog = factory.openCatalog("correct horse battery".toCharArray())
         val objectId = requireNotNull(catalog.files.single { it.fileId == imported.fileId }.localEncryptedObjectId)
 
-        val preview = factory.decryptImagePreview(objectId, "correct horse battery".toCharArray())
+        val preview = factory.decryptImagePreview(objectId, "png", "correct horse battery".toCharArray())
         assertEquals(payload.toList(), preview.readBytes().toList())
         assertEquals(File(context.cacheDir, "private_vault_previews").canonicalFile, preview.parentFile?.canonicalFile)
         assertTrue(preview.isFile)
+        assertTrue(preview.extension == "png")
+        assertNotNull(BitmapFactory.decodeFile(preview.absolutePath))
 
         assertTrue(preview.delete())
         assertFalse(preview.exists())
