@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -227,7 +229,7 @@ internal fun DeviceGalleryScreen() {
                             items(visibleMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
                                 Card(
                                     Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
-                                        if (item.isVideo) openGalleryVideo(context, item) else previewItem = item
+                                        previewItem = item
                                     },
                                     colors = CardDefaults.cardColors(containerColor = Color.White),
                                     shape = RoundedCornerShape(14.dp)
@@ -272,22 +274,43 @@ internal fun DeviceGalleryScreen() {
                 contentAlignment = Alignment.Center
             ) {
                 if (item.isVideo) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { viewContext ->
-                            VideoView(viewContext).apply {
-                                val controller = MediaController(viewContext)
-                                controller.setAnchorView(this)
-                                setMediaController(controller)
-                                setVideoURI(item.uri)
-                                setOnPreparedListener { player ->
-                                    player.isLooping = false
-                                    start()
+                    var activeVideoView by remember(item.uri) { mutableStateOf<VideoView?>(null) }
+                    Box(
+                        Modifier.fillMaxSize().pointerInput(activeVideoView) {
+                            detectTapGestures(
+                                onDoubleTap = { tap ->
+                                    val player = activeVideoView
+                                    if (player != null) {
+                                        val jumpMillis = if (tap.x < size.width / 2f) -5_000 else 5_000
+                                        val target = (player.currentPosition + jumpMillis).coerceAtLeast(0)
+                                        player.seekTo(target)
+                                    }
                                 }
-                            }
+                            )
                         },
-                        onRelease = { it.stopPlayback() }
-                    )
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { viewContext ->
+                                VideoView(viewContext).apply {
+                                    activeVideoView = this
+                                    val controller = MediaController(viewContext)
+                                    controller.setAnchorView(this)
+                                    setMediaController(controller)
+                                    setVideoURI(item.uri)
+                                    setOnPreparedListener { player ->
+                                        player.isLooping = false
+                                        start()
+                                    }
+                                }
+                            },
+                            onRelease = {
+                                it.stopPlayback()
+                                activeVideoView = null
+                            }
+                        )
+                    }
                 } else {
                     AsyncImage(
                         model = item.uri,
