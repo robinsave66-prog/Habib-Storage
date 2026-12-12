@@ -53,6 +53,7 @@ object VaultUploadEligibility {
         destinationAccountId: String,
         manuallySelectedFileIds: Set<String>,
         manuallySelectedDestinationIds: Set<String>,
+        automaticDestinationIds: Set<String>,
         verifiedDestinationIds: Set<String>
     ): Boolean {
         if (destinationAccountId.isBlank()) return false
@@ -60,6 +61,8 @@ object VaultUploadEligibility {
 
         val explicitlySelected = enrollment.fileId in manuallySelectedFileIds &&
             destinationAccountId in manuallySelectedDestinationIds
-        return explicitlySelected || isAutomaticallyEligible(enrollment, settings)
+        val automaticallySelected = isAutomaticallyEligible(enrollment, settings) &&
+            destinationAccountId in automaticDestinationIds
+        return explicitlySelected || automaticallySelected
     }
 }
