@@ -92,14 +92,14 @@ private data class DeviceMediaItem(
 )
 
 @Composable
-internal fun DeviceGalleryScreen() {
+internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
     val context = LocalContext.current
     val videoImageLoader = remember(context) {
         ImageLoader.Builder(context)
             .components { add(VideoFrameDecoder.Factory()) }
             .build()
     }
-    var selectedTab by remember { mutableStateOf("Photos") }
+    var selectedTab by remember { mutableStateOf(if (startInAlbums) "Albums" else "Photos") }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
