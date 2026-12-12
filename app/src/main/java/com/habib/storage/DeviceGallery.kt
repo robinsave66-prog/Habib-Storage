@@ -9,6 +9,8 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -159,10 +163,21 @@ internal fun DeviceGalleryScreen() {
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
                                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            if (item.isVideo) Icons.Default.VideoLibrary else Icons.Default.Image,
-                                            null, tint = Color(0xFF0866E8)
-                                        )
+                                        if (item.isVideo) {
+                                            Icon(
+                                                Icons.Default.VideoLibrary,
+                                                null,
+                                                tint = Color(0xFF0866E8),
+                                                modifier = Modifier.size(64.dp).background(Color(0xFFEAF2FF), RoundedCornerShape(10.dp)).padding(18.dp)
+                                            )
+                                        } else {
+                                            AsyncImage(
+                                                model = item.uri,
+                                                contentDescription = item.name,
+                                                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                        }
                                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                                             Text(item.name, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(item.album, color = Color(0xFF718096), fontSize = 11.sp)
