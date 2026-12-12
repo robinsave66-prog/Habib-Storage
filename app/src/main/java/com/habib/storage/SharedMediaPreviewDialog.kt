@@ -72,16 +72,27 @@ fun SharedMediaPreviewDialog(
                     AndroidView(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 420.dp, max = 680.dp).padding(8.dp),
                         factory = { context ->
-                            when (source) {
-                                is PreviewMediaSource.FileSource -> SharedPdfPreviewView(context, source.file)
-                                is PreviewMediaSource.UriSource -> {
-                                    val descriptor = context.contentResolver.openFileDescriptor(source.uri, "r")
-                                    if (descriptor != null) SharedPdfPreviewView(context, descriptor)
-                                    else TextView(context).apply {
-                                        text = "This PDF cannot be opened by the selected file provider."
-                                        setTextColor(android.graphics.Color.WHITE)
-                                        gravity = Gravity.CENTER
+                            runCatching {
+                                when (source) {
+                                    is PreviewMediaSource.FileSource -> SharedPdfPreviewView(context, source.file)
+                                    is PreviewMediaSource.UriSource -> {
+                                        val descriptor = context.contentResolver.openFileDescriptor(source.uri, "r")
+                                            ?: throw IllegalStateException("The file provider did not return a readable PDF.")
+                                        try {
+                                            SharedPdfPreviewView(context, descriptor)
+                                        } catch (failure: Exception) {
+                                            descriptor.close()
+                                            throw failure
+                                        }
                                     }
+                                }
+                            }.getOrElse { failure ->
+                                TextView(context).apply {
+                                    text = failure.message?.takeIf { it.isNotBlank() }
+                                        ?: "This PDF cannot be opened by the selected file provider."
+                                    setTextColor(android.graphics.Color.WHITE)
+                                    gravity = Gravity.CENTER
+                                    setPadding(24, 24, 24, 24)
                                 }
                             }
                         },
@@ -161,6 +172,13 @@ fun SharedMediaPreviewDialog(
                             Text("1:1", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+                }
+                else -> {
+                    Text(
+                        "Preview is not available for this file type.",
+                        color = Color.White,
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                    )
                 }
             }
             Row(Modifier.align(Alignment.TopEnd).padding(8.dp)
