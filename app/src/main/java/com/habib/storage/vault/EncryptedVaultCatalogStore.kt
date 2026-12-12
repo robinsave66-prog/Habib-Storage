@@ -48,7 +48,9 @@ data class VaultCatalogFile(
     val contentFingerprintHmac: ByteArray? = null,
     val destinations: List<VaultDestinationCopy> = emptyList(),
     /** Null means manual-only/legacy; otherwise the automatic generation active when added. */
-    val automaticEnrollmentGenerationAtAdd: Long? = null
+    val automaticEnrollmentGenerationAtAdd: Long? = null,
+    /** Opaque app-private encrypted staged-file ID; never a public path or plaintext filename. */
+    val localEncryptedObjectId: String? = null
 ) {
     init {
         require(fileId.isNotBlank())
@@ -58,6 +60,7 @@ data class VaultCatalogFile(
         require(encryptedObjectSizeBytes >= 0)
         require(contentFingerprintHmac == null || contentFingerprintHmac.size == 32)
         require(automaticEnrollmentGenerationAtAdd == null || automaticEnrollmentGenerationAtAdd >= 1L)
+        require(localEncryptedObjectId == null || localEncryptedObjectId.isNotBlank())
         require(destinations.map { it.accountId }.distinct().size == destinations.size) {
             "A file can have only one copy record per destination account."
         }
@@ -329,6 +332,7 @@ class EncryptedVaultCatalogStore(
                         out.writeNullableString(copy.lastErrorCode)
                     }
                     out.writeNullableLong(file.automaticEnrollmentGenerationAtAdd)
+                    out.writeNullableString(file.localEncryptedObjectId)
                 }
             }
             return bytes.copyBytes()
@@ -374,9 +378,10 @@ class EncryptedVaultCatalogStore(
                     )
                 }
                 val automaticGeneration = if (version >= 2) input.readNullableLong() else null
+                val localEncryptedObjectId = if (version >= 3) input.readNullableString() else null
                 files += VaultCatalogFile(
                     fileId, name, folder, mime, created, originalSize,
-                    encryptedSize, fingerprint, copies, automaticGeneration
+                    encryptedSize, fingerprint, copies, automaticGeneration, localEncryptedObjectId
                 )
             }
             if (input.read() != -1) throw IOException("Unexpected trailing catalogue data.")
@@ -459,7 +464,7 @@ class EncryptedVaultCatalogStore(
     companion object {
         private const val MAGIC = 0x48424331 // HBC1
         private const val MIN_SUPPORTED_FORMAT_VERSION = 1
-        private const val FORMAT_VERSION = 2
+        private const val FORMAT_VERSION = 3
         private const val MAX_FILES = 100_000
         private const val MAX_DESTINATIONS_PER_FILE = 128
         private const val MAX_STRING_BYTES = 1_048_576
