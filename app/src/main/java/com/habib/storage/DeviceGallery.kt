@@ -61,8 +61,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.ImageLoader
+import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
-import coil.video.videoFrameMillis
+import coil.request.videoFrameMillis
 import androidx.core.content.ContextCompat
 import android.widget.MediaController
 import android.widget.VideoView
@@ -82,6 +84,11 @@ private data class DeviceMediaItem(
 @Composable
 internal fun DeviceGalleryScreen() {
     val context = LocalContext.current
+    val videoImageLoader = remember(context) {
+        ImageLoader.Builder(context)
+            .components { add(VideoFrameDecoder.Factory()) }
+            .build()
+    }
     var selectedTab by remember { mutableStateOf("Photos") }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
@@ -206,6 +213,7 @@ internal fun DeviceGalleryScreen() {
                                                             .videoFrameMillis(1_000)
                                                             .crossfade(true)
                                                             .build(),
+                                                        imageLoader = videoImageLoader,
                                                         contentDescription = item.name,
                                                         modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
                                                         contentScale = ContentScale.Crop
@@ -272,6 +280,7 @@ internal fun DeviceGalleryScreen() {
                                                             .videoFrameMillis(1_000)
                                                             .crossfade(true)
                                                             .build(),
+                                                        imageLoader = videoImageLoader,
                                                         contentDescription = item.name,
                                                         modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
                                                         contentScale = ContentScale.Crop
