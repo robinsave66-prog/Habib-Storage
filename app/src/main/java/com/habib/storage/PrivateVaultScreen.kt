@@ -143,7 +143,7 @@ fun VaultScreen() {
 
     DisposableEffect(previewContentFile) {
         val activePreview = previewContentFile
-        onDispose { activePreview?.delete() }
+        onDispose { activePreview?.let(factory::releasePreviewFile) }
     }
 
     if (previewFile != null && previewContentFile == null) {
@@ -239,7 +239,6 @@ fun VaultScreen() {
             source = PreviewMediaSource.FileSource(previewContentFile!!),
             displayName = previewFile!!.encryptedName,
             onDismiss = {
-                previewContentFile?.delete()
                 previewContentFile = null
                 previewFile = null
                 previewPassword = ""
