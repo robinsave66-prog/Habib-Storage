@@ -256,4 +256,25 @@ class EncryptedVaultCatalogStoreTest {
             )
         }
     }
+
+    @Test
+    fun persistsOpaqueLocalEncryptedObjectReferenceInEncryptedCatalogue() {
+        val directory = Files.createTempDirectory("habib-vault-local-object").toFile()
+        try {
+            val store = EncryptedVaultCatalogStore(File(directory, "catalog.bin"))
+            val entry = VaultCatalogFile(
+                fileId = "vault-file-id",
+                encryptedName = "encrypted-display-name",
+                createdAtEpochMillis = 10L,
+                originalSizeBytes = 100L,
+                encryptedObjectSizeBytes = 140L,
+                localEncryptedObjectId = "opaque-local-object-uuid"
+            )
+            store.save(VaultCatalog(listOf(entry)), "local object test passphrase".toCharArray())
+            val restored = store.load("local object test passphrase".toCharArray())
+            assertEquals("opaque-local-object-uuid", restored.files.single().localEncryptedObjectId)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }
