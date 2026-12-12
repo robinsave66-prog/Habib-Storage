@@ -41,6 +41,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import androidx.core.content.ContextCompat
+import android.widget.MediaController
+import android.widget.VideoView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -161,7 +165,7 @@ internal fun DeviceGalleryScreen() {
                                     items(albumMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
                                         Card(
                                             Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
-                                                if (item.isVideo) openGalleryVideo(context, item) else previewItem = item
+                                                previewItem = item
                                             },
                                             colors = CardDefaults.cardColors(containerColor = Color.White),
                                             shape = RoundedCornerShape(14.dp)
@@ -259,17 +263,39 @@ internal fun DeviceGalleryScreen() {
         }
     }
     previewItem?.let { item ->
-        Dialog(onDismissRequest = { previewItem = null }) {
+        Dialog(
+            onDismissRequest = { previewItem = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
             Box(
                 Modifier.fillMaxSize().background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
-                AsyncImage(
-                    model = item.uri,
-                    contentDescription = item.name,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit
-                )
+                if (item.isVideo) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { viewContext ->
+                            VideoView(viewContext).apply {
+                                val controller = MediaController(viewContext)
+                                controller.setAnchorView(this)
+                                setMediaController(controller)
+                                setVideoURI(item.uri)
+                                setOnPreparedListener { player ->
+                                    player.isLooping = false
+                                    start()
+                                }
+                            }
+                        },
+                        onRelease = { it.stopPlayback() }
+                    )
+                } else {
+                    AsyncImage(
+                        model = item.uri,
+                        contentDescription = item.name,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit
+                    )
+                }
                 IconButton(
                     onClick = { previewItem = null },
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
@@ -289,20 +315,6 @@ internal fun DeviceGalleryScreen() {
 
 }
 
-
-private fun openGalleryVideo(context: Context, item: DeviceMediaItem) {
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(item.uri, "video/*")
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    try {
-        context.startActivity(intent)
-    } catch (_: android.content.ActivityNotFoundException) {
-        android.widget.Toast.makeText(context, "No video player is available", android.widget.Toast.LENGTH_SHORT).show()
-    } catch (_: SecurityException) {
-        android.widget.Toast.makeText(context, "Cannot open this video", android.widget.Toast.LENGTH_SHORT).show()
-    }
-}
 
 @Composable
 private fun GalleryEmptyState(message: String) {
