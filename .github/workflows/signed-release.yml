@@ -2,6 +2,12 @@ name: Signed Release APK (Manual Only)
 
 on:
   workflow_dispatch:
+    inputs:
+      source_branch:
+        description: "Branch to build (leave the default for the current testing build)"
+        required: true
+        type: string
+        default: feature/private-cloud-gallery
 
 permissions:
   contents: read
@@ -10,8 +16,10 @@ jobs:
   signed-release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout selected source branch
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_branch }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
