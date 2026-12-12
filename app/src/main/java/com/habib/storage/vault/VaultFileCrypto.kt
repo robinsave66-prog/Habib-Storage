@@ -36,12 +36,13 @@ class VaultFileCrypto(
         output: OutputStream,
         passphrase: CharArray
     ) {
+        var saltForHeader: ByteArray? = null
         try {
             require(passphrase.size >= VaultKeyDerivation.MIN_PASSPHRASE_CHARACTERS) {
                 "Vault passphrase must contain at least ${VaultKeyDerivation.MIN_PASSPHRASE_CHARACTERS} characters."
             }
             val kdfHeader = keyDerivation.createHeader()
-            val saltForHeader = kdfHeader.copySalt()
+            saltForHeader = kdfHeader.copySalt()
             val masterKey = try {
                 keyDerivation.deriveKey(passphrase, kdfHeader)
             } catch (error: Exception) {
@@ -66,7 +67,7 @@ class VaultFileCrypto(
                 data.write(MAGIC)
                 data.writeInt(FORMAT_VERSION)
                 data.writeInt(kdfHeader.formatVersion)
-                data.write(saltForHeader)
+                data.write(saltForHeader ?: throw IllegalStateException("Missing header salt."))
                 data.write(fileId)
                 data.write(wrapNonce)
                 data.write(wrappedKey)
@@ -127,6 +128,7 @@ class VaultFileCrypto(
                 kdfHeader.salt.fill(0)
             }
         } finally {
+            saltForHeader?.fill(0)
             passphrase.fill(0.toChar())
         }
     }
@@ -141,51 +143,45 @@ class VaultFileCrypto(
         passphrase: CharArray
     ) {
         val data = DataInputStream(BufferedInputStream(input))
-        val masterKey: ByteArray
-        val fileId: ByteArray
-        val fileKey: ByteArray
-        val noncePrefix: ByteArray
+        var salt: ByteArray? = null
+        var fileId: ByteArray? = null
+        var wrapNonce: ByteArray? = null
+        var wrappedKey: ByteArray? = null
+        var noncePrefix: ByteArray? = null
+        var masterKey: ByteArray? = null
+        var fileKey: ByteArray? = null
         try {
             val magic = ByteArray(MAGIC.size)
-            data.readFully(magic)
-            if (!magic.contentEquals(MAGIC)) throw GeneralSecurityException("Not a supported Vault file.")
+            try {
+                data.readFully(magic)
+                if (!magic.contentEquals(MAGIC)) {
+                    throw GeneralSecurityException("Not a supported Vault file.")
+                }
+            } finally {
+                magic.fill(0)
+            }
             val version = data.readInt()
             if (version != FORMAT_VERSION) throw GeneralSecurityException("Unsupported Vault file version.")
 
             val kdfVersion = data.readInt()
-            val salt = ByteArray(VaultKdfHeader.SALT_LENGTH_BYTES)
-            data.readFully(salt)
+            salt = ByteArray(VaultKdfHeader.SALT_LENGTH_BYTES).also(data::readFully)
             fileId = ByteArray(FILE_ID_LENGTH).also(data::readFully)
-            val wrapNonce = ByteArray(NONCE_LENGTH).also(data::readFully)
-            val wrappedKey = ByteArray(WRAPPED_KEY_LENGTH).also(data::readFully)
+            wrapNonce = ByteArray(NONCE_LENGTH).also(data::readFully)
+            wrappedKey = ByteArray(WRAPPED_KEY_LENGTH).also(data::readFully)
             noncePrefix = ByteArray(NONCE_PREFIX_LENGTH).also(data::readFully)
             val chunkSize = data.readInt()
             if (chunkSize != CHUNK_SIZE) throw GeneralSecurityException("Unsupported Vault chunk size.")
 
-            masterKey = keyDerivation.deriveKey(
-                passphrase,
-                VaultKdfHeader(kdfVersion, salt)
-            )
-            salt.fill(0)
+            masterKey = keyDerivation.deriveKey(passphrase, VaultKdfHeader(kdfVersion, salt!!))
             fileKey = try {
-                crypt(Cipher.DECRYPT_MODE, masterKey, wrapNonce, wrapAad(fileId), wrappedKey)
+                crypt(Cipher.DECRYPT_MODE, masterKey!!, wrapNonce!!, wrapAad(fileId!!), wrappedKey!!)
             } catch (_: AEADBadTagException) {
                 throw SecurityException("Incorrect Vault password or damaged file.")
-            } finally {
-                masterKey.fill(0)
-                wrapNonce.fill(0)
-                wrappedKey.fill(0)
             }
-            if (fileKey.size != KEY_LENGTH) {
-                fileKey.fill(0)
+            if (fileKey!!.size != KEY_LENGTH) {
                 throw GeneralSecurityException("Invalid encrypted file key.")
             }
-        } catch (error: Exception) {
-            passphrase.fill(0.toChar())
-            throw error
-        }
 
-        try {
             val destination = BufferedOutputStream(output)
             var counter = 0L
             while (true) {
@@ -196,18 +192,23 @@ class VaultFileCrypto(
                 }
                 if (length == FINAL_RECORD_LENGTH) {
                     val tag = ByteArray(TAG_LENGTH)
-                    data.readFully(tag)
-                    val nonce = chunkNonce(noncePrefix, counter)
+                    val nonce = chunkNonce(noncePrefix!!, counter)
                     try {
+                        data.readFully(tag)
                         val finalPlaintext = crypt(
                             Cipher.DECRYPT_MODE,
-                            fileKey,
+                            fileKey!!,
                             nonce,
-                            chunkAad(fileId, counter, FINAL_RECORD_LENGTH),
+                            chunkAad(fileId!!, counter, FINAL_RECORD_LENGTH),
                             tag
                         )
-                        if (finalPlaintext.isNotEmpty()) throw GeneralSecurityException("Invalid final record.")
-                        finalPlaintext.fill(0)
+                        try {
+                            if (finalPlaintext.isNotEmpty()) {
+                                throw GeneralSecurityException("Invalid final record.")
+                            }
+                        } finally {
+                            finalPlaintext.fill(0)
+                        }
                     } catch (_: AEADBadTagException) {
                         throw GeneralSecurityException("Vault file authentication failed.")
                     } finally {
@@ -221,34 +222,40 @@ class VaultFileCrypto(
                 if (length !in 1..CHUNK_SIZE) throw GeneralSecurityException("Invalid Vault chunk length.")
                 check(counter < MAX_CHUNK_COUNTER) { "Vault file exceeds supported chunk count." }
                 val encrypted = ByteArray(length + TAG_LENGTH)
-                data.readFully(encrypted)
-                val nonce = chunkNonce(noncePrefix, counter)
-                val plaintext = try {
-                    crypt(
-                        Cipher.DECRYPT_MODE,
-                        fileKey,
-                        nonce,
-                        chunkAad(fileId, counter, length),
-                        encrypted
-                    )
-                } catch (_: AEADBadTagException) {
-                    throw GeneralSecurityException("Vault file authentication failed.")
+                val nonce = chunkNonce(noncePrefix!!, counter)
+                try {
+                    data.readFully(encrypted)
+                    val plaintext = try {
+                        crypt(
+                            Cipher.DECRYPT_MODE,
+                            fileKey!!,
+                            nonce,
+                            chunkAad(fileId!!, counter, length),
+                            encrypted
+                        )
+                    } catch (_: AEADBadTagException) {
+                        throw GeneralSecurityException("Vault file authentication failed.")
+                    }
+                    try {
+                        if (plaintext.size != length) throw GeneralSecurityException("Invalid decrypted chunk.")
+                        destination.write(plaintext)
+                    } finally {
+                        plaintext.fill(0)
+                    }
                 } finally {
                     encrypted.fill(0)
                     nonce.fill(0)
                 }
-                try {
-                    if (plaintext.size != length) throw GeneralSecurityException("Invalid decrypted chunk.")
-                    destination.write(plaintext)
-                } finally {
-                    plaintext.fill(0)
-                }
                 counter++
             }
         } finally {
-            fileKey.fill(0)
-            fileId.fill(0)
-            noncePrefix.fill(0)
+            salt?.fill(0)
+            fileId?.fill(0)
+            wrapNonce?.fill(0)
+            wrappedKey?.fill(0)
+            noncePrefix?.fill(0)
+            masterKey?.fill(0)
+            fileKey?.fill(0)
             passphrase.fill(0.toChar())
         }
     }

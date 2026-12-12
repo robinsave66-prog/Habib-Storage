@@ -91,3 +91,17 @@
 - Store no plaintext password. Derive a verifier with the existing versioned Argon2id KDF and a fresh random salt; compare verifiers in constant time. Clear temporary password/key byte arrays where possible.
 - App-entry lock is not the vault encryption key and does not replace real/fake vault authentication. A correct app-entry password only opens the application shell; Private Vault still requires its own real or fake password.
 - If the app-entry password is forgotten, do not silently bypass the lock. A future recovery/reset flow must be explicitly designed and must not expose encrypted vault contents.
+
+## Automatic multi-account Vault discovery and optional recovery
+
+- Every newly connected provider account is independently inspected for a Habib Storage recovery manifest/catalogue. This check runs for the first connected account and repeats for each later account, regardless of provider type or account order.
+- Discovery must use provider-stable account identity and authenticated app-owned manifest identifiers/signatures; never infer that an account is old or new from its display name, Telegram slot number, file names, or arbitrary matching files alone.
+- If a valid existing Habib Storage manifest is found, show a clear, non-destructive suggestion to recover using the existing Vault Password. Do not begin decrypting/restoring or modify remote objects until the user explicitly chooses Recover and supplies the correct Vault Password.
+- If no valid Habib Storage recovery data is found, treat the account as a new destination and continue normal account connection and upload-destination rules without interruptive recovery prompts.
+- Recovery is optional per discovered Vault. The user may skip recovery and use that same old provider account as a normal upload destination under the saved Manual/Automatic/Combined backup rules. Skipping must not delete, overwrite, rename, or otherwise mutate its old remote Vault objects or manifest.
+- A skipped recovery remains discoverable and can be suggested again later from account settings or a recovery entry point. Do not repeatedly interrupt the user for the same account during the same connection session after they choose Skip.
+- When multiple accounts contain copies of the same Vault manifest, identify them as replicas of one Vault using a stable vault identifier and manifest generation/version, not as separate Vaults. Merge only authenticated catalogue information; de-duplicate file records by stable opaque file IDs and retain distinct per-account remote-copy receipts.
+- When an account contains a different valid Vault identifier, present it as a separate recovery candidate and never merge it into the currently open Vault automatically.
+- A wrong Vault Password or damaged/incomplete manifest must leave all remote data unchanged and must not mark recovery successful. Report whether discovery, password verification, catalogue restore, and file availability checks actually succeeded.
+- Recovery requires at least one connected provider copy of the encrypted manifest/catalogue. The previous Vault Password decrypts it; it cannot locate a manifest that is absent from every connected provider. No separate Recovery Key is required by the approved product decision.
+- Recovery restores the encrypted catalogue and remote object references first. File contents are downloaded/decrypted only when requested or explicitly selected for restore, preserving remote-first behavior and avoiding automatic bulk downloads.
