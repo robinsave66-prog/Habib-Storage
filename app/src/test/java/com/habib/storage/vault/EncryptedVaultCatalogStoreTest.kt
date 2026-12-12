@@ -50,10 +50,15 @@ class EncryptedVaultCatalogStoreTest {
         store.save(catalog, "a long enough vault passphrase".toCharArray())
         val raw = file.readBytes()
         assertFalse(String(raw, Charsets.ISO_8859_1).contains(secretName))
-        assertFalse(String(raw, Charsets.ISO_8859_1).contains("enc-name-blob"))
+        assertFalse(String(raw, Charsets.ISO_8859_1).contains("telegram-account-1"))
+        assertFalse(String(raw, Charsets.ISO_8859_1).contains("opaque-file-1"))
 
         val restored = store.load("a long enough vault passphrase".toCharArray())
-        assertEquals(catalog.files, restored.files)
+        assertEquals(catalog.files.single().fileId, restored.files.single().fileId)
+        assertEquals(catalog.files.single().destinations, restored.files.single().destinations)
+        assertTrue(catalog.files.single().contentFingerprintHmac!!.contentEquals(
+            restored.files.single().contentFingerprintHmac!!
+        ))
         assertEquals(
             listOf(VaultDestinationUsage("telegram-account-1", 1, 12_500)),
             VaultCatalogUsage.byDestination(restored)
