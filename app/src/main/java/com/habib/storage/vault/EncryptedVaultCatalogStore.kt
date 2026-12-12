@@ -86,6 +86,35 @@ data class VaultDestinationUsage(
     val storedBytes: Long
 )
 
+object VaultCatalogMutations {
+    /** Adds or replaces one file record without changing other files. */
+    fun putFile(catalog: VaultCatalog, file: VaultCatalogFile): VaultCatalog =
+        VaultCatalog(catalog.files.filterNot { it.fileId == file.fileId } + file)
+
+    /**
+     * Removes only one remote replica record after the provider confirms deletion.
+     * The local encrypted original and every other destination copy remain intact.
+     */
+    fun removeConfirmedRemoteCopy(
+        catalog: VaultCatalog,
+        fileId: String,
+        accountId: String
+    ): VaultCatalog {
+        require(fileId.isNotBlank() && accountId.isNotBlank())
+        return VaultCatalog(
+            catalog.files.map { file ->
+                if (file.fileId == fileId) {
+                    file.copy(destinations = file.destinations.filterNot { it.accountId == accountId })
+                } else file
+            }
+        )
+    }
+
+    /** Removes the local Vault entry; callers must separately complete remote deletions first. */
+    fun removeLocalEntry(catalog: VaultCatalog, fileId: String): VaultCatalog =
+        VaultCatalog(catalog.files.filterNot { it.fileId == fileId })
+}
+
 object VaultCatalogUsage {
     fun byDestination(catalog: VaultCatalog): List<VaultDestinationUsage> {
         val totals = linkedMapOf<String, Pair<Int, Long>>()
