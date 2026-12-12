@@ -36,81 +36,89 @@ class VaultFileCrypto(
         output: OutputStream,
         passphrase: CharArray
     ) {
-        require(passphrase.size >= VaultKeyDerivation.MIN_PASSPHRASE_CHARACTERS) {
-            "Vault passphrase must contain at least ${VaultKeyDerivation.MIN_PASSPHRASE_CHARACTERS} characters."
-        }
-
-        val kdfHeader = keyDerivation.createHeader()
-        val masterKey = keyDerivation.deriveKey(passphrase, kdfHeader)
-        val fileId = randomBytes(FILE_ID_LENGTH)
-        val fileKey = randomBytes(KEY_LENGTH)
-        val wrapNonce = randomBytes(NONCE_LENGTH)
-        val chunkNoncePrefix = randomBytes(NONCE_PREFIX_LENGTH)
         try {
-            val wrappedKey = crypt(
-                Cipher.ENCRYPT_MODE,
-                masterKey,
-                wrapNonce,
-                wrapAad(fileId),
-                fileKey
-            )
-            require(wrappedKey.size == WRAPPED_KEY_LENGTH) { "Unexpected wrapped key length." }
-
-            val data = DataOutputStream(BufferedOutputStream(output))
-            data.write(MAGIC)
-            data.writeInt(FORMAT_VERSION)
-            data.write(kdfHeader.salt)
-            data.write(fileId)
-            data.write(wrapNonce)
-            data.write(wrappedKey)
-            data.write(chunkNoncePrefix)
-            data.writeInt(CHUNK_SIZE)
-
-            val source = BufferedInputStream(input)
-            val buffer = ByteArray(CHUNK_SIZE)
-            var counter = 0L
-            while (true) {
-                val count = readChunk(source, buffer)
-                if (count == 0) break
-                check(counter < MAX_CHUNK_COUNTER) { "Vault file exceeds supported chunk count." }
-                val nonce = chunkNonce(chunkNoncePrefix, counter)
-                val ciphertext = crypt(
-                    Cipher.ENCRYPT_MODE,
-                    fileKey,
-                    nonce,
-                    chunkAad(fileId, counter, count),
-                    buffer.copyOf(count)
-                )
-                data.writeInt(count)
-                data.write(ciphertext)
-                buffer.fill(0, 0, count)
-                nonce.fill(0)
-                ciphertext.fill(0)
-                counter++
+            require(passphrase.size >= VaultKeyDerivation.MIN_PASSPHRASE_CHARACTERS) {
+                "Vault passphrase must contain at least ${VaultKeyDerivation.MIN_PASSPHRASE_CHARACTERS} characters."
             }
+            val kdfHeader = keyDerivation.createHeader()
+            val masterKey = keyDerivation.deriveKey(passphrase, kdfHeader)
+            val fileId = randomBytes(FILE_ID_LENGTH)
+            val fileKey = randomBytes(KEY_LENGTH)
+            val wrapNonce = randomBytes(NONCE_LENGTH)
+            val chunkNoncePrefix = randomBytes(NONCE_PREFIX_LENGTH)
+            var wrappedKey: ByteArray? = null
+            val buffer = ByteArray(CHUNK_SIZE)
+            try {
+                wrappedKey = crypt(
+                    Cipher.ENCRYPT_MODE, masterKey, wrapNonce, wrapAad(fileId), fileKey
+                )
+                require(wrappedKey.size == WRAPPED_KEY_LENGTH) { "Unexpected wrapped key length." }
 
-            // Authenticated terminal record detects truncation and trailing data.
-            val finalNonce = chunkNonce(chunkNoncePrefix, counter)
-            val finalTag = crypt(
-                Cipher.ENCRYPT_MODE,
-                fileKey,
-                finalNonce,
-                chunkAad(fileId, counter, FINAL_RECORD_LENGTH),
-                ByteArray(0)
-            )
-            data.writeInt(FINAL_RECORD_LENGTH)
-            data.write(finalTag)
-            data.flush()
-            buffer.fill(0)
-            finalNonce.fill(0)
-            finalTag.fill(0)
-            wrappedKey.fill(0)
+                val data = DataOutputStream(BufferedOutputStream(output))
+                data.write(MAGIC)
+                data.writeInt(FORMAT_VERSION)
+                data.writeInt(kdfHeader.formatVersion)
+                data.write(kdfHeader.salt)
+                data.write(fileId)
+                data.write(wrapNonce)
+                data.write(wrappedKey)
+                data.write(chunkNoncePrefix)
+                data.writeInt(CHUNK_SIZE)
+
+                val source = BufferedInputStream(input)
+                var counter = 0L
+                while (true) {
+                    val count = readChunk(source, buffer)
+                    if (count == 0) break
+                    check(counter < MAX_CHUNK_COUNTER) { "Vault file exceeds supported chunk count." }
+                    val nonce = chunkNonce(chunkNoncePrefix, counter)
+                    val plaintextChunk = buffer.copyOf(count)
+                    val ciphertext = try {
+                        crypt(
+                            Cipher.ENCRYPT_MODE, fileKey, nonce,
+                            chunkAad(fileId, counter, count), plaintextChunk
+                        )
+                    } finally {
+                        plaintextChunk.fill(0)
+                        nonce.fill(0)
+                        buffer.fill(0, 0, count)
+                    }
+                    try {
+                        data.writeInt(count)
+                        data.write(ciphertext)
+                    } finally {
+                        ciphertext.fill(0)
+                    }
+                    counter++
+                }
+
+                val finalNonce = chunkNonce(chunkNoncePrefix, counter)
+                val finalTag = try {
+                    crypt(
+                        Cipher.ENCRYPT_MODE, fileKey, finalNonce,
+                        chunkAad(fileId, counter, FINAL_RECORD_LENGTH), ByteArray(0)
+                    )
+                } finally {
+                    finalNonce.fill(0)
+                }
+                try {
+                    data.writeInt(FINAL_RECORD_LENGTH)
+                    data.write(finalTag)
+                    data.flush()
+                } finally {
+                    finalTag.fill(0)
+                }
+            } finally {
+                buffer.fill(0)
+                wrappedKey?.fill(0)
+                masterKey.fill(0)
+                fileKey.fill(0)
+                fileId.fill(0)
+                wrapNonce.fill(0)
+                chunkNoncePrefix.fill(0)
+                kdfHeader.salt.fill(0)
+            }
         } finally {
-            masterKey.fill(0)
-            fileKey.fill(0)
-            fileId.fill(0)
-            wrapNonce.fill(0)
-            chunkNoncePrefix.fill(0)
             passphrase.fill(0.toChar())
         }
     }
@@ -136,6 +144,7 @@ class VaultFileCrypto(
             val version = data.readInt()
             if (version != FORMAT_VERSION) throw GeneralSecurityException("Unsupported Vault file version.")
 
+            val kdfVersion = data.readInt()
             val salt = ByteArray(VaultKdfHeader.SALT_LENGTH_BYTES)
             data.readFully(salt)
             fileId = ByteArray(FILE_ID_LENGTH).also(data::readFully)
@@ -147,7 +156,7 @@ class VaultFileCrypto(
 
             masterKey = keyDerivation.deriveKey(
                 passphrase,
-                VaultKdfHeader(VaultKdfHeader.CURRENT_FORMAT_VERSION, salt)
+                VaultKdfHeader(kdfVersion, salt)
             )
             salt.fill(0)
             fileKey = try {
