@@ -40,6 +40,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -94,6 +95,7 @@ internal fun DeviceGalleryScreen() {
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var sortOrder by remember { mutableStateOf("Newest") }
+    var searchQuery by remember { mutableStateOf("") }
     var refreshKey by remember { mutableIntStateOf(0) }
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
@@ -135,6 +137,14 @@ internal fun DeviceGalleryScreen() {
             }
         }
 
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            singleLine = true,
+            placeholder = { Text("Search photos, videos and albums") }
+        )
+
         if (!hasAccess) {
             Column(
                 Modifier.fillMaxSize().padding(28.dp),
@@ -153,9 +163,10 @@ internal fun DeviceGalleryScreen() {
                 }
             }
         } else {
+            val filteredMedia = media.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) || it.album.contains(searchQuery.trim(), ignoreCase = true) }
             val visibleMedia = when (selectedTab) {
-                "Photos" -> media.filterNot { it.isVideo }
-                "Videos" -> media.filter { it.isVideo }
+                "Photos" -> filteredMedia.filterNot { it.isVideo }
+                "Videos" -> filteredMedia.filter { it.isVideo }
                 else -> emptyList()
             }
             val sortedVisibleMedia = when (sortOrder) {
@@ -183,9 +194,9 @@ internal fun DeviceGalleryScreen() {
             }
             when (selectedTab) {
                 "Albums" -> {
-                    val albums = media.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
+                    val albums = filteredMedia.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
                     if (selectedAlbum != null) {
-                        val albumMedia = media.filter { it.album == selectedAlbum }
+                        val albumMedia = filteredMedia.filter { it.album == selectedAlbum }
                         Column(Modifier.fillMaxSize()) {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
