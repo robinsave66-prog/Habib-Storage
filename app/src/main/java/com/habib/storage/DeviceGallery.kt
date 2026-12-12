@@ -1,6 +1,7 @@
 package com.habib.storage
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,6 +20,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -101,6 +105,7 @@ internal fun DeviceGalleryScreen() {
     var selectionMode by remember { mutableStateOf(false) }
     var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showUploadNotice by remember { mutableStateOf(false) }
+    var showDeleteUnavailable by remember { mutableStateOf(false) }
     var sortOrder by remember { mutableStateOf("Newest") }
     var searchQuery by remember { mutableStateOf("") }
     var dateFilter by remember { mutableStateOf("All time") }
@@ -110,6 +115,25 @@ internal fun DeviceGalleryScreen() {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { refreshKey++ }
+    val deleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            refreshKey++
+            selectedMediaKeys = emptySet()
+            previewItem = null
+        }
+    }
+    val requestDelete: (List<DeviceMediaItem>) -> Unit = { targets ->
+        if (targets.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val pending = MediaStore.createDeleteRequest(context.contentResolver, targets.map { it.uri })
+                deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+            } else {
+                showDeleteUnavailable = true
+            }
+        }
+    }
 
     val media by produceState(
         initialValue = emptyList<DeviceMediaItem>(),
@@ -225,6 +249,9 @@ internal fun DeviceGalleryScreen() {
                             val keys = sortedVisibleMedia.map { "${it.isVideo}-${it.id}" }.toSet()
                             selectedMediaKeys = if (keys.all { it in selectedMediaKeys }) selectedMediaKeys - keys else selectedMediaKeys + keys
                         }) { Text("Select all", color = Color(0xFF0866E8)) }
+                        TextButton(onClick = {
+                            requestDelete(media.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
+                        }, enabled = selectedMediaKeys.isNotEmpty()) { Text("Delete", color = Color(0xFFB42318)) }
                         Button(onClick = { showUploadNotice = true }, enabled = selectedMediaKeys.isNotEmpty()) {
                             Text("Upload (${selectedMediaKeys.size})")
                         }
@@ -322,6 +349,14 @@ internal fun DeviceGalleryScreen() {
             }
         }
     }
+    if (showDeleteUnavailable) {
+        AlertDialog(
+            onDismissRequest = { showDeleteUnavailable = false },
+            title = { Text("Delete not supported on this Android version") },
+            text = { Text("System-confirmed gallery deletion is currently supported on Android 11 and newer. Your files have not been deleted.") },
+            confirmButton = { TextButton(onClick = { showDeleteUnavailable = false }) { Text("OK") } }
+        )
+    }
     if (showUploadNotice) {
         AlertDialog(
             onDismissRequest = { showUploadNotice = false },
@@ -405,18 +440,61 @@ internal fun DeviceGalleryScreen() {
                         }
                     }
                 } else {
+                    var imageScale by remember(item.uri) { mutableStateOf(1f) }
+                    var imageOffsetX by remember(item.uri) { mutableStateOf(0f) }
+                    var imageOffsetY by remember(item.uri) { mutableStateOf(0f) }
+                    var imageRotation by remember(item.uri) { mutableStateOf(0f) }
                     AsyncImage(
                         model = item.uri,
                         contentDescription = item.name,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize()
+                            .pointerInput(item.uri) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    imageScale = (imageScale * zoom).coerceIn(1f, 6f)
+                                    if (imageScale > 1f) {
+                                        imageOffsetX += pan.x
+                                        imageOffsetY += pan.y
+                                    } else {
+                                        imageOffsetX = 0f
+                                        imageOffsetY = 0f
+                                    }
+                                }
+                            }
+                            .graphicsLayer {
+                                scaleX = imageScale
+                                scaleY = imageScale
+                                translationX = imageOffsetX
+                                translationY = imageOffsetY
+                                rotationZ = imageRotation
+                            },
                         contentScale = ContentScale.Fit
                     )
+                    Row(
+                        Modifier.align(Alignment.TopStart).padding(8.dp)
+                            .background(Color(0x99000000), RoundedCornerShape(24.dp)),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { imageRotation = (imageRotation + 90f) % 360f }) {
+                            Icon(Icons.Default.RotateRight, contentDescription = "Rotate image", tint = Color.White)
+                        }
+                        IconButton(onClick = {
+                            imageScale = 1f; imageOffsetX = 0f; imageOffsetY = 0f; imageRotation = 0f
+                        }) {
+                            Icon(Icons.Default.ZoomOutMap, contentDescription = "Reset zoom", tint = Color.White)
+                        }
+                    }
                 }
-                IconButton(
-                    onClick = { previewItem = null },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(8.dp)
+                        .background(Color(0x99000000), RoundedCornerShape(24.dp)),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White)
+                    IconButton(onClick = { requestDelete(listOf(item)) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete file", tint = Color.White)
+                    }
+                    IconButton(onClick = { previewItem = null }) {
+                        Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White)
+                    }
                 }
                 Text(
                     item.name,
