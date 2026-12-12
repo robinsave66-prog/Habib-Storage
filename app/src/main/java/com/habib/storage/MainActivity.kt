@@ -1370,7 +1370,7 @@ private fun formatFileSize(bytes: Long): String {
 }
 
 @Composable
-private fun VaultScreen() {
+private fun VaultPlaceholderScreen() {
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B))))) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 30.dp).align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             Surface(color = Blue, shape = RoundedCornerShape(26.dp)) {
