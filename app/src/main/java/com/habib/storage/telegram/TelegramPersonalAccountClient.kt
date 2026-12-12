@@ -39,10 +39,16 @@ data class TelegramSessionLocation(
     }
 }
 
-/** TDLib authorization states surfaced to the app without exposing TDLib types to UI. */
+/** Authorization states surfaced to the app without exposing TDLib types to UI. */
 sealed interface TelegramAuthorizationState {
     data object WaitingForPhoneNumber : TelegramAuthorizationState
     data object WaitingForCode : TelegramAuthorizationState
+
+    /** QR link to render as a QR code and approve from an already logged-in Telegram app. */
+    data class WaitingForQrCode(val loginLink: String, val expiresAtEpochSeconds: Long) :
+        TelegramAuthorizationState
+
+    /** Telegram may still require this if the account has two-step verification enabled. */
     data object WaitingForPassword : TelegramAuthorizationState
     data object WaitingForRegistration : TelegramAuthorizationState
     data object Ready : TelegramAuthorizationState
@@ -54,11 +60,16 @@ sealed interface TelegramAuthorizationState {
 /**
  * Boundary implemented by the TDLib adapter. Each instance must own exactly one
  * Telegram account/session; it must never share a TDLib database between accounts.
+ *
+ * Supported sign-in methods:
+ * 1. Phone number followed by Telegram's authentication code.
+ * 2. QR login approved from an already logged-in Telegram app (Settings > Devices > Scan QR).
  */
 interface TelegramPersonalAccountClient {
     suspend fun start(credentials: TelegramApiCredentials, location: TelegramSessionLocation)
     suspend fun submitPhoneNumber(phoneNumber: String)
     suspend fun submitAuthenticationCode(code: String)
+    suspend fun requestQrCodeAuthentication()
     suspend fun submitTwoStepVerificationPassword(password: CharArray)
     suspend fun logOut()
     fun close()
