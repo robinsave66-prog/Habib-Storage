@@ -140,7 +140,7 @@ class EncryptedVaultCatalogStore(
     @Synchronized
     fun load(passphrase: CharArray): VaultCatalog {
         if (!catalogFile.exists()) {
-            passphrase.fill('\\u0000')
+            passphrase.fill(0.toChar())
             return VaultCatalog()
         }
         val encrypted = catalogFile.readBytes()
@@ -160,7 +160,7 @@ class EncryptedVaultCatalogStore(
         val parent = catalogFile.absoluteFile.parentFile
             ?: throw IOException("Catalogue directory is unavailable.")
         if (!parent.exists() && !parent.mkdirs()) {
-            passphrase.fill('\\u0000')
+            passphrase.fill(0.toChar())
             throw IOException("Could not create the Vault catalogue directory.")
         }
         val plain = encode(catalog)
@@ -182,7 +182,7 @@ class EncryptedVaultCatalogStore(
             throw error
         } finally {
             plain.fill(0)
-            passphrase.fill('\\u0000')
+            passphrase.fill(0.toChar())
         }
     }
 
