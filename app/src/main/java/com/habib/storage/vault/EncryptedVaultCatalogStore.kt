@@ -217,7 +217,8 @@ class EncryptedVaultCatalogStore(
     }
 
     private fun decode(bytes: ByteArray): VaultCatalog {
-        DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+        try {
+            DataInputStream(ByteArrayInputStream(bytes)).use { input ->
             if (input.readInt() != MAGIC) throw IOException("Invalid encrypted Vault catalogue.")
             val version = input.readInt()
             if (version != FORMAT_VERSION) throw IOException("Unsupported Vault catalogue version: $version")
@@ -256,6 +257,7 @@ class EncryptedVaultCatalogStore(
             }
             if (input.read() != -1) throw IOException("Unexpected trailing catalogue data.")
             return VaultCatalog(files)
+            }
         } catch (error: EOFException) {
             throw IOException("Vault catalogue is truncated.", error)
         } finally {
