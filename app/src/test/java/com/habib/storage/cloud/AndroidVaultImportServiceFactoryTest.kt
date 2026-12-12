@@ -126,4 +126,36 @@ class AndroidVaultImportServiceFactoryTest {
         assertFalse(preview.exists())
     }
 
+
+    @Test
+    fun pdfPreviewDecryptsToPrivateCacheAndCanBeDeleted() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val document = android.graphics.pdf.PdfDocument()
+        val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(200, 200, 1).create()
+        val page = document.startPage(pageInfo)
+        page.canvas.drawText("Private PDF preview", 20f, 40f, android.graphics.Paint())
+        document.finishPage(page)
+        val payload = ByteArrayOutputStream().use { output ->
+            document.writeTo(output)
+            output.toByteArray()
+        }
+        document.close()
+        val imported = factory.create().import(
+            source = ByteArrayInputStream(payload),
+            displayName = "private-document.pdf",
+            mimeType = "application/pdf",
+            vaultPassphrase = "correct horse battery".toCharArray()
+        )
+        val catalog = factory.openCatalog("correct horse battery".toCharArray())
+        val objectId = requireNotNull(catalog.files.single { it.fileId == imported.fileId }.localEncryptedObjectId)
+
+        val preview = factory.decryptPdfPreview(objectId, "correct horse battery".toCharArray())
+        assertEquals(payload.toList(), preview.readBytes().toList())
+        assertEquals("pdf", preview.extension)
+        assertEquals(File(context.cacheDir, "private_vault_previews").canonicalFile, preview.parentFile?.canonicalFile)
+        assertTrue(preview.delete())
+        assertFalse(preview.exists())
+    }
+
 }
