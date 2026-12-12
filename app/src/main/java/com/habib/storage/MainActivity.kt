@@ -1157,14 +1157,14 @@ private fun OfficeDocumentPreview(uri: Uri, extension: String, modifier: Modifie
         }
     }
     if (preview == null) {
-        Box(Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = Color.White)
         }
     } else {
         Text(
             preview!!,
             color = Color.White,
-            modifier = Modifier.weight(1f).fillMaxWidth()
+            modifier = modifier.fillMaxWidth()
                 .verticalScroll(rememberScrollState()).padding(16.dp)
         )
     }
