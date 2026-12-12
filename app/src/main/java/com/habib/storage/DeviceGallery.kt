@@ -96,6 +96,7 @@ internal fun DeviceGalleryScreen() {
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var sortOrder by remember { mutableStateOf("Newest") }
     var searchQuery by remember { mutableStateOf("") }
+    var dateFilter by remember { mutableStateOf("All time") }
     var refreshKey by remember { mutableIntStateOf(0) }
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
@@ -144,6 +145,22 @@ internal fun DeviceGalleryScreen() {
             singleLine = true,
             placeholder = { Text("Search photos, videos and albums") }
         )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("All time", "24 hours", "7 days", "30 days").forEach { range ->
+                TextButton(onClick = { dateFilter = range }) {
+                    Text(
+                        range,
+                        color = if (dateFilter == range) Color(0xFF0866E8) else Color(0xFF718096),
+                        fontWeight = if (dateFilter == range) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
 
         if (!hasAccess) {
             Column(
@@ -163,7 +180,16 @@ internal fun DeviceGalleryScreen() {
                 }
             }
         } else {
-            val filteredMedia = media.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) || it.album.contains(searchQuery.trim(), ignoreCase = true) }
+            val cutoffSeconds = when (dateFilter) {
+                "24 hours" -> System.currentTimeMillis() / 1000L - 24L * 60L * 60L
+                "7 days" -> System.currentTimeMillis() / 1000L - 7L * 24L * 60L * 60L
+                "30 days" -> System.currentTimeMillis() / 1000L - 30L * 24L * 60L * 60L
+                else -> 0L
+            }
+            val filteredMedia = media.filter { item ->
+                (dateFilter == "All time" || item.dateAdded >= cutoffSeconds) &&
+                    (item.name.contains(searchQuery.trim(), ignoreCase = true) || item.album.contains(searchQuery.trim(), ignoreCase = true))
+            }
             val visibleMedia = when (selectedTab) {
                 "Photos" -> filteredMedia.filterNot { it.isVideo }
                 "Videos" -> filteredMedia.filter { it.isVideo }
