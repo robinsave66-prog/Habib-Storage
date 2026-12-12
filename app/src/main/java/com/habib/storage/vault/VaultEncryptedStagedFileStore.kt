@@ -30,8 +30,7 @@ class VaultEncryptedStagedFileStore(
     enum class ReleaseResult { DELETED, NOT_FOUND }
 
     fun store(input: InputStream, vaultPassphrase: CharArray): StoredObject {
-        var counted: CountingInputStream? = null
-        var temporary: File? = null
+                var temporary: File? = null
         var published: File? = null
         try {
             if (!privateDirectory.exists() && !privateDirectory.mkdirs()) {
@@ -48,7 +47,7 @@ class VaultEncryptedStagedFileStore(
                 throw IOException("Vault object ID collision.")
             }
 
-            counted = CountingInputStream(input)
+            val counted = CountingInputStream(input)
             FileOutputStream(temporary).use { output ->
                 crypto.encrypt(counted, output, vaultPassphrase)
                 output.flush()
