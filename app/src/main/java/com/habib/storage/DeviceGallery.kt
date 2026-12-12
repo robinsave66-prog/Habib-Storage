@@ -326,7 +326,22 @@ internal fun DeviceGalleryScreen() {
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
                                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Collections, null, tint = Color(0xFF0866E8))
+                                        val albumCover = entries.firstOrNull { !it.isVideo }
+                                        if (albumCover != null) {
+                                            AsyncImage(
+                                                model = albumCover.uri,
+                                                contentDescription = "$album album cover",
+                                                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                        } else {
+                                            Box(
+                                                Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE8EEF7)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Default.Collections, null, tint = Color(0xFF0866E8))
+                                            }
+                                        }
                                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                                             Text(album, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
                                             Text("${entries.size} items", color = Color(0xFF718096), fontSize = 11.sp)
