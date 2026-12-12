@@ -7,6 +7,7 @@ import com.habib.storage.vault.VaultFileCrypto
 import java.io.ByteArrayInputStream
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -67,4 +68,27 @@ class AndroidVaultImportServiceFactoryTest {
             // Expected: authenticated encryption rejects the wrong password.
         }
     }
+    @Test
+    fun imagePreviewDecryptsOnlyIntoPrivateCacheAndCanBeDeleted() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val payload = "private image preview bytes".toByteArray()
+        val imported = factory.create().import(
+            source = ByteArrayInputStream(payload),
+            displayName = "private-photo.jpg",
+            mimeType = "image/jpeg",
+            vaultPassphrase = "correct horse battery".toCharArray()
+        )
+        val catalog = factory.openCatalog("correct horse battery".toCharArray())
+        val objectId = requireNotNull(catalog.files.single { it.fileId == imported.fileId }.localEncryptedObjectId)
+
+        val preview = factory.decryptImagePreview(objectId, "correct horse battery".toCharArray())
+        assertEquals(payload.toList(), preview.readBytes().toList())
+        assertEquals(File(context.cacheDir, "private_vault_previews").canonicalFile, preview.parentFile?.canonicalFile)
+        assertTrue(preview.isFile)
+
+        assertTrue(preview.delete())
+        assertFalse(preview.exists())
+    }
+
 }
