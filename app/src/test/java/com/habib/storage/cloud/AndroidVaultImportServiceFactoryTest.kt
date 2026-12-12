@@ -2,11 +2,12 @@ package com.habib.storage.cloud
 
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.util.Base64
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultFileCrypto
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,14 +75,16 @@ class AndroidVaultImportServiceFactoryTest {
     fun imagePreviewDecryptsOnlyIntoPrivateCacheAndCanBeDeleted() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val factory = AndroidVaultImportServiceFactory(context)
-        val payload = Base64.decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
-            Base64.DEFAULT
-        )
+        val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        val payload = ByteArrayOutputStream().use { output ->
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+            output.toByteArray()
+        }
+        bitmap.recycle()
         val imported = factory.create().import(
             source = ByteArrayInputStream(payload),
-            displayName = "private-photo.jpg",
-            mimeType = "image/jpeg",
+            displayName = "private-photo.png",
+            mimeType = "image/png",
             vaultPassphrase = "correct horse battery".toCharArray()
         )
         val catalog = factory.openCatalog("correct horse battery".toCharArray())
