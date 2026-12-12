@@ -225,26 +225,164 @@ private fun GalleryScreen() = DeviceGalleryScreen()
 
 @Composable
 private fun FoldersScreen() {
+    val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("device_folder_browser", android.content.Context.MODE_PRIVATE) }
+    var treeUri by remember { mutableStateOf(preferences.getString("tree_uri", null)?.let(Uri::parse)) }
+    var currentDocumentId by remember(treeUri) {
+        mutableStateOf(treeUri?.let { runCatching { android.provider.DocumentsContract.getTreeDocumentId(it) }.getOrNull() })
+    }
+    var entries by remember { mutableStateOf<List<DeviceDocumentEntry>>(emptyList()) }
+    var folderName by remember { mutableStateOf("") }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            treeUri = uri
+            preferences.edit().putString("tree_uri", uri.toString()).apply()
+            currentDocumentId = runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+            errorMessage = null
+        }
+    }
+
+    LaunchedEffect(treeUri, currentDocumentId, refresh) {
+        val uri = treeUri
+        val parentId = currentDocumentId
+        entries = if (uri != null && parentId != null) {
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(uri, parentId)
+                    val projection = arrayOf(
+                        android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        android.provider.DocumentsContract.Document.COLUMN_SIZE
+                    )
+                    val found = mutableListOf<DeviceDocumentEntry>()
+                    context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                        val idCol = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameCol = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeCol = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        val sizeCol = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_SIZE)
+                        while (cursor.moveToNext()) {
+                            val id = cursor.getString(idCol)
+                            val name = cursor.getString(nameCol) ?: "Untitled"
+                            val mime = cursor.getString(mimeCol) ?: ""
+                            val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+                            found += DeviceDocumentEntry(id, name, mime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR, size)
+                        }
+                    }
+                    found.sortedWith(compareByDescending<DeviceDocumentEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
+                }.getOrElse {
+                    errorMessage = "Unable to read this folder. Check its access permission."
+                    emptyList()
+                }
+            }
+        } else emptyList()
+    }
+
     Column(Modifier.fillMaxSize()) {
-        PageHeader("Folders", "Browse and organize your files")
-        val folders = listOf("Camera" to "3.2 GB • 1,240 items", "Downloads" to "2.1 GB • 856 items", "Documents" to "1.8 GB • 720 items", "Movies" to "6.4 GB • 124 items", "Music" to "1.2 GB • 210 items", "Screenshots" to "1.1 GB • 460 items")
-        LazyVerticalGrid(columns = GridCells.Fixed(2), contentPadding = PaddingValues(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-            items(folders) { folder ->
-                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        Icon(Icons.Default.Folder, null, tint = listOf(Blue, Green, Color(0xFFFF9D27), Color(0xFF9466E8))[folders.indexOf(folder) % 4], modifier = Modifier.size(34.dp))
-                        Spacer(Modifier.height(13.dp))
-                        Text(folder.first, color = Ink, fontWeight = FontWeight.Bold)
-                        Text(folder.second, color = Muted, fontSize = 11.sp)
+        PageHeader("Folders", "Browse files in a folder you choose")
+        if (treeUri == null) {
+            Column(Modifier.fillMaxSize().padding(26.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(Icons.Default.FolderOpen, null, tint = Blue, modifier = Modifier.size(54.dp))
+                Text("Choose a device folder", color = Ink, fontWeight = FontWeight.Bold)
+                Text("Select a folder such as Downloads or Documents. Habib Storage will show its real contents; nothing is uploaded.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(14.dp))
+                Button(onClick = { folderPicker.launch(null) }) { Text("Choose Folder") }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    val root = runCatching { android.provider.DocumentsContract.getTreeDocumentId(treeUri!!) }.getOrNull()
+                    if (currentDocumentId != root) currentDocumentId = root
+                    else {
+                        treeUri = null
+                        currentDocumentId = null
+                        preferences.edit().remove("tree_uri").apply()
+                    }
+                }) { Text("Root / Change folder") }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { refresh++ }) { Text("Refresh") }
+            }
+            errorMessage?.let { Text(it, color = Color(0xFFB42318), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+            if (entries.isEmpty() && errorMessage == null) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("This folder is empty", color = Muted)
+                }
+            } else {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
+                    items(entries, key = { it.documentId }) { entry ->
+                        Card(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
+                                if (entry.isDirectory) currentDocumentId = entry.documentId
+                            },
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile, null, tint = Blue)
+                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                    Text(entry.name, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text(if (entry.isDirectory) "Folder" else formatGallerySize(entry.sizeBytes), color = Muted, fontSize = 11.sp)
+                                }
+                                if (entry.isDirectory) Icon(Icons.Default.ChevronRight, null, tint = Muted)
+                            }
+                        }
                     }
                 }
             }
-        }
-        OutlinedButton(onClick = {}, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
-            Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Create New Folder")
+            OutlinedButton(
+                onClick = { showCreateDialog = true },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)
+            ) {
+                Icon(Icons.Default.CreateNewFolder, null); Spacer(Modifier.width(6.dp)); Text("Create New Folder")
+            }
         }
     }
+
+    if (showCreateDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text("Create folder") },
+            text = { OutlinedTextField(value = folderName, onValueChange = { folderName = it }, label = { Text("Folder name") }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val uri = treeUri
+                    val parent = currentDocumentId
+                    val name = folderName.trim()
+                    if (uri != null && parent != null && name.isNotEmpty()) {
+                        val parentUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(uri, parent)
+                        val created = runCatching {
+                            android.provider.DocumentsContract.createDocument(
+                                context.contentResolver, parentUri,
+                                android.provider.DocumentsContract.Document.MIME_TYPE_DIR, name
+                            )
+                        }.getOrNull()
+                        if (created == null) errorMessage = "Folder could not be created. Check write access."
+                        else { folderName = ""; refresh++ }
+                    }
+                    showCreateDialog = false
+                }) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showCreateDialog = false }) { Text("Cancel") } }
+        )
+    }
 }
+
+private data class DeviceDocumentEntry(
+    val documentId: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long
+)
 
 @Composable
 private fun AccountRow(name: String, status: String, brand: String) {
