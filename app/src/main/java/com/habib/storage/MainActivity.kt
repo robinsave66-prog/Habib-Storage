@@ -104,8 +104,11 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
     val context = LocalContext.current
     val repository = remember(context) { AppLockRepository(context) }
     var configured by remember(repository) { mutableStateOf(repository.isConfigured()) }
+    var recoveryMode by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
+    var recoveryInput by remember { mutableStateOf("") }
+    var issuedRecoveryCode by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -126,79 +129,166 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
                 ) {
                     Icon(Icons.Default.Lock, contentDescription = null, tint = Blue, modifier = Modifier.size(48.dp))
                     Spacer(Modifier.height(14.dp))
-                    Text(if (configured) "Unlock Habib Storage" else "Set Up App Lock", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        if (configured) "Enter your App Lock password to continue."
-                        else "Create a separate password to protect access to this app. Use at least 12 characters.",
-                        color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it; error = null },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(if (configured) "App Lock password" else "Create password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        enabled = !busy
-                    )
-                    if (!configured) {
-                        Spacer(Modifier.height(10.dp))
+                    if (issuedRecoveryCode != null) {
+                        Text("Save Your Recovery Code", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "This code is shown only once. Keep it somewhere private and offline. It recovers App Lock only; it cannot unlock or recover your Private Vault.",
+                            color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Surface(color = Pale, shape = RoundedCornerShape(12.dp)) {
+                            Text(
+                                issuedRecoveryCode!!,
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Button(
+                            onClick = {
+                                issuedRecoveryCode = null
+                                recoveryMode = false
+                                configured = true
+                                onUnlocked()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("I've saved the recovery code — Continue") }
+                    } else {
+                        Text(
+                            when {
+                                recoveryMode -> "Recover App Lock"
+                                configured -> "Unlock Habib Storage"
+                                else -> "Set Up App Lock"
+                            },
+                            color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            when {
+                                recoveryMode -> "Enter your recovery code and create a new App Lock password. This does not recover or change Private Vault passwords."
+                                configured -> "Enter your App Lock password to continue."
+                                else -> "Create a separate password to protect access to this app. Use at least 12 characters."
+                            },
+                            color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        if (recoveryMode) {
+                            OutlinedTextField(
+                                value = recoveryInput,
+                                onValueChange = { recoveryInput = it.uppercase().filter { ch -> ch in "0123456789ABCDEF" }.take(64); error = null },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("64-character recovery code") },
+                                singleLine = true,
+                                enabled = !busy
+                            )
+                        }
                         OutlinedTextField(
-                            value = confirmation,
-                            onValueChange = { confirmation = it; error = null },
+                            value = password,
+                            onValueChange = { password = it; error = null },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Confirm password") },
+                            label = {
+                                Text(
+                                    when {
+                                        recoveryMode -> "New App Lock password"
+                                        configured -> "App Lock password"
+                                        else -> "Create password"
+                                    }
+                                )
+                            },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             enabled = !busy
                         )
-                    }
-                    if (error != null) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(error!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                    }
-                    Spacer(Modifier.height(18.dp))
-                    Button(
-                        onClick = {
-                            if (busy) return@Button
-                            busy = true
-                            error = null
-                            val entered = password
-                            val repeated = confirmation
-                            scope.launch {
-                                val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    runCatching {
-                                        if (configured) {
-                                            repository.verify(entered.toCharArray())
-                                        } else {
-                                            repository.setup(entered.toCharArray(), repeated.toCharArray())
-                                            true
+                        if (!configured || recoveryMode) {
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = confirmation,
+                                onValueChange = { confirmation = it; error = null },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Confirm password") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                enabled = !busy
+                            )
+                        }
+                        if (error != null) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(error!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Button(
+                            onClick = {
+                                if (busy) return@Button
+                                busy = true
+                                error = null
+                                val entered = password
+                                val repeated = confirmation
+                                val recovery = recoveryInput
+                                scope.launch {
+                                    val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        runCatching {
+                                            when {
+                                                recoveryMode -> repository.recover(
+                                                    recovery.toCharArray(),
+                                                    entered.toCharArray(),
+                                                    repeated.toCharArray()
+                                                )
+                                                configured -> {
+                                                    if (repository.verify(entered.toCharArray())) "UNLOCKED" else null
+                                                }
+                                                else -> repository.setup(entered.toCharArray(), repeated.toCharArray())
+                                            }
                                         }
                                     }
-                                }
-                                busy = false
-                                password = ""
-                                confirmation = ""
-                                result.onSuccess { valid ->
-                                    if (valid) {
-                                        configured = true
-                                        onUnlocked()
-                                    } else {
-                                        error = "Incorrect password. Try again."
+                                    busy = false
+                                    password = ""
+                                    confirmation = ""
+                                    recoveryInput = ""
+                                    result.onSuccess { value ->
+                                        when {
+                                            value == null -> error = "Incorrect password. Try again."
+                                            value == "UNLOCKED" -> onUnlocked()
+                                            else -> {
+                                                configured = true
+                                                issuedRecoveryCode = value
+                                            }
+                                        }
+                                    }.onFailure { failure ->
+                                        error = failure.message ?: "Unable to recover or verify App Lock."
                                     }
-                                }.onFailure { failure ->
-                                    error = failure.message ?: "Unable to set up or verify App Lock."
                                 }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy &&
+                                password.isNotEmpty() &&
+                                confirmation.isNotEmpty().let { hasConfirmation -> (configured && !recoveryMode) || hasConfirmation } &&
+                                (!recoveryMode || recoveryInput.length == 64)
+                        ) {
+                            if (busy) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                            } else {
+                                Text(
+                                    when {
+                                        recoveryMode -> "Recover App Lock"
+                                        configured -> "Unlock"
+                                        else -> "Create App Lock"
+                                    }
+                                )
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy && password.isNotEmpty() && (configured || confirmation.isNotEmpty())
-                    ) {
-                        if (busy) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-                        } else {
-                            Text(if (configured) "Unlock" else "Create App Lock")
+                        }
+                        if (configured) {
+                            TextButton(
+                                onClick = {
+                                    recoveryMode = !recoveryMode
+                                    password = ""
+                                    confirmation = ""
+                                    recoveryInput = ""
+                                    error = null
+                                },
+                                enabled = !busy
+                            ) {
+                                Text(if (recoveryMode) "Back to password unlock" else "Forgot App Lock password?")
+                            }
                         }
                     }
                 }
