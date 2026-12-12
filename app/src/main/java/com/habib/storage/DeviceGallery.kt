@@ -475,12 +475,12 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = { imageRotation = (imageRotation + 90f) % 360f }) {
-                            Icon(Icons.Default.RotateRight, contentDescription = "Rotate image", tint = Color.White)
+                            Text("↻", color = Color.White, fontSize = 24.sp)
                         }
                         IconButton(onClick = {
                             imageScale = 1f; imageOffsetX = 0f; imageOffsetY = 0f; imageRotation = 0f
                         }) {
-                            Icon(Icons.Default.ZoomOutMap, contentDescription = "Reset zoom", tint = Color.White)
+                            Text("1:1", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -490,7 +490,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { requestDelete(listOf(item)) }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete file", tint = Color.White)
+                        Text("Delete", color = Color.White, fontSize = 12.sp)
                     }
                     IconButton(onClick = { previewItem = null }) {
                         Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White)
