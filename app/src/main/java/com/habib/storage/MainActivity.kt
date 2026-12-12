@@ -221,53 +221,7 @@ private fun PageHeader(title: String, subtitle: String) {
 }
 
 @Composable
-private fun GalleryScreen() {
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("Gallery", "Your photos and videos in one place")
-        var selected by remember { mutableStateOf("Photos") }
-        Row(Modifier.fillMaxWidth().background(Color.White), horizontalArrangement = Arrangement.SpaceEvenly) {
-            listOf("Photos", "Videos", "Albums").forEach { label ->
-                TextButton(onClick = { selected = label }) {
-                    Text(label, color = if (selected == label) Blue else Muted, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        Column(
-            Modifier.fillMaxSize().padding(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                when (selected) {
-                    "Videos" -> Icons.Default.VideoLibrary
-                    "Albums" -> Icons.Default.Collections
-                    else -> Icons.Default.PhotoLibrary
-                },
-                contentDescription = null,
-                tint = Blue,
-                modifier = Modifier.size(56.dp)
-            )
-            Spacer(Modifier.height(14.dp))
-            Text(
-                when (selected) {
-                    "Videos" -> "Device video browsing is not available yet"
-                    "Albums" -> "Device albums are not available yet"
-                    else -> "Device photo browsing is not available yet"
-                },
-                color = Ink,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Your actual media will appear here when Gallery access is implemented. No sample items are shown.",
-                color = Muted,
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center
-            )
-        }
-    }
-}
+private fun GalleryScreen() = DeviceGalleryScreen()
 
 @Composable
 private fun FoldersScreen() {
