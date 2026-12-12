@@ -56,11 +56,24 @@ fun SharedMediaPreviewDialog(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             when {
-                isPdf && source is PreviewMediaSource.FileSource -> {
+                isPdf -> {
                     AndroidView(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 420.dp, max = 680.dp).padding(8.dp),
-                        factory = { context -> SharedPdfPreviewView(context, source.file) },
-                        onRelease = { it.close() }
+                        factory = { context ->
+                            when (source) {
+                                is PreviewMediaSource.FileSource -> SharedPdfPreviewView(context, source.file)
+                                is PreviewMediaSource.UriSource -> {
+                                    val descriptor = context.contentResolver.openFileDescriptor(source.uri, "r")
+                                    if (descriptor != null) SharedPdfPreviewView(context, descriptor)
+                                    else TextView(context).apply {
+                                        text = "This PDF cannot be opened by the selected file provider."
+                                        setTextColor(android.graphics.Color.WHITE)
+                                        gravity = Gravity.CENTER
+                                    }
+                                }
+                            }
+                        },
+                        onRelease = { view -> (view as? SharedPdfPreviewView)?.close() }
                     )
                 }
                 isVideo -> {
@@ -153,8 +166,16 @@ fun SharedMediaPreviewDialog(
     }
 }
 
-private class SharedPdfPreviewView(context: android.content.Context, file: java.io.File) : LinearLayout(context) {
-    private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+private class SharedPdfPreviewView private constructor(
+    context: android.content.Context,
+    private val descriptor: ParcelFileDescriptor
+) : LinearLayout(context) {
+    constructor(context: android.content.Context, file: java.io.File) :
+        this(context, ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
+
+    constructor(context: android.content.Context, descriptor: ParcelFileDescriptor, fromUri: Boolean = true) :
+        this(context, descriptor)
+
     private val renderer = PdfRenderer(descriptor)
     private val pageImage = ImageView(context)
     private val pageLabel = TextView(context)
@@ -178,11 +199,21 @@ private class SharedPdfPreviewView(context: android.content.Context, file: java.
         if (closed || index !in 0 until renderer.pageCount) return
         pageIndex = index
         val page = renderer.openPage(index)
-        val bitmap = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
+        val maxDimension = maxOf(page.width, page.height).coerceAtLeast(1)
+        val renderScale = minOf(2f, 2048f / maxDimension)
+        val bitmapWidth = (page.width * renderScale).toInt().coerceAtLeast(1)
+        val bitmapHeight = (page.height * renderScale).toInt().coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(android.graphics.Color.WHITE)
-        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-        page.close()
+        try {
+            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        } finally {
+            page.close()
+        }
+        val previousBitmap = pageImage.drawable
         pageImage.setImageBitmap(bitmap)
+        (previousBitmap as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            ?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
         pageLabel.text = "Page ${index + 1} / ${renderer.pageCount}"
     }
     fun close() {
