@@ -114,7 +114,6 @@ private fun HabibStorageApp() {
                 when (page) {
                     "Home" -> HomeScreen { page = it }
                     "Gallery" -> GalleryScreen()
-                    "Cloud Gallery" -> CloudGalleryScreen { page = it }
                     "Folders" -> FoldersScreen()
                     "Backup" -> BackupScreen { page = it }
                     "Settings" -> SettingsScreen { page = it }
@@ -176,7 +175,6 @@ private fun HomeScreen(navigate: (String) -> Unit) {
             Spacer(Modifier.height(15.dp))
             val shortcuts = listOf(
                 Triple("Gallery", "Browse device media", Icons.Default.Photo),
-                Triple("Cloud Gallery", "Browse encrypted cloud files", Icons.Default.CloudQueue),
                 Triple("Folders", "Browse local files", Icons.Default.Folder),
                 Triple("Backup", "Not configured", Icons.Default.VerifiedUser),
                 Triple("Private Vault", "Setup pending", Icons.Default.Lock)
@@ -247,61 +245,6 @@ private fun PageHeader(title: String, subtitle: String) {
 
 @Composable
 private fun GalleryScreen() = DeviceGalleryScreen()
-
-@Composable
-private fun CloudGalleryScreen(navigate: (String) -> Unit) {
-    var filter by remember { mutableStateOf("All") }
-    val filters = listOf("All", "Photos", "Videos", "Documents", "Other")
-    Column(Modifier.fillMaxSize().background(Color(0xFFF7F9FE))) {
-        PageHeader("Cloud Gallery", "Your encrypted files stored remotely")
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            filters.forEach { item ->
-                val selected = filter == item
-                TextButton(
-                    onClick = { filter = item },
-                    colors = ButtonDefaults.textButtonColors(contentColor = if (selected) Blue else Muted)
-                ) {
-                    Text(if (selected) "• $item" else item, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-                }
-            }
-        }
-        Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
-            Card(
-                Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(Icons.Default.CloudQueue, null, tint = Blue, modifier = Modifier.size(52.dp))
-                    Spacer(Modifier.height(12.dp))
-                    Text("No cloud files available yet", color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "This gallery will show your encrypted photos, videos, documents and other files from connected Google Drive and Telegram accounts. Nothing is stored here until a real encrypted upload and catalogue sync are connected.",
-                        color = Muted,
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedButton(onClick = { navigate("Cloud Accounts") }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Cloud, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Manage Cloud Accounts")
-                    }
-                    TextButton(onClick = { navigate("Upload Manager") }) {
-                        Text("Choose files for upload")
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun FoldersScreen() {
