@@ -333,7 +333,7 @@ private fun FoldersScreen() {
                                 Icon(if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile, null, tint = Blue)
                                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                                     Text(entry.name, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    Text(if (entry.isDirectory) "Folder" else formatGallerySize(entry.sizeBytes), color = Muted, fontSize = 11.sp)
+                                    Text(if (entry.isDirectory) "Folder" else formatDocumentSize(entry.sizeBytes), color = Muted, fontSize = 11.sp)
                                 }
                                 if (entry.isDirectory) Icon(Icons.Default.ChevronRight, null, tint = Muted)
                             }
@@ -385,6 +385,19 @@ private data class DeviceDocumentEntry(
     val isDirectory: Boolean,
     val sizeBytes: Long
 )
+
+private fun formatDocumentSize(bytes: Long): String {
+    if (bytes <= 0L) return "Size unavailable"
+    if (bytes < 1024L) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var index = -1
+    do {
+        value /= 1024.0
+        index++
+    } while (value >= 1024.0 && index < units.lastIndex)
+    return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
+}
 
 @Composable
 private fun AccountRow(name: String, status: String, brand: String) {
