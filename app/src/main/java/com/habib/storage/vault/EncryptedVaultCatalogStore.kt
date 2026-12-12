@@ -176,6 +176,64 @@ class EncryptedVaultCatalogStore(
         }
     }
 
+    /**
+     * Atomically inserts or replaces one newly imported Vault file while holding
+     * the catalogue lock for the complete read-modify-write transaction.
+     */
+    fun putFile(file: VaultCatalogFile, passphrase: CharArray) {
+        var encrypted: ByteArray? = null
+        var decoded: ByteArray? = null
+        var plaintext: ByteArray? = null
+        var temp: File? = null
+        try {
+            withCatalogLock(createParent = true) {
+                val existing = if (catalogFile.isFile) {
+                    encrypted = catalogFile.readBytes()
+                    if (requireNotNull(encrypted).size > MAX_CATALOG_FILE_BYTES) {
+                        throw IOException("Vault catalogue exceeds the supported size.")
+                    }
+                    val output = WipingByteArrayOutputStream()
+                    try {
+                        crypto.decrypt(ByteArrayInputStream(requireNotNull(encrypted)), output, passphrase)
+                        decoded = output.copyBytes()
+                        decode(requireNotNull(decoded))
+                    } finally {
+                        output.wipe()
+                    }
+                } else {
+                    VaultCatalog()
+                }
+                val updated = VaultCatalogMutations.putFile(existing, file)
+                val parent = requireNotNull(catalogFile.absoluteFile.parentFile)
+                plaintext = encode(updated)
+                val tempFile = File(parent, catalogFile.name + ".tmp")
+                temp = tempFile
+                FileOutputStream(tempFile).use { output ->
+                    crypto.encrypt(ByteArrayInputStream(requireNotNull(plaintext)), output, passphrase)
+                    output.fd.sync()
+                }
+                try {
+                    Files.move(
+                        tempFile.toPath(), catalogFile.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
+                    )
+                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                    Files.move(
+                        tempFile.toPath(), catalogFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING
+                    )
+                }
+                temp = null
+            }
+        } finally {
+            encrypted?.fill(0)
+            decoded?.fill(0)
+            plaintext?.fill(0)
+            temp?.delete()
+            passphrase.fill(0.toChar())
+        }
+    }
+
     fun save(catalog: VaultCatalog, passphrase: CharArray) {
         var plaintext: ByteArray? = null
         var temp: File? = null
