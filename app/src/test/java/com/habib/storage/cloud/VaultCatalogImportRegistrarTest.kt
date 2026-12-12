@@ -2,6 +2,9 @@ package com.habib.storage.cloud
 
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultCatalogFile
+import com.habib.storage.vault.VaultEncryptedStagedFileStore
+import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -87,4 +90,37 @@ class VaultCatalogImportRegistrarTest {
             directory.deleteRecursively()
         }
     }
+    @Test
+    fun stagedObjectReferenceAndSizesArePersistedWithEnrollment() {
+        val directory = Files.createTempDirectory("vault-import-staged").toFile()
+        try {
+            val catalogStore = EncryptedVaultCatalogStore(File(directory, "catalog.bin"))
+            val stagedDirectory = File(directory, "private-staged").apply { mkdirs() }
+            val stagedStore = VaultEncryptedStagedFileStore(stagedDirectory)
+            val sourceBytes = ByteArray(4096) { (it % 251).toByte() }
+            val staged = stagedStore.store(
+                ByteArrayInputStream(sourceBytes),
+                passphrase.toCharArray()
+            )
+            val registrar = VaultCatalogImportRegistrar(catalogStore) {
+                BackupSettings(mode = BackupSettings.MODE_MANUAL_ONLY)
+            }
+
+            val registered = registrar.registerStagedFile(
+                file("staged-file").copy(originalSizeBytes = sourceBytes.size.toLong()),
+                staged,
+                passphrase.toCharArray()
+            )
+            val restored = catalogStore.load(passphrase.toCharArray()).files.single()
+
+            assertEquals(staged.objectId, registered.localEncryptedObjectId)
+            assertEquals(staged.objectId, restored.localEncryptedObjectId)
+            assertEquals(staged.encryptedSizeBytes, restored.encryptedObjectSizeBytes)
+            assertNull(restored.automaticEnrollmentGenerationAtAdd)
+            assertTrue(File(stagedDirectory, "${staged.objectId}.vault").isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
