@@ -479,8 +479,12 @@ private fun DeviceMediaGrid(
                             Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(25.dp).clip(RoundedCornerShape(50))
                                 .background(if (selected) Color(0xFF0866E8) else Color(0x99000000)),
                                 contentAlignment = Alignment.Center) {
-                                Icon(if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                                    if (selected) "Selected" else "Not selected", tint = Color.White, modifier = Modifier.size(17.dp))
+                                Text(
+                                    if (selected) "✓" else "○",
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
