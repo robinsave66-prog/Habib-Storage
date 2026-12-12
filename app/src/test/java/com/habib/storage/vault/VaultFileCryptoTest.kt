@@ -83,7 +83,7 @@ class VaultFileCryptoTest {
             )
         }
 
-        // Header is 116 bytes; alter the first chunk's authenticated ciphertext.
+        // Header is 120 bytes; alter the first chunk's authenticated ciphertext.
         val corrupted = encrypted.copyOf()
         corrupted[125] = (corrupted[121].toInt() xor 0x40).toByte()
         assertThrows(Exception::class.java) {
@@ -98,4 +98,45 @@ class VaultFileCryptoTest {
         encrypted.fill(0)
         corrupted.fill(0)
     }
+
+    @Test
+    fun clearsPassphraseWhenDecryptRejectsMalformedHeaderOrWrongPassword() {
+        val crypto = VaultFileCrypto()
+        val malformedPassword = "long enough vault password".toCharArray()
+        assertThrows(Exception::class.java) {
+            crypto.decrypt(
+                ByteArrayInputStream(byteArrayOf(1, 2, 3)),
+                ByteArrayOutputStream(),
+                malformedPassword
+            )
+        }
+        assertArrayEquals(CharArray(malformedPassword.size), malformedPassword)
+
+        val encrypted = ByteArrayOutputStream()
+        crypto.encrypt(
+            ByteArrayInputStream(byteArrayOf(4, 5, 6)),
+            encrypted,
+            "correct vault password".toCharArray()
+        )
+        val wrongPassword = "incorrect vault password".toCharArray()
+        assertThrows(Exception::class.java) {
+            crypto.decrypt(
+                ByteArrayInputStream(encrypted.toByteArray()),
+                ByteArrayOutputStream(),
+                wrongPassword
+            )
+        }
+        assertArrayEquals(CharArray(wrongPassword.size), wrongPassword)
+    }
+
+    @Test
+    fun clearsPassphraseWhenEncryptRejectsShortPassword() {
+        val crypto = VaultFileCrypto()
+        val shortPassword = "short".toCharArray()
+        assertThrows(IllegalArgumentException::class.java) {
+            crypto.encrypt(ByteArrayInputStream(byteArrayOf()), ByteArrayOutputStream(), shortPassword)
+        }
+        assertArrayEquals(CharArray(shortPassword.size), shortPassword)
+    }
+
 }
