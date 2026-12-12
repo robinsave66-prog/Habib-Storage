@@ -5,6 +5,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,6 +24,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImage
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,6 +53,11 @@ fun VaultScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showPasswordDialog by remember { mutableStateOf(false) }
+    var previewFile by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var previewPassword by remember { mutableStateOf(\"\") }
+    var previewing by remember { mutableStateOf(false) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+    var previewContentFile by remember { mutableStateOf<java.io.File?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
@@ -118,6 +127,127 @@ fun VaultScreen() {
                 // Clear the UI-owned password buffer even if the coroutine is cancelled.
                 passphrase.fill('\u0000')
                 busy = false
+            }
+        }
+    }
+
+    DisposableEffect(previewContentFile) {
+        val activePreview = previewContentFile
+        onDispose { activePreview?.delete() }
+    }
+
+    if (previewFile != null && previewContentFile == null) {
+        val selected = previewFile!!
+        val isImage = selected.encryptedMimeType?.startsWith("image/") == true
+        AlertDialog(
+            onDismissRequest = { if (!previewing) { previewFile = null; previewPassword = ""; previewError = null } },
+            title = { Text("Secure Preview") },
+            text = {
+                Column {
+                    Text(
+                        when {
+                            !isImage -> "In-app preview is currently available for image files. Other file types will be added in a later step."
+                            selected.localEncryptedObjectId == null -> "This file has no local encrypted copy. Reconnect the storage provider before previewing it."
+                            else -> "Enter your Vault password. The image will be decrypted only into temporary app-private cache and removed when you close the preview."
+                        },
+                        color = VaultMuted,
+                        fontSize = 12.sp
+                    )
+                    if (isImage && selected.localEncryptedObjectId != null) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = previewPassword,
+                            onValueChange = { previewPassword = it; previewError = null },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Vault password") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            enabled = !previewing
+                        )
+                    }
+                    previewError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                    if (previewing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                if (isImage && selected.localEncryptedObjectId != null) {
+                    TextButton(
+                        enabled = !previewing && previewPassword.length >= 12,
+                        onClick = {
+                            val entered = previewPassword.toCharArray()
+                            previewPassword = ""
+                            previewing = true
+                            scope.launch {
+                                try {
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            factory.decryptImagePreview(
+                                                selected.localEncryptedObjectId!!,
+                                                entered.copyOf()
+                                            )
+                                        }
+                                    }
+                                    result.onSuccess { previewContentFile = it }
+                                        .onFailure { previewError = it.message ?: "Unable to decrypt this image." }
+                                } finally {
+                                    entered.fill('\\u0000')
+                                    previewing = false
+                                }
+                            }
+                        }
+                    ) { Text("Preview") }
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !previewing, onClick = {
+                    previewFile = null
+                    previewPassword = ""
+                    previewError = null
+                }) { Text("Close") }
+            }
+        )
+    }
+
+    if (previewContentFile != null && previewFile != null) {
+        Dialog(onDismissRequest = {
+            previewContentFile?.delete()
+            previewContentFile = null
+            previewFile = null
+            previewPassword = ""
+        }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF101827)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            previewFile!!.encryptedName,
+                            modifier = Modifier.weight(1f),
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        TextButton(onClick = {
+                            previewContentFile?.delete()
+                            previewContentFile = null
+                            previewFile = null
+                            previewPassword = ""
+                        }) { Text("Close", color = Color.White) }
+                    }
+                    AsyncImage(
+                        model = previewContentFile,
+                        contentDescription = "Private image preview",
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                    Text(
+                        "Temporary decrypted preview — stored only in app-private cache.",
+                        color = Color.White.copy(alpha = .7f),
+                        fontSize = 10.sp
+                    )
+                }
             }
         }
     }
@@ -228,7 +358,7 @@ fun VaultScreen() {
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(catalog!!.files, key = { it.fileId }) { file -> VaultFileRow(file) }
+                    items(catalog!!.files, key = { it.fileId }) { file -> VaultFileRow(file) { previewFile = file; previewPassword = \"\"; previewError = null } }
                 }
             }
             TextButton(onClick = { catalog = null; message = null; error = null }) {
