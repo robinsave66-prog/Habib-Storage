@@ -477,7 +477,7 @@ private fun FoldersScreen() {
                         PdfDocumentPreview(uri = documentUri)
                     }
                     entry.name.substringAfterLast('.', "").lowercase() in setOf("docx", "xlsx", "pptx", "rtf") && documentUri != null -> {
-                        OfficeDocumentPreview(uri = documentUri, extension = entry.name.substringAfterLast('.', "").lowercase())
+                        OfficeDocumentPreview(uri = documentUri, extension = entry.name.substringAfterLast('.', "").lowercase(), modifier = Modifier.weight(1f).fillMaxWidth())
                     }
                     (mimeType.startsWith("text/") || mimeType == "application/json" ||
                         entry.name.substringAfterLast('.', "").lowercase() in setOf("txt", "csv", "log", "json", "xml", "md")) && documentUri != null -> {
@@ -1148,7 +1148,7 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
 
 
 @Composable
-private fun OfficeDocumentPreview(uri: Uri, extension: String) {
+private fun OfficeDocumentPreview(uri: Uri, extension: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val preview by produceState<String?>(initialValue = null, uri, extension) {
         value = withContext(kotlinx.coroutines.Dispatchers.IO) {
