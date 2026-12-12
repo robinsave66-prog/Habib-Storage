@@ -3,8 +3,11 @@ package com.habib.storage.security
 import android.content.Context
 import android.util.Base64
 import com.habib.storage.cloud.VaultKeyDerivation
+import com.habib.storage.cloud.VaultKdfHeader
 import java.security.MessageDigest
 import java.security.SecureRandom
+
+private const val APP_LOCK_SALT_LENGTH = 16
 
 /**
  * Local app-entry lock. This credential is separate from both real and decoy
@@ -23,11 +26,8 @@ class AppLockRepository(context: Context) {
         require(password.size >= MIN_PASSWORD_LENGTH) {
             "App password must contain at least $MIN_PASSWORD_LENGTH characters."
         }
-        val salt = ByteArray(VaultKeyDerivationSaltLength).also { SecureRandom().nextBytes(it) }
-        val header = com.habib.storage.cloud.VaultKdfHeader(
-            com.habib.storage.cloud.VaultKdfHeader.CURRENT_FORMAT_VERSION,
-            salt
-        )
+        val salt = ByteArray(APP_LOCK_SALT_LENGTH).also { SecureRandom().nextBytes(it) }
+        val header = VaultKdfHeader(VaultKdfHeader.CURRENT_FORMAT_VERSION, salt)
         val key = kdf.deriveKey(password, header)
         try {
             val verifier = MessageDigest.getInstance("SHA-256").digest(
@@ -39,8 +39,8 @@ class AppLockRepository(context: Context) {
                 .apply()
         } finally {
             key.fill(0)
-            password.fill('\u0000')
-            confirmation.fill('\u0000')
+            password.fill('\\u0000')
+            confirmation.fill('\\u0000')
         }
     }
 
@@ -50,11 +50,8 @@ class AppLockRepository(context: Context) {
         return try {
             val salt = Base64.decode(saltText, Base64.NO_WRAP)
             val expected = Base64.decode(verifierText, Base64.NO_WRAP)
-            if (salt.size != VaultKdfDerivationSaltLength || expected.size != 32) return false
-            val header = com.habib.storage.cloud.VaultKdfHeader(
-                com.habib.storage.cloud.VaultKdfHeader.CURRENT_FORMAT_VERSION,
-                salt
-            )
+            if (salt.size != APP_LOCK_SALT_LENGTH || expected.size != 32) return false
+            val header = VaultKdfHeader(VaultKdfHeader.CURRENT_FORMAT_VERSION, salt)
             val key = kdf.deriveKey(password, header)
             try {
                 val actual = MessageDigest.getInstance("SHA-256").digest(
@@ -67,13 +64,12 @@ class AppLockRepository(context: Context) {
         } catch (_: Exception) {
             false
         } finally {
-            password.fill('\u0000')
+            password.fill('\\u0000')
         }
     }
 
     companion object {
         const val MIN_PASSWORD_LENGTH = 12
-        private const val VaultKeyDerivationSaltLength = 16
         private const val KEY_SALT = "salt_v1"
         private const val KEY_VERIFIER = "verifier_v1"
         private const val APP_LOCK_CONTEXT = "HabibStorage/AppEntryLock/v1"
