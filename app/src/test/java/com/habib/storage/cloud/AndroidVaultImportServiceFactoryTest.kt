@@ -101,4 +101,29 @@ class AndroidVaultImportServiceFactoryTest {
         assertFalse(preview.exists())
     }
 
+
+    @Test
+    fun videoPreviewDecryptsToPrivateCacheWithVideoExtensionAndCanBeDeleted() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val payload = ByteArray(4096) { (it % 251).toByte() }
+        val imported = factory.create().import(
+            source = ByteArrayInputStream(payload),
+            displayName = "private-clip.mp4",
+            mimeType = "video/mp4",
+            vaultPassphrase = "correct horse battery".toCharArray()
+        )
+        val catalog = factory.openCatalog("correct horse battery".toCharArray())
+        val objectId = requireNotNull(catalog.files.single { it.fileId == imported.fileId }.localEncryptedObjectId)
+
+        val preview = factory.decryptVideoPreview(objectId, "mp4", "correct horse battery".toCharArray())
+        assertEquals(payload.toList(), preview.readBytes().toList())
+        assertEquals(File(context.cacheDir, "private_vault_previews").canonicalFile, preview.parentFile?.canonicalFile)
+        assertTrue(preview.isFile)
+        assertEquals("mp4", preview.extension)
+
+        assertTrue(preview.delete())
+        assertFalse(preview.exists())
+    }
+
 }
