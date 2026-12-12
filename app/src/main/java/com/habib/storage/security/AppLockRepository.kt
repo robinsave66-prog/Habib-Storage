@@ -39,8 +39,8 @@ class AppLockRepository(context: Context) {
                 .apply()
         } finally {
             key.fill(0)
-            password.fill('\\u0000')
-            confirmation.fill('\\u0000')
+            password.fill('\u0000')
+            confirmation.fill('\u0000')
         }
     }
 
@@ -64,7 +64,7 @@ class AppLockRepository(context: Context) {
         } catch (_: Exception) {
             false
         } finally {
-            password.fill('\\u0000')
+            password.fill('\u0000')
         }
     }
 
