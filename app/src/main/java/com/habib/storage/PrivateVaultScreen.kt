@@ -383,8 +383,8 @@ fun VaultScreen() {
 }
 
 @Composable
-private fun VaultFileRow(file: VaultCatalogFile) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+private fun VaultFileRow(file: VaultCatalogFile, onPreview: () -> Unit) {
+    Card(modifier = Modifier.clickable(onClick = onPreview), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
         Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Photo, null, tint = VaultBlue, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(10.dp))
