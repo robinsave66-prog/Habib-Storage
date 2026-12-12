@@ -23,7 +23,7 @@ class VaultEncryptedStagedFileStoreTest {
 
             assertEquals(original.size.toLong(), stored.originalSizeBytes)
             assertTrue(stored.encryptedSizeBytes > stored.originalSizeBytes)
-            assertTrue(password.all { it == '\\u0000' })
+            assertTrue(password.all { it == '\u0000' })
             val files = directory.listFiles()!!.toList()
             assertEquals(1, files.size)
             assertTrue(files.single().name.endsWith(".vault"))
@@ -50,7 +50,7 @@ class VaultEncryptedStagedFileStoreTest {
             assertThrows(IllegalArgumentException::class.java) {
                 VaultEncryptedStagedFileStore(directory).store(ByteArrayInputStream(byteArrayOf(1, 2)), password)
             }
-            assertTrue(password.all { it == '\\u0000' })
+            assertTrue(password.all { it == '\u0000' })
             assertEquals(0, directory.listFiles()!!.size)
         } finally {
             directory.deleteRecursively()
