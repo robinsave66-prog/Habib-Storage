@@ -1220,9 +1220,12 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
         val target = selectedEntry ?: return@produceState
         value = withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                context.contentResolver.openInputStream(uri)?.use { source ->
-                    ZipInputStream(java.io.BufferedInputStream(source)).use { zip ->
+                val source = context.contentResolver.openInputStream(uri)
+                    ?: error("Cannot open ZIP archive")
+                source.use { input ->
+                    ZipInputStream(java.io.BufferedInputStream(input)).use { zip ->
                         var entry = zip.nextEntry
+                        var extracted: ByteArray? = null
                         while (entry != null) {
                             if (entry.name == target && !entry.isDirectory) {
                                 val output = java.io.ByteArrayOutputStream()
@@ -1235,13 +1238,15 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
                                     require(total <= 20 * 1024 * 1024) { "Entry exceeds the 20 MB preview limit" }
                                     output.write(buffer, 0, count)
                                 }
-                                return@use output.toByteArray()
+                                extracted = output.toByteArray()
+                                break
                             }
                             zip.closeEntry()
                             entry = zip.nextEntry
                         }
+                        extracted ?: error("ZIP entry not found")
                     }
-                } ?: error("Cannot open ZIP archive")
+                }
             }.getOrNull()
         }
     }
