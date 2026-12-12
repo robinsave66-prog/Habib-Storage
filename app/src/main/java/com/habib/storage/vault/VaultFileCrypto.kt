@@ -48,7 +48,7 @@ class VaultFileCrypto(
                 saltForHeader.fill(0)
                 throw error
             } finally {
-                saltForHeader.fill(0)
+                kdfHeader.salt.fill(0)
             }
             val fileId = randomBytes(FILE_ID_LENGTH)
             val fileKey = randomBytes(KEY_LENGTH)
