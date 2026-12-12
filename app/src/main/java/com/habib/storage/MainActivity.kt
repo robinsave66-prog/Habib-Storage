@@ -1286,6 +1286,12 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
                     extension in setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf") -> {
                         ArchiveOfficeEntryPreview(selectedBytes!!, extension)
                     }
+                    extension in setOf("mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "amr") -> {
+                        ArchiveAudioEntryPreview(selectedBytes!!, extension, selectedEntry!!.substringAfterLast('/'))
+                    }
+                    extension in setOf("mp4", "3gp", "mkv", "webm") -> {
+                        ArchiveVideoEntryPreview(selectedBytes!!, extension)
+                    }
                     else -> Text("This ZIP entry is selected, but its in-app preview format is not supported yet. Return to the archive or use Open with another app for the original ZIP.",
                         color = Color.White, modifier = Modifier.padding(16.dp))
                 }
@@ -1319,6 +1325,136 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
             Text("Tap a text or image file to preview it. Individual entry preview is limited to 20 MB.",
                 color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.padding(12.dp))
         }
+    }
+}
+
+@Composable
+private fun ArchiveAudioEntryPreview(bytes: ByteArray, extension: String, displayName: String) {
+    val context = LocalContext.current
+    val tempFile by produceState<java.io.File?>(initialValue = null, bytes, extension) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                java.io.File.createTempFile("habib_zip_audio_", ".$extension", context.cacheDir).also { it.writeBytes(bytes) }
+            }.getOrNull()
+        }
+    }
+    DisposableEffect(tempFile) { onDispose { tempFile?.delete() } }
+    var player by remember(tempFile) { mutableStateOf<MediaPlayer?>(null) }
+    var prepared by remember(tempFile) { mutableStateOf(false) }
+    var playing by remember(tempFile) { mutableStateOf(false) }
+    var duration by remember(tempFile) { mutableIntStateOf(0) }
+    var position by remember(tempFile) { mutableIntStateOf(0) }
+    var failed by remember(tempFile) { mutableStateOf(false) }
+
+    DisposableEffect(tempFile) {
+        val file = tempFile
+        if (file == null) return@DisposableEffect onDispose { }
+        val media = MediaPlayer()
+        player = media
+        try {
+            media.setDataSource(file.absolutePath)
+            media.setOnPreparedListener { duration = it.duration.coerceAtLeast(0); prepared = true }
+            media.setOnCompletionListener { playing = false; position = duration }
+            media.setOnErrorListener { _, _, _ -> failed = true; playing = false; true }
+            media.prepareAsync()
+        } catch (_: Exception) { failed = true }
+        onDispose {
+            runCatching { if (media.isPlaying) media.stop() }
+            media.release()
+            player = null
+        }
+    }
+    LaunchedEffect(player, prepared, playing) {
+        while (prepared && playing) {
+            position = runCatching { player?.currentPosition ?: position }.getOrDefault(position)
+            kotlinx.coroutines.delay(400)
+        }
+    }
+    fun time(ms: Int) = String.format(java.util.Locale.US, "%d:%02d", ms.coerceAtLeast(0) / 60000, (ms.coerceAtLeast(0) / 1000) % 60)
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Default.AudioFile, null, tint = Color(0xFF8AB4FF), modifier = Modifier.size(72.dp))
+        Spacer(Modifier.height(14.dp))
+        Text(displayName, color = Color.White, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(20.dp))
+        when {
+            tempFile == null -> CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            failed -> Text("Unable to play this audio entry. The format may not be supported by this device.", color = Color(0xFFFFB4AB), textAlign = TextAlign.Center)
+            !prepared -> CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            else -> {
+                Slider(value = position.coerceIn(0, duration.coerceAtLeast(1)).toFloat(), onValueChange = {
+                    position = it.toInt()
+                    runCatching { player?.seekTo(position) }
+                }, valueRange = 0f..duration.coerceAtLeast(1).toFloat(), enabled = duration > 0)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(time(position), color = Color.LightGray, fontSize = 12.sp)
+                    Text(time(duration), color = Color.LightGray, fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+                FilledIconButton(onClick = {
+                    runCatching {
+                        val active = player ?: return@runCatching
+                        if (active.isPlaying) { active.pause(); playing = false }
+                        else {
+                            if (position >= duration && duration > 0) { active.seekTo(0); position = 0 }
+                            active.start(); playing = true
+                        }
+                    }.onFailure { failed = true }
+                }, enabled = prepared, modifier = Modifier.size(60.dp)) {
+                    Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pause" else "Play", modifier = Modifier.size(34.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveVideoEntryPreview(bytes: ByteArray, extension: String) {
+    val context = LocalContext.current
+    val tempFile by produceState<java.io.File?>(initialValue = null, bytes, extension) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                java.io.File.createTempFile("habib_zip_video_", ".$extension", context.cacheDir).also { it.writeBytes(bytes) }
+            }.getOrNull()
+        }
+    }
+    DisposableEffect(tempFile) { onDispose { tempFile?.delete() } }
+    var videoView by remember(tempFile) { mutableStateOf<VideoView?>(null) }
+    var seekHint by remember(tempFile) { mutableStateOf("") }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (tempFile == null) {
+            CircularProgressIndicator(color = Color(0xFF8AB4FF))
+        } else {
+            AndroidView(
+                modifier = Modifier.fillMaxSize().pointerInput(videoView) {
+                    detectTapGestures(onDoubleTap = { point ->
+                        val view = videoView ?: return@detectTapGestures
+                        val delta = if (point.x < size.width / 2f) -5000 else 5000
+                        val target = (view.currentPosition + delta).coerceAtLeast(0)
+                        view.seekTo(target)
+                        seekHint = if (delta < 0) "−5 seconds" else "+5 seconds"
+                    })
+                },
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        videoView = this
+                        val controller = MediaController(ctx)
+                        controller.setAnchorView(this)
+                        setMediaController(controller)
+                        setVideoPath(tempFile!!.absolutePath)
+                        setOnPreparedListener { it.isLooping = false; start() }
+                        setOnErrorListener { _, _, _ -> seekHint = "Unable to play this video on this device"; true }
+                    }
+                },
+                update = { view -> if (view.tag != tempFile!!.absolutePath) { view.tag = tempFile!!.absolutePath; view.setVideoPath(tempFile!!.absolutePath) } }
+            )
+            if (seekHint.isNotBlank()) {
+                Text(seekHint, color = Color.White, modifier = Modifier.align(Alignment.TopCenter).padding(16.dp)
+                    .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 7.dp))
+            }
+        }
+    }
+    DisposableEffect(videoView) {
+        onDispose { runCatching { videoView?.stopPlayback() }; videoView = null }
     }
 }
 
