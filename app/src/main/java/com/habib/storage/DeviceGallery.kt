@@ -61,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.video.videoFrameMillis
 import androidx.core.content.ContextCompat
 import android.widget.MediaController
 import android.widget.VideoView
@@ -198,11 +200,15 @@ internal fun DeviceGalleryScreen() {
                                         ) {
                                             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 if (item.isVideo) {
-                                                    Icon(
-                                                        Icons.Default.VideoLibrary,
-                                                        null,
-                                                        tint = Color(0xFF0866E8),
-                                                        modifier = Modifier.size(64.dp).background(Color(0xFFEAF2FF), RoundedCornerShape(10.dp)).padding(18.dp)
+                                                    AsyncImage(
+                                                        model = ImageRequest.Builder(context)
+                                                            .data(item.uri)
+                                                            .videoFrameMillis(1_000)
+                                                            .crossfade(true)
+                                                            .build(),
+                                                        contentDescription = item.name,
+                                                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
+                                                        contentScale = ContentScale.Crop
                                                     )
                                                 } else {
                                                     AsyncImage(
@@ -260,12 +266,16 @@ internal fun DeviceGalleryScreen() {
                                 ) {
                                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                         if (item.isVideo) {
-                                            Icon(
-                                                Icons.Default.VideoLibrary,
-                                                null,
-                                                tint = Color(0xFF0866E8),
-                                                modifier = Modifier.size(64.dp).background(Color(0xFFEAF2FF), RoundedCornerShape(10.dp)).padding(18.dp)
-                                            )
+                                            AsyncImage(
+                                                        model = ImageRequest.Builder(context)
+                                                            .data(item.uri)
+                                                            .videoFrameMillis(1_000)
+                                                            .crossfade(true)
+                                                            .build(),
+                                                        contentDescription = item.name,
+                                                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
+                                                        contentScale = ContentScale.Crop
+                                                    )
                                         } else {
                                             AsyncImage(
                                                 model = item.uri,
