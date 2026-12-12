@@ -83,6 +83,7 @@ internal fun DeviceGalleryScreen() {
     var selectedTab by remember { mutableStateOf("Photos") }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
+    var sortOrder by remember { mutableStateOf("Newest") }
     var refreshKey by remember { mutableIntStateOf(0) }
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
@@ -138,6 +139,29 @@ internal fun DeviceGalleryScreen() {
                 "Photos" -> media.filterNot { it.isVideo }
                 "Videos" -> media.filter { it.isVideo }
                 else -> emptyList()
+            }
+            val sortedVisibleMedia = when (sortOrder) {
+                "Oldest" -> visibleMedia.sortedBy { it.dateAdded }
+                "Name" -> visibleMedia.sortedBy { it.name.lowercase() }
+                else -> visibleMedia.sortedByDescending { it.dateAdded }
+            }
+            if (selectedTab != "Albums") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = {
+                            sortOrder = when (sortOrder) {
+                                "Newest" -> "Oldest"
+                                "Oldest" -> "Name"
+                                else -> "Newest"
+                            }
+                        }
+                    ) {
+                        Text("Sort: $sortOrder", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
             when (selectedTab) {
                 "Albums" -> {
@@ -226,7 +250,7 @@ internal fun DeviceGalleryScreen() {
                         GalleryEmptyState(if (selectedTab == "Videos") "No videos found on this device" else "No photos found on this device")
                     } else {
                         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                            items(visibleMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
+                            items(sortedVisibleMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
                                 Card(
                                     Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
                                         previewItem = item
