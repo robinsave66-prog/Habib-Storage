@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -111,9 +112,17 @@ internal fun DeviceGalleryScreen() {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 18.dp)) {
-            Text("Gallery", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
-            Text("Browse photos and videos stored on this device", color = Color(0xFF718096), fontSize = 12.sp)
+        Row(
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Gallery", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
+                Text("Browse photos and videos stored on this device", color = Color(0xFF718096), fontSize = 12.sp)
+            }
+            IconButton(onClick = { refreshKey++ }) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh gallery", tint = Color(0xFF0866E8))
+            }
         }
         Row(
             Modifier.fillMaxWidth().background(Color.White),
