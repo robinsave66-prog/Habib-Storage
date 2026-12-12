@@ -1407,7 +1407,7 @@ private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
                         Text(selectedBytes!!.toString(Charsets.UTF_8).ifBlank { "This file is empty." }, color = Color.White,
                             modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp))
                     extension in setOf("png", "jpg", "jpeg", "webp", "gif") -> {
-                        val bitmap = remember(selectedBytes) { BitmapFactory.decodeByteArray(selectedBytes, 0, selectedBytes!!.size) }
+                        val bitmap = remember(selectedBytes) { android.graphics.BitmapFactory.decodeByteArray(selectedBytes, 0, selectedBytes!!.size) }
                         if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = selected,
                             modifier = Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Fit)
                         else Text("This image could not be decoded.", color = Color.White, modifier = Modifier.padding(16.dp))
