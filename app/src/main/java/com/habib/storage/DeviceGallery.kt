@@ -237,7 +237,10 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                 "Name" -> visibleMedia.sortedBy { it.name.lowercase() }
                 else -> visibleMedia.sortedByDescending { it.dateAdded }
             }
-            if (selectionMode && selectedTab != "Albums") {
+            val selectionCandidates = if (selectedTab == "Albums" && selectedAlbum != null) {
+                filteredMedia.filter { it.album == selectedAlbum }
+            } else sortedVisibleMedia
+            if (selectionMode && (selectedTab != "Albums" || selectedAlbum != null)) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -246,7 +249,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                     Text("${selectedMediaKeys.size} selected", color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
-                            val keys = sortedVisibleMedia.map { "${it.isVideo}-${it.id}" }.toSet()
+                            val keys = selectionCandidates.map { "${it.isVideo}-${it.id}" }.toSet()
                             selectedMediaKeys = if (keys.all { it in selectedMediaKeys }) selectedMediaKeys - keys else selectedMediaKeys + keys
                         }) { Text("Select all", color = Color(0xFF0866E8)) }
                         TextButton(onClick = {
