@@ -73,6 +73,32 @@ class EncryptedVaultCatalogStoreTest {
     }
 
     @Test
+    fun confirmedDeleteRemovesOnlyTheSelectedRemoteCopy() {
+        val file = VaultCatalogFile(
+            fileId = "local-original",
+            encryptedName = "encrypted-name",
+            createdAtEpochMillis = 10,
+            originalSizeBytes = 100,
+            encryptedObjectSizeBytes = 120,
+            destinations = listOf(
+                VaultDestinationCopy("telegram-1", "remote-1", VaultRemoteCopyStatus.VERIFIED,
+                    120, 120, 20),
+                VaultDestinationCopy("telegram-2", "remote-2", VaultRemoteCopyStatus.VERIFIED,
+                    120, 120, 21)
+            )
+        )
+        val original = VaultCatalog(listOf(file))
+        val afterDelete = VaultCatalogMutations.removeConfirmedRemoteCopy(
+            original, "local-original", "telegram-1"
+        )
+        assertEquals(2, original.files.single().destinations.size)
+        assertEquals(listOf("telegram-2"), afterDelete.files.single().destinations.map { it.accountId })
+        assertEquals(listOf(VaultDestinationUsage("telegram-2", 1, 120)),
+            VaultCatalogUsage.byDestination(afterDelete))
+        assertEquals(1, afterDelete.files.size) // the local encrypted original remains
+    }
+
+    @Test
     fun rejectsDuplicateFileAndDestinationIdentifiers() {
         val copy = VaultDestinationCopy("tg-1", null, VaultRemoteCopyStatus.QUEUED)
         assertThrows(IllegalArgumentException::class.java) {
