@@ -917,15 +917,24 @@ private fun BackupScreen(navigate: (String) -> Unit) {
     var saved by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader("Backup Settings", "Choose how and where to back up")
+        PageHeader("Backup Settings", "Choose how Private Vault files are uploaded")
         Column(Modifier.padding(18.dp)) {
-            Text("Backup Mode", color = Ink, fontWeight = FontWeight.Bold)
+            Text("When files are added to Private Vault", color = Ink, fontWeight = FontWeight.Bold)
             listOf("Manual Backup Only", "Automatic Backup Only", "Manual + Automatic Backup").forEach { option ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = mode == option, onClick = { mode = option })
                     Text(option, color = Ink, fontSize = 13.sp)
                 }
             }
+            Text(
+                when (mode) {
+                    "Manual Backup Only" -> "Files stay in the vault until you manually choose connected upload destinations."
+                    "Automatic Backup Only" -> "New vault files are queued for every enabled, connected account selected below."
+                    else -> "New vault files can upload automatically to the selected accounts; you can also start a separate manual upload."
+                },
+                color = Muted,
+                fontSize = 12.sp
+            )
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
             Text("Backup Conditions", color = Ink, fontWeight = FontWeight.Bold)
             listOf("Backup on Wi-Fi" to wifi, "Backup while Charging" to charging, "Backup on Mobile Data" to mobile).forEachIndexed { index, pair ->
@@ -938,7 +947,7 @@ private fun BackupScreen(navigate: (String) -> Unit) {
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
             Text("Automatic Backup Destinations", color = Ink, fontWeight = FontWeight.Bold)
             Text(
-                "Choose which connected accounts receive future automatic backups.",
+                "Select the connected accounts that receive automatic uploads. Each selected account gets its own upload task and status.",
                 color = Muted,
                 fontSize = 12.sp
             )
@@ -1000,7 +1009,7 @@ private fun BackupScreen(navigate: (String) -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Save Settings") }
             if (saved) {
-                Text("Automatic backup destinations saved.", color = Green, fontSize = 12.sp)
+                Text("Backup mode and automatic destinations saved.", color = Green, fontSize = 12.sp)
             }
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = { navigate("Cloud Accounts") }, modifier = Modifier.fillMaxWidth()) {
