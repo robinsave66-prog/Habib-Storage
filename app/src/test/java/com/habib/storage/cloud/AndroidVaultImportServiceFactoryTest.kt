@@ -127,6 +127,45 @@ class AndroidVaultImportServiceFactoryTest {
     }
 
 
+
+    @Test
+    fun openingAnotherPreviewDoesNotDeleteActiveOrRecentPreviewFilesAndReleaseIsScoped() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val payload = ByteArray(128) { it.toByte() }
+        val imported = factory.create().import(
+            source = ByteArrayInputStream(payload),
+            displayName = "preview-test.jpg",
+            mimeType = "image/jpeg",
+            vaultPassphrase = "correct horse battery".toCharArray()
+        )
+        val catalog = factory.openCatalog("correct horse battery".toCharArray())
+        val objectId = requireNotNull(catalog.files.single { it.fileId == imported.fileId }.localEncryptedObjectId)
+        val firstActive = factory.decryptImagePreview(objectId, "jpg", "correct horse battery".toCharArray())
+
+        val directory = File(context.cacheDir, "private_vault_previews")
+        val abandoned = File(directory, "vault-abandoned-preview.jpg").apply {
+            writeBytes(byteArrayOf(1, 2, 3))
+            setLastModified(System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000)
+        }
+        val recent = File(directory, "vault-recent-preview.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+
+        val secondActive = factory.decryptImagePreview(objectId, "jpg", "correct horse battery".toCharArray())
+
+        assertTrue("An active preview must survive another decrypt operation.", firstActive.isFile)
+        assertTrue("The newly created preview must exist.", secondActive.isFile)
+        assertFalse("Abandoned previews older than the retention period should be cleaned.", abandoned.exists())
+        assertTrue("Recent preview files must not be removed by cleanup.", recent.isFile)
+
+        factory.releasePreviewFile(firstActive)
+        assertFalse("Explicit release should delete the selected preview.", firstActive.exists())
+        assertTrue("Releasing one preview must not delete another active preview.", secondActive.isFile)
+        factory.releasePreviewFile(secondActive)
+        assertFalse(secondActive.exists())
+        recent.delete()
+    }
+
+
     @Test
     fun pdfPreviewDecryptsToPrivateCacheAndCanBeDeleted() {
         val context = ApplicationProvider.getApplicationContext<Context>()
