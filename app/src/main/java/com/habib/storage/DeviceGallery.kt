@@ -275,15 +275,29 @@ internal fun DeviceGalleryScreen() {
             ) {
                 if (item.isVideo) {
                     var activeVideoView by remember(item.uri) { mutableStateOf<VideoView?>(null) }
+                    var seekFeedback by remember(item.uri) { mutableStateOf<String?>(null) }
+                    var seekFeedbackOnLeft by remember(item.uri) { mutableStateOf(false) }
+                    var seekFeedbackKey by remember(item.uri) { mutableIntStateOf(0) }
+                    LaunchedEffect(seekFeedbackKey) {
+                        if (seekFeedback != null) {
+                            kotlinx.coroutines.delay(700)
+                            seekFeedback = null
+                        }
+                    }
                     Box(
                         Modifier.fillMaxSize().pointerInput(activeVideoView) {
                             detectTapGestures(
                                 onDoubleTap = { tap ->
                                     val player = activeVideoView
-                                    if (player != null) {
-                                        val jumpMillis = if (tap.x < size.width / 2f) -5_000 else 5_000
-                                        val target = (player.currentPosition + jumpMillis).coerceAtLeast(0)
+                                    if (player != null && player.duration > 0) {
+                                        val onLeft = tap.x < size.width / 2f
+                                        val jumpMillis = if (onLeft) -5_000 else 5_000
+                                        val target = (player.currentPosition + jumpMillis)
+                                            .coerceIn(0, player.duration)
                                         player.seekTo(target)
+                                        seekFeedbackOnLeft = onLeft
+                                        seekFeedback = if (onLeft) "−5 seconds" else "+5 seconds"
+                                        seekFeedbackKey++
                                     }
                                 }
                             )
@@ -310,6 +324,19 @@ internal fun DeviceGalleryScreen() {
                                 activeVideoView = null
                             }
                         )
+                        seekFeedback?.let { feedback ->
+                            Text(
+                                feedback,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                modifier = Modifier
+                                    .align(if (seekFeedbackOnLeft) Alignment.CenterStart else Alignment.CenterEnd)
+                                    .padding(horizontal = 28.dp, vertical = 14.dp)
+                                    .background(Color(0x99000000), RoundedCornerShape(24.dp))
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                            )
+                        }
                     }
                 } else {
                     AsyncImage(
