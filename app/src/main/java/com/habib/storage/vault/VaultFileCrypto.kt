@@ -41,7 +41,15 @@ class VaultFileCrypto(
                 "Vault passphrase must contain at least ${VaultKeyDerivation.MIN_PASSPHRASE_CHARACTERS} characters."
             }
             val kdfHeader = keyDerivation.createHeader()
-            val masterKey = keyDerivation.deriveKey(passphrase, kdfHeader)
+            val saltForHeader = kdfHeader.copySalt()
+            val masterKey = try {
+                keyDerivation.deriveKey(passphrase, kdfHeader)
+            } catch (error: Exception) {
+                saltForHeader.fill(0)
+                throw error
+            } finally {
+                saltForHeader.fill(0)
+            }
             val fileId = randomBytes(FILE_ID_LENGTH)
             val fileKey = randomBytes(KEY_LENGTH)
             val wrapNonce = randomBytes(NONCE_LENGTH)
@@ -58,7 +66,7 @@ class VaultFileCrypto(
                 data.write(MAGIC)
                 data.writeInt(FORMAT_VERSION)
                 data.writeInt(kdfHeader.formatVersion)
-                data.write(kdfHeader.salt)
+                data.write(saltForHeader)
                 data.write(fileId)
                 data.write(wrapNonce)
                 data.write(wrappedKey)
@@ -265,8 +273,12 @@ class VaultFileCrypto(
     ): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_LENGTH * 8, nonce))
-        cipher.updateAAD(aad)
-        return cipher.doFinal(bytes)
+        try {
+            cipher.updateAAD(aad)
+            return cipher.doFinal(bytes)
+        } finally {
+            aad.fill(0)
+        }
     }
 
     private fun wrapAad(fileId: ByteArray): ByteArray =
