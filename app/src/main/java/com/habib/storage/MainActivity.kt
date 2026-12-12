@@ -13,6 +13,14 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import android.widget.VideoView
 import android.widget.MediaController
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -461,6 +469,9 @@ private fun FoldersScreen() {
                             onRelease = { it.stopPlayback() }
                         )
                     }
+                    (mimeType == "application/pdf" || entry.name.substringAfterLast('.', "").equals("pdf", ignoreCase = true)) && documentUri != null -> {
+                        PdfDocumentPreview(uri = documentUri)
+                    }
                     (mimeType.startsWith("text/") || mimeType == "application/json" ||
                         entry.name.substringAfterLast('.', "").lowercase() in setOf("txt", "csv", "log", "json", "xml", "md")) && documentUri != null -> {
                         val textContent by produceState<String?>(initialValue = null, documentUri) {
@@ -531,6 +542,75 @@ private fun FoldersScreen() {
             },
             dismissButton = { TextButton(onClick = { showCreateDialog = false }) { Text("Cancel") } }
         )
+    }
+}
+
+@Composable
+private fun PdfDocumentPreview(uri: Uri) {
+    val context = LocalContext.current
+    val pageCount by produceState(initialValue = 0, uri) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                    PdfRenderer(descriptor).use { renderer -> renderer.pageCount }
+                } ?: 0
+            }.getOrDefault(-1)
+        }
+    }
+    when {
+        pageCount == 0 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color.White)
+        }
+        pageCount < 0 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Unable to read this PDF. Try Open with another app.", color = Color.White, textAlign = TextAlign.Center)
+        }
+        else -> LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(pageCount) { pageIndex ->
+                var zoom by remember(uri, pageIndex) { mutableFloatStateOf(1f) }
+                val bitmap by produceState<Bitmap?>(initialValue = null, uri, pageIndex) {
+                    value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                                PdfRenderer(descriptor).use { renderer ->
+                                    renderer.openPage(pageIndex).use { page ->
+                                        val targetWidth = 1400
+                                        val ratio = targetWidth.toFloat() / page.width.toFloat()
+                                        val targetHeight = (page.height * ratio).toInt().coerceAtLeast(1)
+                                        Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888).also { output ->
+                                            page.render(output, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                        }
+                                    }
+                                }
+                            }
+                        }.getOrNull()
+                    }
+                }
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (bitmap == null) {
+                        Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Color.White)
+                        }
+                    } else {
+                        Image(
+                            bitmap = bitmap!!.asImageBitmap(),
+                            contentDescription = "PDF page ${pageIndex + 1}",
+                            modifier = Modifier.fillMaxWidth()
+                                .graphicsLayer(scaleX = zoom, scaleY = zoom)
+                                .pointerInput(uri, pageIndex) {
+                                    detectTransformGestures { _, _, zoomChange, _ ->
+                                        zoom = (zoom * zoomChange).coerceIn(1f, 4f)
+                                    }
+                                }
+                        )
+                    }
+                    Text("Page ${pageIndex + 1} of $pageCount", color = Color.LightGray, fontSize = 11.sp)
+                }
+            }
+        }
     }
 }
 
