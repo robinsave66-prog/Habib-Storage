@@ -1,0 +1,55 @@
+# Private Cloud Gallery — Product and Security Design
+
+## Goals
+- Keep device media and cloud-backed media in separate gallery areas.
+- Let users select individual files, multiple files, or chosen folder contents before upload.
+- Show local photos and videos as large thumbnail grid cards, with albums/folders as navigable groupings.
+- Keep an independent Cloud Gallery with media type filters, search, folders/collections, upload status, and destination information.
+- Store cloud objects as client-side encrypted opaque blobs so Telegram/other provider access alone does not reveal file contents or meaningful filenames.
+- Support viewing cloud media without saving a permanent plaintext copy to device storage; explicit Save to device performs a normal decrypted export.
+
+## Current repository findings (main)
+- `DeviceGallery.kt` currently renders Photos and Videos as `LazyColumn` rows with 64dp thumbnails. Albums are also listed as rows.
+- The current Gallery reads Android MediaStore media and offers preview/search/date/sort, but has no per-item selection or real upload action.
+- `FoldersScreen` in `MainActivity.kt` uses Android's Storage Access Framework folder-tree picker. It browses a user-selected local device folder; it is not a cloud folder browser and does not currently represent uploaded files.
+- Cloud account records and backup destination/settings repositories exist, but the personal Telegram TDLib adapter and actual cloud upload/download implementation are not yet complete.
+- The current Private Vault screen must not be treated as proof of encrypted cloud storage; the secure cloud container described here is a separate feature.
+
+## Gallery UX
+1. Device Gallery: Photos, Videos, Albums and a grid/list toggle (grid is the default); use responsive 3-column thumbnails on typical phones, with selection checkmarks and a selected-count action bar.
+2. Device Folders: clearly label as local device folders. Folder browsing is optional; users can select files from any accessible folder using Android's document picker.
+3. Selection: tap to preview; enter Select mode to choose one or many items; provide Select All only within the current filtered view/folder. Upload action receives only explicitly selected items.
+4. Cloud Gallery: a separate top-level destination with Photos, Videos, Documents, Other, Collections/Folders, search, and account/destination filters. Display encrypted cloud catalogue metadata only after successful vault unlock.
+5. Upload history/status: each file has its own queued/uploading/verified/failed state and destination list; retries do not create confusing duplicate entries.
+6. Folder meaning: folders/collections in Cloud Gallery are logical encrypted catalogue groupings, independent from Android's local filesystem folders.
+
+## Zero-knowledge encryption model
+- Encrypt on the device before any provider upload. Providers receive ciphertext only.
+- Never use a default password such as 1234. Require a strong passphrase (prefer a memorable multi-word passphrase), check strength, and explain that a weak passphrase enables offline guessing if an attacker obtains ciphertext.
+- Derive a vault key from the passphrase with a dedicated memory-hard password KDF (Argon2id), a unique random salt, and versioned parameters. Never use the password directly as an encryption key or store the password.
+- Use envelope encryption: a random data-encryption key (DEK) per file, authenticated encryption (AES-256-GCM or a vetted streaming AEAD construction), and wrap each DEK under a key derived from the vault passphrase. Use unique random nonces; authenticate format/version and object identifiers as associated data.
+- Encrypt filenames, MIME/type labels, dates, folder names, thumbnails, and the catalogue/manifest as well as file contents. Use opaque random remote object names. Do not upload plaintext previews, EXIF metadata, or unencrypted sidecar indexes.
+- For large videos and resumable uploads, use a vetted chunked/streaming authenticated-encryption format with independent nonce derivation and per-chunk authentication. Do not invent a custom cryptographic protocol.
+- Keep decrypted keys and plaintext buffers in memory only as long as required; clear temporary plaintext/cache on vault lock and logout. Avoid plaintext files in public storage and avoid sensitive logs.
+- Store a separately wrapped local convenience key in Android Keystore only as an optional device unlock aid. It must not replace the passphrase-derived recovery path, because a new phone must be able to unlock the same cloud vault.
+- New-phone restore: install app, reconnect provider account(s), enter vault passphrase (or separately saved recovery key), fetch encrypted manifest, decrypt it, and browse objects. If the passphrase and recovery key are both lost, encrypted data is intentionally unrecoverable.
+
+## Cloud viewing without permanent download
+- A remote object must still transfer encrypted bytes over the network to display it; literal zero-download viewing is impossible.
+- The app can fetch/decrypt image bytes in bounded memory or a short-lived encrypted/private cache and render them without creating a permanent user-visible file.
+- For video preview, use authenticated encrypted range/chunk streaming where supported; otherwise a temporary private cache may be required. Explicit Save/Export decrypts and writes the original to a user-selected location.
+- Never expose decrypted previews through public MediaStore or another gallery app unless the user explicitly exports/shares them.
+
+## Threat model and limits
+- If a Telegram account is compromised, an attacker may see, copy, delete, or corrupt opaque ciphertext and may learn approximate object sizes/timing. They should not be able to identify or decrypt file contents, filenames, folders, or previews without the vault secret.
+- Encryption cannot stop a compromised provider account from deleting or withholding ciphertext. Use mirrored encrypted copies and integrity verification for availability.
+- A weak password (for example 1234), a compromised/unlocked phone, malware while the vault is unlocked, screenshots, or a user exporting plaintext can still expose data.
+- Never claim data is impossible to recover or absolutely unhackable. The goal is strong client-side confidentiality and authenticated integrity.
+
+## Implementation sequence
+1. Device Gallery grid and multi-select UX; clarify/rename local Folders behavior.
+2. Define and test encrypted vault format, KDF/key lifecycle, encrypted catalogue, recovery flow, and version migration before connecting cloud upload.
+3. Implement cloud gallery repository and encrypted upload/download pipeline with integrity verification and per-destination status.
+4. Integrate Telegram TDLib as the first provider; add other providers later using the same ciphertext objects.
+5. Add offline/online viewing, streaming preview, explicit export, restore-on-new-device, and security regression tests.
+6. Run unit/instrumentation/security tests and standard debug CI. Build a signed release APK only at the final release stage.
