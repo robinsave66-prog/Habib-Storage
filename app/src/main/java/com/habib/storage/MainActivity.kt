@@ -1176,20 +1176,17 @@ private fun readOfficeDocumentPreview(
     extension: String
 ): String {
     if (extension in setOf("doc", "xls", "ppt")) {
-        val source = context.contentResolver.openInputStream(uri) ?: error("Cannot open legacy Office file")
-        val extracted = source.use { raw ->
+        val source = context.contentResolver.openInputStream(uri)
+            ?: error("Cannot open legacy Office file")
+        val extracted: String = source.use { raw ->
             java.io.BufferedInputStream(raw).use { input ->
-                when (extension) {
-                    "doc" -> org.apache.poi.hwpf.extractor.WordExtractor(input).use { it.text }
-                    "xls" -> org.apache.poi.poifs.filesystem.POIFSFileSystem(input).use { fs ->
-                        org.apache.poi.hssf.extractor.ExcelExtractor(fs).use { it.text }
-                    }
-                    "ppt" -> org.apache.poi.hslf.extractor.PowerPointExtractor(input).use { it.text }
-                    else -> error("Unsupported legacy Office format")
-                }
+                val extractor: org.apache.poi.extractor.POITextExtractor =
+                    org.apache.poi.extractor.ExtractorFactory.createExtractor(input)
+                extractor.use { textExtractor -> textExtractor.text }
             }
         }
-        return extracted.take(1_000_000).ifBlank { "This Office file contains no readable text." }
+        return extracted.take(1_000_000)
+            .ifBlank { "This Office file contains no readable text." }
     }
 
     if (extension == "rtf") {
