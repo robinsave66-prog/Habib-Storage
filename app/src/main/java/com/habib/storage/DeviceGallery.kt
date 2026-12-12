@@ -207,17 +207,32 @@ internal fun DeviceGalleryScreen() {
                                         ) {
                                             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 if (item.isVideo) {
-                                                    AsyncImage(
-                                                        model = ImageRequest.Builder(context)
-                                                            .data(item.uri)
-                                                            .videoFrameMillis(1_000)
-                                                            .crossfade(true)
-                                                            .build(),
-                                                        imageLoader = videoImageLoader,
-                                                        contentDescription = item.name,
-                                                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
-                                                        contentScale = ContentScale.Crop
-                                                    )
+                                                    var thumbnailFailed by remember(item.uri) { mutableStateOf(false) }
+                                                    Box(
+                                                        Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE8EEF7)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = ImageRequest.Builder(context)
+                                                                .data(item.uri)
+                                                                .videoFrameMillis(1_000)
+                                                                .crossfade(true)
+                                                                .build(),
+                                                            imageLoader = videoImageLoader,
+                                                            contentDescription = item.name,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            contentScale = ContentScale.Crop,
+                                                            onError = { thumbnailFailed = true }
+                                                        )
+                                                        if (thumbnailFailed) {
+                                                            Icon(
+                                                                Icons.Default.VideoLibrary,
+                                                                contentDescription = "Video thumbnail unavailable",
+                                                                tint = Color(0xFF0866E8),
+                                                                modifier = Modifier.size(30.dp)
+                                                            )
+                                                        }
+                                                    }
                                                 } else {
                                                     AsyncImage(
                                                         model = item.uri,
@@ -274,18 +289,33 @@ internal fun DeviceGalleryScreen() {
                                 ) {
                                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                         if (item.isVideo) {
-                                            AsyncImage(
-                                                        model = ImageRequest.Builder(context)
-                                                            .data(item.uri)
-                                                            .videoFrameMillis(1_000)
-                                                            .crossfade(true)
-                                                            .build(),
-                                                        imageLoader = videoImageLoader,
-                                                        contentDescription = item.name,
-                                                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
-                                                        contentScale = ContentScale.Crop
-                                                    )
-                                        } else {
+                                                    var thumbnailFailed by remember(item.uri) { mutableStateOf(false) }
+                                                    Box(
+                                                        Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE8EEF7)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = ImageRequest.Builder(context)
+                                                                .data(item.uri)
+                                                                .videoFrameMillis(1_000)
+                                                                .crossfade(true)
+                                                                .build(),
+                                                            imageLoader = videoImageLoader,
+                                                            contentDescription = item.name,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            contentScale = ContentScale.Crop,
+                                                            onError = { thumbnailFailed = true }
+                                                        )
+                                                        if (thumbnailFailed) {
+                                                            Icon(
+                                                                Icons.Default.VideoLibrary,
+                                                                contentDescription = "Video thumbnail unavailable",
+                                                                tint = Color(0xFF0866E8),
+                                                                modifier = Modifier.size(30.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                } else {
                                             AsyncImage(
                                                 model = item.uri,
                                                 contentDescription = item.name,
