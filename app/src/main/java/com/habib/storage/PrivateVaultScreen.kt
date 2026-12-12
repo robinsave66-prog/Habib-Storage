@@ -62,6 +62,7 @@ fun VaultScreen() {
         error = null
         message = null
         scope.launch {
+            try {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val opened = factory.openCatalog(passphrase.copyOf())
@@ -103,8 +104,6 @@ fun VaultScreen() {
                     Triple(latest, importedCount, failures)
                 }
             }
-            passphrase.fill('\u0000')
-            busy = false
             result.onSuccess { (latest, count, failures) ->
                 catalog = latest
                 pendingUris = emptyList()
@@ -114,6 +113,11 @@ fun VaultScreen() {
                 if (failures.isNotEmpty()) error = failures.joinToString("\n")
             }.onFailure {
                 error = it.message ?: "Unable to open Private Vault. Check your password."
+            }
+            } finally {
+                // Clear the UI-owned password buffer even if the coroutine is cancelled.
+                passphrase.fill('\u0000')
+                busy = false
             }
         }
     }
