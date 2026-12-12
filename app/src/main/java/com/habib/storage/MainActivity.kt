@@ -363,7 +363,28 @@ private fun FoldersScreen() {
                     items(visibleEntries, key = { it.documentId }) { entry ->
                         Card(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
-                                if (entry.isDirectory) currentDocumentId = entry.documentId
+                                if (entry.isDirectory) {
+                                    currentDocumentId = entry.documentId
+                                    errorMessage = null
+                                } else {
+                                    val selectedTree = treeUri
+                                    if (selectedTree != null) {
+                                        val documentUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                                            selectedTree,
+                                            entry.documentId
+                                        )
+                                        val mimeType = context.contentResolver.getType(documentUri) ?: "*/*"
+                                        runCatching {
+                                            val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                                setDataAndType(documentUri, mimeType)
+                                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            context.startActivity(android.content.Intent.createChooser(viewIntent, "Open file with"))
+                                        }.onFailure {
+                                            errorMessage = "Unable to open this file. Install an app that supports this file type or check its access permission."
+                                        }
+                                    }
+                                }
                             },
                             colors = CardDefaults.cardColors(containerColor = Color.White),
                             shape = RoundedCornerShape(14.dp)
