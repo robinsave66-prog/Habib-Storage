@@ -210,7 +210,7 @@ class EncryptedVaultCatalogStore(
                     val accountId = input.readString()
                     val remoteId = input.readNullableString()
                     val ordinal = input.readInt()
-                    val status = VaultRemoteCopyStatus.entries.getOrNull(ordinal)
+                    val status = VaultRemoteCopyStatus.values().getOrNull(ordinal)
                         ?: throw IOException("Invalid remote-copy status.")
                     val uploaded = input.readLong()
                     val remoteSize = input.readNullableLong()
