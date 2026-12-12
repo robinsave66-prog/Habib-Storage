@@ -4,7 +4,7 @@
 - Keep device media and cloud-backed media in separate gallery areas.
 - Let users select individual files, multiple files, or chosen folder contents before upload.
 - Show local photos and videos as large thumbnail grid cards, with albums/folders as navigable groupings.
-- Keep an independent Cloud Gallery with media type filters, search, folders/collections, upload status, and destination information.
+- Keep all remotely stored personal files inside the existing Private Vault. Do not add a separate Cloud Gallery screen or second gallery entry point.
 - Store cloud objects as client-side encrypted opaque blobs so Telegram/other provider access alone does not reveal file contents or meaningful filenames.
 - Support viewing cloud media without saving a permanent plaintext copy to device storage; explicit Save to device performs a normal decrypted export.
 
@@ -49,7 +49,7 @@
 ## Implementation sequence
 1. Device Gallery grid and multi-select UX; clarify/rename local Folders behavior.
 2. Define and test encrypted vault format, KDF/key lifecycle, encrypted catalogue, recovery flow, and version migration before connecting cloud upload.
-3. Implement cloud gallery repository and encrypted upload/download pipeline with integrity verification and per-destination status.
+3. Implement the Private Vault repository and encrypted upload/download pipeline with integrity verification and per-destination status. Gallery selection must support adding one or many selected items directly to the Private Vault.
 4. Integrate Telegram TDLib as the first provider; add other providers later using the same ciphertext objects.
 5. Add offline/online viewing, streaming preview, explicit export, restore-on-new-device, and security regression tests.
 6. Run unit/instrumentation/security tests and standard debug CI. Build a signed release APK only at the final release stage.
