@@ -49,10 +49,22 @@ fun SharedMediaPreviewDialog(
     onDelete: (() -> Unit)? = null,
     footerText: String? = null
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val extension = if (source is PreviewMediaSource.FileSource) source.file.extension.lowercase()
         else displayName.substringAfterLast('.', "").lowercase()
-    val isPdf = extension == "pdf"
-    val isVideo = extension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")
+    val mimeType = remember(source) {
+        when (source) {
+            is PreviewMediaSource.UriSource -> runCatching {
+                context.contentResolver.getType(source.uri)?.lowercase()
+            }.getOrNull()
+            is PreviewMediaSource.FileSource -> null
+        }
+    }
+    val isPdf = mimeType == "application/pdf" || extension == "pdf"
+    val isVideo = mimeType?.startsWith("video/") == true ||
+        extension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")
+    val isImage = mimeType?.startsWith("image/") == true ||
+        extension in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             when {
@@ -118,7 +130,7 @@ fun SharedMediaPreviewDialog(
                         }
                     }
                 }
-                else -> {
+                isImage -> {
                     var scale by remember(source) { mutableFloatStateOf(1f) }
                     var offsetX by remember(source) { mutableFloatStateOf(0f) }
                     var offsetY by remember(source) { mutableFloatStateOf(0f) }
