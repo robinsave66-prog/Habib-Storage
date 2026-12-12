@@ -69,7 +69,12 @@ class AndroidVaultImportServiceFactory(context: Context) {
             }
             // Remove abandoned previews left by a process termination.
             directory.listFiles().orEmpty().forEach { stale ->
-                if (stale.isFile && !java.nio.file.Files.isSymbolicLink(stale.toPath())) stale.delete()
+                if (
+                    stale.isFile &&
+                    !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
+                    stale.canonicalPath !in activePreviewPaths &&
+                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
+                ) stale.delete()
             }
             val preview = File.createTempFile("vault-preview-", ".$previewExtension", directory)
             try {
@@ -81,6 +86,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
                     }
                 }
                 check(preview.isFile && preview.length() > 0L) { "The encrypted image is empty." }
+                activePreviewPaths.add(preview.canonicalPath)
                 return preview
             } catch (failure: Exception) {
                 preview.delete()
@@ -116,7 +122,12 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 "Preview cache escaped app-private storage."
             }
             directory.listFiles().orEmpty().forEach { stale ->
-                if (stale.isFile && !java.nio.file.Files.isSymbolicLink(stale.toPath())) stale.delete()
+                if (
+                    stale.isFile &&
+                    !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
+                    stale.canonicalPath !in activePreviewPaths &&
+                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
+                ) stale.delete()
             }
             val preview = File.createTempFile("vault-video-preview-", ".$previewExtension", directory)
             try {
@@ -128,6 +139,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
                     }
                 }
                 check(preview.isFile && preview.length() > 0L) { "The encrypted video is empty." }
+                activePreviewPaths.add(preview.canonicalPath)
                 return preview
             } catch (failure: Exception) {
                 preview.delete()
@@ -159,7 +171,12 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 "Preview cache escaped app-private storage."
             }
             directory.listFiles().orEmpty().forEach { stale ->
-                if (stale.isFile && !java.nio.file.Files.isSymbolicLink(stale.toPath())) stale.delete()
+                if (
+                    stale.isFile &&
+                    !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
+                    stale.canonicalPath !in activePreviewPaths &&
+                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
+                ) stale.delete()
             }
             val preview = File.createTempFile("vault-pdf-preview-", ".pdf", directory)
             try {
@@ -171,6 +188,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
                     }
                 }
                 check(preview.isFile && preview.length() > 0L) { "The encrypted PDF is empty." }
+                activePreviewPaths.add(preview.canonicalPath)
                 return preview
             } catch (failure: Exception) {
                 preview.delete()
@@ -179,6 +197,16 @@ class AndroidVaultImportServiceFactory(context: Context) {
         } finally {
             vaultPassphrase.fill('\u0000')
         }
+    }
+
+    /** Releases a decrypted preview only when it belongs to this app's private preview cache. */
+    fun releasePreviewFile(preview: File) {
+        val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
+        val safePreview = runCatching { preview.canonicalFile }.getOrNull() ?: return
+        if (safePreview.parentFile != directory.canonicalFile) return
+        if (!safePreview.name.startsWith("vault-") || java.nio.file.Files.isSymbolicLink(safePreview.toPath())) return
+        activePreviewPaths.remove(safePreview.path)
+        safePreview.delete()
     }
 
     private fun privateRoot(): File {
@@ -197,5 +225,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
         const val STAGED_DIRECTORY = "staged"
         const val CATALOG_FILE = "catalog.enc"
         const val PREVIEW_DIRECTORY = "private_vault_previews"
+        const val ABANDONED_PREVIEW_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+        private val activePreviewPaths: MutableSet<String> =
+            java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     }
 }
