@@ -7,71 +7,178 @@ import com.habib.storage.cloud.VaultKdfHeader
 import java.security.MessageDigest
 import java.security.SecureRandom
 
-private const val APP_LOCK_SALT_LENGTH = 16
-
 /**
  * Local app-entry lock. This credential is separate from both real and decoy
- * Private Vault passwords. Only a salted Argon2id-derived verifier is persisted.
+ * Private Vault passwords. Only salted Argon2id-derived verifiers are persisted.
+ *
+ * The one-time recovery code resets App Lock only. It never derives, resets,
+ * or decrypts either Private Vault.
  */
 class AppLockRepository(context: Context) {
     private val preferences = context.applicationContext
         .getSharedPreferences("habib_storage_app_lock", Context.MODE_PRIVATE)
     private val kdf = VaultKeyDerivation()
+    private val random = SecureRandom()
 
     fun isConfigured(): Boolean =
         preferences.contains(KEY_SALT) && preferences.contains(KEY_VERIFIER)
 
-    fun setup(password: CharArray, confirmation: CharArray) {
+    /**
+     * Creates App Lock and returns a high-entropy recovery code.
+     * The caller must show this code once and ask the user to save it securely.
+     */
+    fun setup(password: CharArray, confirmation: CharArray): String {
         require(password.contentEquals(confirmation)) { "Passwords do not match." }
         require(password.size >= MIN_PASSWORD_LENGTH) {
             "App password must contain at least $MIN_PASSWORD_LENGTH characters."
         }
-        val salt = ByteArray(APP_LOCK_SALT_LENGTH).also { SecureRandom().nextBytes(it) }
-        val header = VaultKdfHeader(VaultKdfHeader.CURRENT_FORMAT_VERSION, salt)
-        val key = kdf.deriveKey(password, header)
+        val recoveryCode = generateRecoveryCode()
         try {
-            val verifier = MessageDigest.getInstance("SHA-256").digest(
-                APP_LOCK_CONTEXT.toByteArray(Charsets.UTF_8) + key
-            )
-            preferences.edit()
-                .putString(KEY_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
-                .putString(KEY_VERIFIER, Base64.encodeToString(verifier, Base64.NO_WRAP))
-                .apply()
+            persistCredentials(password, recoveryCode)
+            return recoveryCode
         } finally {
-            key.fill(0)
             password.fill('\u0000')
             confirmation.fill('\u0000')
         }
     }
 
     fun verify(password: CharArray): Boolean {
-        val saltText = preferences.getString(KEY_SALT, null) ?: return false
-        val verifierText = preferences.getString(KEY_VERIFIER, null) ?: return false
         return try {
-            val salt = Base64.decode(saltText, Base64.NO_WRAP)
-            val expected = Base64.decode(verifierText, Base64.NO_WRAP)
-            if (salt.size != APP_LOCK_SALT_LENGTH || expected.size != 32) return false
-            val header = VaultKdfHeader(VaultKdfHeader.CURRENT_FORMAT_VERSION, salt)
-            val key = kdf.deriveKey(password, header)
-            try {
-                val actual = MessageDigest.getInstance("SHA-256").digest(
-                    APP_LOCK_CONTEXT.toByteArray(Charsets.UTF_8) + key
-                )
-                MessageDigest.isEqual(expected, actual)
-            } finally {
-                key.fill(0)
-            }
-        } catch (_: Exception) {
-            false
+            verifySecret(
+                password,
+                KEY_SALT,
+                KEY_VERIFIER,
+                APP_LOCK_CONTEXT
+            )
         } finally {
             password.fill('\u0000')
         }
     }
 
+    /**
+     * Replaces only the App Lock password after validating the one-time recovery
+     * code. A fresh recovery code is returned; the previous code is invalidated.
+     */
+    fun recover(
+        recoveryCode: CharArray,
+        newPassword: CharArray,
+        confirmation: CharArray
+    ): String {
+        try {
+            require(newPassword.contentEquals(confirmation)) { "Passwords do not match." }
+            require(newPassword.size >= MIN_PASSWORD_LENGTH) {
+                "App password must contain at least $MIN_PASSWORD_LENGTH characters."
+            }
+            if (!verifySecret(
+                    recoveryCode,
+                    KEY_RECOVERY_SALT,
+                    KEY_RECOVERY_VERIFIER,
+                    RECOVERY_CONTEXT
+                )
+            ) {
+                throw SecurityException("Invalid recovery code.")
+            }
+            val nextRecoveryCode = generateRecoveryCode()
+            persistCredentials(newPassword, nextRecoveryCode)
+            return nextRecoveryCode
+        } finally {
+            recoveryCode.fill('\u0000')
+            newPassword.fill('\u0000')
+            confirmation.fill('\u0000')
+        }
+    }
+
+    private fun persistCredentials(password: CharArray, recoveryCode: String) {
+        val passwordSalt = randomSalt()
+        val recoverySalt = randomSalt()
+        val passwordVerifier = deriveVerifier(password, passwordSalt, APP_LOCK_CONTEXT)
+        val recoveryChars = recoveryCode.toCharArray()
+        val recoveryVerifier = try {
+            deriveVerifier(recoveryChars, recoverySalt, RECOVERY_CONTEXT)
+        } finally {
+            recoveryChars.fill('\u0000')
+        }
+
+        try {
+            val saved = preferences.edit()
+                .putString(KEY_SALT, encode(passwordSalt))
+                .putString(KEY_VERIFIER, encode(passwordVerifier))
+                .putString(KEY_RECOVERY_SALT, encode(recoverySalt))
+                .putString(KEY_RECOVERY_VERIFIER, encode(recoveryVerifier))
+                .commit()
+            check(saved) { "Unable to securely save App Lock credentials." }
+        } finally {
+            passwordVerifier.fill(0)
+            recoveryVerifier.fill(0)
+            passwordSalt.fill(0)
+            recoverySalt.fill(0)
+        }
+    }
+
+    private fun verifySecret(
+        secret: CharArray,
+        saltKey: String,
+        verifierKey: String,
+        context: String
+    ): Boolean {
+        val saltText = preferences.getString(saltKey, null) ?: return false
+        val verifierText = preferences.getString(verifierKey, null) ?: return false
+        return try {
+            val salt = Base64.decode(saltText, Base64.NO_WRAP)
+            val expected = Base64.decode(verifierText, Base64.NO_WRAP)
+            if (salt.size != VaultKdfHeader.SALT_LENGTH_BYTES || expected.size != 32) {
+                return false
+            }
+            val actual = deriveVerifier(secret, salt, context)
+            try {
+                MessageDigest.isEqual(expected, actual)
+            } finally {
+                actual.fill(0)
+                expected.fill(0)
+                salt.fill(0)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun deriveVerifier(secret: CharArray, salt: ByteArray, context: String): ByteArray {
+        val key = kdf.deriveKey(
+            secret,
+            VaultKdfHeader(VaultKdfHeader.CURRENT_FORMAT_VERSION, salt)
+        )
+        return try {
+            MessageDigest.getInstance("SHA-256").digest(
+                context.toByteArray(Charsets.UTF_8) + key
+            )
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    private fun randomSalt(): ByteArray =
+        ByteArray(VaultKdfHeader.SALT_LENGTH_BYTES).also(random::nextBytes)
+
+    private fun generateRecoveryCode(): String {
+        val bytes = ByteArray(RECOVERY_CODE_BYTES).also(random::nextBytes)
+        return try {
+            bytes.joinToString("") { "%02X".format(it.toInt() and 0xff) }
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    private fun encode(bytes: ByteArray): String =
+        Base64.encodeToString(bytes, Base64.NO_WRAP)
+
     companion object {
         const val MIN_PASSWORD_LENGTH = 12
+        private const val RECOVERY_CODE_BYTES = 32
         private const val KEY_SALT = "salt_v1"
         private const val KEY_VERIFIER = "verifier_v1"
+        private const val KEY_RECOVERY_SALT = "recovery_salt_v1"
+        private const val KEY_RECOVERY_VERIFIER = "recovery_verifier_v1"
         private const val APP_LOCK_CONTEXT = "HabibStorage/AppEntryLock/v1"
+        private const val RECOVERY_CONTEXT = "HabibStorage/AppEntryLockRecovery/v1"
     }
 }
