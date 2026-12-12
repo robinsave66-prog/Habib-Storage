@@ -52,15 +52,16 @@ class VaultKeyDerivation(
         require(header.salt.size == VaultKdfHeader.SALT_LENGTH_BYTES) { "Invalid vault salt length." }
 
         val output = ByteArray(KEY_LENGTH_BYTES)
-        val parameters = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
-            .withVersion(Argon2Parameters.ARGON2_VERSION_13)
-            .withSalt(header.salt.copyOf())
-            .withIterations(ITERATIONS)
-            .withMemoryAsKB(MEMORY_KIB)
-            .withParallelism(PARALLELISM)
-            .build()
-
+        val saltCopy = header.salt.copyOf()
+        var parameters: Argon2Parameters? = null
         try {
+            parameters = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+                .withVersion(Argon2Parameters.ARGON2_VERSION_13)
+                .withSalt(saltCopy)
+                .withIterations(ITERATIONS)
+                .withMemoryAsKB(MEMORY_KIB)
+                .withParallelism(PARALLELISM)
+                .build()
             Argon2BytesGenerator().apply { init(parameters) }
                 .generateBytes(passphrase, output)
             return output
@@ -68,7 +69,8 @@ class VaultKeyDerivation(
             output.fill(0)
             throw IllegalStateException("Vault key derivation failed.", error)
         } finally {
-            parameters.clear()
+            parameters?.clear()
+            saltCopy.fill(0)
         }
     }
 
