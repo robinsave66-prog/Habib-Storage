@@ -77,9 +77,132 @@ private val Pale = Color(0xFFF3F7FF)
 private val Green = Color(0xFF13B981)
 
 class MainActivity : ComponentActivity() {
+    private var appUnlocked by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { HabibStorageApp() }
+        setContent {
+            if (appUnlocked) {
+                HabibStorageApp()
+            } else {
+                AppLockGate(onUnlocked = { appUnlocked = true })
+            }
+        }
+    }
+
+    override fun onStop() {
+        // Require the independent App Lock credential whenever the app leaves
+        // the foreground, including returning after the device was locked.
+        appUnlocked = false
+        super.onStop()
+    }
+}
+
+@Composable
+private fun AppLockGate(onUnlocked: () -> Unit) {
+    val context = LocalContext.current
+    val repository = remember(context) { AppLockRepository(context) }
+    var configured by remember(repository) { mutableStateOf(repository.isConfigured()) }
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold)) {
+        Box(
+            Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))).padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = Blue, modifier = Modifier.size(48.dp))
+                    Spacer(Modifier.height(14.dp))
+                    Text(if (configured) "Unlock Habib Storage" else "Set Up App Lock", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (configured) "Enter your App Lock password to continue."
+                        else "Create a separate password to protect access to this app. Use at least 12 characters.",
+                        color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; error = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(if (configured) "App Lock password" else "Create password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !busy
+                    )
+                    if (!configured) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = confirmation,
+                            onValueChange = { confirmation = it; error = null },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Confirm password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            enabled = !busy
+                        )
+                    }
+                    if (error != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(error!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Button(
+                        onClick = {
+                            if (busy) return@Button
+                            busy = true
+                            error = null
+                            val entered = password
+                            val repeated = confirmation
+                            scope.launch {
+                                val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching {
+                                        if (configured) {
+                                            repository.verify(entered.toCharArray())
+                                        } else {
+                                            repository.setup(entered.toCharArray(), repeated.toCharArray())
+                                            true
+                                        }
+                                    }
+                                }
+                                busy = false
+                                password = ""
+                                confirmation = ""
+                                result.onSuccess { valid ->
+                                    if (valid) {
+                                        configured = true
+                                        onUnlocked()
+                                    } else {
+                                        error = "Incorrect password. Try again."
+                                    }
+                                }.onFailure { failure ->
+                                    error = failure.message ?: "Unable to set up or verify App Lock."
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy && password.isNotEmpty() && (configured || confirmation.isNotEmpty())
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                        } else {
+                            Text(if (configured) "Unlock" else "Create App Lock")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
