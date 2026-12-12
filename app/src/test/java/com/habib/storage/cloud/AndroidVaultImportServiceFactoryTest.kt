@@ -131,16 +131,9 @@ class AndroidVaultImportServiceFactoryTest {
     fun pdfPreviewDecryptsToPrivateCacheAndCanBeDeleted() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val factory = AndroidVaultImportServiceFactory(context)
-        val document = android.graphics.pdf.PdfDocument()
-        val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(200, 200, 1).create()
-        val page = document.startPage(pageInfo)
-        page.canvas.drawText("Private PDF preview", 20f, 40f, android.graphics.Paint())
-        document.finishPage(page)
-        val payload = ByteArrayOutputStream().use { output ->
-            document.writeTo(output)
-            output.toByteArray()
-        }
-        document.close()
+        // Robolectric does not implement PdfDocument.startPage(); this test verifies
+        // encrypted staging/decryption/cache lifecycle, not PDF rendering itself.
+        val payload = "%PDF-1.4\n% Private Vault PDF preview fixture\n".toByteArray()
         val imported = factory.create().import(
             source = ByteArrayInputStream(payload),
             displayName = "private-document.pdf",
@@ -157,5 +150,4 @@ class AndroidVaultImportServiceFactoryTest {
         assertTrue(preview.delete())
         assertFalse(preview.exists())
     }
-
 }
