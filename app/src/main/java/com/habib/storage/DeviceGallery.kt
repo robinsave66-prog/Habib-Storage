@@ -376,7 +376,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
             onDelete = { requestDelete(listOf(item)) }
         )
     }
-
+    }
 
 @Composable
 private fun DeviceMediaGrid(
