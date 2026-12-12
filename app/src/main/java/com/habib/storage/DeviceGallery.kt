@@ -1,0 +1,282 @@
+package com.habib.storage
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private data class DeviceMediaItem(
+    val id: Long,
+    val uri: Uri,
+    val name: String,
+    val album: String,
+    val sizeBytes: Long,
+    val dateAdded: Long,
+    val isVideo: Boolean
+)
+
+@Composable
+internal fun DeviceGalleryScreen() {
+    val context = LocalContext.current
+    var selectedTab by remember { mutableStateOf("Photos") }
+    var refreshKey by remember { mutableIntStateOf(0) }
+    val permissions = remember { galleryPermissions() }
+    val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { refreshKey++ }
+
+    val media by produceState(
+        initialValue = emptyList<DeviceMediaItem>(),
+        key1 = refreshKey,
+        key2 = hasAccess
+    ) {
+        value = if (hasAccess) withContext(Dispatchers.IO) {
+            queryDeviceMedia(context)
+        } else emptyList()
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Text("Gallery", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
+            Text("Browse photos and videos stored on this device", color = Color(0xFF718096), fontSize = 12.sp)
+        }
+        Row(
+            Modifier.fillMaxWidth().background(Color.White),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            listOf("Photos", "Videos", "Albums").forEach { tab ->
+                TextButton(onClick = { selectedTab = tab }) {
+                    Text(tab, color = if (selectedTab == tab) Color(0xFF0866E8) else Color(0xFF718096), fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (!hasAccess) {
+            Column(
+                Modifier.fillMaxSize().padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Default.Image, null, tint = Color(0xFF0866E8), modifier = Modifier.height(54.dp))
+                Text("Allow access to device media", color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Habib Storage needs photo and video permission to show your local Gallery. Your files are not uploaded.",
+                    color = Color(0xFF718096), fontSize = 12.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { permissionLauncher.launch(permissions) }) {
+                    Text("Grant Media Access")
+                }
+            }
+        } else {
+            val visibleMedia = when (selectedTab) {
+                "Photos" -> media.filterNot { it.isVideo }
+                "Videos" -> media.filter { it.isVideo }
+                else -> emptyList()
+            }
+            when (selectedTab) {
+                "Albums" -> {
+                    val albums = media.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
+                    if (albums.isEmpty()) {
+                        GalleryEmptyState("No albums found on this device")
+                    } else {
+                        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                            items(albums, key = { it.first }) { (album, entries) ->
+                                Card(
+                                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.Collections, null, tint = Color(0xFF0866E8))
+                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                            Text(album, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
+                                            Text("${entries.size} items", color = Color(0xFF718096), fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    if (visibleMedia.isEmpty()) {
+                        GalleryEmptyState(if (selectedTab == "Videos") "No videos found on this device" else "No photos found on this device")
+                    } else {
+                        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                            items(visibleMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
+                                Card(
+                                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            if (item.isVideo) Icons.Default.VideoLibrary else Icons.Default.Image,
+                                            null, tint = Color(0xFF0866E8)
+                                        )
+                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                            Text(item.name, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(item.album, color = Color(0xFF718096), fontSize = 11.sp)
+                                        }
+                                        Text(formatGallerySize(item.sizeBytes), color = Color(0xFF718096), fontSize = 10.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GalleryEmptyState(message: String) {
+    Column(
+        Modifier.fillMaxSize().padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Default.Collections, null, tint = Color(0xFF0866E8), modifier = Modifier.height(54.dp))
+        Text(message, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
+        Text("Media on your device will appear here.", color = Color(0xFF718096), fontSize = 12.sp)
+    }
+}
+
+private fun galleryPermissions(): Array<String> = when {
+    Build.VERSION.SDK_INT >= 34 -> arrayOf(
+        Manifest.permission.READ_MEDIA_IMAGES,
+        Manifest.permission.READ_MEDIA_VIDEO,
+        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+    )
+    Build.VERSION.SDK_INT >= 33 -> arrayOf(
+        Manifest.permission.READ_MEDIA_IMAGES,
+        Manifest.permission.READ_MEDIA_VIDEO
+    )
+    else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+}
+
+private fun hasGalleryAccess(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= 34) {
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+    }
+    if (Build.VERSION.SDK_INT >= 33) {
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+    }
+    return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+}
+
+private fun queryDeviceMedia(context: Context): List<DeviceMediaItem> {
+    val resolver = context.contentResolver
+    val result = mutableListOf<DeviceMediaItem>()
+    val columns = arrayOf(
+        MediaStore.MediaColumns._ID,
+        MediaStore.MediaColumns.DISPLAY_NAME,
+        MediaStore.MediaColumns.SIZE,
+        MediaStore.MediaColumns.DATE_ADDED,
+        MediaStore.Images.Media.BUCKET_DISPLAY_NAME
+    )
+
+    fun readCollection(collection: Uri, isVideo: Boolean) {
+        try {
+            resolver.query(
+                collection,
+                columns,
+                null,
+                null,
+                "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                val idIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val sizeIndex = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val dateIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
+                val albumIndex = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idIndex)
+                    result += DeviceMediaItem(
+                        id = id,
+                        uri = Uri.withAppendedPath(collection, id.toString()),
+                        name = if (nameIndex >= 0) cursor.getString(nameIndex) ?: "Untitled" else "Untitled",
+                        album = if (albumIndex >= 0) cursor.getString(albumIndex) ?: "Unknown album" else "Unknown album",
+                        sizeBytes = if (sizeIndex >= 0) cursor.getLong(sizeIndex) else 0L,
+                        dateAdded = if (dateIndex >= 0) cursor.getLong(dateIndex) else 0L,
+                        isVideo = isVideo
+                    )
+                }
+            }
+        } catch (_: SecurityException) {
+            // Partial media access on newer Android versions may limit visible rows.
+        } catch (_: IllegalArgumentException) {
+            // A media provider may not expose a column on a particular device.
+        }
+    }
+
+    readCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false)
+    readCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+    return result.sortedByDescending { it.dateAdded }
+}
+
+private fun formatGallerySize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    if (bytes < 1024L) return "${bytes} B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var index = -1
+    do {
+        value /= 1024.0
+        index++
+    } while (value >= 1024.0 && index < units.lastIndex)
+    return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
+}
