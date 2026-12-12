@@ -193,11 +193,19 @@ class EncryptedVaultCatalogStore(
                         throw IOException("Vault catalogue exceeds the supported size.")
                     }
                     val output = WipingByteArrayOutputStream()
+                    val decryptPassphrase = passphrase.copyOf()
                     try {
-                        crypto.decrypt(ByteArrayInputStream(requireNotNull(encrypted)), output, passphrase)
+                        crypto.decrypt(
+                            ByteArrayInputStream(requireNotNull(encrypted)),
+                            output,
+                            decryptPassphrase
+                        )
                         decoded = output.copyBytes()
                         decode(requireNotNull(decoded))
                     } finally {
+                        // VaultFileCrypto consumes and wipes the supplied buffer.
+                        // Keep the original buffer intact for encrypting the updated catalogue.
+                        decryptPassphrase.fill(0.toChar())
                         output.wipe()
                     }
                 } else {
