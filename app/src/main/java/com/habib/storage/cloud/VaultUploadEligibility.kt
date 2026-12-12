@@ -1,5 +1,7 @@
 package com.habib.storage.cloud
 
+import com.habib.storage.vault.VaultCatalogFile
+
 /**
  * Immutable upload-enrollment metadata captured when a file first enters the Vault.
  * A null automaticGenerationAtAdd means the file was staged manually and must
@@ -18,7 +20,19 @@ data class VaultUploadEnrollment(
         require(automaticGenerationAtAdd == null || automaticGenerationAtAdd >= 1L)
     }
 
+    fun applyTo(file: VaultCatalogFile): VaultCatalogFile {
+        require(file.fileId == fileId) { "Enrollment file ID does not match catalogue entry." }
+        return file.copy(automaticEnrollmentGenerationAtAdd = automaticGenerationAtAdd)
+    }
+
     companion object {
+        fun from(file: VaultCatalogFile): VaultUploadEnrollment =
+            VaultUploadEnrollment(
+                fileId = file.fileId,
+                addedAtEpochMillis = file.createdAtEpochMillis,
+                automaticGenerationAtAdd = file.automaticEnrollmentGenerationAtAdd
+            )
+
         fun capture(
             fileId: String,
             addedAtEpochMillis: Long,
