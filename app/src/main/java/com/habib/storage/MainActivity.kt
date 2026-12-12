@@ -14,6 +14,10 @@ import coil.compose.AsyncImage
 import android.widget.VideoView
 import android.widget.MediaController
 import android.graphics.Bitmap
+import android.util.Xml
+import org.xmlpull.v1.XmlPullParser
+import java.io.ByteArrayInputStream
+import java.util.zip.ZipInputStream
 import android.graphics.pdf.PdfRenderer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyColumn
@@ -471,6 +475,9 @@ private fun FoldersScreen() {
                     }
                     (mimeType == "application/pdf" || entry.name.substringAfterLast('.', "").equals("pdf", ignoreCase = true)) && documentUri != null -> {
                         PdfDocumentPreview(uri = documentUri)
+                    }
+                    entry.name.substringAfterLast('.', "").lowercase() in setOf("docx", "xlsx", "pptx", "rtf") && documentUri != null -> {
+                        OfficeDocumentPreview(uri = documentUri, extension = entry.name.substringAfterLast('.', "").lowercase())
                     }
                     (mimeType.startsWith("text/") || mimeType == "application/json" ||
                         entry.name.substringAfterLast('.', "").lowercase() in setOf("txt", "csv", "log", "json", "xml", "md")) && documentUri != null -> {
@@ -1137,4 +1144,172 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
             Text("About Habib Storage • Version 1.0.0", color = Muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
     }
+}
+
+
+@Composable
+private fun OfficeDocumentPreview(uri: Uri, extension: String) {
+    val context = LocalContext.current
+    val preview by produceState<String?>(initialValue = null, uri, extension) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { readOfficeDocumentPreview(context, uri, extension) }
+                .getOrElse { "Unable to preview this Office file. The file may be damaged, encrypted, or use an unsupported feature.\\n\\nYou can choose Open with another app to view the original file." }
+        }
+    }
+    if (preview == null) {
+        Box(Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color.White)
+        }
+    } else {
+        Text(
+            preview!!,
+            color = Color.White,
+            modifier = Modifier.weight(1f).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).padding(16.dp)
+        )
+    }
+}
+
+private fun readOfficeDocumentPreview(
+    context: android.content.Context,
+    uri: Uri,
+    extension: String
+): String {
+    if (extension == "rtf") {
+        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            ?: error("Cannot open RTF")
+        return raw.replace(Regex("(?i)\\\\par[d]?\\b"), "\\n")
+            .replace(Regex("\\\\'[0-9a-fA-F]{2}"), " ")
+            .replace(Regex("\\\\[a-zA-Z]+-?\\d* ?"), "")
+            .replace(Regex("[{}]"), "")
+            .replace(Regex("\\n{3,}"), "\\n\\n")
+            .take(1_000_000)
+            .ifBlank { "This RTF file contains no readable text." }
+    }
+
+    val entries = linkedMapOf<String, ByteArray>()
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        ZipInputStream(input).use { zip ->
+            var item = zip.nextEntry
+            while (item != null) {
+                if (!item.isDirectory && (
+                    item.name == "word/document.xml" ||
+                    item.name == "xl/sharedStrings.xml" ||
+                    item.name.startsWith("xl/worksheets/sheet") && item.name.endsWith(".xml") ||
+                    item.name.matches(Regex("ppt/slides/slide\\d+\\.xml"))
+                )) {
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = zip.read(buffer)
+                        if (count <= 0) break
+                        total += count
+                        if (total > 4 * 1024 * 1024) break
+                        output.write(buffer, 0, count)
+                    }
+                    entries[item.name] = output.toByteArray()
+                }
+                zip.closeEntry()
+                item = zip.nextEntry
+            }
+        }
+    } ?: error("Cannot open Office file")
+
+    fun xmlTexts(bytes: ByteArray, paragraphBreaks: Boolean = true): List<String> {
+        val parser = Xml.newPullParser()
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+        parser.setInput(ByteArrayInputStream(bytes), "UTF-8")
+        val result = mutableListOf<String>()
+        val current = StringBuilder()
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.TEXT -> current.append(parser.text ?: "")
+                XmlPullParser.END_TAG -> {
+                    val tag = parser.name ?: ""
+                    if (paragraphBreaks && (tag == "p" || tag == "row")) {
+                        val line = current.toString().trim()
+                        if (line.isNotEmpty()) result += line
+                        current.clear()
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        val tail = current.toString().trim()
+        if (tail.isNotEmpty()) result += tail
+        return result
+    }
+
+    return when (extension) {
+        "docx" -> {
+            val bytes = entries["word/document.xml"] ?: error("DOCX document content not found")
+            xmlTexts(bytes).joinToString("\\n")
+                .ifBlank { "This Word document contains no readable text." }
+        }
+        "pptx" -> {
+            val slides = entries.keys.filter { it.matches(Regex("ppt/slides/slide\\d+\\.xml")) }
+                .sortedBy { it.substringAfterLast("slide").substringBefore(".").toIntOrNull() ?: Int.MAX_VALUE }
+            if (slides.isEmpty()) error("No PowerPoint slides found")
+            slides.mapIndexed { index, name ->
+                val text = xmlTexts(entries[name]!!).joinToString("\\n")
+                "SLIDE ${index + 1}\\n${text.ifBlank { "(No readable text on this slide)" }}"
+            }.joinToString("\\n\\n")
+        }
+        "xlsx" -> {
+            val shared = entries["xl/sharedStrings.xml"]?.let { bytes ->
+                val parser = Xml.newPullParser()
+                parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+                parser.setInput(ByteArrayInputStream(bytes), "UTF-8")
+                val strings = mutableListOf<String>()
+                val current = StringBuilder()
+                var event = parser.eventType
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    when (event) {
+                        XmlPullParser.START_TAG -> if (parser.name == "si") current.clear()
+                        XmlPullParser.TEXT -> current.append(parser.text ?: "")
+                        XmlPullParser.END_TAG -> if (parser.name == "si") strings += current.toString()
+                    }
+                    event = parser.next()
+                }
+                strings
+            } ?: emptyList()
+            val sheets = entries.keys.filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }
+                .sortedBy { it.substringAfter("sheet").substringBefore(".").toIntOrNull() ?: Int.MAX_VALUE }
+            if (sheets.isEmpty()) error("No spreadsheet worksheets found")
+            sheets.mapIndexed { index, name ->
+                val parser = Xml.newPullParser()
+                parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+                parser.setInput(ByteArrayInputStream(entries[name]!!), "UTF-8")
+                val lines = mutableListOf<String>()
+                val row = mutableListOf<String>()
+                var cellType = ""
+                var value = ""
+                var inValue = false
+                var event = parser.eventType
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    when (event) {
+                        XmlPullParser.START_TAG -> when (parser.name) {
+                            "row" -> row.clear()
+                            "c" -> { cellType = parser.getAttributeValue(null, "t") ?: ""; value = "" }
+                            "v", "t" -> inValue = true
+                        }
+                        XmlPullParser.TEXT -> if (inValue) value += parser.text ?: ""
+                        XmlPullParser.END_TAG -> when (parser.name) {
+                            "v", "t" -> inValue = false
+                            "c" -> {
+                                val cell = if (cellType == "s") shared.getOrNull(value.toIntOrNull() ?: -1) ?: "" else value
+                                row += cell
+                            }
+                            "row" -> if (row.any { it.isNotBlank() }) lines += row.joinToString(" | ")
+                        }
+                    }
+                    event = parser.next()
+                }
+                "SHEET ${index + 1}\\n" + lines.joinToString("\\n").ifBlank { "(No readable cell data)" }
+            }.joinToString("\\n\\n")
+        }
+        else -> error("Unsupported Office format")
+    }.take(1_000_000)
 }
