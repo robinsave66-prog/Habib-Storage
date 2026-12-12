@@ -1,6 +1,8 @@
 package com.habib.storage
 
 import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -139,6 +142,7 @@ fun VaultScreen() {
     if (previewFile != null && previewContentFile == null) {
         val selected = previewFile!!
         val isImage = selected.encryptedMimeType?.startsWith("image/") == true
+        val isVideo = selected.encryptedMimeType?.startsWith("video/") == true
         AlertDialog(
             onDismissRequest = { if (!previewing) { previewFile = null; previewPassword = ""; previewError = null } },
             title = { Text("Secure Preview") },
@@ -146,14 +150,14 @@ fun VaultScreen() {
                 Column {
                     Text(
                         when {
-                            !isImage -> "In-app preview is currently available for image files. Other file types will be added in a later step."
+                            !isImage && !isVideo -> "In-app preview is currently available for image and video files. Other file types will be added in a later step."
                             selected.localEncryptedObjectId == null -> "This file has no local encrypted copy. Reconnect the storage provider before previewing it."
-                            else -> "Enter your Vault password. The image will be decrypted only into temporary app-private cache and removed when you close the preview."
+                            else -> "Enter your Vault password. The " + (if (isVideo) "video" else "image") + " will be decrypted only into temporary app-private cache and removed when you close the preview."
                         },
                         color = VaultMuted,
                         fontSize = 12.sp
                     )
-                    if (isImage && selected.localEncryptedObjectId != null) {
+                    if ((isImage || isVideo) && selected.localEncryptedObjectId != null) {
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(
                             value = previewPassword,
@@ -170,7 +174,7 @@ fun VaultScreen() {
                 }
             },
             confirmButton = {
-                if (isImage && selected.localEncryptedObjectId != null) {
+                if ((isImage || isVideo) && selected.localEncryptedObjectId != null) {
                     TextButton(
                         enabled = !previewing && previewPassword.length >= 12,
                         onClick = {
@@ -181,11 +185,19 @@ fun VaultScreen() {
                                 try {
                                     val result = withContext(Dispatchers.IO) {
                                         runCatching {
-                                            factory.decryptImagePreview(
-                                                selected.localEncryptedObjectId!!,
-                                                previewExtensionForMime(selected.encryptedMimeType),
-                                                entered.copyOf()
-                                            )
+                                            if (isVideo) {
+                                                factory.decryptVideoPreview(
+                                                    selected.localEncryptedObjectId!!,
+                                                    previewVideoExtensionForMime(selected.encryptedMimeType),
+                                                    entered.copyOf()
+                                                )
+                                            } else {
+                                                factory.decryptImagePreview(
+                                                    selected.localEncryptedObjectId!!,
+                                                    previewExtensionForMime(selected.encryptedMimeType),
+                                                    entered.copyOf()
+                                                )
+                                            }
                                         }
                                     }
                                     result.onSuccess { previewContentFile = it }
@@ -237,12 +249,29 @@ fun VaultScreen() {
                             previewPassword = ""
                         }) { Text("Close", color = Color.White) }
                     }
-                    AsyncImage(
-                        model = previewContentFile,
-                        contentDescription = "Private image preview",
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
-                        contentScale = ContentScale.Fit
-                    )
+                    if (previewFile!!.encryptedMimeType?.startsWith("video/") == true) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 560.dp),
+                            factory = { viewContext ->
+                                VideoView(viewContext).apply {
+                                    setMediaController(MediaController(viewContext).also { it.setAnchorView(this) })
+                                    setVideoPath(previewContentFile!!.absolutePath)
+                                    setOnPreparedListener { player ->
+                                        player.isLooping = false
+                                        start()
+                                    }
+                                }
+                            },
+                            onRelease = { videoView -> videoView.stopPlayback() }
+                        )
+                    } else {
+                        AsyncImage(
+                            model = previewContentFile,
+                            contentDescription = "Private image preview",
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
                     Text(
                         "Temporary decrypted preview — stored only in app-private cache.",
                         color = Color.White.copy(alpha = .7f),
@@ -409,6 +438,16 @@ private fun formatVaultSize(bytes: Long): String {
     var index = -1
     do { value /= 1024.0; index++ } while (value >= 1024.0 && index < units.lastIndex)
     return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
+}
+
+private fun previewVideoExtensionForMime(mimeType: String?): String = when (mimeType?.lowercase()) {
+    "video/mp4" -> "mp4"
+    "video/x-m4v" -> "m4v"
+    "video/3gpp" -> "3gp"
+    "video/webm" -> "webm"
+    "video/x-matroska" -> "mkv"
+    "video/quicktime" -> "mov"
+    else -> "mp4"
 }
 
 private fun previewExtensionForMime(mimeType: String?): String = when (mimeType?.lowercase()) {
