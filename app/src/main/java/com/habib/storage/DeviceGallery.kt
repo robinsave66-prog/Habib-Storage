@@ -2,6 +2,7 @@ package com.habib.storage
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -9,6 +10,7 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.clickable
@@ -26,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
@@ -33,9 +36,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,6 +76,7 @@ internal fun DeviceGalleryScreen() {
     val context = LocalContext.current
     var selectedTab by remember { mutableStateOf("Photos") }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
+    var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
@@ -154,7 +160,9 @@ internal fun DeviceGalleryScreen() {
                                 LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 4.dp)) {
                                     items(albumMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
                                         Card(
-                                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                            Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
+                                                if (item.isVideo) openGalleryVideo(context, item) else previewItem = item
+                                            },
                                             colors = CardDefaults.cardColors(containerColor = Color.White),
                                             shape = RoundedCornerShape(14.dp)
                                         ) {
@@ -214,7 +222,9 @@ internal fun DeviceGalleryScreen() {
                         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
                             items(visibleMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
                                 Card(
-                                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                    Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
+                                        if (item.isVideo) openGalleryVideo(context, item) else previewItem = item
+                                    },
                                     colors = CardDefaults.cardColors(containerColor = Color.White),
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
@@ -247,6 +257,50 @@ internal fun DeviceGalleryScreen() {
                 }
             }
         }
+    }
+    previewItem?.let { item ->
+        Dialog(onDismissRequest = { previewItem = null }) {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = item.uri,
+                    contentDescription = item.name,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit
+                )
+                IconButton(
+                    onClick = { previewItem = null },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White)
+                }
+                Text(
+                    item.name,
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+
+}
+
+
+private fun openGalleryVideo(context: Context, item: DeviceMediaItem) {
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(item.uri, "video/*")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: android.content.ActivityNotFoundException) {
+        android.widget.Toast.makeText(context, "No video player is available", android.widget.Toast.LENGTH_SHORT).show()
+    } catch (_: SecurityException) {
+        android.widget.Toast.makeText(context, "Cannot open this video", android.widget.Toast.LENGTH_SHORT).show()
     }
 }
 
