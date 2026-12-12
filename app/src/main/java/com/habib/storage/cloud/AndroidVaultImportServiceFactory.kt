@@ -6,6 +6,7 @@ import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
 import java.io.File
+import java.io.FileOutputStream
 
 /** Private Vault pipeline backed only by Android no-backup app-private storage. */
 class AndroidVaultImportServiceFactory(context: Context) {
@@ -43,6 +44,46 @@ class AndroidVaultImportServiceFactory(context: Context) {
 
     fun hasVault(): Boolean = File(privateRoot(), CATALOG_FILE).isFile
 
+    /**
+     * Decrypts an image only into this app's private cache for an in-app preview.
+     * The caller must delete the returned file when the preview closes.
+     */
+    fun decryptImagePreview(objectId: String, vaultPassphrase: CharArray): File {
+        val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
+        try {
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw IllegalStateException("Unable to create private preview cache.")
+            }
+            check(directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath())) {
+                "Preview cache is not a safe directory."
+            }
+            check(directory.canonicalFile.parentFile == appContext.cacheDir.canonicalFile) {
+                "Preview cache escaped app-private storage."
+            }
+            // Remove abandoned previews left by a process termination.
+            directory.listFiles().orEmpty().forEach { stale ->
+                if (stale.isFile && !java.nio.file.Files.isSymbolicLink(stale.toPath())) stale.delete()
+            }
+            val preview = File.createTempFile("vault-preview-", ".img", directory)
+            try {
+                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
+                staged.openEncrypted(objectId).use { encrypted ->
+                    FileOutputStream(preview).use { output ->
+                        VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                        output.fd.sync()
+                    }
+                }
+                check(preview.isFile && preview.length() > 0L) { "The encrypted image is empty." }
+                return preview
+            } catch (failure: Exception) {
+                preview.delete()
+                throw failure
+            }
+        } finally {
+            vaultPassphrase.fill('\\u0000')
+        }
+    }
+
     private fun privateRoot(): File {
         val root = File(appContext.noBackupFilesDir, VAULT_DIRECTORY)
         if (!root.exists() && !root.mkdirs()) {
@@ -57,6 +98,6 @@ class AndroidVaultImportServiceFactory(context: Context) {
     private companion object {
         const val VAULT_DIRECTORY = "private_vault"
         const val STAGED_DIRECTORY = "staged"
-        const val CATALOG_FILE = "catalog.enc"
+        const val CATALOG_FILE = "catalog.enc"\n        const val PREVIEW_DIRECTORY = "private_vault_previews"
     }
 }
