@@ -406,7 +406,7 @@ class EncryptedVaultCatalogStore(
                     out.writeNullableString(file.localEncryptedObjectId)
                 }
                 out.writeInt(catalog.folders.size)
-                catalog.folders.sorted().forEach(out::writeString)
+                catalog.folders.forEach(out::writeString)
             }
             return bytes.copyBytes()
         } finally {
