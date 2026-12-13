@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
@@ -79,6 +80,7 @@ fun SharedMediaPreviewDialog(
     footerText: String? = null,
     onShare: (() -> Unit)? = null,
     onFavorite: (() -> Unit)? = null,
+    isFavorite: Boolean = false,
     onEdit: (() -> Unit)? = null,
     onCopy: (() -> Unit)? = null,
     onMove: (() -> Unit)? = null,
@@ -476,7 +478,7 @@ fun SharedMediaPreviewDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ViewerAction(Icons.Default.Share, "Share", onShare)
-                        ViewerAction(Icons.Default.Favorite, "Favorite", onFavorite)
+                        ViewerAction(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (isFavorite) "Favorited" else "Favorite", onFavorite)
                         ViewerAction(Icons.Default.Edit, "Edit", onEdit)
                         ViewerAction(Icons.Default.Delete, "Delete", onDelete)
                         Box {
