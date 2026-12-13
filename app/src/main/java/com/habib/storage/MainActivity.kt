@@ -322,21 +322,38 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
 
 @Composable
 private fun HabibStorageApp() {
+    val backStack = remember { mutableStateListOf("Home") }
     var page by remember { mutableStateOf("Home") }
     var tab by remember { mutableIntStateOf(0) }
     val activityContext = LocalContext.current
+    val navigateTo: (String) -> Unit = { destination ->
+        if (destination != page) {
+            backStack.add(destination)
+            page = destination
+            tab = when (destination) {
+                "Gallery" -> 1
+                "Folders" -> 2
+                "Backup" -> 3
+                "Settings" -> 4
+                else -> tab
+            }
+        }
+    }
     MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold, background = Color(0xFFF7F9FE), surface = Color.White)) {
         BackHandler {
-            if (page == "Private Vault") {
-                // Leaving the Vault returns directly to Home; its in-memory
-                // Vault session is cleared when the Vault screen is disposed.
-                page = "Home"
-                tab = 0
-            } else if (page != "Home") {
-                page = "Home"
-                tab = 0
+            if (backStack.size > 1) {
+                backStack.removeAt(backStack.lastIndex)
+                page = backStack.last()
+                tab = when (page) {
+                    "Home" -> 0
+                    "Gallery" -> 1
+                    "Folders" -> 2
+                    "Backup" -> 3
+                    "Settings" -> 4
+                    else -> tab
+                }
             } else {
-                // A second Back from Home exits immediately without a dialog.
+                // Only Back from the root Home screen exits the app.
                 (activityContext as? ComponentActivity)?.finish()
             }
         }
@@ -349,7 +366,7 @@ private fun HabibStorageApp() {
                     names.forEachIndexed { i, name ->
                         NavigationBarItem(
                             selected = tab == i,
-                            onClick = { tab = i; page = name },
+                            onClick = { navigateTo(name) },
                             icon = { Icon(icons[i], contentDescription = name) },
                             label = { Text(name, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
                         )
@@ -358,7 +375,7 @@ private fun HabibStorageApp() {
             },
             floatingActionButton = {
                 if (page == "Home" || page == "Gallery" || page == "Folders") {
-                    FloatingActionButton(onClick = { page = "Upload Manager" }, containerColor = Blue, contentColor = Color.White) {
+                    FloatingActionButton(onClick = { navigateTo("Upload Manager") }, containerColor = Blue, contentColor = Color.White) {
                         Icon(Icons.Default.Add, contentDescription = "Upload")
                     }
                 }
@@ -366,15 +383,15 @@ private fun HabibStorageApp() {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
-                    "Home" -> HomeScreen { page = it }
+                    "Home" -> HomeScreen { navigateTo(it) }
                     "Gallery" -> GalleryScreen()
                     "Folders" -> FoldersScreen()
-                    "Backup" -> BackupScreen { page = it }
-                    "Settings" -> SettingsScreen { page = it }
+                    "Backup" -> BackupScreen { navigateTo(it) }
+                    "Settings" -> SettingsScreen { navigateTo(it) }
                     "Cloud Accounts" -> CloudAccountsScreen()
                     "Upload Manager" -> UploadScreen()
                     "Private Vault" -> VaultScreen()
-                    else -> HomeScreen { page = it }
+                    else -> HomeScreen { navigateTo(it) }
                 }
             }
         }
