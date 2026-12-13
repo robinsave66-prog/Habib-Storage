@@ -96,7 +96,7 @@ private data class DeviceMediaItem(
 )
 
 @Composable
-internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
+internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage: (() -> Unit)? = null) {
     val context = LocalContext.current
     val videoImageLoader = remember(context) {
         ImageLoader.Builder(context)
@@ -191,11 +191,17 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
             IconButton(onClick = { refreshKey++ }) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh gallery", tint = Color(0xFF0866E8))
             }
-            TextButton(onClick = {
-                selectionMode = !selectionMode
-                if (!selectionMode) selectedMediaKeys = emptySet()
-            }) {
-                Text(if (selectionMode) "Cancel" else "Select", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
+            if (startInAlbums && onBrowseStorage != null) {
+                TextButton(onClick = onBrowseStorage) {
+                    Text("Browse storage", fontSize = 11.sp, color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
+                }
+            } else if (!startInAlbums) {
+                TextButton(onClick = {
+                    selectionMode = !selectionMode
+                    if (!selectionMode) selectedMediaKeys = emptySet()
+                }) {
+                    Text(if (selectionMode) "Cancel" else "Select", fontSize = 12.sp, color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
+                }
             }
         }
         if (!startInAlbums) {
