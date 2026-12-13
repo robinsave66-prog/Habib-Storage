@@ -1,6 +1,7 @@
 package com.habib.storage
 
 import android.graphics.Bitmap
+import android.media.MediaPlayer
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -111,6 +112,8 @@ fun SharedMediaPreviewDialog(
         extension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")
     val isImage = mimeType?.startsWith("image/") == true ||
         extension in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
+    val isAudio = mimeType?.startsWith("audio/") == true ||
+        extension in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             when {
@@ -383,6 +386,81 @@ fun SharedMediaPreviewDialog(
                                 }
                             }
                         }
+                    }
+                }
+                isAudio -> {
+                    var player by remember(source) { mutableStateOf<MediaPlayer?>(null) }
+                    var prepared by remember(source) { mutableStateOf(false) }
+                    var playing by remember(source) { mutableStateOf(false) }
+                    var playbackError by remember(source) { mutableStateOf<String?>(null) }
+                    DisposableEffect(source) {
+                        val mediaPlayer = MediaPlayer()
+                        player = mediaPlayer
+                        try {
+                            when (source) {
+                                is PreviewMediaSource.UriSource -> mediaPlayer.setDataSource(context, source.uri)
+                                is PreviewMediaSource.FileSource -> mediaPlayer.setDataSource(source.file.absolutePath)
+                            }
+                            mediaPlayer.setOnPreparedListener { prepared = true }
+                            mediaPlayer.setOnCompletionListener {
+                                playing = false
+                                runCatching { it.seekTo(0) }
+                            }
+                            mediaPlayer.setOnErrorListener { _, _, _ ->
+                                playbackError = "This audio file could not be played."
+                                playing = false
+                                true
+                            }
+                            mediaPlayer.prepareAsync()
+                        } catch (failure: Exception) {
+                            playbackError = failure.message ?: "This audio file could not be opened."
+                        }
+                        onDispose {
+                            runCatching { mediaPlayer.stop() }
+                            runCatching { mediaPlayer.release() }
+                            player = null
+                            prepared = false
+                            playing = false
+                        }
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Audio", tint = Color.White,
+                            modifier = Modifier.size(76.dp))
+                        Text(displayName, color = Color.White, fontWeight = FontWeight.SemiBold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(16.dp))
+                        IconButton(
+                            onClick = {
+                                player?.let { current ->
+                                    runCatching {
+                                        if (current.isPlaying) {
+                                            current.pause()
+                                            playing = false
+                                        } else if (prepared) {
+                                            current.start()
+                                            playing = true
+                                        }
+                                    }.onFailure { playbackError = it.message ?: "Playback failed." }
+                                }
+                            },
+                            enabled = prepared
+                        ) {
+                            Icon(
+                                if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (playing) "Pause audio" else "Play audio",
+                                tint = Color.White,
+                                modifier = Modifier.size(42.dp)
+                            )
+                        }
+                        Text(
+                            playbackError ?: if (prepared) "Tap to ${if (playing) "pause" else "play"}" else "Loading audio…",
+                            color = if (playbackError != null) Color(0xFFFFB4AB) else Color.White.copy(alpha = .75f),
+                            fontSize = 12.sp
+                        )
                     }
                 }
                 isImage -> {
