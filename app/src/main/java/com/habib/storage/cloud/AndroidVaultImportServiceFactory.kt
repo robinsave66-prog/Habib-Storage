@@ -5,12 +5,15 @@ import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
+import com.habib.storage.vault.PendingVaultImportStore
+import java.io.InputStream
 import java.io.File
 import java.io.FileOutputStream
 
 /** Private Vault pipeline backed only by Android no-backup app-private storage. */
 class AndroidVaultImportServiceFactory(context: Context) {
     private val appContext = context.applicationContext
+    private val pendingImports = PendingVaultImportStore(appContext)
 
     fun create(): VaultImportService {
         val root = privateRoot()
@@ -33,12 +36,42 @@ class AndroidVaultImportServiceFactory(context: Context) {
      * Opens an existing encrypted catalogue or creates an empty one on first use.
      * The supplied password is consumed and cleared by the store.
      */
+    fun enqueueLockedImport(
+        source: InputStream,
+        displayName: String,
+        mimeType: String?,
+        isVideo: Boolean
+    ): String = pendingImports.enqueue(
+        source = source,
+        displayName = displayName,
+        mimeType = mimeType,
+        folder = if (isVideo) PendingVaultImportStore.VIDEOS_FOLDER else PendingVaultImportStore.PHOTOS_FOLDER
+    )
+
+    fun pendingImportCount(): Int = pendingImports.pendingCount()
+
     fun openCatalog(vaultPassphrase: CharArray): VaultCatalog {
         val file = File(privateRoot(), CATALOG_FILE)
         val store = EncryptedVaultCatalogStore(file, VaultFileCrypto())
-        return if (file.isFile) store.load(vaultPassphrase) else {
-            store.save(VaultCatalog(), vaultPassphrase)
-            VaultCatalog()
+        try {
+            val opened = if (file.isFile) store.load(vaultPassphrase.copyOf()) else {
+                store.save(VaultCatalog(), vaultPassphrase.copyOf())
+                VaultCatalog()
+            }
+            pendingImports.importAll { encryptedInput, metadata ->
+                create().import(
+                    source = encryptedInput,
+                    displayName = metadata.displayName,
+                    mimeType = metadata.mimeType,
+                    vaultPassphrase = vaultPassphrase.copyOf(),
+                    folder = metadata.folder
+                )
+            }
+            return if (opened.files.isEmpty() || pendingImports.pendingCount() == 0) {
+                store.load(vaultPassphrase.copyOf())
+            } else opened
+        } finally {
+            vaultPassphrase.fill('\\u0000')
         }
     }
 
