@@ -19,12 +19,6 @@ class AndroidVaultImportServiceFactory(context: Context) {
     private val pendingImports = PendingVaultImportStore(appContext)
     private val fakePasswordManager by lazy { FakeVaultPasswordManager(privateRoot()) }
 
-    init {
-        // Restore the last complete Fake Vault namespace if Android stopped the app
-        // during a password rotation.
-        fakePasswordManager.recoverInterruptedMigration()
-    }
-
     fun create(kind: VaultKind = VaultKind.ORIGINAL): VaultImportService {
         val root = privateRoot()
         val crypto = VaultFileCrypto()
@@ -129,6 +123,9 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true)
             }.getOrNull()?.let { return OpenedPrivateVault(it, VaultKind.ORIGINAL) }
 
+            // Only repair the Fake namespace after Original authentication failed;
+            // a Fake Vault recovery issue must never prevent access to Original Vault.
+            fakePasswordManager.recoverInterruptedMigration()
             val fakeFile = File(privateRoot(), catalogFileName(VaultKind.FAKE))
             if (fakeFile.isFile) {
                 runCatching {
@@ -158,8 +155,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
         newFakePassphrase: CharArray
     ) = fakePasswordManager.recover(originalPassphrase, newFakePassphrase)
 
-    fun hasFakeVaultRecovery(): Boolean =
-        File(privateRoot(), FAKE_RECOVERY_FILE).isFile
+    fun hasFakeVaultRecovery(): Boolean {
+        fakePasswordManager.recoverInterruptedMigration()
+        return File(privateRoot(), FAKE_RECOVERY_FILE).isFile
+    }
 
     fun saveCatalog(
         catalog: VaultCatalog,
