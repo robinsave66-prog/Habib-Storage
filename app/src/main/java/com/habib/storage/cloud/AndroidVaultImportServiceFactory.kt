@@ -17,6 +17,13 @@ data class OpenedPrivateVault(val catalog: VaultCatalog, val kind: VaultKind)
 class AndroidVaultImportServiceFactory(context: Context) {
     private val appContext = context.applicationContext
     private val pendingImports = PendingVaultImportStore(appContext)
+    private val fakePasswordManager by lazy { FakeVaultPasswordManager(privateRoot()) }
+
+    init {
+        // Restore the last complete Fake Vault namespace if Android stopped the app
+        // during a password rotation.
+        fakePasswordManager.recoverInterruptedMigration()
+    }
 
     fun create(kind: VaultKind = VaultKind.ORIGINAL): VaultImportService {
         val root = privateRoot()
@@ -134,27 +141,25 @@ class AndroidVaultImportServiceFactory(context: Context) {
         }
     }
 
-    /** Creates the separate decoy catalogue only after the Original Vault password is verified. */
-    fun createFakeVault(originalPassphrase: CharArray, fakePassphrase: CharArray) {
-        try {
-            require(fakePassphrase.size >= 6) { "Fake Vault password must contain at least 6 characters." }
-            require(!originalPassphrase.contentEquals(fakePassphrase)) {
-                "The two Vault passwords must be different."
-            }
-            val originalFile = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL))
-            require(originalFile.isFile) { "Create the Original Vault before setting up the second Vault." }
-            EncryptedVaultCatalogStore(originalFile, VaultFileCrypto()).load(originalPassphrase.copyOf())
-            val fakeFile = File(privateRoot(), catalogFileName(VaultKind.FAKE))
-            check(!fakeFile.exists()) { "The second Vault has already been created." }
-            EncryptedVaultCatalogStore(fakeFile, VaultFileCrypto(), uploadsAllowedIfNew = false).save(
-                VaultCatalog(uploadsAllowed = false),
-                fakePassphrase.copyOf()
-            )
-        } finally {
-            originalPassphrase.fill('\u0000')
-            fakePassphrase.fill('\u0000')
-        }
-    }
+    /** Creates the separate decoy catalogue only after the Original password is verified. */
+    fun createFakeVault(originalPassphrase: CharArray, fakePassphrase: CharArray) =
+        fakePasswordManager.create(originalPassphrase, fakePassphrase)
+
+    /** Change the Fake Vault password after authenticating both vault credentials. */
+    fun changeFakeVaultPassword(
+        originalPassphrase: CharArray,
+        currentFakePassphrase: CharArray,
+        newFakePassphrase: CharArray
+    ) = fakePasswordManager.change(originalPassphrase, currentFakePassphrase, newFakePassphrase)
+
+    /** Recover a forgotten Fake Vault password using the Original Vault credential. */
+    fun recoverFakeVaultPassword(
+        originalPassphrase: CharArray,
+        newFakePassphrase: CharArray
+    ) = fakePasswordManager.recover(originalPassphrase, newFakePassphrase)
+
+    fun hasFakeVaultRecovery(): Boolean =
+        File(privateRoot(), FAKE_RECOVERY_FILE).isFile
 
     fun saveCatalog(
         catalog: VaultCatalog,
@@ -369,6 +374,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
         const val CATALOG_FILE = "catalog.enc"
         const val FAKE_CATALOG_FILE = "decoy_catalog.enc"
         const val FAKE_STAGED_DIRECTORY = "decoy_staged"
+        const val FAKE_RECOVERY_FILE = "decoy_recovery.enc"
         const val PREVIEW_DIRECTORY = "private_vault_previews"
         const val ABANDONED_PREVIEW_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         private val activePreviewPaths: MutableSet<String> =
