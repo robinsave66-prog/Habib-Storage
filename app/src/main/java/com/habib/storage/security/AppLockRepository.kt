@@ -172,7 +172,7 @@ class AppLockRepository(context: Context) {
         Base64.encodeToString(bytes, Base64.NO_WRAP)
 
     companion object {
-        const val MIN_PASSWORD_LENGTH = 12
+        const val MIN_PASSWORD_LENGTH = 6
         private const val RECOVERY_CODE_BYTES = 32
         private const val KEY_SALT = "salt_v1"
         private const val KEY_VERIFIER = "verifier_v1"
