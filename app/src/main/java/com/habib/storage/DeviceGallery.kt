@@ -132,6 +132,10 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     var showGalleryMore by remember { mutableStateOf(false) }
     var dateFilter by remember { mutableStateOf("All time") }
     var refreshKey by remember { mutableIntStateOf(0) }
+    val favoriteUris = remember(context, refreshKey) {
+        context.getSharedPreferences("gallery_favorites", Context.MODE_PRIVATE)
+            .all.filterValues { it == true }.keys
+    }
     var pendingDeleteTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
@@ -337,6 +341,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                 (dateFilter == "All time" || item.dateAdded >= cutoffSeconds) &&
                     (item.name.contains(searchQuery.trim(), ignoreCase = true) || item.album.contains(searchQuery.trim(), ignoreCase = true))
             }
+            val favoriteMedia = filteredMedia.filter { it.uri.toString() in favoriteUris }
             val visibleMedia = when (selectedTab) {
                 "Photos" -> filteredMedia.filterNot { it.isVideo }
                 "Videos" -> filteredMedia.filter { it.isVideo }
@@ -397,7 +402,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                 "Albums" -> {
                     val albums = filteredMedia.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
                     if (selectedAlbum != null) {
-                        val albumMedia = filteredMedia.filter { it.album == selectedAlbum }
+                        val albumMedia = if (selectedAlbum == "__favorites__") favoriteMedia else filteredMedia.filter { it.album == selectedAlbum }
                         val sortedAlbumMedia = when (sortOrder) {
                             "Oldest" -> albumMedia.sortedBy { it.dateAdded }
                             "Name" -> albumMedia.sortedBy { it.name.lowercase() }
@@ -412,7 +417,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                     Text("Back to Albums")
                                 }
                                 Text(
-                                    selectedAlbum.orEmpty(),
+                                    if (selectedAlbum == "__favorites__") "Favorites" else selectedAlbum.orEmpty(),
                                     modifier = Modifier.weight(1f),
                                     color = Color(0xFF17243A),
                                     fontWeight = FontWeight.SemiBold,
@@ -432,7 +437,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                 }
                             }
                             if (sortedAlbumMedia.isEmpty()) {
-                                GalleryEmptyState("This album has no accessible media")
+                                GalleryEmptyState(if (selectedAlbum == "__favorites__") "No favorite photos or videos yet" else "This album has no accessible media")
                             } else {
                                 DeviceMediaGrid(
                                     media = sortedAlbumMedia,
@@ -458,6 +463,29 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                             horizontalArrangement = Arrangement.spacedBy(9.dp),
                             verticalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
+                            item(key = "favorites-virtual-folder") {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__favorites__" },
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEEF1)),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                                ) {
+                                    Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .85f)),
+                                            contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.Favorite, contentDescription = null, tint = Color(0xFFE34B67), modifier = Modifier.size(27.dp))
+                                        }
+                                        Spacer(Modifier.width(11.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Favorites", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            Text("${favoriteMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
+                                            Text("Saved here without moving originals", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
+                                        }
+                                        AsyncImage(model = favoriteMedia.firstOrNull()?.uri, contentDescription = null,
+                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
+                                    }
+                                }
+                            }
                             gridItems(albums, key = { it.first }) { albumEntry ->
                                 val albumName = albumEntry.first
                                 val albumItems = albumEntry.second
@@ -565,20 +593,16 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                     context.startActivity(Intent.createChooser(send, "Share ${item.name}"))
                 }.onFailure { galleryActionMessage = "Unable to share this file: ${it.message}" }
             },
+            isFavorite = item.uri.toString() in favoriteUris,
             onFavorite = {
                 val prefs = context.getSharedPreferences("gallery_favorites", Context.MODE_PRIVATE)
                 val key = item.uri.toString()
-                val favorite = !prefs.getBoolean(key, false)
-                prefs.edit().putBoolean(key, favorite).apply()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    runCatching {
-                        val values = ContentValues().apply {
-                            put(MediaStore.MediaColumns.IS_FAVORITE, if (favorite) 1 else 0)
-                        }
-                        context.contentResolver.update(item.uri, values, null, null)
-                    }
-                }
-                galleryActionMessage = if (favorite) "Added to Favorites." else "Removed from Favorites."
+                val favorite = key !in favoriteUris
+                prefs.edit().apply {
+                    if (favorite) putBoolean(key, true) else remove(key)
+                }.apply()
+                refreshKey++
+                galleryActionMessage = if (favorite) "Added to Favorites. The original file stays in its current folder." else "Removed from Favorites. The original file stays in its current folder."
             },
             onEdit = {
                 runCatching {
