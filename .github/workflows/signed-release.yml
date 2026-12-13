@@ -7,7 +7,7 @@ on:
         description: "Branch to build (leave the default for the current testing build)"
         required: true
         type: string
-        default: feature/private-cloud-gallery
+        default: main
 
 permissions:
   contents: read
