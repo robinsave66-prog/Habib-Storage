@@ -193,7 +193,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             if (failed.isEmpty()) {
                 previewItem = null
                 galleryActionMessage = when (action) {
-                    "trash" -> "${targets.size} file(s) moved to Recycle Bin. You can restore them later."
+                    "trash" -> "${targets.size} file(s) deleted successfully."
                     "restore" -> "${targets.size} file(s) restored to their original locations."
                     else -> "${targets.size} file(s) permanently deleted."
                 }
@@ -479,7 +479,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                             TextButton(onClick = {
                                 requestTrash(media.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
-                                Text("Move to Bin", color = Color(0xFFB42318), maxLines = 1)
+                                Text("Delete", color = Color(0xFFB42318), maxLines = 1)
                             }
                             Button(
                                 onClick = { showUploadNotice = true },
@@ -700,13 +700,13 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                 pendingDeleteConfirmationTargets = emptyList()
                 pendingDeleteConfirmationAction = null
             },
-            title = { Text(if (isPermanent) "Delete permanently?" else "Move to Recycle Bin?") },
+            title = { Text(if (isPermanent) "Delete permanently?" else "Delete selected files?") },
             text = {
                 Text(
                     if (isPermanent) {
                         "Are you sure you want to permanently delete ${pendingDeleteConfirmationTargets.size} selected file(s)? This cannot be undone."
                     } else {
-                        "Do you want to move ${pendingDeleteConfirmationTargets.size} selected file(s) to Recycle Bin? You can restore them later."
+                        "Are you sure you want to delete ${pendingDeleteConfirmationTargets.size} selected file(s)?"
                     }
                 )
             },
