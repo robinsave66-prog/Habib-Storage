@@ -16,8 +16,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.input.pointer.calculatePan
-import androidx.compose.ui.input.pointer.calculateZoom
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.animation.core.Animatable
@@ -408,9 +406,25 @@ fun SharedMediaPreviewDialog(
                                     while (gestureActive) {
                                         val event = awaitPointerEvent()
                                         if (event.changes.count { it.pressed } >= 2) {
-                                            val zoomChange = event.calculateZoom()
-                                            val panChange = event.calculatePan()
-                                            if (zoomChange != 1f || panChange != androidx.compose.ui.geometry.Offset.Zero) {
+                                            val active = event.changes.filter { it.pressed }
+                                            val currentX = active.map { it.position.x }.average().toFloat()
+                                            val currentY = active.map { it.position.y }.average().toFloat()
+                                            val previousX = active.map { it.previousPosition.x }.average().toFloat()
+                                            val previousY = active.map { it.previousPosition.y }.average().toFloat()
+                                            val currentSpan = active.map {
+                                                val dx = it.position.x - currentX
+                                                val dy = it.position.y - currentY
+                                                kotlin.math.sqrt(dx * dx + dy * dy)
+                                            }.average().toFloat()
+                                            val previousSpan = active.map {
+                                                val dx = it.previousPosition.x - previousX
+                                                val dy = it.previousPosition.y - previousY
+                                                kotlin.math.sqrt(dx * dx + dy * dy)
+                                            }.average().toFloat()
+                                            val zoomChange = if (previousSpan > 0f) currentSpan / previousSpan else 1f
+                                            val panX = currentX - previousX
+                                            val panY = currentY - previousY
+                                            if (zoomChange != 1f || panX != 0f || panY != 0f) {
                                                 val newScale = (scale * zoomChange).coerceIn(1f, 5f)
                                                 val factor = newScale / scale
                                                 scale = newScale
@@ -420,8 +434,8 @@ fun SharedMediaPreviewDialog(
                                                 } else {
                                                     val maxX = (size.width * (newScale - 1f) / 2f).coerceAtLeast(0f)
                                                     val maxY = (size.height * (newScale - 1f) / 2f).coerceAtLeast(0f)
-                                                    offsetX = (offsetX * factor + panChange.x).coerceIn(-maxX, maxX)
-                                                    offsetY = (offsetY * factor + panChange.y).coerceIn(-maxY, maxY)
+                                                    offsetX = (offsetX * factor + panX).coerceIn(-maxX, maxX)
+                                                    offsetY = (offsetY * factor + panY).coerceIn(-maxY, maxY)
                                                 }
                                             }
                                             event.changes.forEach { change ->
