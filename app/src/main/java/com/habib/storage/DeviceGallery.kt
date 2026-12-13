@@ -112,6 +112,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
     var refreshKey by remember { mutableIntStateOf(0) }
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
+    val hasFullAccess = remember(refreshKey) { hasFullGalleryAccess(context) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { refreshKey++ }
@@ -217,6 +218,22 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                 }
             }
         } else {
+            if (!hasFullAccess) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Limited media access: some photos or videos may be hidden.",
+                        modifier = Modifier.weight(1f),
+                        color = Color(0xFF8A5A00),
+                        fontSize = 11.sp
+                    )
+                    TextButton(onClick = { permissionLauncher.launch(permissions) }) {
+                        Text("Allow all", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
             val cutoffSeconds = when (dateFilter) {
                 "24 hours" -> System.currentTimeMillis() / 1000L - 24L * 60L * 60L
                 "7 days" -> System.currentTimeMillis() / 1000L - 7L * 24L * 60L * 60L
@@ -482,6 +499,14 @@ private fun hasGalleryAccess(context: Context): Boolean {
     return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 }
 
+private fun hasFullGalleryAccess(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= 33) {
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+    }
+    return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+}
+
 private fun queryDeviceMedia(context: Context): List<DeviceMediaItem> {
     val resolver = context.contentResolver
     val result = mutableListOf<DeviceMediaItem>()
@@ -502,7 +527,8 @@ private fun queryDeviceMedia(context: Context): List<DeviceMediaItem> {
                 null,
                 "${MediaStore.MediaColumns.DATE_ADDED} DESC"
             )?.use { cursor ->
-                val idIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val idIndex = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                if (idIndex < 0) return@use
                 val nameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                 val sizeIndex = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
                 val dateIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
@@ -521,15 +547,23 @@ private fun queryDeviceMedia(context: Context): List<DeviceMediaItem> {
                 }
             }
         } catch (_: SecurityException) {
-            // Partial media access on newer Android versions may limit visible rows.
+            // Keep results from the other media type if only one permission is granted.
         } catch (_: IllegalArgumentException) {
-            // A media provider may not expose a column on a particular device.
+            // A provider-specific unsupported column must not hide the other collection.
         }
     }
 
-    readCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false)
-    readCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
-    return result.sortedByDescending { it.dateAdded }
+    // The synthetic external volume includes all attached external storage volumes.
+    val images = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+    } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    val videos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+    } else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+
+    readCollection(images, false)
+    readCollection(videos, true)
+    return result.distinctBy { it.uri }.sortedByDescending { it.dateAdded }
 }
 
 private fun formatGallerySize(bytes: Long): String {
