@@ -25,7 +25,8 @@ class VaultImportService(
         source: InputStream,
         displayName: String,
         mimeType: String?,
-        vaultPassphrase: CharArray
+        vaultPassphrase: CharArray,
+        folder: String? = null
     ): VaultCatalogFile {
         require(displayName.isNotBlank()) { "A file name is required." }
         require(mimeType == null || mimeType.isNotBlank()) { "MIME type must be null or nonblank." }
@@ -38,6 +39,7 @@ class VaultImportService(
 
             val entry = VaultCatalogFile(
                 encryptedName = displayName,
+                encryptedFolder = folder,
                 encryptedMimeType = mimeType,
                 createdAtEpochMillis = clock(),
                 originalSizeBytes = staged.originalSizeBytes,
