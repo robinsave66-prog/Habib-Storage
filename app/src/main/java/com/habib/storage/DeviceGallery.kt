@@ -108,8 +108,11 @@ private data class DeviceMediaItem(
     val sizeBytes: Long,
     val dateAdded: Long,
     val isVideo: Boolean,
+    val isAudio: Boolean = false,
     val isTrashed: Boolean = false
-)
+) {
+    val mediaKey: String get() = "${if (isVideo) "video" else if (isAudio) "audio" else "image"}-$id"
+}
 
 @Composable
 internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage: (() -> Unit)? = null, isAppLocked: Boolean = false) {
@@ -206,14 +209,14 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             val succeededTargets = targets.filterNot { it in failed }
             val activePreview = previewItem
             val activePreviewWasRemoved = activePreview != null && succeededTargets.any {
-                it.isVideo == activePreview.isVideo && it.id == activePreview.id
+                it.uri == activePreview.uri
             }
             if (activePreviewWasRemoved) {
                 val currentIndex = previewItems.indexOfFirst {
-                    it.isVideo == activePreview!!.isVideo && it.id == activePreview!!.id
+                    it.uri == activePreview!!.uri
                 }.coerceAtLeast(0)
                 val remainingPreviewItems = previewItems.filterNot { candidate ->
-                    succeededTargets.any { it.isVideo == candidate.isVideo && it.id == candidate.id }
+                    succeededTargets.any { it.uri == candidate.uri }
                 }
                 previewItems = remainingPreviewItems
                 previewItem = remainingPreviewItems.getOrNull(currentIndex.coerceAtMost(remainingPreviewItems.lastIndex))
@@ -401,7 +404,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
         if (!startInAlbums) {
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly) {
-                listOf("Photos", "Videos", "Albums").forEach { tab ->
+                listOf("Photos", "Videos", "Audio", "Albums").forEach { tab ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         TextButton(onClick = { selectedTab = tab; selectedAlbum = null }) {
                             Text(tab, fontSize = 14.sp,
@@ -418,7 +421,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(52.dp),
                 singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = Color(0xFF17243A)),
-                placeholder = { Text(if (startInAlbums) "Search folders" else "Search photos, videos and albums") })
+                placeholder = { Text(if (startInAlbums) "Search folders" else "Search photos, videos, audio and albums") })
         }
 
         if (!hasAccess) {
@@ -471,8 +474,9 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                     it.album.contains(searchQuery.trim(), ignoreCase = true)
             }
             val visibleMedia = when (selectedTab) {
-                "Photos" -> filteredMedia.filterNot { it.isVideo }
+                "Photos" -> filteredMedia.filter { !it.isVideo && !it.isAudio }
                 "Videos" -> filteredMedia.filter { it.isVideo }
+                "Audio" -> filteredMedia.filter { it.isAudio }
                 else -> emptyList()
             }
             val sortedVisibleMedia = when (sortOrder) {
@@ -495,7 +499,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextButton(onClick = {
-                            val keys = selectionCandidates.map { "${it.isVideo}-${it.id}" }.toSet()
+                            val keys = selectionCandidates.map { it.mediaKey }.toSet()
                             selectedMediaKeys = if (keys.all { it in selectedMediaKeys }) selectedMediaKeys - keys else selectedMediaKeys + keys
                         }) { Text("Select all", color = Color(0xFF0866E8), maxLines = 1) }
                         if (selectedAlbum == "__recycle_bin__") {
@@ -528,9 +532,9 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             }
 
             when (selectedTab) {
-                "Photos", "Videos" -> {
+                "Photos", "Videos", "Audio" -> {
                     if (sortedVisibleMedia.isEmpty()) {
-                        GalleryEmptyState(if (selectedTab == "Photos") "No photos found on this device" else "No videos found on this device")
+                        GalleryEmptyState(if (selectedTab == "Photos") "No photos found on this device" else if (selectedTab == "Videos") "No videos found on this device" else "No audio files found on this device")
                     } else {
                         DeviceMediaGrid(
                             media = sortedVisibleMedia,
@@ -538,7 +542,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                             selectionMode = selectionMode,
                             selectedKeys = selectedMediaKeys,
                             onItemClick = { item ->
-                                val key = "${item.isVideo}-${item.id}"
+                                val key = item.mediaKey
                                 if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
                                 else { previewItems = sortedVisibleMedia; previewItem = item }
                             },
@@ -788,7 +792,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.UriSource(item.uri),
             displayName = item.name,
-            previousSource = previewItems.getOrNull(previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id } - 1)
+            previousSource = previewItems.getOrNull(previewItems.indexOfFirst { it.uri == item.uri } - 1)
                 ?.let { PreviewMediaSource.UriSource(it.uri) },
             nextSource = previewItems.getOrNull(previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id } + 1)
                 ?.let { PreviewMediaSource.UriSource(it.uri) },
@@ -809,7 +813,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             },
             onShare = {
                 runCatching {
-                    val mime = context.contentResolver.getType(item.uri) ?: if (item.isVideo) "video/*" else "image/*"
+                    val mime = context.contentResolver.getType(item.uri) ?: when { item.isVideo -> "video/*"; item.isAudio -> "audio/*"; else -> "image/*" }
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = mime
                         putExtra(Intent.EXTRA_STREAM, item.uri)
@@ -861,7 +865,8 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                     source = source,
                                     displayName = item.name,
                                     mimeType = context.contentResolver.getType(item.uri),
-                                    isVideo = item.isVideo
+                                    isVideo = item.isVideo,
+                                    isAudio = item.isAudio
                                 )
                             }
                         }
@@ -952,6 +957,13 @@ private fun DeviceMediaGrid(
                         Icon(Icons.Default.VideoLibrary, "Video", tint = Color.White,
                             modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
                                 .background(Color(0x99000000), RoundedCornerShape(20.dp)).padding(4.dp))
+                    } else if (item.isAudio) {
+                        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center) {
+                            Icon(Icons.Default.Collections, contentDescription = "Audio", tint = Color(0xFF0866E8),
+                                modifier = Modifier.size(42.dp))
+                            Text("AUDIO", color = Color(0xFF536176), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
                     } else {
                         AsyncImage(model = item.uri, contentDescription = item.name,
                             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -984,11 +996,13 @@ private fun galleryPermissions(): Array<String> = when {
     Build.VERSION.SDK_INT >= 34 -> arrayOf(
         Manifest.permission.READ_MEDIA_IMAGES,
         Manifest.permission.READ_MEDIA_VIDEO,
+        Manifest.permission.READ_MEDIA_AUDIO,
         Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
     )
     Build.VERSION.SDK_INT >= 33 -> arrayOf(
         Manifest.permission.READ_MEDIA_IMAGES,
-        Manifest.permission.READ_MEDIA_VIDEO
+        Manifest.permission.READ_MEDIA_VIDEO,
+        Manifest.permission.READ_MEDIA_AUDIO
     )
     else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 }
@@ -997,11 +1011,13 @@ private fun hasGalleryAccess(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= 34) {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
     }
     if (Build.VERSION.SDK_INT >= 33) {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
     return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 }
@@ -1009,7 +1025,8 @@ private fun hasGalleryAccess(context: Context): Boolean {
 private fun hasFullGalleryAccess(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= 33) {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
     return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 }
@@ -1026,7 +1043,7 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.IS_TRASHED)
     }.toTypedArray()
 
-    fun readCollection(collection: Uri, isVideo: Boolean) {
+    fun readCollection(collection: Uri, isVideo: Boolean, isAudio: Boolean = false) {
         try {
             val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val queryArgs = Bundle().apply {
@@ -1060,6 +1077,7 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
                         sizeBytes = if (sizeIndex >= 0) cursor.getLong(sizeIndex) else 0L,
                         dateAdded = if (dateIndex >= 0) cursor.getLong(dateIndex) else 0L,
                         isVideo = isVideo,
+                        isAudio = isAudio,
                         isTrashed = trashedIndex >= 0 && cursor.getInt(trashedIndex) != 0
                     )
                 }
@@ -1081,6 +1099,10 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
 
     readCollection(images, false)
     readCollection(videos, true)
+    val audio = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+    } else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    readCollection(audio, false, true)
     return result.distinctBy { it.uri }.sortedByDescending { it.dateAdded }
 }
 
