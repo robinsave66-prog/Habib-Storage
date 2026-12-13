@@ -10,7 +10,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -147,60 +146,64 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     val deleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            refreshKey++
-            selectedMediaKeys = emptySet()
-            previewItem = null
-        }
-    }
-    val manageMediaSettingsLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
         val targets = pendingDeleteTargets
         pendingDeleteTargets = emptyList()
-        if (targets.isNotEmpty()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && MediaStore.canManageMedia(context)) {
-                val deleted = targets.sumOf { item ->
-                    runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
-                }
-                if (deleted > 0) {
-                    refreshKey++
-                    selectedMediaKeys = emptySet()
-                    previewItem = null
-                } else {
-                    galleryActionMessage = "Android did not delete the selected file(s)."
-                }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val pending = MediaStore.createDeleteRequest(context.contentResolver, targets.map { it.uri })
-                deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+        if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty()) {
+            // Do not trust the confirmation result alone: verify every requested URI is gone.
+            val remaining = targets.filter { item ->
+                runCatching {
+                    context.contentResolver.query(
+                        item.uri,
+                        arrayOf(android.provider.MediaStore.MediaColumns._ID),
+                        null,
+                        null,
+                        null
+                    )?.use { it.moveToFirst() } ?: false
+                }.getOrDefault(true)
             }
+            refreshKey++
+            if (remaining.isEmpty()) {
+                selectedMediaKeys = emptySet()
+                previewItem = null
+                galleryActionMessage = "Selected file(s) deleted successfully."
+            } else {
+                galleryActionMessage = "Android could not delete ${remaining.size} selected file(s)."
+            }
+        } else if (targets.isNotEmpty()) {
+            galleryActionMessage = "Deletion was cancelled. No files were removed."
         }
     }
     val requestDelete: (List<DeviceMediaItem>) -> Unit = { targets ->
         if (targets.isNotEmpty()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !MediaStore.canManageMedia(context)) {
-                pendingDeleteTargets = targets
-                val manageIntent = Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA).apply {
-                    data = Uri.parse("package:${context.packageName}")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // Android 11+ requires the system-owned delete confirmation for MediaStore items.
+                // Using this path consistently avoids silent resolver.delete() failures on Android 12+.
+                runCatching {
+                    pendingDeleteTargets = targets
+                    val pending = MediaStore.createDeleteRequest(
+                        context.contentResolver,
+                        targets.map { it.uri }.distinct()
+                    )
+                    deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                }.onFailure {
+                    pendingDeleteTargets = emptyList()
+                    galleryActionMessage = "Could not request Android delete permission: ${it.message ?: "Unknown error"}"
                 }
-                manageMediaSettingsLauncher.launch(manageIntent)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            } else {
                 val deleted = targets.sumOf { item ->
                     runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
                 }
-                if (deleted > 0) {
-                    refreshKey++
+                refreshKey++
+                if (deleted == targets.size) {
                     selectedMediaKeys = emptySet()
                     previewItem = null
+                    galleryActionMessage = "Selected file(s) deleted successfully."
                 } else {
-                    galleryActionMessage = "Android did not delete the selected file(s)."
+                    galleryActionMessage = "Android deleted $deleted of ${targets.size} selected file(s)."
                 }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val pending = MediaStore.createDeleteRequest(context.contentResolver, targets.map { it.uri })
-                deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
-            } else {
-                showDeleteUnavailable = true
             }
+        } else {
+            showDeleteUnavailable = true
         }
     }
 
