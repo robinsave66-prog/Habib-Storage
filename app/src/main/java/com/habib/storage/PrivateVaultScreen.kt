@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.viewinterop.AndroidView
@@ -58,6 +61,7 @@ fun VaultScreen() {
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -65,6 +69,7 @@ fun VaultScreen() {
     var showPasswordDialog by remember { mutableStateOf(false) }
     var previewFile by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var previewPassword by remember { mutableStateOf("") }
+    var showPreviewPassword by remember { mutableStateOf(false) }
     var previewing by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewContentFile by remember { mutableStateOf<java.io.File?>(null) }
@@ -173,7 +178,13 @@ fun VaultScreen() {
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             label = { Text("Vault password") },
-                            visualTransformation = PasswordVisualTransformation(),
+                            visualTransformation = if (showPreviewPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showPreviewPassword = !showPreviewPassword }) {
+                                    Icon(if (showPreviewPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (showPreviewPassword) "Hide password" else "Show password")
+                                }
+                            },
                             enabled = !previewing
                         )
                     }
@@ -265,7 +276,13 @@ fun VaultScreen() {
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         label = { Text("Vault password") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password")
+                            }
+                        },
                         enabled = !busy
                     )
                     if (!factory.hasVault()) {
