@@ -18,7 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -524,6 +524,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                 val key = "${item.isVideo}-${item.id}"
                                 if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
                                 else { previewItems = sortedVisibleMedia; previewItem = item }
+                            },
+                            onItemLongClick = { item ->
+                                val key = "${item.isVideo}-${item.id}"
+                                selectionMode = true
+                                selectedMediaKeys = selectedMediaKeys + key
                             }
                         )
                     }
@@ -864,7 +869,8 @@ private fun DeviceMediaGrid(
     videoImageLoader: ImageLoader,
     selectionMode: Boolean,
     selectedKeys: Set<String>,
-    onItemClick: (DeviceMediaItem) -> Unit
+    onItemClick: (DeviceMediaItem) -> Unit,
+    onItemLongClick: (DeviceMediaItem) -> Unit
 ) {
     val context = LocalContext.current
     LazyVerticalGrid(
@@ -889,7 +895,10 @@ private fun DeviceMediaGrid(
                 val key = "${item.isVideo}-${item.id}"
                 val selected = key in selectedKeys
                 Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp))
-                    .background(Color(0xFFE8EEF7)).clickable { onItemClick(item) }) {
+                    .background(Color(0xFFE8EEF7)).combinedClickable(
+                        onClick = { onItemClick(item) },
+                        onLongClick = { onItemLongClick(item) }
+                    )) {
                     if (item.isVideo) {
                         AsyncImage(model = ImageRequest.Builder(context).data(item.uri).videoFrameMillis(1_000).crossfade(true).build(),
                             imageLoader = videoImageLoader, contentDescription = item.name,
