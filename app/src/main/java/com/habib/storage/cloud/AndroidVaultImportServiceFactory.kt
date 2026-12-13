@@ -22,7 +22,11 @@ class AndroidVaultImportServiceFactory(context: Context) {
         val root = privateRoot()
         val crypto = VaultFileCrypto()
         val stagedStore = VaultEncryptedStagedFileStore(File(root, stagedDirectory(kind)), crypto)
-        val catalogStore = EncryptedVaultCatalogStore(File(root, catalogFileName(kind)), crypto)
+        val catalogStore = EncryptedVaultCatalogStore(
+            File(root, catalogFileName(kind)),
+            crypto,
+            uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
+        )
         val registrar = VaultCatalogImportRegistrar(
             catalogStore = catalogStore,
             settingsProvider = if (kind == VaultKind.ORIGINAL) {
@@ -67,7 +71,11 @@ class AndroidVaultImportServiceFactory(context: Context) {
         processPendingImports: Boolean
     ): VaultCatalog {
         val file = File(privateRoot(), catalogFileName(kind))
-        val store = EncryptedVaultCatalogStore(file, VaultFileCrypto())
+        val store = EncryptedVaultCatalogStore(
+            file,
+            VaultFileCrypto(),
+            uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
+        )
         try {
             val opened = if (file.isFile) store.load(vaultPassphrase.copyOf()) else {
                 val emptyCatalog = VaultCatalog(uploadsAllowed = kind == VaultKind.ORIGINAL)
@@ -133,7 +141,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
             EncryptedVaultCatalogStore(originalFile, VaultFileCrypto()).load(originalPassphrase.copyOf())
             val fakeFile = File(privateRoot(), catalogFileName(VaultKind.FAKE))
             check(!fakeFile.exists()) { "The second Vault has already been created." }
-            EncryptedVaultCatalogStore(fakeFile, VaultFileCrypto()).save(
+            EncryptedVaultCatalogStore(fakeFile, VaultFileCrypto(), uploadsAllowedIfNew = false).save(
                 VaultCatalog(uploadsAllowed = false),
                 fakePassphrase.copyOf()
             )
@@ -148,7 +156,11 @@ class AndroidVaultImportServiceFactory(context: Context) {
         vaultPassphrase: CharArray,
         kind: VaultKind = VaultKind.ORIGINAL
     ) {
-        EncryptedVaultCatalogStore(File(privateRoot(), catalogFileName(kind)), VaultFileCrypto())
+        EncryptedVaultCatalogStore(
+            File(privateRoot(), catalogFileName(kind)),
+            VaultFileCrypto(),
+            uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
+        )
             .save(catalog, vaultPassphrase)
     }
 
