@@ -258,22 +258,26 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                 filteredMedia.filter { it.album == selectedAlbum }
             } else sortedVisibleMedia
             if (selectionMode && (selectedTab != "Albums" || selectedAlbum != null)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Text("${selectedMediaKeys.size} selected", color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         TextButton(onClick = {
                             val keys = selectionCandidates.map { "${it.isVideo}-${it.id}" }.toSet()
                             selectedMediaKeys = if (keys.all { it in selectedMediaKeys }) selectedMediaKeys - keys else selectedMediaKeys + keys
-                        }) { Text("Select all", color = Color(0xFF0866E8)) }
+                        }) { Text("Select all", color = Color(0xFF0866E8), maxLines = 1) }
                         TextButton(onClick = {
                             requestDelete(media.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
-                        }, enabled = selectedMediaKeys.isNotEmpty()) { Text("Delete", color = Color(0xFFB42318)) }
-                        Button(onClick = { showUploadNotice = true }, enabled = selectedMediaKeys.isNotEmpty()) {
-                            Text("Upload (${selectedMediaKeys.size})")
+                        }, enabled = selectedMediaKeys.isNotEmpty()) { Text("Delete", color = Color(0xFFB42318), maxLines = 1) }
+                        Button(
+                            onClick = { showUploadNotice = true },
+                            enabled = selectedMediaKeys.isNotEmpty(),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text("Upload (${selectedMediaKeys.size})", maxLines = 1, softWrap = false, fontSize = 12.sp)
                         }
                     }
                 }
@@ -297,6 +301,23 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                 }
             }
             when (selectedTab) {
+                "Photos", "Videos" -> {
+                    if (sortedVisibleMedia.isEmpty()) {
+                        GalleryEmptyState(if (selectedTab == "Photos") "No photos found on this device" else "No videos found on this device")
+                    } else {
+                        DeviceMediaGrid(
+                            media = sortedVisibleMedia,
+                            videoImageLoader = videoImageLoader,
+                            selectionMode = selectionMode,
+                            selectedKeys = selectedMediaKeys,
+                            onItemClick = { item ->
+                                val key = "${item.isVideo}-${item.id}"
+                                if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
+                                else previewItem = item
+                            }
+                        )
+                    }
+                }
                 "Albums" -> {
                     val albums = filteredMedia.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
                     if (selectedAlbum != null) {
