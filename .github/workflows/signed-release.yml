@@ -1,8 +1,6 @@
-name: Signed Release APK (Temporary Main Trigger)
+name: Signed Release APK (Manual Only)
 
 on:
-  push:
-    branches: [ "main" ]
   workflow_dispatch:
     inputs:
       source_branch:
@@ -26,8 +24,8 @@ jobs:
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
           java-version: "17"
+          distribution: temurin
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
