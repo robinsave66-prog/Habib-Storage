@@ -14,6 +14,11 @@ import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.calculatePan
+import androidx.compose.ui.input.pointer.calculateZoom
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -394,6 +399,37 @@ fun SharedMediaPreviewDialog(
                     val nextModel = nextSource?.let { previewSourceModel(it) }
                     Box(
                         Modifier.fillMaxSize()
+                            // Handle two-finger gestures separately so one-finger horizontal swipes
+                            // remain available for moving between photos.
+                            .pointerInput(source) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        if (event.changes.count { it.pressed } >= 2) {
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            if (zoomChange != 1f || panChange != androidx.compose.ui.geometry.Offset.Zero) {
+                                                val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                                                val factor = newScale / scale
+                                                scale = newScale
+                                                if (newScale <= 1.02f) {
+                                                    offsetX = 0f
+                                                    offsetY = 0f
+                                                } else {
+                                                    val maxX = (size.width * (newScale - 1f) / 2f).coerceAtLeast(0f)
+                                                    val maxY = (size.height * (newScale - 1f) / 2f).coerceAtLeast(0f)
+                                                    offsetX = (offsetX * factor + panChange.x).coerceIn(-maxX, maxX)
+                                                    offsetY = (offsetY * factor + panChange.y).coerceIn(-maxY, maxY)
+                                                }
+                                            }
+                                            event.changes.forEach { change ->
+                                                if (change.positionChanged()) change.consume()
+                                            }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            }
                             .pointerInput(source, previousSource, nextSource, scale) {
                                 if (scale <= 1.02f) {
                                     detectHorizontalDragGestures(
@@ -425,7 +461,14 @@ fun SharedMediaPreviewDialog(
                                 }
                             }
                             .pointerInput(source) {
-                                detectTapGestures(onTap = { controlsVisible = !controlsVisible })
+                                detectTapGestures(
+                                    onTap = { controlsVisible = !controlsVisible },
+                                    onDoubleTap = {
+                                        scale = if (scale > 1.02f) 1f else 2.5f
+                                        offsetX = 0f
+                                        offsetY = 0f
+                                    }
+                                )
                             },
                         contentAlignment = Alignment.Center
                     ) {
