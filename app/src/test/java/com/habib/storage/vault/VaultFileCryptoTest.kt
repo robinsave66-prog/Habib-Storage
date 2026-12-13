@@ -8,6 +8,16 @@ import java.io.ByteArrayOutputStream
 
 class VaultFileCryptoTest {
     @Test
+    fun acceptsSixCharacterVaultPasswordForEncryptionAndDecryption() {
+        val crypto = VaultFileCrypto()
+        val encrypted = ByteArrayOutputStream()
+        crypto.encrypt(ByteArrayInputStream(byteArrayOf(7, 8, 9)), encrypted, "123456".toCharArray())
+        val decrypted = ByteArrayOutputStream()
+        crypto.decrypt(ByteArrayInputStream(encrypted.toByteArray()), decrypted, "123456".toCharArray())
+        assertArrayEquals(byteArrayOf(7, 8, 9), decrypted.toByteArray())
+    }
+
+    @Test
     fun supportsEmptyAndExactChunkBoundaryFilesAndRejectsTruncationOrTrailingBytes() {
         val crypto = VaultFileCrypto()
         val password = "a sufficiently long vault passphrase".toCharArray()
