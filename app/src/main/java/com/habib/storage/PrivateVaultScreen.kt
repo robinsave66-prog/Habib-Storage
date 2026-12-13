@@ -625,6 +625,16 @@ fun VaultScreen() {
                         }
                     }
                 }
+                if (sessionVaultKind == VaultKind.ORIGINAL) {
+                    FakeVaultSettingsSection(
+                        factory = factory,
+                        originalPassphrase = sessionPassphrase,
+                        enabled = !busy,
+                        onBusyChange = { busy = it },
+                        onMessage = { message = it },
+                        onError = { error = it }
+                    )
+                }
                 Text("Open a folder to browse, organize, or add files.", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
             } else {
                 val activeFolder = currentFolder!!
