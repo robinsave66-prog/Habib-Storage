@@ -166,6 +166,8 @@ object VaultCatalogMutations {
         val copy = source.copy(
             fileId = UUID.randomUUID().toString(),
             encryptedFolder = destinationPath,
+            destinations = emptyList(),
+            automaticEnrollmentGenerationAtAdd = null,
             encryptedName = copiedName(source.encryptedName, catalog.files.filter { it.encryptedFolder == destinationPath }.map { it.encryptedName }.toSet())
         )
         return catalog.copy(files = catalog.files + copy)
