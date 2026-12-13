@@ -73,7 +73,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
             }
             return store.load(vaultPassphrase.copyOf())
         } finally {
-            vaultPassphrase.fill('\\u0000')
+            vaultPassphrase.fill('\u0000')
         }
     }
 
