@@ -44,6 +44,7 @@ internal class FakeVaultPasswordManager(
         val oldRecovery = File(root, "$RECOVERY_FILE.old")
         val committed = transactions.any { File(it, COMMITTED_MARKER).isFile }
         val hadRecoveryEnvelope = transactions.any { File(it, HAD_RECOVERY_MARKER).isFile }
+        val hadOldCatalog = oldCatalog.exists()
         if (committed) {
             deleteTree(oldStaged)
             oldCatalog.delete()
@@ -62,7 +63,7 @@ internal class FakeVaultPasswordManager(
         if (oldRecovery.exists()) {
             recoveryFile.delete()
             move(oldRecovery, recoveryFile)
-        } else if (oldCatalog.exists() && !hadRecoveryEnvelope) {
+        } else if (hadOldCatalog && !hadRecoveryEnvelope) {
             // A legacy Fake Vault had no recovery envelope before this rotation.
             recoveryFile.delete()
         }
@@ -286,6 +287,7 @@ internal class FakeVaultPasswordManager(
             deleteTree(transaction)
         } catch (failure: Exception) {
             // Roll back to the complete old namespace. Never remove the last good copy.
+            val hadOldCatalogBackup = oldCatalog.exists()
             if (oldStaged.exists()) {
                 if (stagedDir.exists()) deleteTree(stagedDir)
                 move(oldStaged, stagedDir)
@@ -297,7 +299,7 @@ internal class FakeVaultPasswordManager(
             if (oldRecovery.exists()) {
                 recoveryFile.delete()
                 move(oldRecovery, recoveryFile)
-            } else if (oldCatalog.exists() && !File(transaction, HAD_RECOVERY_MARKER).isFile) {
+            } else if (hadOldCatalogBackup && !File(transaction, HAD_RECOVERY_MARKER).isFile) {
                 recoveryFile.delete()
             }
             throw failure
