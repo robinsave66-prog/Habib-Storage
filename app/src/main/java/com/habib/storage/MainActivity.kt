@@ -7,6 +7,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import com.habib.storage.security.AppLockRepository
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
@@ -107,6 +111,8 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
     var recoveryMode by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
+    var showAppPassword by remember { mutableStateOf(false) }
+    var showConfirmationPassword by remember { mutableStateOf(false) }
     var recoveryInput by remember { mutableStateOf("") }
     var issuedRecoveryCode by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -167,7 +173,7 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
                             when {
                                 recoveryMode -> "Enter your recovery code and create a new App Lock password. This does not recover or change Private Vault passwords."
                                 configured -> "Enter your App Lock password to continue."
-                                else -> "Create a separate password to protect access to this app. Use at least 12 characters."
+                                else -> "Create a separate password to protect access to this app. Use at least 6 characters."
                             },
                             color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center
                         )
@@ -196,7 +202,13 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
                                 )
                             },
                             singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
+                            visualTransformation = if (showAppPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showAppPassword = !showAppPassword }) {
+                                    Icon(if (showAppPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (showAppPassword) "Hide password" else "Show password")
+                                }
+                            },
                             enabled = !busy
                         )
                         if (!configured || recoveryMode) {
@@ -207,7 +219,13 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("Confirm password") },
                                 singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (showConfirmationPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showConfirmationPassword = !showConfirmationPassword }) {
+                                        Icon(if (showConfirmationPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (showConfirmationPassword) "Hide password" else "Show password")
+                                    }
+                                },
                                 enabled = !busy
                             )
                         }
