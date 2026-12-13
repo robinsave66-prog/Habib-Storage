@@ -13,18 +13,25 @@ import com.habib.storage.vault.VaultEncryptedStagedFileStore
  */
 class VaultCatalogImportRegistrar(
     private val catalogStore: EncryptedVaultCatalogStore,
-    private val settingsProvider: () -> BackupSettings
+    private val settingsProvider: () -> BackupSettings,
+    private val uploadEnabled: Boolean = true
 ) {
     fun registerImportedFile(
         encryptedFile: VaultCatalogFile,
         vaultPassphrase: CharArray
     ): VaultCatalogFile {
-        val enrollment = VaultUploadEnrollment.capture(
-            fileId = encryptedFile.fileId,
-            addedAtEpochMillis = encryptedFile.createdAtEpochMillis,
-            settings = settingsProvider()
-        )
-        val enrolledFile = enrollment.applyTo(encryptedFile)
+        val enrolledFile = if (uploadEnabled) {
+            val enrollment = VaultUploadEnrollment.capture(
+                fileId = encryptedFile.fileId,
+                addedAtEpochMillis = encryptedFile.createdAtEpochMillis,
+                settings = settingsProvider()
+            )
+            enrollment.applyTo(encryptedFile)
+        } else {
+            // Decoy Vault imports are permanently excluded from both manual and automatic
+            // upload eligibility. They never inherit destinations or enrollment metadata.
+            encryptedFile.copy(destinations = emptyList(), automaticEnrollmentGenerationAtAdd = null)
+        }
         catalogStore.putFile(enrolledFile, vaultPassphrase)
         return enrolledFile
     }
