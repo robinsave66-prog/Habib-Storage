@@ -416,6 +416,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                     } else if (albums.isEmpty()) {
                         GalleryEmptyState("No albums found on this device")
                     } else {
+                        // MediaStore album groups are the folders this app can enumerate without broad storage access.
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
                             modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
