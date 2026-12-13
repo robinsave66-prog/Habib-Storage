@@ -101,6 +101,7 @@ class VaultUploadOperationCoordinator(
                 automaticDestinationIdsProvider()
             } else emptySet()
             val initial = catalog.load(vaultPassphrase.copyOf())
+            require(initial.uploadsAllowed) { "Uploads are disabled for this Vault." }
             val selectedFile = initial.files.firstOrNull { it.fileId == fileId }
                 ?: throw IllegalArgumentException("Vault file was not found.")
             val selections = if (mode == VaultUploadOperationMode.MANUAL) {
