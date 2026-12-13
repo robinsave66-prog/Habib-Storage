@@ -172,6 +172,6 @@ class PendingVaultImportStore(context: Context) {
         private const val NONCE_BYTES = 12
         private const val TAG_BITS = 128
         private const val BUFFER_SIZE = 64 * 1024
-        private const val MAX_METADATA_CHARS = 30_000
+        private const val MAX_METADATA_CHARS = 10_000
     }
 }
