@@ -43,6 +43,7 @@ internal class FakeVaultPasswordManager(
         val oldCatalog = File(root, "$FAKE_CATALOG.old")
         val oldRecovery = File(root, "$RECOVERY_FILE.old")
         val committed = transactions.any { File(it, COMMITTED_MARKER).isFile }
+        val hadRecoveryEnvelope = transactions.any { File(it, HAD_RECOVERY_MARKER).isFile }
         if (committed) {
             deleteTree(oldStaged)
             oldCatalog.delete()
@@ -61,6 +62,9 @@ internal class FakeVaultPasswordManager(
         if (oldRecovery.exists()) {
             recoveryFile.delete()
             move(oldRecovery, recoveryFile)
+        } else if (oldCatalog.exists() && !hadRecoveryEnvelope) {
+            // A legacy Fake Vault had no recovery envelope before this rotation.
+            recoveryFile.delete()
         }
         transactions.forEach(::deleteTree)
     }
@@ -257,6 +261,12 @@ internal class FakeVaultPasswordManager(
         }
 
         try {
+            if (recoveryFile.exists()) {
+                FileOutputStream(File(transaction, HAD_RECOVERY_MARKER)).use {
+                    it.write(byteArrayOf(1))
+                    it.fd.sync()
+                }
+            }
             move(stagedDir, oldStaged)
             move(catalogFile, oldCatalog)
             if (recoveryFile.exists()) move(recoveryFile, oldRecovery)
@@ -287,6 +297,8 @@ internal class FakeVaultPasswordManager(
             if (oldRecovery.exists()) {
                 recoveryFile.delete()
                 move(oldRecovery, recoveryFile)
+            } else if (oldCatalog.exists() && !File(transaction, HAD_RECOVERY_MARKER).isFile) {
+                recoveryFile.delete()
             }
             throw failure
         }
@@ -366,6 +378,7 @@ internal class FakeVaultPasswordManager(
         private const val OBJECT_SUFFIX = ".vault"
         private const val MIGRATION_PREFIX = "fake-vault-rotation-"
         private const val COMMITTED_MARKER = "COMMITTED"
+        private const val HAD_RECOVERY_MARKER = "HAD_RECOVERY"
         private val NullOutputStream = object : OutputStream() {
             override fun write(value: Int) = Unit
             override fun write(buffer: ByteArray, offset: Int, length: Int) = Unit
