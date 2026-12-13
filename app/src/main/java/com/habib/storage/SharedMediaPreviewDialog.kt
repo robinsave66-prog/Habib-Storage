@@ -18,9 +18,22 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,9 +62,19 @@ fun SharedMediaPreviewDialog(
     onDelete: (() -> Unit)? = null,
     onSwipeNext: (() -> Unit)? = null,
     onSwipePrevious: (() -> Unit)? = null,
-    footerText: String? = null
+    footerText: String? = null,
+    onShare: (() -> Unit)? = null,
+    onFavorite: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
+    onCopy: (() -> Unit)? = null,
+    onMove: (() -> Unit)? = null,
+    onHide: (() -> Unit)? = null,
+    onWallpaper: (() -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    var controlsVisible by remember(source) { mutableStateOf(true) }
+    var moreExpanded by remember(source) { mutableStateOf(false) }
+    var confirmVaultTransfer by remember(source) { mutableStateOf(false) }
     val extension = if (source is PreviewMediaSource.FileSource) source.file.extension.lowercase()
         else displayName.substringAfterLast('.', "").lowercase()
     val mimeType = remember(source) {
@@ -110,16 +133,19 @@ fun SharedMediaPreviewDialog(
                         if (seekText != null) { kotlinx.coroutines.delay(700); seekText = null }
                     }
                     Box(Modifier.fillMaxSize().pointerInput(player) {
-                        detectTapGestures(onDoubleTap = { tap ->
-                            val current = player
-                            if (current != null && current.duration > 0) {
-                                val left = tap.x < size.width / 2f
-                                current.seekTo((current.currentPosition + if (left) -5000 else 5000).coerceIn(0, current.duration))
-                                seekLeft = left
-                                seekText = if (left) "−5 seconds" else "+5 seconds"
-                                seekKey++
+                        detectTapGestures(
+                            onTap = { controlsVisible = !controlsVisible },
+                            onDoubleTap = { tap ->
+                                val current = player
+                                if (current != null && current.duration > 0) {
+                                    val left = tap.x < size.width / 2f
+                                    current.seekTo((current.currentPosition + if (left) -5000 else 5000).coerceIn(0, current.duration))
+                                    seekLeft = left
+                                    seekText = if (left) "−5 seconds" else "+5 seconds"
+                                    seekKey++
+                                }
                             }
-                        })
+                        )
                     }, contentAlignment = Alignment.Center) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
@@ -175,18 +201,22 @@ fun SharedMediaPreviewDialog(
                                     swipeDistance = 0f
                                 }
                             }
+                        }.pointerInput(source) {
+                            detectTapGestures(onTap = { controlsVisible = !controlsVisible })
                         }.graphicsLayer {
                             scaleX = scale; scaleY = scale
                             translationX = offsetX; translationY = offsetY; rotationZ = rotation
                         }
                     )
-                    Row(Modifier.align(Alignment.TopStart).padding(8.dp)
-                        .background(Color(0x99000000), RoundedCornerShape(24.dp))) {
-                        IconButton(onClick = { rotation = (rotation + 90f) % 360f }) {
-                            Text("↻", color = Color.White, fontSize = 24.sp)
-                        }
-                        IconButton(onClick = { scale = 1f; offsetX = 0f; offsetY = 0f; rotation = 0f }) {
-                            Text("1:1", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    if (controlsVisible) {
+                        Row(Modifier.align(Alignment.TopStart).padding(8.dp)
+                            .background(Color(0x99000000), RoundedCornerShape(24.dp))) {
+                            IconButton(onClick = { rotation = (rotation + 90f) % 360f }) {
+                                Text("↻", color = Color.White, fontSize = 24.sp)
+                            }
+                            IconButton(onClick = { scale = 1f; offsetX = 0f; offsetY = 0f; rotation = 0f }) {
+                                Text("1:1", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -198,16 +228,74 @@ fun SharedMediaPreviewDialog(
                     )
                 }
             }
-            Row(Modifier.align(Alignment.TopEnd).padding(8.dp)
-                .background(Color(0x99000000), RoundedCornerShape(24.dp)), verticalAlignment = Alignment.CenterVertically) {
-                if (onDelete != null) IconButton(onClick = onDelete) { Text("Delete", color = Color.White, fontSize = 12.sp) }
-                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White) }
+            if (controlsVisible) {
+                Row(Modifier.align(Alignment.TopEnd).padding(8.dp)
+                    .background(Color(0x99000000), RoundedCornerShape(24.dp)), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White) }
+                }
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    footerText?.let {
+                        Text(it, color = Color.White.copy(alpha = .7f), fontSize = 10.sp,
+                            modifier = Modifier.padding(bottom = 4.dp))
+                    }
+                    Text(displayName, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
+                            .background(Color(0xDD171717), RoundedCornerShape(18.dp))
+                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ViewerAction(Icons.Default.Share, "Share", onShare)
+                        ViewerAction(Icons.Default.Favorite, "Favorite", onFavorite)
+                        ViewerAction(Icons.Default.Edit, "Edit", onEdit)
+                        ViewerAction(Icons.Default.Delete, "Delete", onDelete)
+                        Box {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                IconButton(onClick = { moreExpanded = true }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "More actions", tint = Color.White)
+                                }
+                                Text("More", color = Color.White, fontSize = 9.sp)
+                            }
+                            DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
+                                if (onCopy != null) DropdownMenuItem(
+                                    text = { Text("Copy") },
+                                    leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                                    onClick = { moreExpanded = false; onCopy() }
+                                )
+                                if (onMove != null) DropdownMenuItem(
+                                    text = { Text("Move") },
+                                    leadingIcon = { Icon(Icons.Default.DriveFileMove, null) },
+                                    onClick = { moreExpanded = false; onMove() }
+                                )
+                                if (onHide != null) DropdownMenuItem(
+                                    text = { Text("Hide") },
+                                    leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
+                                    onClick = { moreExpanded = false; confirmVaultTransfer = true }
+                                )
+                                if (onWallpaper != null && isImage) DropdownMenuItem(
+                                    text = { Text("Use as Wallpaper") },
+                                    leadingIcon = { Icon(Icons.Default.Wallpaper, null) },
+                                    onClick = { moreExpanded = false; onWallpaper() }
+                                )
+                            }
+                        }
+                    }
+                }
             }
-            Text(displayName, color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            footerText?.let {
-                Text(it, color = Color.White.copy(alpha = .7f), fontSize = 10.sp,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp))
+            if (confirmVaultTransfer) {
+                AlertDialog(
+                    onDismissRequest = { confirmVaultTransfer = false },
+                    title = { Text("Transfer to Vault?") },
+                    text = { Text(if (isVideo) "Do you want to transfer this video to Private Vault?" else "Do you want to transfer this photo to Private Vault?") },
+                    confirmButton = {
+                        TextButton(onClick = { confirmVaultTransfer = false; onHide?.invoke() }) { Text("Yes") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmVaultTransfer = false }) { Text("No") }
+                    }
+                )
             }
         }
     }
@@ -269,5 +357,20 @@ private class SharedPdfPreviewView private constructor(
         pageImage.setImageDrawable(null)
         renderer.close()
         descriptor.close()
+    }
+}
+
+@Composable
+private fun ViewerAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    action: (() -> Unit)?
+) {
+    if (action == null) return
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(onClick = action) {
+            Icon(icon, contentDescription = label, tint = if (label == "Delete") Color(0xFFFF6B6B) else Color.White)
+        }
+        Text(label, color = Color.White, fontSize = 9.sp)
     }
 }
