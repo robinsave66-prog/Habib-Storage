@@ -222,12 +222,14 @@ object VaultCatalogUsage {
  */
 class EncryptedVaultCatalogStore(
     private val catalogFile: File,
-    private val crypto: VaultFileCrypto = VaultFileCrypto()
+    private val crypto: VaultFileCrypto = VaultFileCrypto(),
+    /** Policy applied when this namespace has not been initialized yet. */
+    private val uploadsAllowedIfNew: Boolean = true
 ) {
     fun load(passphrase: CharArray): VaultCatalog {
         try {
             return withCatalogLock(createParent = false) {
-                if (!catalogFile.isFile) return@withCatalogLock VaultCatalog()
+                if (!catalogFile.isFile) return@withCatalogLock VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 val encrypted = catalogFile.readBytes()
                 if (encrypted.size > MAX_CATALOG_FILE_BYTES) {
                     encrypted.fill(0)
@@ -285,7 +287,7 @@ class EncryptedVaultCatalogStore(
                         output.wipe()
                     }
                 } else {
-                    VaultCatalog()
+                    VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 }
                 val updated = VaultCatalogMutations.putFile(existing, file)
                 val parent = requireNotNull(catalogFile.absoluteFile.parentFile)
