@@ -20,6 +20,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -32,16 +33,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -118,6 +131,8 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     val vaultImportFactory = remember(context) { com.habib.storage.cloud.AndroidVaultImportServiceFactory(context) }
     var sortOrder by remember { mutableStateOf("Newest") }
     var searchQuery by remember { mutableStateOf("") }
+    var searchExpanded by remember { mutableStateOf(false) }
+    var showGalleryMore by remember { mutableStateOf(false) }
     var dateFilter by remember { mutableStateOf("All time") }
     var refreshKey by remember { mutableIntStateOf(0) }
     val permissions = remember { galleryPermissions() }
@@ -179,67 +194,56 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
         } else emptyList()
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(Color(0xFFF5F7FC))) {
         Row(
-            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 14.dp, vertical = 7.dp),
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(if (startInAlbums) "Folders" else "Gallery", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
-                Text(if (startInAlbums) "Browse folders on this device" else "Photos and videos on this device", color = Color(0xFF718096), fontSize = 10.sp)
+            Text(if (startInAlbums) "Folders" else "Gallery", modifier = Modifier.weight(1f),
+                fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
+            IconButton(onClick = { searchExpanded = !searchExpanded; if (!searchExpanded) searchQuery = "" }) {
+                Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF17243A))
             }
-            IconButton(onClick = { refreshKey++ }) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh gallery", tint = Color(0xFF0866E8))
+            IconButton(onClick = { showGalleryMore = !showGalleryMore }) {
+                Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = Color(0xFF17243A))
             }
-            if (startInAlbums && onBrowseStorage != null) {
-                TextButton(onClick = onBrowseStorage) {
-                    Text("Browse storage", fontSize = 11.sp, color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
-                }
-            } else if (!startInAlbums) {
+        }
+        if (showGalleryMore) {
+            Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { refreshKey++; showGalleryMore = false }) { Text("Refresh") }
                 TextButton(onClick = {
+                    sortOrder = when (sortOrder) { "Newest" -> "Oldest"; "Oldest" -> "Name"; else -> "Newest" }
+                    showGalleryMore = false
+                }) { Text("Sort: $sortOrder") }
+                if (!startInAlbums) TextButton(onClick = {
                     selectionMode = !selectionMode
                     if (!selectionMode) selectedMediaKeys = emptySet()
-                }) {
-                    Text(if (selectionMode) "Cancel" else "Select", fontSize = 12.sp, color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
-                }
+                    showGalleryMore = false
+                }) { Text(if (selectionMode) "Cancel select" else "Select") }
             }
         }
         if (!startInAlbums) {
-            Row(
-                Modifier.fillMaxWidth().background(Color.White),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
+            Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly) {
                 listOf("Photos", "Videos", "Albums").forEach { tab ->
-                    TextButton(onClick = { selectedTab = tab }) {
-                        Text(tab, fontSize = 12.sp, color = if (selectedTab == tab) Color(0xFF0866E8) else Color(0xFF718096), fontWeight = FontWeight.SemiBold)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        TextButton(onClick = { selectedTab = tab; selectedAlbum = null }) {
+                            Text(tab, fontSize = 14.sp,
+                                color = if (selectedTab == tab) Color(0xFF0866E8) else Color(0xFF667085),
+                                fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Medium)
+                        }
+                        Box(Modifier.width(72.dp).height(2.dp).background(
+                            if (selectedTab == tab) Color(0xFF0866E8) else Color.Transparent))
                     }
                 }
             }
         }
-
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).height(48.dp),
-            singleLine = true,
-            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFF17243A)),
-            placeholder = { Text(if (startInAlbums) "Search folders" else "Search photos, videos and albums", fontSize = 12.sp) }
-        )
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf("All time", "24 hours", "7 days", "30 days").forEach { range ->
-                TextButton(onClick = { dateFilter = range }) {
-                    Text(
-                        range,
-                        color = if (dateFilter == range) Color(0xFF0866E8) else Color(0xFF718096),
-                        fontWeight = if (dateFilter == range) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = 11.sp
-                    )
-                }
-            }
+        if (searchExpanded) {
+            OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(52.dp),
+                singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = Color(0xFF17243A)),
+                placeholder = { Text(if (startInAlbums) "Search folders" else "Search photos, videos and albums") })
         }
 
         if (!hasAccess) {
@@ -324,24 +328,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                     }
                 }
             }
-            if (selectedTab != "Albums") {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(
-                        onClick = {
-                            sortOrder = when (sortOrder) {
-                                "Newest" -> "Oldest"
-                                "Oldest" -> "Name"
-                                else -> "Newest"
-                            }
-                        }
-                    ) {
-                        Text("Sort: $sortOrder", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
+
             when (selectedTab) {
                 "Photos", "Videos" -> {
                     if (sortedVisibleMedia.isEmpty()) {
@@ -585,54 +572,43 @@ private fun DeviceMediaGrid(
 ) {
     val context = LocalContext.current
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 112.dp),
+        columns = GridCells.Fixed(3),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 5.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        gridItems(media, key = { "${it.isVideo}-${it.id}" }) { item ->
-            val key = "${item.isVideo}-${item.id}"
-            val selected = key in selectedKeys
-            Card(
-                modifier = Modifier.fillMaxWidth().clickable { onItemClick(item) },
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White)
-            ) {
-                Column {
-                    Box(Modifier.fillMaxWidth().height(126.dp).background(Color(0xFFE8EEF7)), contentAlignment = Alignment.Center) {
-                        if (item.isVideo) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context).data(item.uri).videoFrameMillis(1_000).crossfade(true).build(),
-                                imageLoader = videoImageLoader,
-                                contentDescription = item.name,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                            Icon(Icons.Default.VideoLibrary, "Video", tint = Color.White,
-                                modifier = Modifier.align(Alignment.BottomStart).padding(7.dp)
-                                    .background(Color(0x99000000), RoundedCornerShape(20.dp)).padding(4.dp))
-                        } else {
-                            AsyncImage(model = item.uri, contentDescription = item.name,
-                                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        }
-                        if (selectionMode) {
-                            Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(25.dp).clip(RoundedCornerShape(50))
-                                .background(if (selected) Color(0xFF0866E8) else Color(0x99000000)),
-                                contentAlignment = Alignment.Center) {
-                                Text(
-                                    if (selected) "✓" else "○",
-                                    color = Color.White,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
+        media.groupBy { item ->
+            val calendar = java.util.Calendar.getInstance().apply { timeInMillis = item.dateAdded * 1000L }
+            "${calendar.get(java.util.Calendar.YEAR)}-${calendar.get(java.util.Calendar.MONTH)}"
+        }.forEach { (monthKey, monthItems) ->
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                val first = monthItems.first()
+                val calendar = java.util.Calendar.getInstance().apply { timeInMillis = first.dateAdded * 1000L }
+                val monthTitle = java.text.SimpleDateFormat("MMMM yyyy", java.util.Locale.getDefault()).format(calendar.time)
+                Text(monthTitle, modifier = Modifier.fillMaxWidth().padding(start = 5.dp, top = 10.dp, bottom = 5.dp),
+                    color = Color(0xFF17243A), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+            gridItems(monthItems, key = { "${it.isVideo}-${it.id}" }) { item ->
+                val key = "${item.isVideo}-${item.id}"
+                val selected = key in selectedKeys
+                Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp))
+                    .background(Color(0xFFE8EEF7)).clickable { onItemClick(item) }) {
+                    if (item.isVideo) {
+                        AsyncImage(model = ImageRequest.Builder(context).data(item.uri).videoFrameMillis(1_000).crossfade(true).build(),
+                            imageLoader = videoImageLoader, contentDescription = item.name,
+                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        Icon(Icons.Default.VideoLibrary, "Video", tint = Color.White,
+                            modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
+                                .background(Color(0x99000000), RoundedCornerShape(20.dp)).padding(4.dp))
+                    } else {
+                        AsyncImage(model = item.uri, contentDescription = item.name,
+                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp)) {
-                        Text(item.name, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(item.album, color = Color(0xFF718096), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (selectionMode) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(24.dp)
+                        .clip(CircleShape).background(if (selected) Color(0xFF0866E8) else Color(0x99000000)),
+                        contentAlignment = Alignment.Center) {
+                        Text(if (selected) "✓" else "○", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
