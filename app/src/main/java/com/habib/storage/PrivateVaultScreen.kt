@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
+import androidx.activity.compose.BackHandler
 import android.widget.MediaController
 import android.widget.VideoView
 import android.graphics.Bitmap
@@ -76,6 +77,11 @@ fun VaultScreen() {
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
     var currentFolder by remember { mutableStateOf<String?>(null) }
+    // System Back inside a Vault folder navigates to its parent instead of
+    // triggering the app-level BackHandler and leaving the unlocked Vault.
+    BackHandler(enabled = catalog != null && currentFolder != null) {
+        currentFolder = currentFolder?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }
+    }
     var importTargetFolder by remember { mutableStateOf("Files") }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
