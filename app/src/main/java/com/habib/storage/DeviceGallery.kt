@@ -124,6 +124,8 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showUploadNotice by remember { mutableStateOf(false) }
     var showDeleteUnavailable by remember { mutableStateOf(false) }
+    var pendingDeleteConfirmationTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
+    var pendingDeleteConfirmationAction by remember { mutableStateOf<String?>(null) }
     var pendingFolderItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var pendingFolderAction by remember { mutableStateOf<String?>(null) }
     var galleryActionMessage by remember { mutableStateOf<String?>(null) }
@@ -207,22 +209,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
         }
     }
     val requestTrash: (List<DeviceMediaItem>) -> Unit = { targets ->
-        if (targets.isNotEmpty()) {
+        val eligible = targets.filterNot { it.isTrashed }
+        if (eligible.isNotEmpty()) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                runCatching {
-                    pendingTrashTargets = targets.filterNot { it.isTrashed }
-                    pendingTrashAction = "trash"
-                    val pending = MediaStore.createTrashRequest(
-                        context.contentResolver,
-                        pendingTrashTargets.map { it.uri }.distinct(),
-                        true
-                    )
-                    trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
-                }.onFailure {
-                    pendingTrashTargets = emptyList()
-                    pendingTrashAction = null
-                    galleryActionMessage = "Could not open Android's Recycle Bin confirmation: ${it.message ?: "Unknown error"}. No files were deleted."
-                }
+                pendingDeleteConfirmationTargets = eligible
+                pendingDeleteConfirmationAction = "trash"
             } else {
                 galleryActionMessage = "Recycle Bin requires Android 11 or newer. No files were deleted."
             }
@@ -251,22 +242,45 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
         }
     }
     val requestPermanentDelete: (List<DeviceMediaItem>) -> Unit = { targets ->
-        if (targets.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val eligible = targets.filter { it.isTrashed }
+        if (eligible.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            pendingDeleteConfirmationTargets = eligible
+            pendingDeleteConfirmationAction = "permanent"
+        } else if (targets.isNotEmpty()) {
+            galleryActionMessage = "Permanent deletion is not available for these items on this Android version."
+        }
+    }
+    val confirmDeleteAction: () -> Unit = {
+        val targets = pendingDeleteConfirmationTargets
+        val action = pendingDeleteConfirmationAction
+        pendingDeleteConfirmationTargets = emptyList()
+        pendingDeleteConfirmationAction = null
+        if (targets.isNotEmpty() && action != null) {
             runCatching {
-                pendingTrashTargets = targets.filter { it.isTrashed }
-                pendingTrashAction = "permanent"
-                val pending = MediaStore.createDeleteRequest(
-                    context.contentResolver,
-                    pendingTrashTargets.map { it.uri }.distinct()
-                )
+                pendingTrashTargets = targets
+                pendingTrashAction = action
+                val pending = if (action == "trash") {
+                    MediaStore.createTrashRequest(
+                        context.contentResolver,
+                        targets.map { it.uri }.distinct(),
+                        true
+                    )
+                } else {
+                    MediaStore.createDeleteRequest(
+                        context.contentResolver,
+                        targets.map { it.uri }.distinct()
+                    )
+                }
                 trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
             }.onFailure {
                 pendingTrashTargets = emptyList()
                 pendingTrashAction = null
-                galleryActionMessage = "Could not request permanent deletion: ${it.message ?: "Unknown error"}"
+                galleryActionMessage = if (action == "trash") {
+                    "Could not move files to Recycle Bin: ${it.message ?: "Unknown error"}. No files were deleted."
+                } else {
+                    "Could not request permanent deletion: ${it.message ?: "Unknown error"}"
+                }
             }
-        } else if (targets.isNotEmpty()) {
-            galleryActionMessage = "Permanent deletion is not available for these items on this Android version."
         }
     }
 
@@ -677,6 +691,37 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             title = { Text("Gallery") },
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { galleryActionMessage = null }) { Text("OK") } }
+        )
+    }
+    if (pendingDeleteConfirmationAction != null) {
+        val isPermanent = pendingDeleteConfirmationAction == "permanent"
+        AlertDialog(
+            onDismissRequest = {
+                pendingDeleteConfirmationTargets = emptyList()
+                pendingDeleteConfirmationAction = null
+            },
+            title = { Text(if (isPermanent) "Delete permanently?" else "Move to Recycle Bin?") },
+            text = {
+                Text(
+                    if (isPermanent) {
+                        "Are you sure you want to permanently delete ${pendingDeleteConfirmationTargets.size} selected file(s)? This cannot be undone."
+                    } else {
+                        "Do you want to move ${pendingDeleteConfirmationTargets.size} selected file(s) to Recycle Bin? You can restore them later."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = confirmDeleteAction) {
+                    Text(if (isPermanent) "Yes, delete" else "Yes")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingDeleteConfirmationTargets = emptyList()
+                    pendingDeleteConfirmationAction = null
+                    galleryActionMessage = "Cancelled. No files were changed."
+                }) { Text("No") }
+            }
         )
     }
     if (showDeleteUnavailable) {
