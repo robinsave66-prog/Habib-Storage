@@ -15,10 +15,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -594,6 +596,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                         val key = "${item.isVideo}-${item.id}"
                                         if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
                                         else { previewItems = sortedAlbumMedia; previewItem = item }
+                                    },
+                                    onItemLongClick = { item ->
+                                        val key = "${item.isVideo}-${item.id}"
+                                        selectionMode = true
+                                        selectedMediaKeys = selectedMediaKeys + key
                                     }
                                 )
                             }
@@ -864,6 +871,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun DeviceMediaGrid(
     media: List<DeviceMediaItem>,
     videoImageLoader: ImageLoader,
