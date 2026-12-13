@@ -1,6 +1,7 @@
 package com.habib.storage
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,13 +9,19 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,6 +41,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -84,16 +92,20 @@ private data class DeviceMediaItem(
 )
 
 @Composable
-internal fun DeviceGalleryScreen() {
+internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
     val context = LocalContext.current
     val videoImageLoader = remember(context) {
         ImageLoader.Builder(context)
             .components { add(VideoFrameDecoder.Factory()) }
             .build()
     }
-    var selectedTab by remember { mutableStateOf("Photos") }
+    var selectedTab by remember { mutableStateOf(if (startInAlbums) "Albums" else "Photos") }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showUploadNotice by remember { mutableStateOf(false) }
+    var showDeleteUnavailable by remember { mutableStateOf(false) }
     var sortOrder by remember { mutableStateOf("Newest") }
     var searchQuery by remember { mutableStateOf("") }
     var dateFilter by remember { mutableStateOf("All time") }
@@ -103,6 +115,25 @@ internal fun DeviceGalleryScreen() {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { refreshKey++ }
+    val deleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            refreshKey++
+            selectedMediaKeys = emptySet()
+            previewItem = null
+        }
+    }
+    val requestDelete: (List<DeviceMediaItem>) -> Unit = { targets ->
+        if (targets.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val pending = MediaStore.createDeleteRequest(context.contentResolver, targets.map { it.uri })
+                deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+            } else {
+                showDeleteUnavailable = true
+            }
+        }
+    }
 
     val media by produceState(
         initialValue = emptyList<DeviceMediaItem>(),
@@ -125,6 +156,12 @@ internal fun DeviceGalleryScreen() {
             }
             IconButton(onClick = { refreshKey++ }) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh gallery", tint = Color(0xFF0866E8))
+            }
+            TextButton(onClick = {
+                selectionMode = !selectionMode
+                if (!selectionMode) selectedMediaKeys = emptySet()
+            }) {
+                Text(if (selectionMode) "Cancel" else "Select", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
             }
         }
         Row(
@@ -200,6 +237,30 @@ internal fun DeviceGalleryScreen() {
                 "Name" -> visibleMedia.sortedBy { it.name.lowercase() }
                 else -> visibleMedia.sortedByDescending { it.dateAdded }
             }
+            val selectionCandidates = if (selectedTab == "Albums" && selectedAlbum != null) {
+                filteredMedia.filter { it.album == selectedAlbum }
+            } else sortedVisibleMedia
+            if (selectionMode && (selectedTab != "Albums" || selectedAlbum != null)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("${selectedMediaKeys.size} selected", color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            val keys = selectionCandidates.map { "${it.isVideo}-${it.id}" }.toSet()
+                            selectedMediaKeys = if (keys.all { it in selectedMediaKeys }) selectedMediaKeys - keys else selectedMediaKeys + keys
+                        }) { Text("Select all", color = Color(0xFF0866E8)) }
+                        TextButton(onClick = {
+                            requestDelete(media.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
+                        }, enabled = selectedMediaKeys.isNotEmpty()) { Text("Delete", color = Color(0xFFB42318)) }
+                        Button(onClick = { showUploadNotice = true }, enabled = selectedMediaKeys.isNotEmpty()) {
+                            Text("Upload (${selectedMediaKeys.size})")
+                        }
+                    }
+                }
+            }
             if (selectedTab != "Albums") {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
@@ -259,263 +320,128 @@ internal fun DeviceGalleryScreen() {
                             if (sortedAlbumMedia.isEmpty()) {
                                 GalleryEmptyState("This album has no accessible media")
                             } else {
-                                LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 4.dp)) {
-                                    items(sortedAlbumMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
-                                        Card(
-                                            Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
-                                                previewItem = item
-                                            },
-                                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                                            shape = RoundedCornerShape(14.dp)
-                                        ) {
-                                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                if (item.isVideo) {
-                                                    var thumbnailFailed by remember(item.uri) { mutableStateOf(false) }
-                                                    Box(
-                                                        Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE8EEF7)),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        AsyncImage(
-                                                            model = ImageRequest.Builder(context)
-                                                                .data(item.uri)
-                                                                .videoFrameMillis(1_000)
-                                                                .crossfade(true)
-                                                                .build(),
-                                                            imageLoader = videoImageLoader,
-                                                            contentDescription = item.name,
-                                                            modifier = Modifier.fillMaxSize(),
-                                                            contentScale = ContentScale.Crop,
-                                                            onError = { thumbnailFailed = true }
-                                                        )
-                                                        if (thumbnailFailed) {
-                                                            Icon(
-                                                                Icons.Default.VideoLibrary,
-                                                                contentDescription = "Video thumbnail unavailable",
-                                                                tint = Color(0xFF0866E8),
-                                                                modifier = Modifier.size(30.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                } else {
-                                                    AsyncImage(
-                                                        model = item.uri,
-                                                        contentDescription = item.name,
-                                                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
-                                                        contentScale = ContentScale.Crop
-                                                    )
-                                                }
-                                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                                    Text(item.name, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    Text(item.album, color = Color(0xFF718096), fontSize = 11.sp)
-                                                }
-                                                Text(formatGallerySize(item.sizeBytes), color = Color(0xFF718096), fontSize = 10.sp)
-                                            }
-                                        }
+                                DeviceMediaGrid(
+                                    media = sortedAlbumMedia,
+                                    videoImageLoader = videoImageLoader,
+                                    selectionMode = selectionMode,
+                                    selectedKeys = selectedMediaKeys,
+                                    onItemClick = { item ->
+                                        val key = "${item.isVideo}-${item.id}"
+                                        if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
+                                        else previewItem = item
                                     }
-                                }
+                                )
                             }
                         }
                     } else if (albums.isEmpty()) {
                         GalleryEmptyState("No albums found on this device")
                     } else {
-                        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                            items(albums, key = { it.first }) { (album, entries) ->
-                                Card(
-                                    Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable { selectedAlbum = album },
-                                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        val albumCover = entries.firstOrNull { !it.isVideo }
-                                        if (albumCover != null) {
-                                            AsyncImage(
-                                                model = albumCover.uri,
-                                                contentDescription = "$album album cover",
-                                                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                        } else {
-                                            Box(
-                                                Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE8EEF7)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(Icons.Default.Collections, null, tint = Color(0xFF0866E8))
-                                            }
-                                        }
-                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                            Text(album, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
-                                            Text("${entries.size} items", color = Color(0xFF718096), fontSize = 11.sp)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                else -> {
-                    if (visibleMedia.isEmpty()) {
-                        GalleryEmptyState(if (selectedTab == "Videos") "No videos found on this device" else "No photos found on this device")
-                    } else {
-                        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                            items(sortedVisibleMedia, key = { "${it.isVideo}-${it.id}" }) { item ->
-                                Card(
-                                    Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
-                                        previewItem = item
-                                    },
-                                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        if (item.isVideo) {
-                                                    var thumbnailFailed by remember(item.uri) { mutableStateOf(false) }
-                                                    Box(
-                                                        Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE8EEF7)),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        AsyncImage(
-                                                            model = ImageRequest.Builder(context)
-                                                                .data(item.uri)
-                                                                .videoFrameMillis(1_000)
-                                                                .crossfade(true)
-                                                                .build(),
-                                                            imageLoader = videoImageLoader,
-                                                            contentDescription = item.name,
-                                                            modifier = Modifier.fillMaxSize(),
-                                                            contentScale = ContentScale.Crop,
-                                                            onError = { thumbnailFailed = true }
-                                                        )
-                                                        if (thumbnailFailed) {
-                                                            Icon(
-                                                                Icons.Default.VideoLibrary,
-                                                                contentDescription = "Video thumbnail unavailable",
-                                                                tint = Color(0xFF0866E8),
-                                                                modifier = Modifier.size(30.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                } else {
-                                            AsyncImage(
-                                                model = item.uri,
-                                                contentDescription = item.name,
-                                                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                        }
-                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                            Text(item.name, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(item.album, color = Color(0xFF718096), fontSize = 11.sp)
-                                        }
-                                        Text(formatGallerySize(item.sizeBytes), color = Color(0xFF718096), fontSize = 10.sp)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    previewItem?.let { item ->
-        Dialog(
-            onDismissRequest = { previewItem = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(
-                Modifier.fillMaxSize().background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
-                if (item.isVideo) {
-                    var activeVideoView by remember(item.uri) { mutableStateOf<VideoView?>(null) }
-                    var seekFeedback by remember(item.uri) { mutableStateOf<String?>(null) }
-                    var seekFeedbackOnLeft by remember(item.uri) { mutableStateOf(false) }
-                    var seekFeedbackKey by remember(item.uri) { mutableIntStateOf(0) }
-                    LaunchedEffect(seekFeedbackKey) {
-                        if (seekFeedback != null) {
-                            kotlinx.coroutines.delay(700)
-                            seekFeedback = null
-                        }
-                    }
-                    Box(
-                        Modifier.fillMaxSize().pointerInput(activeVideoView) {
-                            detectTapGestures(
-                                onDoubleTap = { tap ->
-                                    val player = activeVideoView
-                                    if (player != null && player.duration > 0) {
-                                        val onLeft = tap.x < size.width / 2f
-                                        val jumpMillis = if (onLeft) -5_000 else 5_000
-                                        val target = (player.currentPosition + jumpMillis)
-                                            .coerceIn(0, player.duration)
-                                        player.seekTo(target)
-                                        seekFeedbackOnLeft = onLeft
-                                        seekFeedback = if (onLeft) "−5 seconds" else "+5 seconds"
-                                        seekFeedbackKey++
-                                    }
-                                }
-                            )
-                        },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { viewContext ->
-                                VideoView(viewContext).apply {
-                                    activeVideoView = this
-                                    val controller = MediaController(viewContext)
-                                    controller.setAnchorView(this)
-                                    setMediaController(controller)
-                                    setVideoURI(item.uri)
-                                    setOnPreparedListener { player ->
-                                        player.isLooping = false
-                                        start()
-                                    }
-                                }
-                            },
-                            onRelease = {
-                                it.stopPlayback()
-                                activeVideoView = null
+                        DeviceMediaGrid(
+                            media = sortedVisibleMedia,
+                            videoImageLoader = videoImageLoader,
+                            selectionMode = selectionMode,
+                            selectedKeys = selectedMediaKeys,
+                            onItemClick = { item ->
+                                val key = "${item.isVideo}-${item.id}"
+                                if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
+                                else previewItem = item
                             }
                         )
-                        seekFeedback?.let { feedback ->
-                            Text(
-                                feedback,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
-                                modifier = Modifier
-                                    .align(if (seekFeedbackOnLeft) Alignment.CenterStart else Alignment.CenterEnd)
-                                    .padding(horizontal = 28.dp, vertical = 14.dp)
-                                    .background(Color(0x99000000), RoundedCornerShape(24.dp))
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                            )
-                        }
                     }
-                } else {
-                    AsyncImage(
-                        model = item.uri,
-                        contentDescription = item.name,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit
-                    )
                 }
-                IconButton(
-                    onClick = { previewItem = null },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White)
-                }
-                Text(
-                    item.name,
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
     }
+    if (showDeleteUnavailable) {
+        AlertDialog(
+            onDismissRequest = { showDeleteUnavailable = false },
+            title = { Text("Delete not supported on this Android version") },
+            text = { Text("System-confirmed gallery deletion is currently supported on Android 11 and newer. Your files have not been deleted.") },
+            confirmButton = { TextButton(onClick = { showDeleteUnavailable = false }) { Text("OK") } }
+        )
+    }
+    if (showUploadNotice) {
+        AlertDialog(
+            onDismissRequest = { showUploadNotice = false },
+            title = { Text("Selected files are ready") },
+            text = { Text("You selected ${selectedMediaKeys.size} file(s). Secure encrypted cloud upload is not connected yet, so nothing has been uploaded. Your files remain on this device.") },
+            confirmButton = { TextButton(onClick = { showUploadNotice = false }) { Text("OK") } }
+        )
+    }
+    previewItem?.let { item ->
+        SharedMediaPreviewDialog(
+            source = PreviewMediaSource.UriSource(item.uri),
+            displayName = item.name,
+            onDismiss = { previewItem = null },
+            onDelete = { requestDelete(listOf(item)) }
+        )
+    }
+    }
 
+@Composable
+private fun DeviceMediaGrid(
+    media: List<DeviceMediaItem>,
+    videoImageLoader: ImageLoader,
+    selectionMode: Boolean,
+    selectedKeys: Set<String>,
+    onItemClick: (DeviceMediaItem) -> Unit
+) {
+    val context = LocalContext.current
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 112.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        gridItems(media, key = { "${it.isVideo}-${it.id}" }) { item ->
+            val key = "${item.isVideo}-${item.id}"
+            val selected = key in selectedKeys
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable { onItemClick(item) },
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column {
+                    Box(Modifier.fillMaxWidth().height(126.dp).background(Color(0xFFE8EEF7)), contentAlignment = Alignment.Center) {
+                        if (item.isVideo) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context).data(item.uri).videoFrameMillis(1_000).crossfade(true).build(),
+                                imageLoader = videoImageLoader,
+                                contentDescription = item.name,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                            Icon(Icons.Default.VideoLibrary, "Video", tint = Color.White,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(7.dp)
+                                    .background(Color(0x99000000), RoundedCornerShape(20.dp)).padding(4.dp))
+                        } else {
+                            AsyncImage(model = item.uri, contentDescription = item.name,
+                                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        }
+                        if (selectionMode) {
+                            Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(25.dp).clip(RoundedCornerShape(50))
+                                .background(if (selected) Color(0xFF0866E8) else Color(0x99000000)),
+                                contentAlignment = Alignment.Center) {
+                                Text(
+                                    if (selected) "✓" else "○",
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp)) {
+                        Text(item.name, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.album, color = Color(0xFF718096), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
 }
-
 
 @Composable
 private fun GalleryEmptyState(message: String) {

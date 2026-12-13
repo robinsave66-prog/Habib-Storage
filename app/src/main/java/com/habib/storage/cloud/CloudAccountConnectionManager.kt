@@ -34,7 +34,12 @@ class CloudAccountConnectionManager(
     private val clock: () -> Long = System::currentTimeMillis
 ) {
     @Synchronized
-    fun markConnected(accountId: String, credential: ByteArray, accountHint: String? = null) {
+    fun markConnected(
+        accountId: String,
+        credential: ByteArray,
+        accountHint: String? = null,
+        providerAccountId: String? = null
+    ) {
         require(credential.isNotEmpty()) { "Provider credential must not be empty." }
         val account = findAccount(accountId)
 
@@ -44,6 +49,8 @@ class CloudAccountConnectionManager(
                 account.copy(
                     connectionState = CloudConnectionState.CONNECTED,
                     accountHint = accountHint?.trim()?.takeIf { it.isNotEmpty() },
+                    providerAccountId = providerAccountId?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: account.providerAccountId,
                     connectedAtEpochMillis = clock()
                 )
             )

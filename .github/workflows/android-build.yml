@@ -2,7 +2,7 @@ name: Android Build
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "feature/private-cloud-gallery" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:

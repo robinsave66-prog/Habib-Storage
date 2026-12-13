@@ -1,0 +1,256 @@
+package com.habib.storage
+
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.view.Gravity
+import android.widget.Button
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.MediaController
+import android.widget.TextView
+import android.widget.VideoView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+
+sealed interface PreviewMediaSource {
+    data class UriSource(val uri: Uri) : PreviewMediaSource
+    data class FileSource(val file: java.io.File) : PreviewMediaSource
+}
+
+@Composable
+fun SharedMediaPreviewDialog(
+    source: PreviewMediaSource,
+    displayName: String,
+    onDismiss: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+    footerText: String? = null
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val extension = if (source is PreviewMediaSource.FileSource) source.file.extension.lowercase()
+        else displayName.substringAfterLast('.', "").lowercase()
+    val mimeType = remember(source) {
+        when (source) {
+            is PreviewMediaSource.UriSource -> runCatching {
+                context.contentResolver.getType(source.uri)?.lowercase()
+            }.getOrNull()
+            is PreviewMediaSource.FileSource -> null
+        }
+    }
+    val isPdf = mimeType == "application/pdf" || extension == "pdf"
+    val isVideo = mimeType?.startsWith("video/") == true ||
+        extension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")
+    val isImage = mimeType?.startsWith("image/") == true ||
+        extension in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            when {
+                isPdf -> {
+                    AndroidView(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 420.dp, max = 680.dp).padding(8.dp),
+                        factory = { context ->
+                            runCatching {
+                                when (source) {
+                                    is PreviewMediaSource.FileSource -> SharedPdfPreviewView(context, source.file)
+                                    is PreviewMediaSource.UriSource -> {
+                                        val descriptor = context.contentResolver.openFileDescriptor(source.uri, "r")
+                                            ?: throw IllegalStateException("The file provider did not return a readable PDF.")
+                                        try {
+                                            SharedPdfPreviewView(context, descriptor)
+                                        } catch (failure: Exception) {
+                                            descriptor.close()
+                                            throw failure
+                                        }
+                                    }
+                                }
+                            }.getOrElse { failure ->
+                                TextView(context).apply {
+                                    text = failure.message?.takeIf { it.isNotBlank() }
+                                        ?: "This PDF cannot be opened by the selected file provider."
+                                    setTextColor(android.graphics.Color.WHITE)
+                                    gravity = Gravity.CENTER
+                                    setPadding(24, 24, 24, 24)
+                                }
+                            }
+                        },
+                        onRelease = { view -> (view as? SharedPdfPreviewView)?.close() }
+                    )
+                }
+                isVideo -> {
+                    var player by remember(source) { mutableStateOf<VideoView?>(null) }
+                    var seekText by remember(source) { mutableStateOf<String?>(null) }
+                    var seekLeft by remember(source) { mutableStateOf(false) }
+                    var seekKey by remember(source) { mutableIntStateOf(0) }
+                    LaunchedEffect(seekKey) {
+                        if (seekText != null) { kotlinx.coroutines.delay(700); seekText = null }
+                    }
+                    Box(Modifier.fillMaxSize().pointerInput(player) {
+                        detectTapGestures(onDoubleTap = { tap ->
+                            val current = player
+                            if (current != null && current.duration > 0) {
+                                val left = tap.x < size.width / 2f
+                                current.seekTo((current.currentPosition + if (left) -5000 else 5000).coerceIn(0, current.duration))
+                                seekLeft = left
+                                seekText = if (left) "−5 seconds" else "+5 seconds"
+                                seekKey++
+                            }
+                        })
+                    }, contentAlignment = Alignment.Center) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { context ->
+                                VideoView(context).apply {
+                                    player = this
+                                    setMediaController(MediaController(context).also { it.setAnchorView(this) })
+                                    when (source) {
+                                        is PreviewMediaSource.UriSource -> setVideoURI(source.uri)
+                                        is PreviewMediaSource.FileSource -> setVideoPath(source.file.absolutePath)
+                                    }
+                                    setOnPreparedListener { it.isLooping = false; start() }
+                                }
+                            },
+                            onRelease = { it.stopPlayback(); player = null }
+                        )
+                        seekText?.let {
+                            Text(it, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                                modifier = Modifier.align(if (seekLeft) Alignment.CenterStart else Alignment.CenterEnd)
+                                    .background(Color(0x99000000), RoundedCornerShape(24.dp)).padding(14.dp))
+                        }
+                    }
+                }
+                isImage -> {
+                    var scale by remember(source) { mutableFloatStateOf(1f) }
+                    var offsetX by remember(source) { mutableFloatStateOf(0f) }
+                    var offsetY by remember(source) { mutableFloatStateOf(0f) }
+                    var rotation by remember(source) { mutableFloatStateOf(0f) }
+                    val model: Any = when (source) {
+                        is PreviewMediaSource.UriSource -> source.uri
+                        is PreviewMediaSource.FileSource -> source.file
+                    }
+                    AsyncImage(
+                        model = model, contentDescription = displayName,
+                        modifier = Modifier.fillMaxSize().pointerInput(source) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                scale = (scale * zoom).coerceIn(1f, 6f)
+                                if (scale > 1f) { offsetX += pan.x; offsetY += pan.y }
+                                else { offsetX = 0f; offsetY = 0f }
+                            }
+                        }.graphicsLayer {
+                            scaleX = scale; scaleY = scale
+                            translationX = offsetX; translationY = offsetY; rotationZ = rotation
+                        }
+                    )
+                    Row(Modifier.align(Alignment.TopStart).padding(8.dp)
+                        .background(Color(0x99000000), RoundedCornerShape(24.dp))) {
+                        IconButton(onClick = { rotation = (rotation + 90f) % 360f }) {
+                            Text("↻", color = Color.White, fontSize = 24.sp)
+                        }
+                        IconButton(onClick = { scale = 1f; offsetX = 0f; offsetY = 0f; rotation = 0f }) {
+                            Text("1:1", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                else -> {
+                    Text(
+                        "Preview is not available for this file type.",
+                        color = Color.White,
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                    )
+                }
+            }
+            Row(Modifier.align(Alignment.TopEnd).padding(8.dp)
+                .background(Color(0x99000000), RoundedCornerShape(24.dp)), verticalAlignment = Alignment.CenterVertically) {
+                if (onDelete != null) IconButton(onClick = onDelete) { Text("Delete", color = Color.White, fontSize = 12.sp) }
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White) }
+            }
+            Text(displayName, color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            footerText?.let {
+                Text(it, color = Color.White.copy(alpha = .7f), fontSize = 10.sp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp))
+            }
+        }
+    }
+}
+
+private class SharedPdfPreviewView private constructor(
+    context: android.content.Context,
+    private val descriptor: ParcelFileDescriptor
+) : LinearLayout(context) {
+    constructor(context: android.content.Context, file: java.io.File) :
+        this(context, ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
+
+    constructor(context: android.content.Context, descriptor: ParcelFileDescriptor, fromUri: Boolean = true) :
+        this(context, descriptor)
+
+    private val renderer = PdfRenderer(descriptor)
+    private val pageImage = ImageView(context)
+    private val pageLabel = TextView(context)
+    private var pageIndex = 0
+    private var closed = false
+    init {
+        orientation = VERTICAL
+        setBackgroundColor(android.graphics.Color.WHITE)
+        pageImage.adjustViewBounds = true
+        pageImage.scaleType = ImageView.ScaleType.FIT_CENTER
+        addView(pageImage, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        val controls = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(8, 8, 8, 8) }
+        controls.addView(Button(context).apply { text = "Previous"; setOnClickListener { showPage(pageIndex - 1) } })
+        pageLabel.setTextColor(android.graphics.Color.DKGRAY)
+        controls.addView(pageLabel, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        controls.addView(Button(context).apply { text = "Next"; setOnClickListener { showPage(pageIndex + 1) } })
+        addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        showPage(0)
+    }
+    private fun showPage(index: Int) {
+        if (closed || index !in 0 until renderer.pageCount) return
+        pageIndex = index
+        val page = renderer.openPage(index)
+        val maxDimension = maxOf(page.width, page.height).coerceAtLeast(1)
+        val renderScale = minOf(2f, 2048f / maxDimension)
+        val bitmapWidth = (page.width * renderScale).toInt().coerceAtLeast(1)
+        val bitmapHeight = (page.height * renderScale).toInt().coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.WHITE)
+        try {
+            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        } finally {
+            page.close()
+        }
+        val previousBitmap = pageImage.drawable
+        pageImage.setImageBitmap(bitmap)
+        (previousBitmap as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            ?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
+        pageLabel.text = "Page ${index + 1} / ${renderer.pageCount}"
+    }
+    fun close() {
+        if (closed) return
+        closed = true
+        pageImage.setImageDrawable(null)
+        renderer.close()
+        descriptor.close()
+    }
+}

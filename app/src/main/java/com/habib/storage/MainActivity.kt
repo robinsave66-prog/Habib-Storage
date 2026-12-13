@@ -6,6 +6,11 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import com.habib.storage.security.AppLockRepository
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -65,6 +70,7 @@ import com.habib.storage.cloud.BackupSettings
 import com.habib.storage.cloud.BackupSettingsRepository
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 private val Blue = Color(0xFF0866E8)
 private val DeepBlue = Color(0xFF0645B5)
@@ -75,9 +81,236 @@ private val Pale = Color(0xFFF3F7FF)
 private val Green = Color(0xFF13B981)
 
 class MainActivity : ComponentActivity() {
+    private var appUnlocked by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { HabibStorageApp() }
+        setContent {
+            if (appUnlocked) {
+                HabibStorageApp()
+            } else {
+                AppLockGate(onUnlocked = { appUnlocked = true })
+            }
+        }
+    }
+
+    override fun onStop() {
+        // Require the independent App Lock credential whenever the app leaves
+        // the foreground, including returning after the device was locked.
+        appUnlocked = false
+        super.onStop()
+    }
+}
+
+@Composable
+private fun AppLockGate(onUnlocked: () -> Unit) {
+    val context = LocalContext.current
+    val repository = remember(context) { AppLockRepository(context) }
+    var configured by remember(repository) { mutableStateOf(repository.isConfigured()) }
+    var recoveryMode by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var showAppPassword by remember { mutableStateOf(false) }
+    var showConfirmationPassword by remember { mutableStateOf(false) }
+    var recoveryInput by remember { mutableStateOf("") }
+    var issuedRecoveryCode by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold)) {
+        Box(
+            Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))).padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = Blue, modifier = Modifier.size(48.dp))
+                    Spacer(Modifier.height(14.dp))
+                    if (issuedRecoveryCode != null) {
+                        Text("Save Your Recovery Code", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "This code is shown only once. Keep it somewhere private and offline. It recovers App Lock only; it cannot unlock or recover your Private Vault.",
+                            color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Surface(color = Pale, shape = RoundedCornerShape(12.dp)) {
+                            Text(
+                                issuedRecoveryCode!!,
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Button(
+                            onClick = {
+                                issuedRecoveryCode = null
+                                recoveryMode = false
+                                configured = true
+                                onUnlocked()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("I've saved the recovery code — Continue") }
+                    } else {
+                        Text(
+                            when {
+                                recoveryMode -> "Recover App Lock"
+                                configured -> "Unlock Habib Storage"
+                                else -> "Set Up App Lock"
+                            },
+                            color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            when {
+                                recoveryMode -> "Enter your recovery code and create a new App Lock password. This does not recover or change Private Vault passwords."
+                                configured -> "Enter your App Lock password to continue."
+                                else -> "Create a separate password to protect access to this app. Use at least 6 characters."
+                            },
+                            color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        if (recoveryMode) {
+                            OutlinedTextField(
+                                value = recoveryInput,
+                                onValueChange = { recoveryInput = it.uppercase().filter { ch -> ch in "0123456789ABCDEF" }.take(64); error = null },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("64-character recovery code") },
+                                singleLine = true,
+                                enabled = !busy
+                            )
+                        }
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it; error = null },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = {
+                                Text(
+                                    when {
+                                        recoveryMode -> "New App Lock password"
+                                        configured -> "App Lock password"
+                                        else -> "Create password"
+                                    }
+                                )
+                            },
+                            singleLine = true,
+                            visualTransformation = if (showAppPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showAppPassword = !showAppPassword }) {
+                                    Icon(if (showAppPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (showAppPassword) "Hide password" else "Show password")
+                                }
+                            },
+                            enabled = !busy
+                        )
+                        if (!configured || recoveryMode) {
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = confirmation,
+                                onValueChange = { confirmation = it; error = null },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Confirm password") },
+                                singleLine = true,
+                                visualTransformation = if (showConfirmationPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showConfirmationPassword = !showConfirmationPassword }) {
+                                        Icon(if (showConfirmationPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (showConfirmationPassword) "Hide password" else "Show password")
+                                    }
+                                },
+                                enabled = !busy
+                            )
+                        }
+                        if (error != null) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(error!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Button(
+                            onClick = {
+                                if (busy) return@Button
+                                busy = true
+                                error = null
+                                val entered = password
+                                val repeated = confirmation
+                                val recovery = recoveryInput
+                                scope.launch {
+                                    val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        runCatching {
+                                            when {
+                                                recoveryMode -> repository.recover(
+                                                    recovery.toCharArray(),
+                                                    entered.toCharArray(),
+                                                    repeated.toCharArray()
+                                                )
+                                                configured -> {
+                                                    if (repository.verify(entered.toCharArray())) "UNLOCKED" else null
+                                                }
+                                                else -> repository.setup(entered.toCharArray(), repeated.toCharArray())
+                                            }
+                                        }
+                                    }
+                                    busy = false
+                                    password = ""
+                                    confirmation = ""
+                                    recoveryInput = ""
+                                    result.onSuccess { value ->
+                                        when {
+                                            value == null -> error = "Incorrect password. Try again."
+                                            value == "UNLOCKED" -> onUnlocked()
+                                            else -> {
+                                                configured = true
+                                                issuedRecoveryCode = value
+                                            }
+                                        }
+                                    }.onFailure { failure ->
+                                        error = failure.message ?: "Unable to recover or verify App Lock."
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy &&
+                                password.isNotEmpty() &&
+                                confirmation.isNotEmpty().let { hasConfirmation -> (configured && !recoveryMode) || hasConfirmation } &&
+                                (!recoveryMode || recoveryInput.length == 64)
+                        ) {
+                            if (busy) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                            } else {
+                                Text(
+                                    when {
+                                        recoveryMode -> "Recover App Lock"
+                                        configured -> "Unlock"
+                                        else -> "Create App Lock"
+                                    }
+                                )
+                            }
+                        }
+                        if (configured) {
+                            TextButton(
+                                onClick = {
+                                    recoveryMode = !recoveryMode
+                                    password = ""
+                                    confirmation = ""
+                                    recoveryInput = ""
+                                    error = null
+                                },
+                                enabled = !busy
+                            ) {
+                                Text(if (recoveryMode) "Back to password unlock" else "Forgot App Lock password?")
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -248,6 +481,34 @@ private fun GalleryScreen() = DeviceGalleryScreen()
 
 @Composable
 private fun FoldersScreen() {
+    var showManualFolders by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Phone Folders", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(
+                    if (showManualFolders) "Browse other folders with Android permission"
+                    else "Photo and video folders detected automatically",
+                    color = Muted,
+                    fontSize = 10.sp
+                )
+            }
+            TextButton(onClick = { showManualFolders = !showManualFolders }) {
+                Text(if (showManualFolders) "Auto folders" else "Other folders", color = Blue)
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (showManualFolders) ManualFoldersScreen() else DeviceGalleryScreen(startInAlbums = true)
+        }
+    }
+}
+
+@Composable
+private fun ManualFoldersScreen() {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("device_folder_browser", android.content.Context.MODE_PRIVATE) }
     var treeUri by remember { mutableStateOf(preferences.getString("tree_uri", null)?.let(Uri::parse)) }
@@ -889,15 +1150,24 @@ private fun BackupScreen(navigate: (String) -> Unit) {
     var saved by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader("Backup Settings", "Choose how and where to back up")
+        PageHeader("Backup Settings", "Choose how Private Vault files are uploaded")
         Column(Modifier.padding(18.dp)) {
-            Text("Backup Mode", color = Ink, fontWeight = FontWeight.Bold)
+            Text("When files are added to Private Vault", color = Ink, fontWeight = FontWeight.Bold)
             listOf("Manual Backup Only", "Automatic Backup Only", "Manual + Automatic Backup").forEach { option ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = mode == option, onClick = { mode = option })
                     Text(option, color = Ink, fontSize = 13.sp)
                 }
             }
+            Text(
+                when (mode) {
+                    "Manual Backup Only" -> "Files stay in the vault until you manually choose connected upload destinations."
+                    "Automatic Backup Only" -> "New vault files are queued for every enabled, connected account selected below."
+                    else -> "New vault files can upload automatically to the selected accounts; you can also start a separate manual upload."
+                },
+                color = Muted,
+                fontSize = 12.sp
+            )
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
             Text("Backup Conditions", color = Ink, fontWeight = FontWeight.Bold)
             listOf("Backup on Wi-Fi" to wifi, "Backup while Charging" to charging, "Backup on Mobile Data" to mobile).forEachIndexed { index, pair ->
@@ -910,7 +1180,7 @@ private fun BackupScreen(navigate: (String) -> Unit) {
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
             Text("Automatic Backup Destinations", color = Ink, fontWeight = FontWeight.Bold)
             Text(
-                "Choose which connected accounts receive future automatic backups.",
+                "Select the connected accounts that receive automatic uploads. Each selected account gets its own upload task and status.",
                 color = Muted,
                 fontSize = 12.sp
             )
@@ -972,7 +1242,7 @@ private fun BackupScreen(navigate: (String) -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Save Settings") }
             if (saved) {
-                Text("Automatic backup destinations saved.", color = Green, fontSize = 12.sp)
+                Text("Backup mode and automatic destinations saved.", color = Green, fontSize = 12.sp)
             }
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = { navigate("Cloud Accounts") }, modifier = Modifier.fillMaxWidth()) {
@@ -1117,7 +1387,7 @@ private fun formatFileSize(bytes: Long): String {
 }
 
 @Composable
-private fun VaultScreen() {
+private fun VaultPlaceholderScreen() {
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B))))) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 30.dp).align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             Surface(color = Blue, shape = RoundedCornerShape(26.dp)) {

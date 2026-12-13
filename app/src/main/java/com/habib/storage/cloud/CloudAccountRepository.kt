@@ -17,6 +17,8 @@ data class CloudAccount(
     val enabled: Boolean = true,
     val connectionState: CloudConnectionState = CloudConnectionState.DISCONNECTED,
     val accountHint: String? = null,
+    /** Stable provider-issued account identity; never use displayName as identity. */
+    val providerAccountId: String? = null,
     val connectedAtEpochMillis: Long? = null
 ) {
     init {
@@ -133,6 +135,7 @@ class SharedPreferencesCloudAccountRepository(context: Context) : CloudAccountRe
         put("enabled", enabled)
         put("connectionState", connectionState.name)
         put("accountHint", accountHint ?: JSONObject.NULL)
+        put("providerAccountId", providerAccountId ?: JSONObject.NULL)
         put("connectedAtEpochMillis", connectedAtEpochMillis ?: JSONObject.NULL)
     }
 
@@ -143,6 +146,7 @@ class SharedPreferencesCloudAccountRepository(context: Context) : CloudAccountRe
         enabled = getBoolean("enabled"),
         connectionState = CloudConnectionState.valueOf(getString("connectionState")),
         accountHint = if (isNull("accountHint")) null else getString("accountHint"),
+        providerAccountId = if (!has("providerAccountId") || isNull("providerAccountId")) null else getString("providerAccountId"),
         connectedAtEpochMillis = if (isNull("connectedAtEpochMillis")) null
             else getLong("connectedAtEpochMillis")
     )
