@@ -18,8 +18,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -52,6 +55,7 @@ fun SharedMediaPreviewDialog(
     footerText: String? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    var showActionsMenu by remember(source) { mutableStateOf(false) }
     val extension = if (source is PreviewMediaSource.FileSource) source.file.extension.lowercase()
         else displayName.substringAfterLast('.', "").lowercase()
     val mimeType = remember(source) {
@@ -200,7 +204,25 @@ fun SharedMediaPreviewDialog(
             }
             Row(Modifier.align(Alignment.TopEnd).padding(8.dp)
                 .background(Color(0x99000000), RoundedCornerShape(24.dp)), verticalAlignment = Alignment.CenterVertically) {
-                if (onDelete != null) IconButton(onClick = onDelete) { Text("Delete", color = Color.White, fontSize = 12.sp) }
+                if (onDelete != null) {
+                    Box {
+                        IconButton(onClick = { showActionsMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More preview actions", tint = Color.White)
+                        }
+                        DropdownMenu(
+                            expanded = showActionsMenu,
+                            onDismissRequest = { showActionsMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Delete") },
+                                onClick = {
+                                    showActionsMenu = false
+                                    onDelete()
+                                }
+                            )
+                        }
+                    }
+                }
                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White) }
             }
             Text(displayName, color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
