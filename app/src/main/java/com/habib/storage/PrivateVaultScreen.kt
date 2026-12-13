@@ -184,7 +184,7 @@ fun VaultScreen() {
             confirmButton = {
                 if ((isImage || isVideo || isPdf) && selected.localEncryptedObjectId != null) {
                     TextButton(
-                        enabled = !previewing && previewPassword.length >= 12,
+                        enabled = !previewing && previewPassword.length >= 6,
                         onClick = {
                             val entered = previewPassword.toCharArray()
                             previewPassword = ""
@@ -269,13 +269,13 @@ fun VaultScreen() {
                         enabled = !busy
                     )
                     if (!factory.hasVault()) {
-                        Text("Use at least 12 characters. Keep it safe; it is not stored by the app.", fontSize = 11.sp, color = VaultMuted)
+                        Text("Use at least 6 characters. Keep it safe; it is not stored by the app.", fontSize = 11.sp, color = VaultMuted)
                     }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy && password.length >= 12,
+                    enabled = !busy && password.length >= 6,
                     onClick = {
                         val entered = password.toCharArray()
                         password = ""
