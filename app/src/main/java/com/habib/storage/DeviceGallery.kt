@@ -504,18 +504,18 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                         }) { Text("Select all", color = Color(0xFF0866E8), maxLines = 1) }
                         if (selectedAlbum == "__recycle_bin__") {
                             TextButton(onClick = {
-                                requestRestore(trashMedia.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
+                                requestRestore(trashMedia.filter { it.mediaKey in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
                                 Text("Restore", color = Color(0xFF16834A), maxLines = 1)
                             }
                             TextButton(onClick = {
-                                requestPermanentDelete(trashMedia.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
+                                requestPermanentDelete(trashMedia.filter { it.mediaKey in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
                                 Text("Delete forever", color = Color(0xFFB42318), maxLines = 1)
                             }
                         } else {
                             TextButton(onClick = {
-                                requestTrash(media.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
+                                requestTrash(media.filter { it.mediaKey in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
                                 Text("Delete", color = Color(0xFFB42318), maxLines = 1)
                             }
@@ -547,7 +547,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                 else { previewItems = sortedVisibleMedia; previewItem = item }
                             },
                             onItemLongClick = { item ->
-                                val key = "${item.isVideo}-${item.id}"
+                                val key = item.mediaKey
                                 selectionMode = true
                                 selectedMediaKeys = selectedMediaKeys + key
                             }
@@ -612,12 +612,12 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                     selectionMode = selectionMode,
                                     selectedKeys = selectedMediaKeys,
                                     onItemClick = { item ->
-                                        val key = "${item.isVideo}-${item.id}"
+                                        val key = item.mediaKey
                                         if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
                                         else { previewItems = sortedAlbumMedia; previewItem = item }
                                     },
                                     onItemLongClick = { item ->
-                                        val key = "${item.isVideo}-${item.id}"
+                                        val key = item.mediaKey
                                         selectionMode = true
                                         selectedMediaKeys = selectedMediaKeys + key
                                     }
@@ -794,7 +794,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             displayName = item.name,
             previousSource = previewItems.getOrNull(previewItems.indexOfFirst { it.uri == item.uri } - 1)
                 ?.let { PreviewMediaSource.UriSource(it.uri) },
-            nextSource = previewItems.getOrNull(previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id } + 1)
+            nextSource = previewItems.getOrNull(previewItems.indexOfFirst { it.uri == item.uri } + 1)
                 ?.let { PreviewMediaSource.UriSource(it.uri) },
             onDismiss = { previewItem = null },
             isInRecycleBin = item.isTrashed,
@@ -804,11 +804,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             },
             onRestore = { requestRestore(listOf(item)) },
             onSwipeNext = {
-                val index = previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id }
+                val index = previewItems.indexOfFirst { it.uri == item.uri }
                 previewItems.getOrNull(index + 1)?.let { previewItem = it }
             },
             onSwipePrevious = {
-                val index = previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id }
+                val index = previewItems.indexOfFirst { it.uri == item.uri }
                 previewItems.getOrNull(index - 1)?.let { previewItem = it }
             },
             onShare = {
@@ -835,7 +835,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             },
             onEdit = {
                 runCatching {
-                    val mime = context.contentResolver.getType(item.uri) ?: if (item.isVideo) "video/*" else "image/*"
+                    val mime = context.contentResolver.getType(item.uri) ?: when { item.isVideo -> "video/*"; item.isAudio -> "audio/*"; else -> "image/*" }
                     val edit = Intent(Intent.ACTION_EDIT).apply {
                         setDataAndType(item.uri, mime)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -942,8 +942,8 @@ private fun DeviceMediaGrid(
                 Text(monthTitle, modifier = Modifier.fillMaxWidth().padding(start = 5.dp, top = 10.dp, bottom = 5.dp),
                     color = Color(0xFF17243A), fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
-            gridItems(monthItems, key = { "${it.isVideo}-${it.id}" }) { item ->
-                val key = "${item.isVideo}-${item.id}"
+            gridItems(monthItems, key = { it.mediaKey }) { item ->
+                val key = item.mediaKey
                 val selected = key in selectedKeys
                 Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp))
                     .background(Color(0xFFE8EEF7)).combinedClickable(
