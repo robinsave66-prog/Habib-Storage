@@ -73,13 +73,8 @@ fun VaultScreen() {
     var previewing by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewContentFile by remember { mutableStateOf<java.io.File?>(null) }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) {
-            pendingUris = uris
-            showPasswordDialog = true
-        }
-    }
+    // The Vault credential exists only in memory for the current unlocked session.
+    var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
 
     fun openVaultAndImport(passphrase: CharArray, imports: List<Uri>) {
         busy = true
@@ -130,6 +125,8 @@ fun VaultScreen() {
             }
             result.onSuccess { (latest, count, failures) ->
                 catalog = latest
+                sessionPassphrase?.fill('\u0000')
+                sessionPassphrase = passphrase.copyOf()
                 pendingUris = emptyList()
                 message = if (count > 0) "$count file(s) encrypted and added to Private Vault."
                     else if (latest.files.isEmpty()) "Private Vault is ready. Choose files to add."
@@ -143,6 +140,29 @@ fun VaultScreen() {
                 passphrase.fill('\u0000')
                 busy = false
             }
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        (context as? MainActivity)?.finishExternalPicker()
+        if (uris.isNotEmpty()) {
+            pendingUris = uris
+            val activePassphrase = sessionPassphrase
+            if (activePassphrase != null) {
+                // Continue importing with the existing unlocked session.
+                openVaultAndImport(activePassphrase.copyOf(), uris)
+            } else {
+                showPasswordDialog = true
+            }
+        } else {
+            pendingUris = emptyList()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            sessionPassphrase?.fill('\u0000')
+            sessionPassphrase = null
         }
     }
 
@@ -353,7 +373,10 @@ fun VaultScreen() {
                     Text("${catalog!!.files.size} private file(s)", color = Color.White, fontWeight = FontWeight.Bold)
                     Text("Only encrypted copies are stored locally.", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
                 }
-                Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy) {
+                Button(onClick = {
+                    (context as? MainActivity)?.beginExternalPicker()
+                    picker.launch(arrayOf("*/*"))
+                }, enabled = !busy) {
                     Icon(Icons.Default.Add, null)
                     Spacer(Modifier.width(5.dp))
                     Text("Import")
@@ -373,7 +396,13 @@ fun VaultScreen() {
                     items(catalog!!.files, key = { it.fileId }) { file -> VaultFileRow(file) { previewFile = file; previewPassword = ""; previewError = null } }
                 }
             }
-            TextButton(onClick = { catalog = null; message = null; error = null }) {
+            TextButton(onClick = {
+                sessionPassphrase?.fill('\u0000')
+                sessionPassphrase = null
+                catalog = null
+                message = null
+                error = null
+            }) {
                 Text("Lock Vault", color = Color.White)
             }
         }
