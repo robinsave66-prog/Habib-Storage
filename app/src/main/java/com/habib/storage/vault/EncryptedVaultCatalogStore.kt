@@ -118,7 +118,7 @@ data class VaultDestinationUsage(
 object VaultCatalogMutations {
     /** Adds or replaces one file record without changing other files. */
     fun putFile(catalog: VaultCatalog, file: VaultCatalogFile): VaultCatalog =
-        VaultCatalog(catalog.files.filterNot { it.fileId == file.fileId } + file)
+        catalog.copy(files = catalog.files.filterNot { it.fileId == file.fileId } + file)
 
     /**
      * Removes only one remote replica record after the provider confirms deletion.
@@ -130,8 +130,8 @@ object VaultCatalogMutations {
         accountId: String
     ): VaultCatalog {
         require(fileId.isNotBlank() && accountId.isNotBlank())
-        return VaultCatalog(
-            catalog.files.map { file ->
+        return catalog.copy(
+            files = catalog.files.map { file ->
                 if (file.fileId == fileId) {
                     file.copy(destinations = file.destinations.filterNot { it.accountId == accountId })
                 } else file
