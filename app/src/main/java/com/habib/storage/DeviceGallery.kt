@@ -148,12 +148,12 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
 
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 18.dp),
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Gallery", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
-                Text("Browse photos and videos stored on this device", color = Color(0xFF718096), fontSize = 12.sp)
+                Text("Gallery", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
+                Text("Browse photos and videos stored on this device", color = Color(0xFF718096), fontSize = 11.sp)
             }
             IconButton(onClick = { refreshKey++ }) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh gallery", tint = Color(0xFF0866E8))
@@ -170,7 +170,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             listOf("Photos", "Videos", "Albums").forEach { tab ->
-                TextButton(onClick = { selectedTab = tab }) {
+                TextButton(
+                    onClick = { selectedTab = tab },
+                    modifier = Modifier.height(36.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                ) {
                     Text(tab, color = if (selectedTab == tab) Color(0xFF0866E8) else Color(0xFF718096), fontWeight = FontWeight.Bold)
                 }
             }
@@ -179,9 +183,9 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).height(48.dp),
             singleLine = true,
-            placeholder = { Text("Search photos, videos and albums") }
+            placeholder = { Text("Search photos, videos and albums", fontSize = 13.sp) }
         )
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -189,7 +193,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             listOf("All time", "24 hours", "7 days", "30 days").forEach { range ->
-                TextButton(onClick = { dateFilter = range }) {
+                TextButton(
+                    onClick = { dateFilter = range },
+                    modifier = Modifier.height(32.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
                     Text(
                         range,
                         color = if (dateFilter == range) Color(0xFF0866E8) else Color(0xFF718096),
@@ -220,7 +228,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
         } else {
             if (!hasFullAccess) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -294,7 +302,9 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                                 "Oldest" -> "Name"
                                 else -> "Newest"
                             }
-                        }
+                        },
+                        modifier = Modifier.height(30.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
                         Text("Sort: $sortOrder", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
                     }
