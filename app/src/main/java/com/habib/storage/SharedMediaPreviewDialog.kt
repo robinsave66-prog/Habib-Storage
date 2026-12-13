@@ -275,7 +275,7 @@ fun SharedMediaPreviewDialog(
                                             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                         else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                                     }) {
-                                        Icon(if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, contentDescription = "Toggle fullscreen", tint = Color.White)
+                                        Text(if (isFullscreen) "⛶" else "⛶", color = Color.White, fontSize = 22.sp)
                                     }
                                     IconButton(onClick = { videoRotation = (videoRotation + 90f) % 360f }) {
                                         Text("↷", color = Color.White, fontSize = 22.sp)
@@ -407,7 +407,7 @@ fun SharedMediaPreviewDialog(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (swipeOffset.value > 0f && nextModel != null) {
+                        if (swipeOffset > 0f && nextModel != null) {
                             AsyncImage(
                                 model = nextModel, contentDescription = "Next photo",
                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
@@ -415,7 +415,7 @@ fun SharedMediaPreviewDialog(
                                     translationX = -size.width + swipeOffset
                                 }
                             )
-                        } else if (swipeOffset.value < 0f && previousModel != null) {
+                        } else if (swipeOffset < 0f && previousModel != null) {
                             AsyncImage(
                                 model = previousModel, contentDescription = "Previous photo",
                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
