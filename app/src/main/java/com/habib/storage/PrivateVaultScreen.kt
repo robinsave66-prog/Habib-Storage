@@ -134,6 +134,10 @@ fun VaultScreen() {
                     else if (latest.files.isEmpty()) "Private Vault is ready. Choose files to add."
                     else "Vault unlocked."
                 if (failures.isNotEmpty()) error = failures.joinToString("\n")
+                val pendingCount = factory.pendingImportCount()
+                if (pendingCount > 0) {
+                    error = "$pendingCount encrypted transfer(s) are still waiting to import. They remain protected and will retry the next time you unlock Vault."
+                }
             }.onFailure {
                 error = it.message ?: "Unable to open Private Vault. Check your password."
             }
