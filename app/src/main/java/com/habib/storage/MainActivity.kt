@@ -362,7 +362,13 @@ private fun HabibStorageApp(isAppLocked: Boolean = false) {
     var tab by remember { mutableIntStateOf(0) }
     val activityContext = LocalContext.current
     val navigateTo: (String) -> Unit = { destination ->
-        if (destination != page) {
+        if (destination == "Home") {
+            // Home is the navigation root: discard visited-page history so Back exits the app.
+            backStack.clear()
+            backStack.add("Home")
+            page = "Home"
+            tab = 0
+        } else if (destination != page) {
             backStack.add(destination)
             page = destination
             tab = when (destination) {
