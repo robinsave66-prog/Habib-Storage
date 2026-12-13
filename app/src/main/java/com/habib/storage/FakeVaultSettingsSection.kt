@@ -1,0 +1,185 @@
+package com.habib.storage
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.habib.storage.cloud.AndroidVaultImportServiceFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun FakeVaultSettingsSection(
+    factory: AndroidVaultImportServiceFactory,
+    originalPassphrase: CharArray?,
+    enabled: Boolean,
+    onBusyChange: (Boolean) -> Unit,
+    onMessage: (String) -> Unit,
+    onError: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var showSettings by remember { mutableStateOf(false) }
+    var showCreate by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf("change") }
+    var showPasswordDialog by remember { mutableStateOf(false) }
+    var currentFake by remember { mutableStateOf("") }
+    var original by remember { mutableStateOf("") }
+    var next by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text("Fake Vault Settings", fontWeight = FontWeight.Bold)
+            Text(
+                if (factory.hasFakeVault()) "Manage its password and recovery. Fake Vault files remain separate and are never uploaded."
+                else "Create and manage a separate Fake Vault with its own password.",
+                fontSize = 11.sp
+            )
+            TextButton(onClick = { showSettings = true }, enabled = enabled) { Text("Open Settings") }
+        }
+    }
+
+    if (showSettings) {
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            title = { Text("Fake Vault Settings") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (factory.hasFakeVault()) {
+                        Text("Fake Vault is isolated from Original Vault. Cloud uploads are disabled.")
+                        Text(
+                            if (factory.hasFakeVaultRecovery()) "Recovery is configured with your Original Vault password."
+                            else "Recovery is not configured yet. Use Change Password once with the current Fake Vault password.",
+                            fontSize = 11.sp
+                        )
+                        TextButton(onClick = {
+                            mode = "change"
+                            showSettings = false
+                            showPasswordDialog = true
+                        }, enabled = enabled) { Text("Change Fake Vault Password") }
+                        TextButton(onClick = {
+                            mode = "recover"
+                            showSettings = false
+                            showPasswordDialog = true
+                        }, enabled = enabled) { Text("Forgot Fake Vault Password?") }
+                    } else {
+                        Text("No Fake Vault has been created.")
+                        TextButton(onClick = {
+                            showSettings = false
+                            showCreate = true
+                        }, enabled = enabled) { Text("Create Fake Vault") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Close") } }
+        )
+    }
+
+    if (showCreate) {
+        AlertDialog(
+            onDismissRequest = { if (enabled) { showCreate = false; next = ""; confirmation = "" } },
+            title = { Text("Create Fake Vault") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Set a different password. Files added to Fake Vault stay local and are never uploaded.")
+                    OutlinedTextField(value = next, onValueChange = { next = it }, label = { Text("Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, label = { Text("Confirm password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = enabled && next.length >= 6 && next == confirmation, onClick = {
+                    val credential = originalPassphrase?.copyOf()
+                    if (credential == null) { onError("Unlock Original Vault before creating Fake Vault."); return@TextButton }
+                    val fake = next.toCharArray()
+                    onBusyChange(true)
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) { runCatching { factory.createFakeVault(credential, fake) } }
+                        onBusyChange(false)
+                        showCreate = false
+                        next = ""; confirmation = ""
+                        result.onSuccess { onMessage("Fake Vault created. Recovery is configured with your Original Vault password.") }
+                            .onFailure { onError(it.message ?: "Unable to create Fake Vault.") }
+                    }
+                }) { Text("Create") }
+            },
+            dismissButton = { TextButton(enabled = enabled, onClick = { showCreate = false; next = ""; confirmation = "" }) { Text("Cancel") } }
+        )
+    }
+
+    if (showPasswordDialog) {
+        val isRecovery = mode == "recover"
+        AlertDialog(
+            onDismissRequest = { if (enabled) { showPasswordDialog = false; currentFake = ""; original = ""; next = ""; confirmation = "" } },
+            title = { Text(if (isRecovery) "Recover Fake Vault Password" else "Change Fake Vault Password") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (isRecovery) "Enter your Original Vault password to authenticate, then set a new Fake Vault password. Existing files will be re-encrypted."
+                        else "Enter the current Fake Vault password. A recovery envelope will be configured using your Original Vault password."
+                    )
+                    if (isRecovery) {
+                        OutlinedTextField(value = original, onValueChange = { original = it }, label = { Text("Original Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    } else {
+                        OutlinedTextField(value = currentFake, onValueChange = { currentFake = it }, label = { Text("Current Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    }
+                    OutlinedTextField(value = next, onValueChange = { next = it }, label = { Text("New Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    Text("At least 6 characters. Original and Fake Vault passwords must be different.", fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = enabled && next.length >= 6 && next == confirmation &&
+                        (if (isRecovery) original.length >= 6 else currentFake.length >= 6),
+                    onClick = {
+                        val originalCredential = if (isRecovery) original.toCharArray()
+                            else originalPassphrase?.copyOf() ?: return@TextButton
+                        val oldFake = currentFake.toCharArray()
+                        val newFake = next.toCharArray()
+                        onBusyChange(true)
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    if (isRecovery) factory.recoverFakeVaultPassword(originalCredential, newFake)
+                                    else factory.changeFakeVaultPassword(originalCredential, oldFake, newFake)
+                                }
+                            }
+                            onBusyChange(false)
+                            showPasswordDialog = false
+                            currentFake = ""; original = ""; next = ""; confirmation = ""
+                            result.onSuccess {
+                                onMessage(if (isRecovery) "Fake Vault password recovered. The encrypted catalogue and all local files were re-encrypted and verified." else "Fake Vault password changed. Recovery is now configured.")
+                            }.onFailure { onError(it.message ?: "Fake Vault password could not be changed.") }
+                        }
+                    }
+                ) { Text(if (isRecovery) "Recover Password" else "Change Password") }
+            },
+            dismissButton = {
+                TextButton(enabled = enabled, onClick = { showPasswordDialog = false; currentFake = ""; original = ""; next = ""; confirmation = "" }) { Text("Cancel") }
+            }
+        )
+    }
+}
