@@ -617,7 +617,10 @@ private fun VaultFileRow(
     sessionPassphrase: CharArray?,
     cachedThumbnail: java.io.File?,
     onThumbnailReady: (java.io.File) -> Unit,
-    onPreview: () -> Unit
+    onPreview: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit
 ) {
     var thumbnailFile by remember(file.fileId) { mutableStateOf(cachedThumbnail) }
     LaunchedEffect(file.fileId, sessionPassphrase, cachedThumbnail) {
@@ -679,6 +682,17 @@ private fun VaultFileRow(
                     else "Local copy released • remote copy required",
                     color = VaultMuted, fontSize = 10.sp
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = onMove, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                        Text("Move", fontSize = 10.sp)
+                    }
+                    TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                        Text("Copy", fontSize = 10.sp)
+                    }
+                    TextButton(onClick = onDelete, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                        Text("Delete", fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
         }
     }
