@@ -1,5 +1,10 @@
 package com.habib.storage
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -84,9 +89,27 @@ private val Green = Color(0xFF13B981)
 class MainActivity : ComponentActivity() {
     private var appUnlocked by mutableStateOf(false)
     private var externalPickerInProgress = false
+    private var screenOffReceiverRegistered = false
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                // Lock the app when the device screen turns off; ordinary app switching is unaffected.
+                appUnlocked = false
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val screenOffFilter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenOffReceiver, screenOffFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(screenOffReceiver, screenOffFilter)
+        }
+        screenOffReceiverRegistered = true
         setContent {
             if (appUnlocked) {
                 HabibStorageApp()
@@ -94,6 +117,14 @@ class MainActivity : ComponentActivity() {
                 AppLockGate(onUnlocked = { appUnlocked = true })
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (screenOffReceiverRegistered) {
+            unregisterReceiver(screenOffReceiver)
+            screenOffReceiverRegistered = false
+        }
+        super.onDestroy()
     }
 
     /** Keep the active app session while Android's system document picker is open. */
