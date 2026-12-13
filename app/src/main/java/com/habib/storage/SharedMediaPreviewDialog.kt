@@ -404,7 +404,8 @@ fun SharedMediaPreviewDialog(
                             .pointerInput(source) {
                                 awaitEachGesture {
                                     awaitFirstDown(requireUnconsumed = false)
-                                    do {
+                                    var gestureActive = true
+                                    while (gestureActive) {
                                         val event = awaitPointerEvent()
                                         if (event.changes.count { it.pressed } >= 2) {
                                             val zoomChange = event.calculateZoom()
@@ -427,7 +428,8 @@ fun SharedMediaPreviewDialog(
                                                 if (change.positionChanged()) change.consume()
                                             }
                                         }
-                                    } while (event.changes.any { it.pressed })
+                                        gestureActive = event.changes.any { it.pressed }
+                                    }
                                 }
                             }
                             .pointerInput(source, previousSource, nextSource, scale) {
