@@ -7,7 +7,6 @@ plugins {
 android {
     namespace = "com.habib.storage"
     compileSdk = 35
-
     defaultConfig {
         applicationId = "com.habib.storage"
         minSdk = 26
@@ -15,7 +14,6 @@ android {
         versionCode = 2
         versionName = "1.0.1"
     }
-
     signingConfigs {
         create("release") {
             storeFile = file(System.getenv("ANDROID_KEYSTORE_PATH") ?: "release-keystore-missing.jks")
@@ -26,14 +24,12 @@ android {
             enableV2Signing = true
         }
     }
-
     buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
         }
     }
-
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -57,8 +53,13 @@ dependencies {
     // RFC 9106 Argon2id implementation (pure Java LTS distribution).
     implementation("org.bouncycastle:bcprov-lts8on:2.73.14")
     debugImplementation("androidx.compose.ui:ui-tooling")
-
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("org.robolectric:robolectric:4.14.1")
+}
+
+// Robolectric downloads its Android runtime separately from Gradle dependencies.
+// Use Maven Central's canonical endpoint for reliable CI runtime resolution.
+tasks.withType<Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
 }
