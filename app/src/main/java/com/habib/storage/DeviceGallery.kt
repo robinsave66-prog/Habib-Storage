@@ -851,38 +851,43 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             },
             onHide = {
                 scope.launch {
+                    // Complete and close the source stream before asking Android to remove the original.
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
                             val input = context.contentResolver.openInputStream(item.uri)
                                 ?: throw IllegalStateException("Cannot read the selected media.")
-                            vaultImportFactory.enqueueLockedImport(
-                                source = input,
-                                displayName = item.name,
-                                mimeType = context.contentResolver.getType(item.uri),
-                                isVideo = item.isVideo
-                            )
+                            input.use { source ->
+                                vaultImportFactory.enqueueLockedImport(
+                                    source = source,
+                                    displayName = item.name,
+                                    mimeType = context.contentResolver.getType(item.uri),
+                                    isVideo = item.isVideo
+                                )
+                            }
                         }
                     }
                     result.onSuccess {
-                        refreshKey++
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            // The source is removed only after the encrypted pending Vault copy is durably saved.
-                            // Android's own confirmation UI authorizes the destructive MediaStore operation.
+                            // Only MediaStore items can use this system-authorized delete request.
                             runCatching {
-                                pendingTrashTargets = listOf(item)
-                                pendingTrashAction = "vault_move"
+                                require(item.uri.scheme == "content" && item.uri.authority == MediaStore.AUTHORITY) {
+                                    "This item is not a MediaStore file. Android cannot authorize its removal through the Gallery delete screen."
+                                }
                                 val pending = MediaStore.createDeleteRequest(
                                     context.contentResolver,
                                     listOf(item.uri)
                                 )
+                                pendingTrashTargets = listOf(item)
+                                pendingTrashAction = "vault_move"
+                                galleryActionMessage = "Encrypted Vault copy saved. Android should now ask you to approve removal of the original."
                                 trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
                             }.onFailure {
                                 pendingTrashTargets = emptyList()
                                 pendingTrashAction = null
-                                galleryActionMessage = "Encrypted Vault copy is safe on this phone, but the original remains in Gallery because Android could not request removal: ${it.message ?: "Unknown error"}"
+                                galleryActionMessage = "Encrypted Vault copy is safe on this phone, but the original remains in Gallery. Android could not open the removal approval: ${it.message ?: "Unknown error"}"
                             }
                         } else {
-                            galleryActionMessage = "Encrypted Vault copy is safe on this phone. Android 11 or newer is required to safely request removal of the Gallery original; it has been kept."
+                            galleryActionMessage = "Encrypted Vault copy is safe on this phone. Android 11 or newer is required to request removal of the Gallery original; it has been kept."
                         }
                     }.onFailure {
                         galleryActionMessage = "Vault transfer failed. The original file has not been deleted. ${it.message ?: ""}"
