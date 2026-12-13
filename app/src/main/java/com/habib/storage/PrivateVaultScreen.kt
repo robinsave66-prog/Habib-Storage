@@ -171,96 +171,73 @@ fun VaultScreen() {
         onDispose { activePreview?.let(factory::releasePreviewFile) }
     }
 
+    LaunchedEffect(previewFile, sessionPassphrase) {
+        val selected = previewFile
+        val activePassphrase = sessionPassphrase
+        if (selected != null && previewContentFile == null && !previewing) {
+            val isImage = selected.encryptedMimeType?.startsWith("image/") == true
+            val isVideo = selected.encryptedMimeType?.startsWith("video/") == true
+            val isPdf = selected.encryptedMimeType?.equals("application/pdf", ignoreCase = true) == true
+            if (!isImage && !isVideo && !isPdf) {
+                previewError = "Preview is available for image, video, and PDF files."
+            } else if (selected.localEncryptedObjectId == null) {
+                previewError = "This file has no local encrypted copy."
+            } else if (activePassphrase == null) {
+                previewError = "Unlock the Vault to preview this file."
+            } else {
+                previewing = true
+                previewError = null
+                val entered = activePassphrase.copyOf()
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            when {
+                                isPdf -> factory.decryptPdfPreview(selected.localEncryptedObjectId, entered.copyOf())
+                                isVideo -> factory.decryptVideoPreview(
+                                    selected.localEncryptedObjectId,
+                                    previewVideoExtensionForMime(selected.encryptedMimeType),
+                                    entered.copyOf()
+                                )
+                                else -> factory.decryptImagePreview(
+                                    selected.localEncryptedObjectId,
+                                    previewExtensionForMime(selected.encryptedMimeType),
+                                    entered.copyOf()
+                                )
+                            }
+                        }
+                    }
+                    result.onSuccess { previewContentFile = it }
+                        .onFailure { previewError = it.message ?: "Unable to decrypt this file preview." }
+                } finally {
+                    entered.fill('\\u0000')
+                    previewing = false
+                }
+            }
+        }
+    }
+
     if (previewFile != null && previewContentFile == null) {
-        val selected = previewFile!!
-        val isImage = selected.encryptedMimeType?.startsWith("image/") == true
-        val isVideo = selected.encryptedMimeType?.startsWith("video/") == true
-        val isPdf = selected.encryptedMimeType?.equals("application/pdf", ignoreCase = true) == true
         AlertDialog(
-            onDismissRequest = { if (!previewing) { previewFile = null; previewPassword = ""; previewError = null } },
+            onDismissRequest = { if (!previewing) { previewFile = null; previewError = null } },
             title = { Text("Secure Preview") },
             text = {
                 Column {
                     Text(
-                        when {
-                            !isImage && !isVideo && !isPdf -> "In-app preview is currently available for image, video, and PDF files. Other file types will be added in a later step."
-                            selected.localEncryptedObjectId == null -> "This file has no local encrypted copy. Reconnect the storage provider before previewing it."
-                            else -> "Enter your Vault password. The " + (if (isPdf) "PDF" else if (isVideo) "video" else "image") + " will be decrypted only into temporary app-private cache and removed when you close the preview."
-                        },
-                        color = VaultMuted,
+                        previewError ?: "Opening your encrypted file securely…",
+                        color = if (previewError == null) VaultMuted else MaterialTheme.colorScheme.error,
                         fontSize = 12.sp
                     )
-                    if ((isImage || isVideo || isPdf) && selected.localEncryptedObjectId != null) {
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = previewPassword,
-                            onValueChange = { previewPassword = it; previewError = null },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            label = { Text("Vault password") },
-                            visualTransformation = if (showPreviewPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showPreviewPassword = !showPreviewPassword }) {
-                                    Icon(if (showPreviewPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = if (showPreviewPassword) "Hide password" else "Show password")
-                                }
-                            },
-                            enabled = !previewing
-                        )
+                    if (previewing) {
+                        Spacer(Modifier.height(12.dp))
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                    previewError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
-                    if (previewing) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
-                if ((isImage || isVideo || isPdf) && selected.localEncryptedObjectId != null) {
-                    TextButton(
-                        enabled = !previewing && previewPassword.length >= 6,
-                        onClick = {
-                            val entered = previewPassword.toCharArray()
-                            previewPassword = ""
-                            previewing = true
-                            scope.launch {
-                                try {
-                                    val result = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            if (isPdf) {
-                                                factory.decryptPdfPreview(
-                                                    selected.localEncryptedObjectId!!,
-                                                    entered.copyOf()
-                                                )
-                                            } else if (isVideo) {
-                                                factory.decryptVideoPreview(
-                                                    selected.localEncryptedObjectId!!,
-                                                    previewVideoExtensionForMime(selected.encryptedMimeType),
-                                                    entered.copyOf()
-                                                )
-                                            } else {
-                                                factory.decryptImagePreview(
-                                                    selected.localEncryptedObjectId!!,
-                                                    previewExtensionForMime(selected.encryptedMimeType),
-                                                    entered.copyOf()
-                                                )
-                                            }
-                                        }
-                                    }
-                                    result.onSuccess { previewContentFile = it }
-                                        .onFailure { previewError = it.message ?: "Unable to decrypt this image." }
-                                } finally {
-                                    entered.fill('\u0000')
-                                    previewing = false
-                                }
-                            }
-                        }
-                    ) { Text("Preview") }
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !previewing, onClick = {
-                    previewFile = null
-                    previewPassword = ""
-                    previewError = null
-                }) { Text("Close") }
+                TextButton(
+                    enabled = !previewing,
+                    onClick = { previewFile = null; previewError = null }
+                ) { Text("Close") }
             }
         )
     }
@@ -393,7 +370,7 @@ fun VaultScreen() {
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(catalog!!.files, key = { it.fileId }) { file -> VaultFileRow(file) { previewFile = file; previewPassword = ""; previewError = null } }
+                    items(catalog!!.files, key = { it.fileId }) { file -> VaultFileRow(file, factory, sessionPassphrase) { previewFile = file; previewError = null; previewContentFile = null } }
                 }
             }
             TextButton(onClick = {
@@ -425,11 +402,57 @@ fun VaultScreen() {
 
 
 @Composable
-private fun VaultFileRow(file: VaultCatalogFile, onPreview: () -> Unit) {
-    Card(modifier = Modifier.clickable(onClick = onPreview), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
-        Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Photo, null, tint = VaultBlue, modifier = Modifier.size(28.dp))
-            Spacer(Modifier.width(10.dp))
+private fun VaultFileRow(
+    file: VaultCatalogFile,
+    factory: AndroidVaultImportServiceFactory,
+    sessionPassphrase: CharArray?,
+    onPreview: () -> Unit
+) {
+    var thumbnailFile by remember(file.fileId) { mutableStateOf<java.io.File?>(null) }
+    LaunchedEffect(file.fileId, sessionPassphrase) {
+        thumbnailFile = null
+        val isImage = file.encryptedMimeType?.startsWith("image/") == true
+        val activePassphrase = sessionPassphrase
+        val objectId = file.localEncryptedObjectId
+        if (isImage && activePassphrase != null && objectId != null) {
+            val credential = activePassphrase.copyOf()
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        factory.decryptImagePreview(
+                            objectId,
+                            previewExtensionForMime(file.encryptedMimeType),
+                            credential.copyOf()
+                        )
+                    }
+                }
+                result.onSuccess { thumbnailFile = it }
+            } finally {
+                credential.fill('\\u0000')
+            }
+        }
+    }
+    DisposableEffect(thumbnailFile) {
+        val active = thumbnailFile
+        onDispose { active?.let(factory::releasePreviewFile) }
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onPreview),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (thumbnailFile != null) {
+                AsyncImage(
+                    model = thumbnailFile,
+                    contentDescription = file.encryptedName,
+                    modifier = Modifier.size(76.dp).clip(RoundedCornerShape(10.dp)),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Icon(Icons.Default.Photo, null, tint = VaultBlue, modifier = Modifier.size(56.dp).padding(12.dp))
+            }
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(file.encryptedName, color = VaultInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Text("${file.encryptedMimeType ?: "File"} • ${formatVaultSize(file.originalSizeBytes)}", color = VaultMuted, fontSize = 11.sp)
