@@ -591,12 +591,6 @@ fun VaultScreen() {
                 }
                 TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
             }
-            if (sessionVaultKind == VaultKind.ORIGINAL && !factory.hasFakeVault()) {
-                TextButton(
-                    onClick = { showFakeVaultSetup = true },
-                    enabled = !busy
-                ) { Text("Create Fake Vault", color = Color.White) }
-            }
             Spacer(Modifier.height(8.dp))
             if (currentFolder == null) {
                 Text("Vault folders", color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -624,18 +618,20 @@ fun VaultScreen() {
                             }
                         }
                     }
+                    if (sessionVaultKind == VaultKind.ORIGINAL) {
+                        item(key = "fake-vault-settings") {
+                            FakeVaultSettingsSection(
+                                factory = factory,
+                                originalPassphrase = sessionPassphrase,
+                                enabled = !busy,
+                                onBusyChange = { busy = it },
+                                onMessage = { message = it },
+                                onError = { error = it }
+                            )
+                        }
+                    }
                 }
                 Text("Open a folder to browse, organize, or add files.", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
-                if (sessionVaultKind == VaultKind.ORIGINAL) {
-                    FakeVaultSettingsSection(
-                        factory = factory,
-                        originalPassphrase = sessionPassphrase,
-                        enabled = !busy,
-                        onBusyChange = { busy = it },
-                        onMessage = { message = it },
-                        onError = { error = it }
-                    )
-                }
             } else {
                 val activeFolder = currentFolder!!
                 val parentFolder = activeFolder.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
