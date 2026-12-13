@@ -122,15 +122,16 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     var selectedTab by remember { mutableStateOf(if (startInAlbums) "Albums" else "Photos") }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
 
+    var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
+    var previewItems by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+
     BackHandler(enabled = selectedTab == "Albums" && selectedAlbum != null) {
         selectedAlbum = null
         selectionMode = false
         selectedMediaKeys = emptySet()
     }
-    var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
-    var previewItems by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
-    var selectionMode by remember { mutableStateOf(false) }
-    var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showUploadNotice by remember { mutableStateOf(false) }
     var showDeleteUnavailable by remember { mutableStateOf(false) }
     var pendingDeleteConfirmationTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
