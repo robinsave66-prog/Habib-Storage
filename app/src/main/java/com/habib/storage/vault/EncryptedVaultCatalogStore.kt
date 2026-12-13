@@ -28,7 +28,9 @@ import kotlin.concurrent.withLock
  */
 data class VaultCatalog(
     val files: List<VaultCatalogFile> = emptyList(),
-    val folders: List<String> = DEFAULT_FOLDERS
+    val folders: List<String> = DEFAULT_FOLDERS,
+    /** False for a decoy Vault; blocks both manual and automatic upload paths. */
+    val uploadsAllowed: Boolean = true
 ) {
     init {
         require(files.map { it.fileId }.distinct().size == files.size) {
@@ -407,6 +409,7 @@ class EncryptedVaultCatalogStore(
                 }
                 out.writeInt(catalog.folders.size)
                 catalog.folders.forEach { folder -> out.writeString(folder) }
+                out.writeBoolean(catalog.uploadsAllowed)
             }
             return bytes.copyBytes()
         } finally {
@@ -463,8 +466,9 @@ class EncryptedVaultCatalogStore(
             } else {
                 VaultCatalog.DEFAULT_FOLDERS
             }
+            val uploadsAllowed = if (version >= 5) input.readBoolean() else true
             if (input.read() != -1) throw IOException("Unexpected trailing catalogue data.")
-            return VaultCatalog(files, folders)
+            return VaultCatalog(files, folders, uploadsAllowed)
             }
         } catch (error: EOFException) {
             throw IOException("Vault catalogue is truncated.", error)
@@ -543,7 +547,7 @@ class EncryptedVaultCatalogStore(
     companion object {
         private const val MAGIC = 0x48424331 // HBC1
         private const val MIN_SUPPORTED_FORMAT_VERSION = 1
-        private const val FORMAT_VERSION = 4
+        private const val FORMAT_VERSION = 5
         private const val MAX_FILES = 100_000
         private const val MAX_FOLDERS = 20_000
         private const val MAX_DESTINATIONS_PER_FILE = 128
