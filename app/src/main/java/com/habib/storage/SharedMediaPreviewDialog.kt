@@ -47,6 +47,8 @@ fun SharedMediaPreviewDialog(
     displayName: String,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    onSwipeNext: (() -> Unit)? = null,
+    onSwipePrevious: (() -> Unit)? = null,
     footerText: String? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -152,11 +154,27 @@ fun SharedMediaPreviewDialog(
                     }
                     AsyncImage(
                         model = model, contentDescription = displayName,
-                        modifier = Modifier.fillMaxSize().pointerInput(source) {
+                        modifier = Modifier.fillMaxSize().pointerInput(source, onSwipeNext, onSwipePrevious) {
+                            var swipeDistance = 0f
+                            var swipeTriggered = false
                             detectTransformGestures { _, pan, zoom, _ ->
+                                val wasZoomed = scale > 1.02f
                                 scale = (scale * zoom).coerceIn(1f, 6f)
                                 if (scale > 1f) { offsetX += pan.x; offsetY += pan.y }
                                 else { offsetX = 0f; offsetY = 0f }
+                                if (!wasZoomed && scale <= 1.02f && zoom == 1f && !swipeTriggered) {
+                                    swipeDistance += pan.x
+                                    val threshold = 72.dp.toPx()
+                                    if (swipeDistance >= threshold) {
+                                        swipeTriggered = true
+                                        onSwipeNext?.invoke()
+                                    } else if (swipeDistance <= -threshold) {
+                                        swipeTriggered = true
+                                        onSwipePrevious?.invoke()
+                                    }
+                                } else if (zoom != 1f || scale > 1.02f) {
+                                    swipeDistance = 0f
+                                }
                             }
                         }.graphicsLayer {
                             scaleX = scale; scaleY = scale
