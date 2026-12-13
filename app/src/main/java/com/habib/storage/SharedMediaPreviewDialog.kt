@@ -14,6 +14,14 @@ import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.input.pointer.calculatePan
+import androidx.compose.ui.input.pointer.calculateZoom
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -59,6 +67,8 @@ sealed interface PreviewMediaSource {
 fun SharedMediaPreviewDialog(
     source: PreviewMediaSource,
     displayName: String,
+    previousSource: PreviewMediaSource? = null,
+    nextSource: PreviewMediaSource? = null,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)? = null,
     onSwipeNext: (() -> Unit)? = null,
@@ -320,48 +330,99 @@ fun SharedMediaPreviewDialog(
                     var offsetX by remember(source) { mutableFloatStateOf(0f) }
                     var offsetY by remember(source) { mutableFloatStateOf(0f) }
                     var rotation by remember(source) { mutableFloatStateOf(0f) }
-                    val model: Any = when (source) {
-                        is PreviewMediaSource.UriSource -> source.uri
-                        is PreviewMediaSource.FileSource -> source.file
-                    }
-                    AsyncImage(
-                        model = model, contentDescription = displayName,
-                        modifier = Modifier.fillMaxSize().pointerInput(source, onSwipeNext, onSwipePrevious) {
-                            var swipeDistance = 0f
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val wasZoomed = scale > 1.02f
-                                scale = (scale * zoom).coerceIn(1f, 6f)
-                                if (scale > 1f) { offsetX += pan.x; offsetY += pan.y }
-                                else { offsetX = 0f; offsetY = 0f }
-                                if (!wasZoomed && scale <= 1.02f && zoom == 1f ) {
-                                    swipeDistance += pan.x
-                                    val threshold = size.width * 0.18f
-                                    if (swipeDistance >= threshold) {
-                                        onSwipeNext?.invoke()
-                                        swipeDistance = 0f
-                                    } else if (swipeDistance <= -threshold) {
-                                        onSwipePrevious?.invoke()
-                                        swipeDistance = 0f
+                    val swipeOffset = remember(source) { Animatable(0f) }
+                    val model: Any = previewSourceModel(source)
+                    val previousModel = previousSource?.let { previewSourceModel(it) }
+                    val nextModel = nextSource?.let { previewSourceModel(it) }
+                    Box(
+                        Modifier.fillMaxSize()
+                            .pointerInput(source, previousSource, nextSource, scale) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    var dragDistance = 0f
+                                    val zoomedAtStart = scale > 1.02f
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressed = event.changes.filter { it.pressed }
+                                        if (pressed.size >= 2) {
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            scale = (scale * zoomChange).coerceIn(1f, 6f)
+                                            if (scale > 1f) {
+                                                offsetX += panChange.x
+                                                offsetY += panChange.y
+                                            } else {
+                                                offsetX = 0f
+                                                offsetY = 0f
+                                            }
+                                            event.changes.forEach { it.consume() }
+                                        } else if (pressed.size == 1) {
+                                            val change = pressed.first()
+                                            val delta = change.positionChange()
+                                            if (zoomedAtStart || scale > 1.02f) {
+                                                offsetX += delta.x
+                                                offsetY += delta.y
+                                            } else if (kotlin.math.abs(delta.x) > kotlin.math.abs(delta.y) * 0.8f) {
+                                                dragDistance += delta.x
+                                                swipeOffset.snapTo(dragDistance)
+                                            }
+                                            change.consume()
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                    if (!zoomedAtStart && scale <= 1.02f &&
+                                        kotlin.math.abs(dragDistance) >= size.width * 0.22f
+                                    ) {
+                                        val target = if (dragDistance > 0f) size.width.toFloat() else -size.width.toFloat()
+                                        swipeOffset.animateTo(target, animationSpec = tween(durationMillis = 135))
+                                        if (dragDistance > 0f) onSwipeNext?.invoke() else onSwipePrevious?.invoke()
+                                        swipeOffset.snapTo(0f)
+                                    } else {
+                                        swipeOffset.animateTo(0f, animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f))
                                     }
-                                } else if (zoom != 1f || scale > 1.02f) {
-                                    swipeDistance = 0f
                                 }
                             }
-                        }.pointerInput(source) {
-                            detectTapGestures(onTap = { controlsVisible = !controlsVisible })
-                        }.graphicsLayer {
-                            scaleX = scale; scaleY = scale
-                            translationX = offsetX; translationY = offsetY; rotationZ = rotation
+                            .pointerInput(source) {
+                                detectTapGestures(onTap = { controlsVisible = !controlsVisible })
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (swipeOffset.value > 0f && nextModel != null) {
+                            AsyncImage(
+                                model = nextModel, contentDescription = "Next photo",
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    translationX = -size.width + swipeOffset.value
+                                }
+                            )
+                        } else if (swipeOffset.value < 0f && previousModel != null) {
+                            AsyncImage(
+                                model = previousModel, contentDescription = "Previous photo",
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    translationX = size.width + swipeOffset.value
+                                }
+                            )
                         }
-                    )
-                    if (controlsVisible) {
-                        Row(Modifier.align(Alignment.TopStart).padding(8.dp)
-                            .background(Color(0x99000000), RoundedCornerShape(24.dp))) {
-                            IconButton(onClick = { rotation = (rotation + 90f) % 360f }) {
-                                Text("↻", color = Color.White, fontSize = 24.sp)
+                        AsyncImage(
+                            model = model, contentDescription = displayName,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = if (scale > 1.02f) offsetX else swipeOffset.value
+                                translationY = offsetY
+                                rotationZ = rotation
                             }
-                            IconButton(onClick = { scale = 1f; offsetX = 0f; offsetY = 0f; rotation = 0f }) {
-                                Text("1:1", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        )
+                        if (controlsVisible) {
+                            Row(Modifier.align(Alignment.TopStart).padding(8.dp)
+                                .background(Color(0x99000000), RoundedCornerShape(24.dp))) {
+                                IconButton(onClick = { rotation = (rotation + 90f) % 360f }) {
+                                    Text("↻", color = Color.White, fontSize = 24.sp)
+                                }
+                                IconButton(onClick = { scale = 1f; offsetX = 0f; offsetY = 0f; rotation = 0f }) {
+                                    Text("1:1", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -528,4 +589,10 @@ private fun ViewerAction(
         }
         Text(label, color = Color.White, fontSize = 9.sp)
     }
+}
+
+
+private fun previewSourceModel(source: PreviewMediaSource): Any = when (source) {
+    is PreviewMediaSource.UriSource -> source.uri
+    is PreviewMediaSource.FileSource -> source.file
 }
