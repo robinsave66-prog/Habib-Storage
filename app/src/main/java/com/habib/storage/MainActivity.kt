@@ -406,10 +406,17 @@ private fun HabibStorageApp(isAppLocked: Boolean = false) {
                     val icons = listOf(Icons.Default.Home, Icons.Default.Photo, Icons.Default.Folder, Icons.Default.CloudUpload, Icons.Default.Settings)
                     names.forEachIndexed { i, name ->
                         NavigationBarItem(
-                            selected = tab == i,
+                            selected = if (i == 0) page == "Home" else tab == i,
                             onClick = { navigateTo(name) },
                             icon = { Icon(icons[i], contentDescription = name) },
-                            label = { Text(name, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+                            label = { Text(name, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Blue,
+                                selectedTextColor = Blue,
+                                indicatorColor = Blue.copy(alpha = 0.12f),
+                                unselectedIconColor = Muted,
+                                unselectedTextColor = Muted
+                            )
                         )
                     }
                 }
