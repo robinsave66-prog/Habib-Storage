@@ -183,7 +183,10 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                         null
                     )
                     cursor?.use {
-                        if (!it.moveToFirst()) {
+                        if (action == "vault_move") {
+                            // A Vault move succeeds only when MediaStore can no longer find the original.
+                            it.moveToFirst()
+                        } else if (!it.moveToFirst()) {
                             action != "permanent"
                         } else {
                             val trashedIndex = it.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
@@ -195,7 +198,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                 else -> true
                             }
                         }
-                    } ?: (action != "permanent")
+                    } ?: true
                 }.getOrDefault(true)
             }
             refreshKey++
@@ -222,6 +225,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                     galleryActionMessage = when (action) {
                         "trash" -> "${targets.size} file(s) deleted successfully."
                         "restore" -> "${targets.size} file(s) restored to their original locations."
+                        "vault_move" -> "${targets.size} file(s) moved to encrypted Vault storage. Unlock Private Vault to view them."
                         else -> "${targets.size} file(s) permanently deleted."
                     }
                 }
@@ -229,11 +233,14 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                 galleryActionMessage = when (action) {
                     "trash" -> "Could not move ${failed.size} of ${targets.size} file(s) to Recycle Bin. Those files were not confirmed as trashed."
                     "restore" -> "Could not restore ${failed.size} of ${targets.size} file(s). They remain in Recycle Bin."
+                    "vault_move" -> "Could not verify removal of ${failed.size} original file(s). The encrypted Vault copy is retained; no further deletion was attempted."
                     else -> "Could not permanently delete ${failed.size} of ${targets.size} file(s)."
                 }
             }
         } else if (targets.isNotEmpty()) {
-            galleryActionMessage = "No changes made. The operation was cancelled."
+            galleryActionMessage = if (action == "vault_move") {
+                "Vault copy is safely encrypted on this phone, but the original remains in Gallery because removal was not approved."
+            } else "No changes made. The operation was cancelled."
         }
     }
     val requestTrash: (List<DeviceMediaItem>) -> Unit = { targets ->
@@ -858,7 +865,25 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                     }
                     result.onSuccess {
                         refreshKey++
-                        galleryActionMessage = "Encrypted transfer saved. It will be added to Vault/Photos or Vault/Videos when you next unlock Private Vault. The original remains in Gallery until you verify the Vault copy."
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            // The source is removed only after the encrypted pending Vault copy is durably saved.
+                            // Android's own confirmation UI authorizes the destructive MediaStore operation.
+                            runCatching {
+                                pendingTrashTargets = listOf(item)
+                                pendingTrashAction = "vault_move"
+                                val pending = MediaStore.createDeleteRequest(
+                                    context.contentResolver,
+                                    listOf(item.uri)
+                                )
+                                trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                            }.onFailure {
+                                pendingTrashTargets = emptyList()
+                                pendingTrashAction = null
+                                galleryActionMessage = "Encrypted Vault copy is safe on this phone, but the original remains in Gallery because Android could not request removal: ${it.message ?: "Unknown error"}"
+                            }
+                        } else {
+                            galleryActionMessage = "Encrypted Vault copy is safe on this phone. Android 11 or newer is required to safely request removal of the Gallery original; it has been kept."
+                        }
                     }.onFailure {
                         galleryActionMessage = "Vault transfer failed. The original file has not been deleted. ${it.message ?: ""}"
                     }

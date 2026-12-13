@@ -597,7 +597,7 @@ fun SharedMediaPreviewDialog(
                                     if (onHide != null) DropdownMenuItem(
                                         text = { Text("Hide") },
                                         leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
-                                        onClick = { moreExpanded = false; if (!isVideo) confirmVaultTransfer = true }
+                                        onClick = { moreExpanded = false; confirmVaultTransfer = true }
                                     )
                                     if (onWallpaper != null && isImage) DropdownMenuItem(
                                         text = { Text("Use as Wallpaper") },
