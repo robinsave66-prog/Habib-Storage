@@ -554,11 +554,13 @@ fun VaultScreen() {
                     try {
                         val updated = VaultCatalogMutations.removeLocalEntry(catalog!!, selected.fileId)
                         val objectId = selected.localEncryptedObjectId
-                        persistCatalog(updated, "File removed from Vault.")
-                        if (objectId != null && updated.files.none { it.localEncryptedObjectId == objectId }) {
-                            scope.launch {
-                                withContext(Dispatchers.IO) { runCatching { factory.deleteLocalEncryptedObject(objectId) } }
-                                    .onFailure { error = "Vault entry removed; encrypted storage cleanup failed: ${it.message}" }
+                        persistCatalog(updated, "File removed from Vault.") {
+                            thumbnailCache.remove(selected.fileId)?.let(factory::releasePreviewFile)
+                            if (objectId != null && updated.files.none { it.localEncryptedObjectId == objectId }) {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { runCatching { factory.deleteLocalEncryptedObject(objectId) } }
+                                        .onFailure { error = "Vault entry removed; encrypted storage cleanup failed: ${it.message}" }
+                                }
                             }
                         }
                         fileToDelete = null
@@ -582,18 +584,6 @@ fun VaultScreen() {
                 }) { Text("Delete") } },
                 dismissButton = { TextButton(onClick = { folderToDelete = null }) { Text("Cancel") } }
             )
-        }
-
-            TextButton(onClick = {
-                clearVaultThumbnails()
-                sessionPassphrase?.fill('\u0000')
-                sessionPassphrase = null
-                catalog = null
-                message = null
-                error = null
-            }) {
-                Text("Lock Vault", color = Color.White)
-            }
         }
 
         if (busy) {
