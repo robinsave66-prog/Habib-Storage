@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Slider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,46 +127,191 @@ fun SharedMediaPreviewDialog(
                 }
                 isVideo -> {
                     var player by remember(source) { mutableStateOf<VideoView?>(null) }
+                    var mediaPlayer by remember(source) { mutableStateOf<android.media.MediaPlayer?>(null) }
+                    var durationMs by remember(source) { mutableIntStateOf(0) }
+                    var positionMs by remember(source) { mutableIntStateOf(0) }
+                    var isPlaying by remember(source) { mutableStateOf(false) }
+                    var isMuted by remember(source) { mutableStateOf(false) }
+                    var isLooping by remember(source) { mutableStateOf(false) }
+                    var playbackSpeed by remember(source) { mutableFloatStateOf(1f) }
+                    var videoZoom by remember(source) { mutableFloatStateOf(1f) }
+                    var videoRotation by remember(source) { mutableFloatStateOf(0f) }
+                    var speedMenuExpanded by remember(source) { mutableStateOf(false) }
                     var seekText by remember(source) { mutableStateOf<String?>(null) }
                     var seekLeft by remember(source) { mutableStateOf(false) }
                     var seekKey by remember(source) { mutableIntStateOf(0) }
+
+                    LaunchedEffect(player) {
+                        while (player != null) {
+                            player?.let { view ->
+                                runCatching {
+                                    if (view.duration > 0) durationMs = view.duration
+                                    positionMs = view.currentPosition.coerceAtLeast(0)
+                                    isPlaying = view.isPlaying
+                                }
+                            }
+                            kotlinx.coroutines.delay(400)
+                        }
+                    }
                     LaunchedEffect(seekKey) {
-                        if (seekText != null) { kotlinx.coroutines.delay(700); seekText = null }
+                        if (seekText != null) {
+                            kotlinx.coroutines.delay(800)
+                            seekText = null
+                        }
                     }
                     Box(Modifier.fillMaxSize().pointerInput(player) {
                         detectTapGestures(
                             onTap = { controlsVisible = !controlsVisible },
                             onDoubleTap = { tap ->
                                 val current = player
-                                if (current != null && current.duration > 0) {
+                                if (current != null && durationMs > 0) {
                                     val left = tap.x < size.width / 2f
-                                    current.seekTo((current.currentPosition + if (left) -5000 else 5000).coerceIn(0, current.duration))
+                                    val target = (current.currentPosition + if (left) -10_000 else 10_000)
+                                        .coerceIn(0, durationMs)
+                                    current.seekTo(target)
+                                    positionMs = target
                                     seekLeft = left
-                                    seekText = if (left) "−5 seconds" else "+5 seconds"
+                                    seekText = if (left) "−10 seconds" else "+10 seconds"
                                     seekKey++
                                 }
                             }
                         )
                     }, contentAlignment = Alignment.Center) {
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { context ->
-                                VideoView(context).apply {
+                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                                scaleX = videoZoom
+                                scaleY = videoZoom
+                                rotationZ = videoRotation
+                            },
+                            factory = { viewContext ->
+                                VideoView(viewContext).apply {
                                     player = this
-                                    setMediaController(MediaController(context).also { it.setAnchorView(this) })
+                                    setMediaController(null)
                                     when (source) {
                                         is PreviewMediaSource.UriSource -> setVideoURI(source.uri)
                                         is PreviewMediaSource.FileSource -> setVideoPath(source.file.absolutePath)
                                     }
-                                    setOnPreparedListener { it.isLooping = false; start() }
+                                    setOnPreparedListener { prepared ->
+                                        mediaPlayer = prepared
+                                        durationMs = prepared.duration.coerceAtLeast(0)
+                                        prepared.isLooping = isLooping
+                                        prepared.setVolume(if (isMuted) 0f else 1f, if (isMuted) 0f else 1f)
+                                        runCatching { prepared.playbackParams = prepared.playbackParams.setSpeed(playbackSpeed) }
+                                        start()
+                                        isPlaying = true
+                                    }
+                                    setOnCompletionListener {
+                                        if (isLooping) {
+                                            seekTo(0)
+                                            start()
+                                            isPlaying = true
+                                        } else {
+                                            isPlaying = false
+                                            positionMs = durationMs
+                                        }
+                                    }
                                 }
                             },
-                            onRelease = { it.stopPlayback(); player = null }
+                            onRelease = {
+                                it.stopPlayback()
+                                player = null
+                                mediaPlayer = null
+                            }
                         )
                         seekText?.let {
-                            Text(it, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                            Text(it, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp,
                                 modifier = Modifier.align(if (seekLeft) Alignment.CenterStart else Alignment.CenterEnd)
                                     .background(Color(0x99000000), RoundedCornerShape(24.dp)).padding(14.dp))
+                        }
+                        if (controlsVisible) {
+                            Row(
+                                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                                    .background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Video", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { videoRotation = (videoRotation - 90f + 360f) % 360f }) {
+                                        Text("↶", color = Color.White, fontSize = 22.sp)
+                                    }
+                                    IconButton(onClick = { videoRotation = (videoRotation + 90f) % 360f }) {
+                                        Text("↷", color = Color.White, fontSize = 22.sp)
+                                    }
+                                    IconButton(onClick = { videoZoom = when {
+                                        videoZoom < 1.2f -> 1.25f
+                                        videoZoom < 1.45f -> 1.5f
+                                        videoZoom < 1.8f -> 2f
+                                        else -> 1f
+                                    } }) {
+                                        Text("${videoZoom}×", color = Color.White, fontSize = 11.sp)
+                                    }
+                                    IconButton(onClick = { videoZoom = 1f; videoRotation = 0f }) {
+                                        Text("Fit", color = Color.White, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                            Column(
+                                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                    .background(Color(0xCC101010)).padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Slider(
+                                    value = positionMs.coerceIn(0, durationMs.coerceAtLeast(1)).toFloat(),
+                                    onValueChange = { positionMs = it.toInt() },
+                                    onValueChangeFinished = {
+                                        player?.seekTo(positionMs.coerceIn(0, durationMs.coerceAtLeast(0)))
+                                    },
+                                    valueRange = 0f..durationMs.coerceAtLeast(1).toFloat()
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(formatVideoTime(positionMs), color = Color.White, fontSize = 10.sp)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = {
+                                            val target = (player?.currentPosition ?: positionMs).minus(10_000).coerceAtLeast(0)
+                                            player?.seekTo(target); positionMs = target
+                                        }) { Text("−10", color = Color.White, fontSize = 12.sp) }
+                                        IconButton(onClick = {
+                                            val current = player ?: return@IconButton
+                                            if (current.isPlaying) { current.pause(); isPlaying = false }
+                                            else { current.start(); isPlaying = true }
+                                        }) { Text(if (isPlaying) "Ⅱ" else "▶", color = Color.White, fontSize = 22.sp) }
+                                        IconButton(onClick = {
+                                            val target = ((player?.currentPosition ?: positionMs) + 10_000).coerceAtMost(durationMs)
+                                            player?.seekTo(target); positionMs = target
+                                        }) { Text("+10", color = Color.White, fontSize = 12.sp) }
+                                    }
+                                    Text(formatVideoTime(durationMs), color = Color.White, fontSize = 10.sp)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    TextButton(onClick = {
+                                        isMuted = !isMuted
+                                        mediaPlayer?.setVolume(if (isMuted) 0f else 1f, if (isMuted) 0f else 1f)
+                                    }) { Text(if (isMuted) "Muted" else "Sound", color = Color.White, fontSize = 11.sp) }
+                                    TextButton(onClick = {
+                                        isLooping = !isLooping
+                                        mediaPlayer?.isLooping = isLooping
+                                    }) { Text(if (isLooping) "Repeat: On" else "Repeat: Off", color = Color.White, fontSize = 11.sp) }
+                                    Box {
+                                        TextButton(onClick = { speedMenuExpanded = true }) {
+                                            Text("${playbackSpeed}×", color = Color.White, fontSize = 11.sp)
+                                        }
+                                        DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { speedMenuExpanded = false }) {
+                                            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
+                                                DropdownMenuItem(
+                                                    text = { Text("${speed}×") },
+                                                    onClick = {
+                                                        playbackSpeed = speed
+                                                        runCatching {
+                                                            mediaPlayer?.let { mp -> mp.playbackParams = mp.playbackParams.setSpeed(speed) }
+                                                        }
+                                                        speedMenuExpanded = false
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -272,7 +418,7 @@ fun SharedMediaPreviewDialog(
                                 if (onHide != null) DropdownMenuItem(
                                     text = { Text("Hide") },
                                     leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
-                                    onClick = { moreExpanded = false; confirmVaultTransfer = true }
+                                    onClick = { moreExpanded = false; if (!isVideo) confirmVaultTransfer = true }
                                 )
                                 if (onWallpaper != null && isImage) DropdownMenuItem(
                                     text = { Text("Use as Wallpaper") },
@@ -299,6 +445,15 @@ fun SharedMediaPreviewDialog(
             }
         }
     }
+}
+
+private fun formatVideoTime(milliseconds: Int): String {
+    val totalSeconds = milliseconds.coerceAtLeast(0) / 1000
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    else String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
 }
 
 private class SharedPdfPreviewView private constructor(
