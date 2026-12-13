@@ -102,6 +102,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
     var selectedTab by remember { mutableStateOf(if (startInAlbums) "Albums" else "Photos") }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
+    var previewItems by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showUploadNotice by remember { mutableStateOf(false) }
@@ -313,7 +314,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                             onItemClick = { item ->
                                 val key = "${item.isVideo}-${item.id}"
                                 if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
-                                else previewItem = item
+                                else { previewItems = sortedVisibleMedia; previewItem = item }
                             }
                         )
                     }
@@ -366,7 +367,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                                     onItemClick = { item ->
                                         val key = "${item.isVideo}-${item.id}"
                                         if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
-                                        else previewItem = item
+                                        else { previewItems = sortedAlbumMedia; previewItem = item }
                                     }
                                 )
                             }
@@ -382,7 +383,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                             onItemClick = { item ->
                                 val key = "${item.isVideo}-${item.id}"
                                 if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
-                                else previewItem = item
+                                else { previewItems = sortedVisibleMedia; previewItem = item }
                             }
                         )
                     }
@@ -411,7 +412,15 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
             source = PreviewMediaSource.UriSource(item.uri),
             displayName = item.name,
             onDismiss = { previewItem = null },
-            onDelete = { requestDelete(listOf(item)) }
+            onDelete = { requestDelete(listOf(item)) },
+            onSwipeNext = {
+                val index = previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id }
+                previewItems.getOrNull(index + 1)?.let { previewItem = it }
+            },
+            onSwipePrevious = {
+                val index = previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id }
+                previewItems.getOrNull(index - 1)?.let { previewItem = it }
+            }
         )
     }
     }
