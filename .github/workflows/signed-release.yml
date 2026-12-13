@@ -1,6 +1,8 @@
-name: Signed Release APK (Manual Only)
+name: Signed Release APK (Temporary Main Trigger)
 
 on:
+  push:
+    branches: [ "main" ]
   workflow_dispatch:
     inputs:
       source_branch:
