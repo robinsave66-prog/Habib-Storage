@@ -109,7 +109,7 @@ private data class DeviceMediaItem(
 )
 
 @Composable
-internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage: (() -> Unit)? = null) {
+internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage: (() -> Unit)? = null, isAppLocked: Boolean = false) {
     val context = LocalContext.current
     val videoImageLoader = remember(context) {
         ImageLoader.Builder(context)
@@ -757,7 +757,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             confirmButton = { TextButton(onClick = { showUploadNotice = false }) { Text("OK") } }
         )
     }
-    previewItem?.let { item ->
+    if (!isAppLocked) previewItem?.let { item ->
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.UriSource(item.uri),
             displayName = item.name,
