@@ -149,6 +149,9 @@ internal class FakeVaultPasswordManager(
             check(stagedDir.isDirectory || oldCatalog.files.none { it.localEncryptedObjectId != null }) {
                 "Fake Vault encrypted storage is missing. No data was changed."
             }
+            if (!stagedDir.exists()) {
+                check(stagedDir.mkdirs()) { "Could not prepare Fake Vault encrypted storage. No data was changed." }
+            }
             val referencedObjects = oldCatalog.files.mapNotNull { it.localEncryptedObjectId }.toSet()
             check(referencedObjects.all { objectId ->
                 runCatching { File(stagedDir, "$objectId.vault").canonicalFile.parentFile == stagedDir.canonicalFile &&
