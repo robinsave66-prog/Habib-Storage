@@ -2,7 +2,6 @@ package com.habib.storage
 
 import android.Manifest
 import android.app.Activity
-import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -159,13 +158,17 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             // Verify the provider state for every item; a system dialog result alone is not enough.
             val failed = targets.filter { item ->
                 runCatching {
+                    val verifyArgs = Bundle().apply {
+                        putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                    }
                     val cursor = context.contentResolver.query(
                         item.uri,
                         arrayOf(
                             MediaStore.MediaColumns._ID,
                             MediaStore.MediaColumns.IS_TRASHED
                         ),
-                        null, null, null
+                        verifyArgs,
+                        null
                     )
                     cursor?.use {
                         if (!it.moveToFirst()) {
