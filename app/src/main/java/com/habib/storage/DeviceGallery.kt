@@ -223,6 +223,15 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                 }) { Text(if (selectionMode) "Cancel select" else "Select") }
             }
         }
+        if (startInAlbums) {
+            Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 15.dp, end = 10.dp, top = 2.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Folders on this device", color = Color(0xFF536176), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                if (onBrowseStorage != null) TextButton(onClick = onBrowseStorage) {
+                    Text("Browse storage", color = Color(0xFF0866E8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         if (!startInAlbums) {
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -414,25 +423,48 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                             gridItems(albums, key = { it.first }) { albumEntry ->
                                 val albumName = albumEntry.first
                                 val albumItems = albumEntry.second
+                                val folderKey = albumName.lowercase()
+                                val folderTint = when {
+                                    "camera" in folderKey -> Color(0xFFE7F1FF)
+                                    "download" in folderKey -> Color(0xFFE4F7EE)
+                                    "screenshot" in folderKey -> Color(0xFFE8F4FF)
+                                    albumItems.all { it.isVideo } -> Color(0xFFF1E8FF)
+                                    "whatsapp" in folderKey -> Color(0xFFFFF0E3)
+                                    else -> Color(0xFFFFF0F3)
+                                }
+                                val folderIcon = when {
+                                    "camera" in folderKey -> Icons.Default.CameraAlt
+                                    "download" in folderKey -> Icons.Default.Download
+                                    "screenshot" in folderKey -> Icons.Default.Image
+                                    albumItems.all { it.isVideo } -> Icons.Default.VideoLibrary
+                                    else -> Icons.Default.Folder
+                                }
                                 Card(
                                     modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = albumName },
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = folderTint),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                                 ) {
-                                    Column(Modifier.fillMaxWidth().padding(8.dp)) {
-                                        AsyncImage(
-                                            model = albumItems.firstOrNull()?.uri,
-                                            contentDescription = albumName,
-                                            modifier = Modifier.fillMaxWidth().height(94.dp).clip(RoundedCornerShape(10.dp)),
-                                            contentScale = ContentScale.Crop
-                                        )
-                                        Spacer(Modifier.height(7.dp))
-                                        Text(albumName, color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            "${albumItems.size} items • ${formatGallerySize(albumItems.sumOf { it.sizeBytes })}",
-                                            color = Color(0xFF718096), fontSize = 10.sp, maxLines = 1
-                                        )
+                                    Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .82f)),
+                                            contentAlignment = Alignment.Center) {
+                                            Icon(folderIcon, contentDescription = null, tint = when {
+                                                "camera" in folderKey -> Color(0xFF2689E8)
+                                                "download" in folderKey -> Color(0xFF20A66A)
+                                                albumItems.all { it.isVideo } -> Color(0xFF9B59D0)
+                                                else -> Color(0xFFE59A2F)
+                                            }, modifier = Modifier.size(27.dp))
+                                        }
+                                        Spacer(Modifier.width(11.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(albumName, color = Color(0xFF17243A), fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${albumItems.size} items", color = Color(0xFF536176), fontSize = 10.sp)
+                                            Text(formatGallerySize(albumItems.sumOf { it.sizeBytes }).ifBlank { "Media folder" },
+                                                color = Color(0xFF718096), fontSize = 10.sp, maxLines = 1)
+                                        }
+                                        AsyncImage(model = albumItems.firstOrNull()?.uri, contentDescription = null,
+                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
                                     }
                                 }
                             }
