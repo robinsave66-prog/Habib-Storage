@@ -126,8 +126,10 @@ class VaultCatalogImportRegistrarTest {
     fun decoyVaultImportNeverReceivesManualOrAutomaticUploadMetadata() {
         val directory = Files.createTempDirectory("vault-import-decoy").toFile()
         try {
-            val store = EncryptedVaultCatalogStore(File(directory, "decoy-catalog.bin"))
-            store.save(com.habib.storage.vault.VaultCatalog(uploadsAllowed = false), passphrase.toCharArray())
+            val store = EncryptedVaultCatalogStore(
+                File(directory, "decoy-catalog.bin"),
+                uploadsAllowedIfNew = false
+            )
             val registrar = VaultCatalogImportRegistrar(
                 catalogStore = store,
                 settingsProvider = {
