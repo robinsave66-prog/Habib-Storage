@@ -637,29 +637,6 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                     }
                                 }
                             }
-                            item(key = "recycle-bin-virtual-folder") {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__recycle_bin__" },
-                                    shape = RoundedCornerShape(18.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF1E8)),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                                ) {
-                                    Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .88f)),
-                                            contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFD66A32), modifier = Modifier.size(27.dp))
-                                        }
-                                        Spacer(Modifier.width(11.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                            Text("${trashMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
-                                            Text("Restore or permanently delete", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
-                                        }
-                                        AsyncImage(model = trashMedia.firstOrNull()?.uri, contentDescription = null,
-                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
-                                    }
-                                }
-                            }
                             gridItems(albums, key = { it.first }) { albumEntry ->
                                 val albumName = albumEntry.first
                                 val albumItems = albumEntry.second
@@ -704,6 +681,29 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                                 color = Color(0xFF718096), fontSize = 10.sp, maxLines = 1)
                                         }
                                         AsyncImage(model = albumItems.firstOrNull()?.uri, contentDescription = null,
+                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
+                                    }
+                                }
+                            }
+                            item(key = "recycle-bin-virtual-folder") {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__recycle_bin__" },
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF1E8)),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                                ) {
+                                    Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .88f)),
+                                            contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFD66A32), modifier = Modifier.size(27.dp))
+                                        }
+                                        Spacer(Modifier.width(11.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            Text("${trashMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
+                                            Text("Restore or permanently delete", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
+                                        }
+                                        AsyncImage(model = trashMedia.firstOrNull()?.uri, contentDescription = null,
                                             modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
                                     }
                                 }
