@@ -493,7 +493,7 @@ fun VaultScreen() {
             }
             TextButton(onClick = {
                 clearVaultThumbnails()
-                sessionPassphrase?.fill('\\u0000')
+                sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = null
                 catalog = null
                 currentFolder = null
