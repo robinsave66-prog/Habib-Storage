@@ -39,10 +39,10 @@ class FakeVaultPasswordManagerTest {
                     .load(second.copyOf())
             }
         } finally {
-            original.fill('\\u0000')
-            first.fill('\\u0000')
-            second.fill('\\u0000')
-            third.fill('\\u0000')
+            original.fill('\u0000')
+            first.fill('\u0000')
+            second.fill('\u0000')
+            third.fill('\u0000')
             root.deleteRecursively()
         }
     }
