@@ -190,12 +190,30 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             }
             refreshKey++
             selectedMediaKeys = emptySet()
+            val succeededTargets = targets.filterNot { it in failed }
+            val activePreview = previewItem
+            val activePreviewWasRemoved = activePreview != null && succeededTargets.any {
+                it.isVideo == activePreview.isVideo && it.id == activePreview.id
+            }
+            if (activePreviewWasRemoved) {
+                val currentIndex = previewItems.indexOfFirst {
+                    it.isVideo == activePreview!!.isVideo && it.id == activePreview!!.id
+                }.coerceAtLeast(0)
+                val remainingPreviewItems = previewItems.filterNot { candidate ->
+                    succeededTargets.any { it.isVideo == candidate.isVideo && it.id == candidate.id }
+                }
+                previewItems = remainingPreviewItems
+                previewItem = remainingPreviewItems.getOrNull(currentIndex.coerceAtMost(remainingPreviewItems.lastIndex))
+                    ?: remainingPreviewItems.lastOrNull()
+            }
             if (failed.isEmpty()) {
-                previewItem = null
-                galleryActionMessage = when (action) {
-                    "trash" -> "${targets.size} file(s) deleted successfully."
-                    "restore" -> "${targets.size} file(s) restored to their original locations."
-                    else -> "${targets.size} file(s) permanently deleted."
+                // Keep the preview open on the next item after a successful single-item action.
+                if (!activePreviewWasRemoved) {
+                    galleryActionMessage = when (action) {
+                        "trash" -> "${targets.size} file(s) deleted successfully."
+                        "restore" -> "${targets.size} file(s) restored to their original locations."
+                        else -> "${targets.size} file(s) permanently deleted."
+                    }
                 }
             } else {
                 galleryActionMessage = when (action) {
@@ -333,6 +351,10 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
         ) {
             Text(if (startInAlbums) "Folders" else "Gallery", modifier = Modifier.weight(1f),
                 fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
+            if (!startInAlbums) TextButton(onClick = {
+                selectionMode = !selectionMode
+                if (!selectionMode) selectedMediaKeys = emptySet()
+            }) { Text(if (selectionMode) "Done" else "Select", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold) }
             IconButton(onClick = { searchExpanded = !searchExpanded; if (!searchExpanded) searchQuery = "" }) {
                 Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF17243A))
             }
@@ -344,15 +366,10 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 12.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { refreshKey++; showGalleryMore = false }) { Text("Refresh") }
-                TextButton(onClick = {
+                if (selectedAlbum != "__recycle_bin__") TextButton(onClick = {
                     sortOrder = when (sortOrder) { "Newest" -> "Oldest"; "Oldest" -> "Name"; else -> "Newest" }
                     showGalleryMore = false
                 }) { Text("Sort: $sortOrder") }
-                if (!startInAlbums) TextButton(onClick = {
-                    selectionMode = !selectionMode
-                    if (!selectionMode) selectedMediaKeys = emptySet()
-                    showGalleryMore = false
-                }) { Text(if (selectionMode) "Cancel select" else "Select") }
             }
         }
         if (startInAlbums) {
@@ -544,7 +561,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                TextButton(
+                                if (selectedAlbum != "__recycle_bin__") TextButton(
                                     onClick = {
                                         sortOrder = when (sortOrder) {
                                             "Newest" -> "Oldest"
@@ -749,10 +766,12 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             nextSource = previewItems.getOrNull(previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id } + 1)
                 ?.let { PreviewMediaSource.UriSource(it.uri) },
             onDismiss = { previewItem = null },
+            isInRecycleBin = item.isTrashed,
             onDelete = {
                 if (item.isTrashed) requestPermanentDelete(listOf(item))
                 else requestTrash(listOf(item))
             },
+            onRestore = { requestRestore(listOf(item)) },
             onSwipeNext = {
                 val index = previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id }
                 previewItems.getOrNull(index + 1)?.let { previewItem = it }
