@@ -336,7 +336,7 @@ internal class FakeVaultPasswordManager(
     }
 
     private fun requireDifferent(original: CharArray, fake: CharArray) {
-        require(fake.size >= 6) { "Fake Vault password must contain at least 6 characters." }
+        require(fake.size in 6..128) { "Fake Vault password must contain between 6 and 128 characters." }
         require(!original.contentEquals(fake)) { "Original and Fake Vault passwords must be different." }
     }
 
@@ -351,7 +351,8 @@ internal class FakeVaultPasswordManager(
     }
 
     private fun writeRecoveryEnvelopeTo(target: File, original: CharArray, fake: CharArray) {
-        val bytes = String(fake).toByteArray(Charsets.UTF_8)
+        val encoded = Charsets.UTF_8.newEncoder().encode(java.nio.CharBuffer.wrap(fake))
+        val bytes = ByteArray(encoded.remaining()).also(encoded::get)
         try {
             FileOutputStream(target).use { output ->
                 crypto.encrypt(ByteArrayInputStream(bytes), output, original.copyOf())
@@ -359,6 +360,7 @@ internal class FakeVaultPasswordManager(
             }
         } finally {
             bytes.fill(0)
+            if (encoded.hasArray()) encoded.array().fill(0)
         }
     }
 
@@ -370,7 +372,10 @@ internal class FakeVaultPasswordManager(
             val bytes = output.toByteArray()
             try {
                 require(bytes.size in 6..512) { "Fake Vault recovery data is invalid." }
-                return Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString().toCharArray()
+                val decoded = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes))
+                return CharArray(decoded.remaining()).also(decoded::get).also {
+                    if (decoded.hasArray()) decoded.array().fill('\u0000')
+                }
             } finally {
                 bytes.fill(0)
             }
