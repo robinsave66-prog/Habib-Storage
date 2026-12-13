@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -131,6 +132,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     var showGalleryMore by remember { mutableStateOf(false) }
     var dateFilter by remember { mutableStateOf("All time") }
     var refreshKey by remember { mutableIntStateOf(0) }
+    var pendingDeleteTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
     val hasFullAccess = remember(refreshKey) { hasFullGalleryAccess(context) }
@@ -146,9 +148,49 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             previewItem = null
         }
     }
+    val manageMediaSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val targets = pendingDeleteTargets
+        pendingDeleteTargets = emptyList()
+        if (targets.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && MediaStore.canManageMedia(context)) {
+                val deleted = targets.sumOf { item ->
+                    runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
+                }
+                if (deleted > 0) {
+                    refreshKey++
+                    selectedMediaKeys = emptySet()
+                    previewItem = null
+                } else {
+                    galleryActionMessage = "Android did not delete the selected file(s)."
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val pending = MediaStore.createDeleteRequest(context.contentResolver, targets.map { it.uri })
+                deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+            }
+        }
+    }
     val requestDelete: (List<DeviceMediaItem>) -> Unit = { targets ->
         if (targets.isNotEmpty()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !MediaStore.canManageMedia(context)) {
+                pendingDeleteTargets = targets
+                val manageIntent = Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                }
+                manageMediaSettingsLauncher.launch(manageIntent)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val deleted = targets.sumOf { item ->
+                    runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
+                }
+                if (deleted > 0) {
+                    refreshKey++
+                    selectedMediaKeys = emptySet()
+                    previewItem = null
+                } else {
+                    galleryActionMessage = "Android did not delete the selected file(s)."
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val pending = MediaStore.createDeleteRequest(context.contentResolver, targets.map { it.uri })
                 deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
             } else {
@@ -498,6 +540,10 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.UriSource(item.uri),
             displayName = item.name,
+            previousSource = previewItems.getOrNull(previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id } - 1)
+                ?.let { PreviewMediaSource.UriSource(it.uri) },
+            nextSource = previewItems.getOrNull(previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id } + 1)
+                ?.let { PreviewMediaSource.UriSource(it.uri) },
             onDismiss = { previewItem = null },
             onDelete = { requestDelete(listOf(item)) },
             onSwipeNext = {
