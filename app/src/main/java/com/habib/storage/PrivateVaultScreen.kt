@@ -625,6 +625,7 @@ fun VaultScreen() {
                         }
                     }
                 }
+                Text("Open a folder to browse, organize, or add files.", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
                 if (sessionVaultKind == VaultKind.ORIGINAL) {
                     FakeVaultSettingsSection(
                         factory = factory,
@@ -635,7 +636,6 @@ fun VaultScreen() {
                         onError = { error = it }
                     )
                 }
-                Text("Open a folder to browse, organize, or add files.", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
             } else {
                 val activeFolder = currentFolder!!
                 val parentFolder = activeFolder.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
