@@ -127,6 +127,7 @@ class VaultCatalogImportRegistrarTest {
         val directory = Files.createTempDirectory("vault-import-decoy").toFile()
         try {
             val store = EncryptedVaultCatalogStore(File(directory, "decoy-catalog.bin"))
+            store.save(com.habib.storage.vault.VaultCatalog(uploadsAllowed = false), passphrase.toCharArray())
             val registrar = VaultCatalogImportRegistrar(
                 catalogStore = store,
                 settingsProvider = {
@@ -155,6 +156,7 @@ class VaultCatalogImportRegistrarTest {
             assertNull(registered.automaticEnrollmentGenerationAtAdd)
             assertTrue(restored.destinations.isEmpty())
             assertNull(restored.automaticEnrollmentGenerationAtAdd)
+            assertTrue(!store.load(passphrase.toCharArray()).uploadsAllowed)
         } finally {
             directory.deleteRecursively()
         }
