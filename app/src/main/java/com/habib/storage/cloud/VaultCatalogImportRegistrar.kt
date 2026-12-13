@@ -13,8 +13,8 @@ import com.habib.storage.vault.VaultEncryptedStagedFileStore
  */
 class VaultCatalogImportRegistrar(
     private val catalogStore: EncryptedVaultCatalogStore,
-    private val settingsProvider: () -> BackupSettings,
-    private val uploadEnabled: Boolean = true
+    private val uploadEnabled: Boolean = true,
+    private val settingsProvider: () -> BackupSettings
 ) {
     fun registerImportedFile(
         encryptedFile: VaultCatalogFile,
