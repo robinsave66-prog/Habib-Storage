@@ -1034,16 +1034,15 @@ private fun hasFullGalleryAccess(context: Context): Boolean {
 private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): List<DeviceMediaItem> {
     val resolver = context.contentResolver
     val result = mutableListOf<DeviceMediaItem>()
-    val columns = buildList {
-        add(MediaStore.MediaColumns._ID)
-        add(MediaStore.MediaColumns.DISPLAY_NAME)
-        add(MediaStore.MediaColumns.SIZE)
-        add(MediaStore.MediaColumns.DATE_ADDED)
-        add(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.IS_TRASHED)
-    }.toTypedArray()
-
     fun readCollection(collection: Uri, isVideo: Boolean, isAudio: Boolean = false) {
+        val columns = buildList {
+            add(MediaStore.MediaColumns._ID)
+            add(MediaStore.MediaColumns.DISPLAY_NAME)
+            add(MediaStore.MediaColumns.SIZE)
+            add(MediaStore.MediaColumns.DATE_ADDED)
+            add(if (isAudio) MediaStore.Audio.Media.ALBUM else MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.IS_TRASHED)
+        }.toTypedArray()
         try {
             val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val queryArgs = Bundle().apply {
@@ -1065,7 +1064,7 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
                 val nameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                 val sizeIndex = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
                 val dateIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
-                val albumIndex = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                val albumIndex = cursor.getColumnIndex(if (isAudio) MediaStore.Audio.Media.ALBUM else MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
                 val trashedIndex = cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idIndex)
