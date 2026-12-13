@@ -210,7 +210,7 @@ fun VaultScreen() {
                     result.onSuccess { previewContentFile = it }
                         .onFailure { previewError = it.message ?: "Unable to decrypt this file preview." }
                 } finally {
-                    entered.fill('\\u0000')
+                    entered.fill('\u0000')
                     previewing = false
                 }
             }
@@ -429,7 +429,7 @@ private fun VaultFileRow(
                 }
                 result.onSuccess { thumbnailFile = it }
             } finally {
-                credential.fill('\\u0000')
+                credential.fill('\u0000')
             }
         }
     }
