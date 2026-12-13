@@ -50,13 +50,17 @@ internal class FakeVaultPasswordManager(
             transactions.forEach(::deleteTree)
             return
         }
-        if (oldStaged.exists() || oldCatalog.exists()) {
+        if (oldStaged.exists()) {
             if (stagedDir.exists()) deleteTree(stagedDir)
-            if (catalogFile.exists()) catalogFile.delete()
-            if (recoveryFile.exists()) recoveryFile.delete()
-            if (oldStaged.exists()) move(oldStaged, stagedDir)
-            if (oldCatalog.exists()) move(oldCatalog, catalogFile)
-            if (oldRecovery.exists()) move(oldRecovery, recoveryFile)
+            move(oldStaged, stagedDir)
+        }
+        if (oldCatalog.exists()) {
+            catalogFile.delete()
+            move(oldCatalog, catalogFile)
+        }
+        if (oldRecovery.exists()) {
+            recoveryFile.delete()
+            move(oldRecovery, recoveryFile)
         }
         transactions.forEach(::deleteTree)
     }
@@ -137,11 +141,18 @@ internal class FakeVaultPasswordManager(
             check(stagedDir.isDirectory || oldCatalog.files.none { it.localEncryptedObjectId != null }) {
                 "Fake Vault encrypted storage is missing. No data was changed."
             }
+            val referencedObjects = oldCatalog.files.mapNotNull { it.localEncryptedObjectId }.toSet()
+            check(referencedObjects.all { objectId ->
+                runCatching { File(stagedDir, "$objectId.vault").canonicalFile.parentFile == stagedDir.canonicalFile &&
+                    File(stagedDir, "$objectId.vault").isFile &&
+                    !Files.isSymbolicLink(File(stagedDir, "$objectId.vault").toPath()) }.getOrDefault(false)
+            }) { "A Fake Vault file is missing or unsafe. No password change was committed." }
 
             val id = UUID.randomUUID().toString()
-            transaction = File(root, ".$MIGRATION_PREFIX$id")
-            check(transaction.mkdirs()) { "Could not prepare secure Fake Vault password change." }
-            val newStaged = File(transaction, "new_staged")
+            val txDir = File(root, ".$MIGRATION_PREFIX$id")
+            transaction = txDir
+            check(txDir.mkdirs()) { "Could not prepare secure Fake Vault password change." }
+            val newStaged = File(txDir, "new_staged")
             check(newStaged.mkdirs()) { "Could not prepare new encrypted storage." }
 
             // Re-encrypt every staged object, including unreferenced objects, preserving IDs.
@@ -155,7 +166,7 @@ internal class FakeVaultPasswordManager(
                     reencryptFile(source, target, oldFakePassword, newFakePassword)
                 }
 
-            val newCatalogFile = File(transaction, FAKE_CATALOG)
+            val newCatalogFile = File(txDir, FAKE_CATALOG)
             EncryptedVaultCatalogStore(newCatalogFile, crypto, false).save(
                 oldCatalog.copy(uploadsAllowed = false),
                 newFakePassword.copyOf()
@@ -170,10 +181,10 @@ internal class FakeVaultPasswordManager(
             ) { "New Fake Vault catalogue verification failed. Original data remains unchanged." }
             newStaged.listFiles().orEmpty().forEach { verifyEncryptedObject(it, newFakePassword) }
 
-            val newRecovery = File(transaction, RECOVERY_FILE)
+            val newRecovery = File(txDir, RECOVERY_FILE)
             writeRecoveryEnvelopeTo(newRecovery, originalPassword, newFakePassword)
 
-            commit(transaction, newStaged, newCatalogFile, newRecovery, newFakePassword)
+            commit(txDir, newStaged, newCatalogFile, newRecovery, newFakePassword)
             transaction = null
         } finally {
             transaction?.let(::deleteTree)
@@ -265,12 +276,18 @@ internal class FakeVaultPasswordManager(
             deleteTree(transaction)
         } catch (failure: Exception) {
             // Roll back to the complete old namespace. Never remove the last good copy.
-            if (stagedDir.exists()) deleteTree(stagedDir)
-            if (catalogFile.exists()) catalogFile.delete()
-            if (recoveryFile.exists()) recoveryFile.delete()
-            if (oldStaged.exists()) move(oldStaged, stagedDir)
-            if (oldCatalog.exists()) move(oldCatalog, catalogFile)
-            if (oldRecovery.exists()) move(oldRecovery, recoveryFile)
+            if (oldStaged.exists()) {
+                if (stagedDir.exists()) deleteTree(stagedDir)
+                move(oldStaged, stagedDir)
+            }
+            if (oldCatalog.exists()) {
+                catalogFile.delete()
+                move(oldCatalog, catalogFile)
+            }
+            if (oldRecovery.exists()) {
+                recoveryFile.delete()
+                move(oldRecovery, recoveryFile)
+            }
             throw failure
         }
     }
