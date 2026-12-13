@@ -156,6 +156,19 @@ fun SharedMediaPreviewDialog(
                     var seekLeft by remember(source) { mutableStateOf(false) }
                     var seekKey by remember(source) { mutableIntStateOf(0) }
 
+                    // VideoView may remain at its end position after completion.
+                    // Always rewind before starting again so replay works consistently.
+                    val playVideo: () -> Unit = {
+                        player?.let { view ->
+                            if (durationMs > 0 && view.currentPosition >= durationMs - 500) {
+                                view.seekTo(0)
+                                positionMs = 0
+                            }
+                            view.start()
+                            isPlaying = true
+                        }
+                    }
+
                     LaunchedEffect(player) {
                         while (player != null) {
                             player?.let { view ->
@@ -245,7 +258,7 @@ fun SharedMediaPreviewDialog(
                         }
                         if (controlsVisible && !isPlaying && playbackError == null) {
                             IconButton(
-                                onClick = { player?.start(); isPlaying = player != null },
+                                onClick = playVideo,
                                 modifier = Modifier.align(Alignment.Center).size(68.dp)
                                     .background(Color(0xCC0866E8), CircleShape)
                             ) {
@@ -294,7 +307,8 @@ fun SharedMediaPreviewDialog(
                                 }
                             }
                             Column(
-                                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                // Keep playback controls above the shared bottom action bar.
+                                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 112.dp)
                                     .background(Color(0xCC101010)).padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Slider(
@@ -314,8 +328,12 @@ fun SharedMediaPreviewDialog(
                                         }) { Text("−10", color = Color.White, fontSize = 12.sp) }
                                         IconButton(onClick = {
                                             val current = player ?: return@IconButton
-                                            if (current.isPlaying) { current.pause(); isPlaying = false }
-                                            else { current.start(); isPlaying = true }
+                                            if (current.isPlaying) {
+                                                current.pause()
+                                                isPlaying = false
+                                            } else {
+                                                playVideo()
+                                            }
                                         }) {
                                             Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                                 contentDescription = if (isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(34.dp))
