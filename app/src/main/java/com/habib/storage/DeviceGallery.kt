@@ -9,6 +9,7 @@ import android.provider.DocumentsContract
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -102,7 +103,8 @@ private data class DeviceMediaItem(
     val album: String,
     val sizeBytes: Long,
     val dateAdded: Long,
-    val isVideo: Boolean
+    val isVideo: Boolean,
+    val isTrashed: Boolean = false
 )
 
 @Composable
@@ -136,74 +138,130 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
         context.getSharedPreferences("gallery_favorites", Context.MODE_PRIVATE)
             .all.filterValues { it == true }.keys
     }
-    var pendingDeleteTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
+    var pendingTrashTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
+    var pendingTrashAction by remember { mutableStateOf<String?>(null) }
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
     val hasFullAccess = remember(refreshKey) { hasFullGalleryAccess(context) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { refreshKey++ }
-    val deleteLauncher = rememberLauncherForActivityResult(
+    val trashActionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        val targets = pendingDeleteTargets
-        pendingDeleteTargets = emptyList()
-        if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty()) {
-            // Do not trust the confirmation result alone: verify every requested URI is gone.
-            val remaining = targets.filter { item ->
+        val targets = pendingTrashTargets
+        val action = pendingTrashAction
+        pendingTrashTargets = emptyList()
+        pendingTrashAction = null
+        if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty() && action != null) {
+            // Verify the provider state for every item; a system dialog result alone is not enough.
+            val failed = targets.filter { item ->
                 runCatching {
-                    context.contentResolver.query(
+                    val cursor = context.contentResolver.query(
                         item.uri,
-                        arrayOf(android.provider.MediaStore.MediaColumns._ID),
-                        null,
-                        null,
-                        null
-                    )?.use { it.moveToFirst() } ?: false
+                        arrayOf(
+                            MediaStore.MediaColumns._ID,
+                            MediaStore.MediaColumns.IS_TRASHED
+                        ),
+                        null, null, null
+                    )
+                    cursor?.use {
+                        if (!it.moveToFirst()) {
+                            action != "permanent"
+                        } else {
+                            val trashedIndex = it.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
+                            val isTrashed = trashedIndex >= 0 && it.getInt(trashedIndex) != 0
+                            when (action) {
+                                "trash" -> !isTrashed
+                                "restore" -> isTrashed
+                                "permanent" -> true
+                                else -> true
+                            }
+                        }
+                    } ?: (action != "permanent")
                 }.getOrDefault(true)
             }
             refreshKey++
-            if (remaining.isEmpty()) {
-                selectedMediaKeys = emptySet()
+            selectedMediaKeys = emptySet()
+            if (failed.isEmpty()) {
                 previewItem = null
-                galleryActionMessage = "Selected file(s) deleted successfully."
+                galleryActionMessage = when (action) {
+                    "trash" -> "${targets.size} file(s) moved to Recycle Bin. You can restore them later."
+                    "restore" -> "${targets.size} file(s) restored to their original locations."
+                    else -> "${targets.size} file(s) permanently deleted."
+                }
             } else {
-                galleryActionMessage = "Android could not delete ${remaining.size} selected file(s)."
+                galleryActionMessage = when (action) {
+                    "trash" -> "Could not move ${failed.size} of ${targets.size} file(s) to Recycle Bin. Those files were not confirmed as trashed."
+                    "restore" -> "Could not restore ${failed.size} of ${targets.size} file(s). They remain in Recycle Bin."
+                    else -> "Could not permanently delete ${failed.size} of ${targets.size} file(s)."
+                }
             }
         } else if (targets.isNotEmpty()) {
-            galleryActionMessage = "Deletion was cancelled. No files were removed."
+            galleryActionMessage = "No changes made. The operation was cancelled."
         }
     }
-    val requestDelete: (List<DeviceMediaItem>) -> Unit = { targets ->
+    val requestTrash: (List<DeviceMediaItem>) -> Unit = { targets ->
         if (targets.isNotEmpty()) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                // Android 11+ requires the system-owned delete confirmation for MediaStore items.
-                // Using this path consistently avoids silent resolver.delete() failures on Android 12+.
                 runCatching {
-                    pendingDeleteTargets = targets
-                    val pending = MediaStore.createDeleteRequest(
+                    pendingTrashTargets = targets.filterNot { it.isTrashed }
+                    pendingTrashAction = "trash"
+                    val pending = MediaStore.createTrashRequest(
                         context.contentResolver,
-                        targets.map { it.uri }.distinct()
+                        pendingTrashTargets.map { it.uri }.distinct(),
+                        true
                     )
-                    deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                    trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
                 }.onFailure {
-                    pendingDeleteTargets = emptyList()
-                    galleryActionMessage = "Could not request Android delete permission: ${it.message ?: "Unknown error"}"
+                    pendingTrashTargets = emptyList()
+                    pendingTrashAction = null
+                    galleryActionMessage = "Could not open Android's Recycle Bin confirmation: ${it.message ?: "Unknown error"}. No files were deleted."
                 }
             } else {
-                val deleted = targets.sumOf { item ->
-                    runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
-                }
-                refreshKey++
-                if (deleted == targets.size) {
-                    selectedMediaKeys = emptySet()
-                    previewItem = null
-                    galleryActionMessage = "Selected file(s) deleted successfully."
-                } else {
-                    galleryActionMessage = "Android deleted $deleted of ${targets.size} selected file(s)."
-                }
+                galleryActionMessage = "Recycle Bin requires Android 11 or newer. No files were deleted."
             }
         } else {
             showDeleteUnavailable = true
+        }
+    }
+    val requestRestore: (List<DeviceMediaItem>) -> Unit = { targets ->
+        if (targets.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                pendingTrashTargets = targets.filter { it.isTrashed }
+                pendingTrashAction = "restore"
+                val pending = MediaStore.createTrashRequest(
+                    context.contentResolver,
+                    pendingTrashTargets.map { it.uri }.distinct(),
+                    false
+                )
+                trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+            }.onFailure {
+                pendingTrashTargets = emptyList()
+                pendingTrashAction = null
+                galleryActionMessage = "Could not restore selected file(s): ${it.message ?: "Unknown error"}"
+            }
+        } else if (targets.isNotEmpty()) {
+            galleryActionMessage = "Restore requires Android 11 or newer. Your files remain unchanged."
+        }
+    }
+    val requestPermanentDelete: (List<DeviceMediaItem>) -> Unit = { targets ->
+        if (targets.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                pendingTrashTargets = targets.filter { it.isTrashed }
+                pendingTrashAction = "permanent"
+                val pending = MediaStore.createDeleteRequest(
+                    context.contentResolver,
+                    pendingTrashTargets.map { it.uri }.distinct()
+                )
+                trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+            }.onFailure {
+                pendingTrashTargets = emptyList()
+                pendingTrashAction = null
+                galleryActionMessage = "Could not request permanent deletion: ${it.message ?: "Unknown error"}"
+            }
+        } else if (targets.isNotEmpty()) {
+            galleryActionMessage = "Permanent deletion is not available for these items on this Android version."
         }
     }
 
@@ -222,7 +280,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                     galleryActionMessage = if (action == "Move") {
                         "Copy completed. Android will now ask permission to remove the original."
                     } else "File copied successfully."
-                    if (action == "Move") requestDelete(listOf(item))
+                    if (action == "Move") requestTrash(listOf(item))
                 }.onFailure {
                     galleryActionMessage = "Could not ${action.lowercase()} this file: ${it.message ?: "Unknown error"}"
                 }
@@ -237,6 +295,15 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     ) {
         value = if (hasAccess) withContext(Dispatchers.IO) {
             queryDeviceMedia(context)
+        } else emptyList()
+    }
+    val trashMedia by produceState(
+        initialValue = emptyList<DeviceMediaItem>(),
+        key1 = refreshKey,
+        key2 = hasAccess
+    ) {
+        value = if (hasAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            withContext(Dispatchers.IO) { queryDeviceMedia(context, onlyTrashed = true) }
         } else emptyList()
     }
 
@@ -346,6 +413,10 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                     (item.name.contains(searchQuery.trim(), ignoreCase = true) || item.album.contains(searchQuery.trim(), ignoreCase = true))
             }
             val favoriteMedia = filteredMedia.filter { it.uri.toString() in favoriteUris }
+            val filteredTrashMedia = trashMedia.filter {
+                it.name.contains(searchQuery.trim(), ignoreCase = true) ||
+                    it.album.contains(searchQuery.trim(), ignoreCase = true)
+            }
             val visibleMedia = when (selectedTab) {
                 "Photos" -> filteredMedia.filterNot { it.isVideo }
                 "Videos" -> filteredMedia.filter { it.isVideo }
@@ -356,9 +427,12 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                 "Name" -> visibleMedia.sortedBy { it.name.lowercase() }
                 else -> visibleMedia.sortedByDescending { it.dateAdded }
             }
-            val selectionCandidates = if (selectedTab == "Albums" && selectedAlbum != null) {
-                filteredMedia.filter { it.album == selectedAlbum }
-            } else sortedVisibleMedia
+            val selectionCandidates = when {
+                selectedTab == "Albums" && selectedAlbum == "__recycle_bin__" -> filteredTrashMedia
+                selectedTab == "Albums" && selectedAlbum == "__favorites__" -> favoriteMedia
+                selectedTab == "Albums" && selectedAlbum != null -> filteredMedia.filter { it.album == selectedAlbum }
+                else -> sortedVisibleMedia
+            }
             if (selectionMode && (selectedTab != "Albums" || selectedAlbum != null)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Text("${selectedMediaKeys.size} selected", color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
@@ -371,15 +445,30 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                             val keys = selectionCandidates.map { "${it.isVideo}-${it.id}" }.toSet()
                             selectedMediaKeys = if (keys.all { it in selectedMediaKeys }) selectedMediaKeys - keys else selectedMediaKeys + keys
                         }) { Text("Select all", color = Color(0xFF0866E8), maxLines = 1) }
-                        TextButton(onClick = {
-                            requestDelete(media.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
-                        }, enabled = selectedMediaKeys.isNotEmpty()) { Text("Delete", color = Color(0xFFB42318), maxLines = 1) }
-                        Button(
-                            onClick = { showUploadNotice = true },
-                            enabled = selectedMediaKeys.isNotEmpty(),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Text("Upload (${selectedMediaKeys.size})", maxLines = 1, softWrap = false, fontSize = 12.sp)
+                        if (selectedAlbum == "__recycle_bin__") {
+                            TextButton(onClick = {
+                                requestRestore(trashMedia.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
+                            }, enabled = selectedMediaKeys.isNotEmpty()) {
+                                Text("Restore", color = Color(0xFF16834A), maxLines = 1)
+                            }
+                            TextButton(onClick = {
+                                requestPermanentDelete(trashMedia.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
+                            }, enabled = selectedMediaKeys.isNotEmpty()) {
+                                Text("Delete forever", color = Color(0xFFB42318), maxLines = 1)
+                            }
+                        } else {
+                            TextButton(onClick = {
+                                requestTrash(media.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
+                            }, enabled = selectedMediaKeys.isNotEmpty()) {
+                                Text("Move to Bin", color = Color(0xFFB42318), maxLines = 1)
+                            }
+                            Button(
+                                onClick = { showUploadNotice = true },
+                                enabled = selectedMediaKeys.isNotEmpty(),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text("Upload (${selectedMediaKeys.size})", maxLines = 1, softWrap = false, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
@@ -406,7 +495,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                 "Albums" -> {
                     val albums = filteredMedia.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
                     if (selectedAlbum != null) {
-                        val albumMedia = if (selectedAlbum == "__favorites__") favoriteMedia else filteredMedia.filter { it.album == selectedAlbum }
+                        val albumMedia = when (selectedAlbum) {
+                            "__favorites__" -> favoriteMedia
+                            "__recycle_bin__" -> filteredTrashMedia
+                            else -> filteredMedia.filter { it.album == selectedAlbum }
+                        }
                         val sortedAlbumMedia = when (sortOrder) {
                             "Oldest" -> albumMedia.sortedBy { it.dateAdded }
                             "Name" -> albumMedia.sortedBy { it.name.lowercase() }
@@ -421,7 +514,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                     Text("Back to Albums")
                                 }
                                 Text(
-                                    if (selectedAlbum == "__favorites__") "Favorites" else selectedAlbum.orEmpty(),
+                                    when (selectedAlbum) {
+                                        "__favorites__" -> "Favorites"
+                                        "__recycle_bin__" -> "Recycle Bin"
+                                        else -> selectedAlbum.orEmpty()
+                                    },
                                     modifier = Modifier.weight(1f),
                                     color = Color(0xFF17243A),
                                     fontWeight = FontWeight.SemiBold,
@@ -441,7 +538,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                 }
                             }
                             if (sortedAlbumMedia.isEmpty()) {
-                                GalleryEmptyState(if (selectedAlbum == "__favorites__") "No favorite photos or videos yet" else "This album has no accessible media")
+                                GalleryEmptyState(when (selectedAlbum) {
+                                    "__favorites__" -> "No favorite photos or videos yet"
+                                    "__recycle_bin__" -> "Recycle Bin is empty"
+                                    else -> "This album has no accessible media"
+                                })
                             } else {
                                 DeviceMediaGrid(
                                     media = sortedAlbumMedia,
@@ -456,8 +557,6 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                 )
                             }
                         }
-                    } else if (albums.isEmpty()) {
-                        GalleryEmptyState("No albums found on this device")
                     } else {
                         // MediaStore album groups are the folders this app can enumerate without broad storage access.
                         LazyVerticalGrid(
@@ -486,6 +585,29 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                             Text("Saved here without moving originals", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
                                         }
                                         AsyncImage(model = favoriteMedia.firstOrNull()?.uri, contentDescription = null,
+                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
+                                    }
+                                }
+                            }
+                            item(key = "recycle-bin-virtual-folder") {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__recycle_bin__" },
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF1E8)),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                                ) {
+                                    Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .88f)),
+                                            contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFD66A32), modifier = Modifier.size(27.dp))
+                                        }
+                                        Spacer(Modifier.width(11.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            Text("${trashMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
+                                            Text("Restore or permanently delete", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
+                                        }
+                                        AsyncImage(model = trashMedia.firstOrNull()?.uri, contentDescription = null,
                                             modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
                                     }
                                 }
@@ -555,8 +677,8 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     if (showDeleteUnavailable) {
         AlertDialog(
             onDismissRequest = { showDeleteUnavailable = false },
-            title = { Text("Delete not supported on this Android version") },
-            text = { Text("System-confirmed gallery deletion is currently supported on Android 11 and newer. Your files have not been deleted.") },
+            title = { Text("Recycle Bin is not available") },
+            text = { Text("Moving items to Recycle Bin and restoring them requires Android 11 or newer. Your files have not been deleted.") },
             confirmButton = { TextButton(onClick = { showDeleteUnavailable = false }) { Text("OK") } }
         )
     }
@@ -577,7 +699,10 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             nextSource = previewItems.getOrNull(previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id } + 1)
                 ?.let { PreviewMediaSource.UriSource(it.uri) },
             onDismiss = { previewItem = null },
-            onDelete = { requestDelete(listOf(item)) },
+            onDelete = {
+                if (item.isTrashed) requestPermanentDelete(listOf(item))
+                else requestTrash(listOf(item))
+            },
             onSwipeNext = {
                 val index = previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id }
                 previewItems.getOrNull(index + 1)?.let { previewItem = it }
@@ -765,32 +890,42 @@ private fun hasFullGalleryAccess(context: Context): Boolean {
     return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 }
 
-private fun queryDeviceMedia(context: Context): List<DeviceMediaItem> {
+private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): List<DeviceMediaItem> {
     val resolver = context.contentResolver
     val result = mutableListOf<DeviceMediaItem>()
-    val columns = arrayOf(
-        MediaStore.MediaColumns._ID,
-        MediaStore.MediaColumns.DISPLAY_NAME,
-        MediaStore.MediaColumns.SIZE,
-        MediaStore.MediaColumns.DATE_ADDED,
-        MediaStore.Images.Media.BUCKET_DISPLAY_NAME
-    )
+    val columns = buildList {
+        add(MediaStore.MediaColumns._ID)
+        add(MediaStore.MediaColumns.DISPLAY_NAME)
+        add(MediaStore.MediaColumns.SIZE)
+        add(MediaStore.MediaColumns.DATE_ADDED)
+        add(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.IS_TRASHED)
+    }.toTypedArray()
 
     fun readCollection(collection: Uri, isVideo: Boolean) {
         try {
-            resolver.query(
-                collection,
-                columns,
-                null,
-                null,
-                "${MediaStore.MediaColumns.DATE_ADDED} DESC"
-            )?.use { cursor ->
+            val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val queryArgs = Bundle().apply {
+                    putInt(
+                        ContentResolver.QUERY_ARG_MATCH_TRASHED,
+                        if (onlyTrashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE
+                    )
+                }
+                resolver.query(collection, columns, queryArgs, null)
+            } else if (!onlyTrashed) {
+                resolver.query(
+                    collection, columns, null, null,
+                    "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+                )
+            } else null
+            cursor?.use { cursor ->
                 val idIndex = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
                 if (idIndex < 0) return@use
                 val nameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                 val sizeIndex = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
                 val dateIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
                 val albumIndex = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                val trashedIndex = cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idIndex)
                     result += DeviceMediaItem(
@@ -800,7 +935,8 @@ private fun queryDeviceMedia(context: Context): List<DeviceMediaItem> {
                         album = if (albumIndex >= 0) cursor.getString(albumIndex) ?: "Unknown album" else "Unknown album",
                         sizeBytes = if (sizeIndex >= 0) cursor.getLong(sizeIndex) else 0L,
                         dateAdded = if (dateIndex >= 0) cursor.getLong(dateIndex) else 0L,
-                        isVideo = isVideo
+                        isVideo = isVideo,
+                        isTrashed = trashedIndex >= 0 && cursor.getInt(trashedIndex) != 0
                     )
                 }
             }
