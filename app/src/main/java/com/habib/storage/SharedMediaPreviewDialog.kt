@@ -31,7 +31,14 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
+import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -237,12 +244,12 @@ fun SharedMediaPreviewDialog(
                                 .background(Color(0xCC8B0000), RoundedCornerShape(12.dp)).padding(16.dp))
                         }
                         if (controlsVisible && !isPlaying && playbackError == null) {
-                            FilledIconButton(
+                            IconButton(
                                 onClick = { player?.start(); isPlaying = player != null },
-                                modifier = Modifier.align(Alignment.Center).size(68.dp),
-                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xCC0866E8), contentColor = Color.White)
+                                modifier = Modifier.align(Alignment.Center).size(68.dp)
+                                    .background(Color(0xCC0866E8), CircleShape)
                             ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = "Play video", modifier = Modifier.size(38.dp))
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(38.dp))
                             }
                         }
                         seekText?.let {
@@ -310,7 +317,7 @@ fun SharedMediaPreviewDialog(
                                             if (current.isPlaying) { current.pause(); isPlaying = false }
                                             else { current.start(); isPlaying = true }
                                         }) {
-                                            Icon(if (isPlaying) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled,
+                                            Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                                 contentDescription = if (isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(34.dp))
                                         }
                                         IconButton(onClick = {
