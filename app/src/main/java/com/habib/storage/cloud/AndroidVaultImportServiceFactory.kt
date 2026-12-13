@@ -70,8 +70,9 @@ class AndroidVaultImportServiceFactory(context: Context) {
         val store = EncryptedVaultCatalogStore(file, VaultFileCrypto())
         try {
             val opened = if (file.isFile) store.load(vaultPassphrase.copyOf()) else {
-                store.save(VaultCatalog(), vaultPassphrase.copyOf())
-                VaultCatalog()
+                val emptyCatalog = VaultCatalog(uploadsAllowed = kind == VaultKind.ORIGINAL)
+                store.save(emptyCatalog, vaultPassphrase.copyOf())
+                emptyCatalog
             }
             if (processPendingImports && kind == VaultKind.ORIGINAL) {
                 // The legacy gallery transfer queue belongs only to the Original Vault.
@@ -132,7 +133,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
             EncryptedVaultCatalogStore(originalFile, VaultFileCrypto()).load(originalPassphrase.copyOf())
             val fakeFile = File(privateRoot(), catalogFileName(VaultKind.FAKE))
             check(!fakeFile.exists()) { "The second Vault has already been created." }
-            EncryptedVaultCatalogStore(fakeFile, VaultFileCrypto()).save(VaultCatalog(), fakePassphrase.copyOf())
+            EncryptedVaultCatalogStore(fakeFile, VaultFileCrypto()).save(
+                VaultCatalog(uploadsAllowed = false),
+                fakePassphrase.copyOf()
+            )
         } finally {
             originalPassphrase.fill('\u0000')
             fakePassphrase.fill('\u0000')
