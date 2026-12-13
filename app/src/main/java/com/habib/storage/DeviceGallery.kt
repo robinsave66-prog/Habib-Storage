@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -120,6 +121,12 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     }
     var selectedTab by remember { mutableStateOf(if (startInAlbums) "Albums" else "Photos") }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = selectedTab == "Albums" && selectedAlbum != null) {
+        selectedAlbum = null
+        selectionMode = false
+        selectedMediaKeys = emptySet()
+    }
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var previewItems by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     var selectionMode by remember { mutableStateOf(false) }
