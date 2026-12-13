@@ -180,7 +180,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
 
     fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile
 
-    fun hasFakeVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.FAKE)).isFile
+    fun hasFakeVault(): Boolean {
+        fakePasswordManager.recoverInterruptedMigration()
+        return File(privateRoot(), catalogFileName(VaultKind.FAKE)).isFile
+    }
 
     private fun catalogFileName(kind: VaultKind): String =
         if (kind == VaultKind.ORIGINAL) CATALOG_FILE else FAKE_CATALOG_FILE
