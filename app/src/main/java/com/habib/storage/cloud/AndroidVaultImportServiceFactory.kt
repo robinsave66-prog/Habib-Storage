@@ -77,6 +77,16 @@ class AndroidVaultImportServiceFactory(context: Context) {
         }
     }
 
+    fun saveCatalog(catalog: VaultCatalog, vaultPassphrase: CharArray) {
+        EncryptedVaultCatalogStore(File(privateRoot(), CATALOG_FILE), VaultFileCrypto())
+            .save(catalog, vaultPassphrase)
+    }
+
+    fun deleteLocalEncryptedObject(objectId: String) {
+        VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
+            .deleteObject(objectId)
+    }
+
     fun hasVault(): Boolean = File(privateRoot(), CATALOG_FILE).isFile
 
     /**

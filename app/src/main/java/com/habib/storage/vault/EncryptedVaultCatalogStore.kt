@@ -27,14 +27,29 @@ import kotlin.concurrent.withLock
  * must be used for a decoy catalogue; callers must never merge real and decoy data.
  */
 data class VaultCatalog(
-    val files: List<VaultCatalogFile> = emptyList()
+    val files: List<VaultCatalogFile> = emptyList(),
+    val folders: List<String> = DEFAULT_FOLDERS
 ) {
     init {
         require(files.map { it.fileId }.distinct().size == files.size) {
             "Vault catalogue contains duplicate file IDs."
         }
+        require(folders.distinct().size == folders.size) { "Vault catalogue contains duplicate folders." }
+        require(folders.all(::isValidVaultFolderPath)) { "Vault catalogue contains an invalid folder path." }
+        require(DEFAULT_FOLDERS.all { it in folders }) { "Required Vault folders are missing." }
+    }
+
+    companion object {
+        val DEFAULT_FOLDERS = listOf("Pictures", "Videos", "Audio", "Files", "Apps")
     }
 }
+
+private fun isValidVaultFolderPath(path: String): Boolean =
+    path.isNotBlank() && path.length <= 1024 && !path.startsWith("/") &&
+        !path.endsWith("/") && path.split('/').all { segment ->
+            segment.isNotBlank() && segment != "." && segment != ".." &&
+                segment.none { it == '\\' || it == '\u0000' }
+        }
 
 data class VaultCatalogFile(
     val fileId: String = UUID.randomUUID().toString(),
@@ -103,7 +118,7 @@ data class VaultDestinationUsage(
 object VaultCatalogMutations {
     /** Adds or replaces one file record without changing other files. */
     fun putFile(catalog: VaultCatalog, file: VaultCatalogFile): VaultCatalog =
-        VaultCatalog(catalog.files.filterNot { it.fileId == file.fileId } + file)
+        catalog.copy(files = catalog.files.filterNot { it.fileId == file.fileId } + file)
 
     /**
      * Removes only one remote replica record after the provider confirms deletion.
@@ -115,8 +130,8 @@ object VaultCatalogMutations {
         accountId: String
     ): VaultCatalog {
         require(fileId.isNotBlank() && accountId.isNotBlank())
-        return VaultCatalog(
-            catalog.files.map { file ->
+        return catalog.copy(
+            files = catalog.files.map { file ->
                 if (file.fileId == fileId) {
                     file.copy(destinations = file.destinations.filterNot { it.accountId == accountId })
                 } else file
@@ -124,9 +139,65 @@ object VaultCatalogMutations {
         )
     }
 
-    /** Removes the local Vault entry; callers must separately complete remote deletions first. */
+    fun createFolder(catalog: VaultCatalog, parentPath: String?, name: String): VaultCatalog {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty() && cleanName.length <= 80)
+        require(cleanName.none { it == '/' || it == '\\' || it == '\u0000' })
+        val path = listOfNotNull(parentPath?.takeIf { it.isNotBlank() }, cleanName).joinToString("/")
+        require(isValidVaultFolderPath(path))
+        require(path !in catalog.folders) { "A folder with this name already exists." }
+        require(parentPath == null || parentPath in catalog.folders) { "Parent folder does not exist." }
+        return catalog.copy(folders = catalog.folders + path)
+    }
+
+    fun moveFile(catalog: VaultCatalog, fileId: String, destinationPath: String): VaultCatalog {
+        require(destinationPath in catalog.folders) { "Destination folder does not exist." }
+        require(catalog.files.any { it.fileId == fileId }) { "Vault file does not exist." }
+        return catalog.copy(files = catalog.files.map {
+            if (it.fileId == fileId) it.copy(encryptedFolder = destinationPath) else it
+        })
+    }
+
+    /** Creates a second catalogue entry sharing the same immutable encrypted object. */
+    fun copyFile(catalog: VaultCatalog, fileId: String, destinationPath: String): VaultCatalog {
+        require(destinationPath in catalog.folders) { "Destination folder does not exist." }
+        val source = catalog.files.firstOrNull { it.fileId == fileId }
+            ?: throw IllegalArgumentException("Vault file does not exist.")
+        val copy = source.copy(
+            fileId = UUID.randomUUID().toString(),
+            encryptedFolder = destinationPath,
+            destinations = emptyList(),
+            automaticEnrollmentGenerationAtAdd = null,
+            encryptedName = copiedName(source.encryptedName, catalog.files.filter { it.encryptedFolder == destinationPath }.map { it.encryptedName }.toSet())
+        )
+        return catalog.copy(files = catalog.files + copy)
+    }
+
+    /** Removes the local Vault entry; callers must separately retain shared objects and complete remote deletions first. */
     fun removeLocalEntry(catalog: VaultCatalog, fileId: String): VaultCatalog =
-        VaultCatalog(catalog.files.filterNot { it.fileId == fileId })
+        catalog.copy(files = catalog.files.filterNot { it.fileId == fileId })
+
+    fun deleteFolder(catalog: VaultCatalog, path: String, recursive: Boolean): VaultCatalog {
+        require(path in catalog.folders && path !in VaultCatalog.DEFAULT_FOLDERS) {
+            "Required Vault folders cannot be deleted."
+        }
+        val descendants = catalog.folders.filter { it == path || it.startsWith("$path/") }
+        require(recursive || descendants.size == 1) { "Folder is not empty." }
+        require(catalog.files.none { file -> file.encryptedFolder in descendants }) {
+            "Move or delete the folder's files first."
+        }
+        return catalog.copy(folders = catalog.folders - descendants.toSet())
+    }
+
+    private fun copiedName(name: String, existing: Set<String>): String {
+        if (name !in existing) return name
+        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        val stem = name.substring(0, dot)
+        val extension = name.substring(dot)
+        var suffix = 1
+        while ("$stem (copy $suffix)$extension" in existing) suffix++
+        return "$stem (copy $suffix)$extension"
+    }
 }
 
 object VaultCatalogUsage {
@@ -334,6 +405,8 @@ class EncryptedVaultCatalogStore(
                     out.writeNullableLong(file.automaticEnrollmentGenerationAtAdd)
                     out.writeNullableString(file.localEncryptedObjectId)
                 }
+                out.writeInt(catalog.folders.size)
+                catalog.folders.forEach { folder -> out.writeString(folder) }
             }
             return bytes.copyBytes()
         } finally {
@@ -384,8 +457,14 @@ class EncryptedVaultCatalogStore(
                     encryptedSize, fingerprint, copies, automaticGeneration, localEncryptedObjectId
                 )
             }
+            val folders = if (version >= 4) {
+                val folderCount = input.readBoundedCount(MAX_FOLDERS, "folder")
+                buildList(folderCount) { repeat(folderCount) { add(input.readString()) } }
+            } else {
+                VaultCatalog.DEFAULT_FOLDERS
+            }
             if (input.read() != -1) throw IOException("Unexpected trailing catalogue data.")
-            return VaultCatalog(files)
+            return VaultCatalog(files, folders)
             }
         } catch (error: EOFException) {
             throw IOException("Vault catalogue is truncated.", error)
@@ -464,8 +543,9 @@ class EncryptedVaultCatalogStore(
     companion object {
         private const val MAGIC = 0x48424331 // HBC1
         private const val MIN_SUPPORTED_FORMAT_VERSION = 1
-        private const val FORMAT_VERSION = 3
+        private const val FORMAT_VERSION = 4
         private const val MAX_FILES = 100_000
+        private const val MAX_FOLDERS = 20_000
         private const val MAX_DESTINATIONS_PER_FILE = 128
         private const val MAX_STRING_BYTES = 1_048_576
         private const val MAX_CATALOG_FILE_BYTES = 128 * 1024 * 1024

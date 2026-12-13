@@ -41,12 +41,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
+import com.habib.storage.vault.VaultCatalogMutations
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,13 +59,24 @@ private val VaultBlue = Color(0xFF0866E8)
 private val VaultInk = Color(0xFF17243A)
 private val VaultMuted = Color(0xFF718096)
 
+// Avoid several large encrypted images being decrypted at once while the user scrolls.
+private val vaultThumbnailSemaphore = Semaphore(permits = 2)
+
 @Composable
 fun VaultScreen() {
     val context = LocalContext.current
     val factory = remember(context) { AndroidVaultImportServiceFactory(context) }
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
-    var vaultCategory by remember { mutableStateOf("All") }
+    var currentFolder by remember { mutableStateOf<String?>(null) }
+    var importTargetFolder by remember { mutableStateOf("Files") }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var selectedFileForAction by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var folderAction by remember { mutableStateOf("Move") }
+    var showDestinationDialog by remember { mutableStateOf(false) }
+    var fileToDelete by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var folderToDelete by remember { mutableStateOf<String?>(null) }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -77,8 +92,20 @@ fun VaultScreen() {
     var previewContentFile by remember { mutableStateOf<java.io.File?>(null) }
     // The Vault credential exists only in memory for the current unlocked session.
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
+    // Keep decrypted thumbnail files for the whole unlocked Vault screen session.
+    // LazyColumn may dispose off-screen rows; this cache prevents decrypting them again on return.
+    val thumbnailCache = remember { mutableStateMapOf<String, java.io.File>() }
 
-    fun openVaultAndImport(passphrase: CharArray, imports: List<Uri>) {
+    fun clearVaultThumbnails() {
+        thumbnailCache.values.toList().forEach(factory::releasePreviewFile)
+        thumbnailCache.clear()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { clearVaultThumbnails() }
+    }
+
+    fun openVaultAndImport(passphrase: CharArray, imports: List<Uri>, targetFolder: String = "Files") {
         busy = true
         error = null
         message = null
@@ -111,7 +138,8 @@ fun VaultScreen() {
                                     source = input,
                                     displayName = displayName,
                                     mimeType = mime,
-                                    vaultPassphrase = passphrase.copyOf()
+                                    vaultPassphrase = passphrase.copyOf(),
+                                    folder = targetFolder
                                 )
                                 importedCount++
                             } catch (failure: Exception) {
@@ -126,6 +154,7 @@ fun VaultScreen() {
                 }
             }
             result.onSuccess { (latest, count, failures) ->
+                if (sessionPassphrase == null) clearVaultThumbnails()
                 catalog = latest
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
@@ -156,12 +185,39 @@ fun VaultScreen() {
             val activePassphrase = sessionPassphrase
             if (activePassphrase != null) {
                 // Continue importing with the existing unlocked session.
-                openVaultAndImport(activePassphrase.copyOf(), uris)
+                openVaultAndImport(activePassphrase.copyOf(), uris, importTargetFolder)
             } else {
                 showPasswordDialog = true
             }
         } else {
             pendingUris = emptyList()
+        }
+    }
+
+    fun launchVaultPicker(folder: String) {
+        importTargetFolder = folder
+        (context as? MainActivity)?.beginExternalPicker()
+        val root = folder.substringBefore('/')
+        val mime = when (root) {
+            "Pictures" -> "image/*"
+            "Videos" -> "video/*"
+            "Audio" -> "audio/*"
+            "Apps" -> "application/vnd.android.package-archive"
+            else -> "*/*"
+        }
+        picker.launch(arrayOf(mime))
+    }
+
+    fun persistCatalog(updated: VaultCatalog, successMessage: String, afterSave: (() -> Unit)? = null) {
+        val credential = sessionPassphrase?.copyOf()
+        if (credential == null) { error = "Unlock the Vault before changing files."; return }
+        busy = true
+        error = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { factory.saveCatalog(updated, credential) } }
+            result.onSuccess { catalog = updated; message = successMessage; afterSave?.invoke() }
+                .onFailure { error = it.message ?: "Unable to save Vault changes." }
+            busy = false
         }
     }
 
@@ -300,7 +356,7 @@ fun VaultScreen() {
                         val entered = password.toCharArray()
                         password = ""
                         showPasswordDialog = false
-                        openVaultAndImport(entered, pendingUris)
+                        openVaultAndImport(entered, pendingUris, importTargetFolder)
                     }
                 ) { Text(if (factory.hasVault()) "Unlock & Import" else "Create & Import") }
             },
@@ -350,59 +406,184 @@ fun VaultScreen() {
                     }
                 }
             }
+
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("${catalog!!.files.size} private file(s)", color = Color.White, fontWeight = FontWeight.Bold)
-                    Text("Only encrypted copies are stored locally.", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
+                    Text("Encrypted and stored privately", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
                 }
-                Button(onClick = {
-                    (context as? MainActivity)?.beginExternalPicker()
-                    picker.launch(arrayOf("*/*"))
-                }, enabled = !busy) {
-                    Icon(Icons.Default.Add, null)
-                    Spacer(Modifier.width(5.dp))
-                    Text("Import")
-                }
+                TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
             }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                listOf("All", "Photos", "Videos").forEach { category ->
-                    TextButton(onClick = { vaultCategory = category }) {
-                        Text(category, color = if (vaultCategory == category) Color(0xFFFFC928) else Color.White,
-                            fontWeight = if (vaultCategory == category) FontWeight.Bold else FontWeight.Normal)
-                    }
-                }
-            }
-            val visibleVaultFiles = catalog!!.files.filter { file ->
-                vaultCategory == "All" ||
-                    (vaultCategory == "Photos" && file.encryptedFolder == "Photos") ||
-                    (vaultCategory == "Videos" && file.encryptedFolder == "Videos")
-            }
-            if (visibleVaultFiles.isEmpty()) {
-                Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.FolderOpen, null, tint = VaultBlue, modifier = Modifier.size(38.dp))
-                        Text(if (catalog!!.files.isEmpty()) "Your Vault is empty" else "No files in $vaultCategory",
-                            color = VaultInk, fontWeight = FontWeight.SemiBold)
-                        Text("Imported photos and videos appear in their matching Vault section.", color = VaultMuted,
-                            fontSize = 12.sp, textAlign = TextAlign.Center)
-                    }
-                }
-            } else {
+            Spacer(Modifier.height(8.dp))
+            if (currentFolder == null) {
+                Text("Vault folders", color = Color.White, fontWeight = FontWeight.SemiBold)
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(visibleVaultFiles, key = { it.fileId }) { file -> VaultFileRow(file, factory, sessionPassphrase) { previewFile = file; previewError = null; previewContentFile = null } }
+                    items(catalog!!.folders.filter { !it.contains('/') }.sorted(), key = { it }) { folder ->
+                        val count = catalog!!.files.count { file ->
+                            file.encryptedFolder == folder ||
+                                (folder == "Pictures" && file.encryptedFolder == "Photos") ||
+                                file.encryptedFolder?.startsWith("$folder/") == true
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.FolderOpen, null, tint = VaultBlue, modifier = Modifier.size(28.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f).clickable { currentFolder = folder }) {
+                                    Text(folder, color = VaultInk, fontWeight = FontWeight.SemiBold)
+                                    Text("$count item(s)", color = VaultMuted, fontSize = 11.sp)
+                                }
+                                TextButton(onClick = { launchVaultPicker(folder) }, enabled = !busy) {
+                                    Icon(Icons.Default.Add, null); Text("Add")
+                                }
+                                if (folder !in VaultCatalog.DEFAULT_FOLDERS) {
+                                    TextButton(onClick = { folderToDelete = folder }) { Text("Delete") }
+                                }
+                            }
+                        }
+                    }
+                }
+                Text("Open a folder to browse, organize, or add files.", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
+            } else {
+                val activeFolder = currentFolder!!
+                val parentFolder = activeFolder.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { currentFolder = parentFolder }) { Text("‹ Back", color = Color.White) }
+                    Text(activeFolder, color = Color.White, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { launchVaultPicker(activeFolder) }, enabled = !busy) {
+                        Icon(Icons.Default.Add, null, tint = Color.White); Text("Add", color = Color.White)
+                    }
+                }
+                val prefix = "$activeFolder/"
+                val childFolders = catalog!!.folders.filter { it.startsWith(prefix) && !it.removePrefix(prefix).contains('/') }.sorted()
+                val visibleVaultFiles = catalog!!.files.filter { file ->
+                    file.encryptedFolder == activeFolder || (activeFolder == "Pictures" && file.encryptedFolder == "Photos")
+                }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(childFolders, key = { it }) { child ->
+                        Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.FolderOpen, null, tint = VaultBlue)
+                                Spacer(Modifier.width(10.dp))
+                                Text(child.substringAfterLast('/'), color = VaultInk, modifier = Modifier.weight(1f).clickable { currentFolder = child })
+                                TextButton(onClick = { folderToDelete = child }) { Text("Delete") }
+                            }
+                        }
+                    }
+                    items(visibleVaultFiles, key = { it.fileId }) { file ->
+                        VaultFileRow(
+                            file = file, factory = factory, sessionPassphrase = sessionPassphrase,
+                            cachedThumbnail = thumbnailCache[file.fileId],
+                            onThumbnailReady = { thumbnail ->
+                                if (thumbnailCache.containsKey(file.fileId)) factory.releasePreviewFile(thumbnail)
+                                else thumbnailCache[file.fileId] = thumbnail
+                            },
+                            onPreview = { previewFile = file; previewError = null; previewContentFile = null },
+                            onMove = { selectedFileForAction = file; folderAction = "Move"; showDestinationDialog = true },
+                            onCopy = { selectedFileForAction = file; folderAction = "Copy"; showDestinationDialog = true },
+                            onDelete = { fileToDelete = file }
+                        )
+                    }
+                }
+                if (childFolders.isEmpty() && visibleVaultFiles.isEmpty()) {
+                    Text("This folder is empty. Tap Add to select one or more files.", color = Color.White,
+                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(20.dp))
                 }
             }
             TextButton(onClick = {
+                clearVaultThumbnails()
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = null
                 catalog = null
+                currentFolder = null
                 message = null
                 error = null
-            }) {
-                Text("Lock Vault", color = Color.White)
-            }
+            }) { Text("Lock Vault", color = Color.White) }
+        }
+
+        if (showCreateFolderDialog && catalog != null) {
+            AlertDialog(
+                onDismissRequest = { showCreateFolderDialog = false; newFolderName = "" },
+                title = { Text("Create folder") },
+                text = { Column {
+                    Text("Create inside ${currentFolder ?: "Vault root"}.")
+                    OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Folder name") }, singleLine = true)
+                } },
+                confirmButton = { TextButton(enabled = newFolderName.isNotBlank() && !busy, onClick = {
+                    try {
+                        val updated = VaultCatalogMutations.createFolder(catalog!!, currentFolder, newFolderName)
+                        persistCatalog(updated, "Folder created.")
+                        showCreateFolderDialog = false; newFolderName = ""
+                    } catch (failure: Exception) { error = failure.message ?: "Could not create folder." }
+                }) { Text("Create") } },
+                dismissButton = { TextButton(onClick = { showCreateFolderDialog = false; newFolderName = "" }) { Text("Cancel") } }
+            )
+        }
+
+        if (showDestinationDialog && selectedFileForAction != null && catalog != null) {
+            AlertDialog(
+                onDismissRequest = { showDestinationDialog = false; selectedFileForAction = null },
+                title = { Text("$folderAction file") },
+                text = { LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(catalog!!.folders.sorted(), key = { it }) { destination ->
+                        TextButton(onClick = {
+                            try {
+                                val selected = selectedFileForAction!!
+                                val updated = if (folderAction == "Move")
+                                    VaultCatalogMutations.moveFile(catalog!!, selected.fileId, destination)
+                                else VaultCatalogMutations.copyFile(catalog!!, selected.fileId, destination)
+                                persistCatalog(updated, if (folderAction == "Move") "File moved." else "File copied inside Vault.")
+                                showDestinationDialog = false; selectedFileForAction = null
+                            } catch (failure: Exception) { error = failure.message ?: "File operation failed." }
+                        }, modifier = Modifier.fillMaxWidth()) { Text(destination) }
+                    }
+                } },
+                confirmButton = { TextButton(onClick = { showDestinationDialog = false; selectedFileForAction = null }) { Text("Cancel") } }
+            )
+        }
+
+        fileToDelete?.let { selected ->
+            AlertDialog(
+                onDismissRequest = { fileToDelete = null },
+                title = { Text("Delete from Vault?") },
+                text = { Text(if (selected.destinations.isNotEmpty())
+                    "This item has cloud copies. Remove those copies first; the local Vault entry will be kept."
+                    else "Delete ${selected.encryptedName} from this Vault?") },
+                confirmButton = { TextButton(enabled = !busy && selected.destinations.isEmpty(), onClick = {
+                    try {
+                        val updated = VaultCatalogMutations.removeLocalEntry(catalog!!, selected.fileId)
+                        val objectId = selected.localEncryptedObjectId
+                        persistCatalog(updated, "File removed from Vault.") {
+                            thumbnailCache.remove(selected.fileId)?.let(factory::releasePreviewFile)
+                            if (objectId != null && updated.files.none { it.localEncryptedObjectId == objectId }) {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { runCatching { factory.deleteLocalEncryptedObject(objectId) } }
+                                        .onFailure { error = "Vault entry removed; encrypted storage cleanup failed: ${it.message}" }
+                                }
+                            }
+                        }
+                        fileToDelete = null
+                    } catch (failure: Exception) { error = failure.message ?: "Could not delete file." }
+                }) { Text("Delete") } },
+                dismissButton = { TextButton(onClick = { fileToDelete = null }) { Text("Cancel") } }
+            )
+        }
+
+        folderToDelete?.let { selected ->
+            AlertDialog(
+                onDismissRequest = { folderToDelete = null },
+                title = { Text("Delete folder?") },
+                text = { Text("Only empty folders can be deleted. Move or delete files and subfolders first.") },
+                confirmButton = { TextButton(onClick = {
+                    try {
+                        val updated = VaultCatalogMutations.deleteFolder(catalog!!, selected, false)
+                        persistCatalog(updated, "Folder deleted.")
+                    } catch (failure: Exception) { error = failure.message ?: "Folder is not empty." }
+                    folderToDelete = null
+                }) { Text("Delete") } },
+                dismissButton = { TextButton(onClick = { folderToDelete = null }) { Text("Cancel") } }
+            )
         }
 
         if (busy) {
@@ -427,35 +608,41 @@ private fun VaultFileRow(
     file: VaultCatalogFile,
     factory: AndroidVaultImportServiceFactory,
     sessionPassphrase: CharArray?,
-    onPreview: () -> Unit
+    cachedThumbnail: java.io.File?,
+    onThumbnailReady: (java.io.File) -> Unit,
+    onPreview: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit
 ) {
-    var thumbnailFile by remember(file.fileId) { mutableStateOf<java.io.File?>(null) }
-    LaunchedEffect(file.fileId, sessionPassphrase) {
-        thumbnailFile = null
+    var thumbnailFile by remember(file.fileId) { mutableStateOf(cachedThumbnail) }
+    LaunchedEffect(file.fileId, sessionPassphrase, cachedThumbnail) {
+        thumbnailFile = cachedThumbnail
         val isImage = file.encryptedMimeType?.startsWith("image/") == true
         val activePassphrase = sessionPassphrase
         val objectId = file.localEncryptedObjectId
         if (isImage && activePassphrase != null && objectId != null) {
             val credential = activePassphrase.copyOf()
             try {
-                val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        factory.decryptImagePreview(
-                            objectId,
-                            previewExtensionForMime(file.encryptedMimeType),
-                            credential.copyOf()
-                        )
+                val result = vaultThumbnailSemaphore.withPermit {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            factory.decryptImagePreview(
+                                objectId,
+                                previewExtensionForMime(file.encryptedMimeType),
+                                credential.copyOf()
+                            )
+                        }
                     }
                 }
-                result.onSuccess { thumbnailFile = it }
+                result.onSuccess {
+                    thumbnailFile = it
+                    onThumbnailReady(it)
+                }
             } finally {
                 credential.fill('\u0000')
             }
         }
-    }
-    DisposableEffect(thumbnailFile) {
-        val active = thumbnailFile
-        onDispose { active?.let(factory::releasePreviewFile) }
     }
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onPreview),
@@ -465,7 +652,12 @@ private fun VaultFileRow(
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (thumbnailFile != null) {
                 AsyncImage(
-                    model = thumbnailFile,
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(thumbnailFile)
+                        // Decode a thumbnail-sized bitmap instead of the original full-resolution photo.
+                        .size(256, 256)
+                        .crossfade(false)
+                        .build(),
                     contentDescription = file.encryptedName,
                     modifier = Modifier.size(76.dp).clip(RoundedCornerShape(10.dp)),
                     contentScale = ContentScale.Crop
@@ -483,6 +675,17 @@ private fun VaultFileRow(
                     else "Local copy released • remote copy required",
                     color = VaultMuted, fontSize = 10.sp
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = onMove, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                        Text("Move", fontSize = 10.sp)
+                    }
+                    TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                        Text("Copy", fontSize = 10.sp)
+                    }
+                    TextButton(onClick = onDelete, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                        Text("Delete", fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
         }
     }

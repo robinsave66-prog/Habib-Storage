@@ -112,6 +112,17 @@ class VaultEncryptedStagedFileStore(
         return ReleaseResult.DELETED
     }
 
+    /** Deletes one encrypted object after the catalogue confirms that no entry references it. */
+    fun deleteObject(objectId: String): ReleaseResult {
+        val file = objectFile(objectId)
+        if (!file.exists()) return ReleaseResult.NOT_FOUND
+        if (!file.isFile || Files.isSymbolicLink(file.toPath())) {
+            throw IOException("Unsafe Vault object path.")
+        }
+        if (!file.delete()) throw IOException("Unable to delete encrypted Vault object.")
+        return ReleaseResult.DELETED
+    }
+
     private fun objectFile(objectId: String): File {
         val canonicalId = try {
             UUID.fromString(objectId).toString()
