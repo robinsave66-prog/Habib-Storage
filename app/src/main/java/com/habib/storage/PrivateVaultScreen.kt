@@ -4,7 +4,6 @@ import android.net.Uri
 import android.app.Activity
 import android.content.ContentUris
 import android.os.Build
-import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
