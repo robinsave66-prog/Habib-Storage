@@ -208,14 +208,14 @@ fun VaultScreen() {
         picker.launch(arrayOf(mime))
     }
 
-    fun persistCatalog(updated: VaultCatalog, successMessage: String) {
+    fun persistCatalog(updated: VaultCatalog, successMessage: String, afterSave: (() -> Unit)? = null) {
         val credential = sessionPassphrase?.copyOf()
         if (credential == null) { error = "Unlock the Vault before changing files."; return }
         busy = true
         error = null
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { factory.saveCatalog(updated, credential) } }
-            result.onSuccess { catalog = updated; message = successMessage }
+            result.onSuccess { catalog = updated; message = successMessage; afterSave?.invoke() }
                 .onFailure { error = it.message ?: "Unable to save Vault changes." }
             busy = false
         }
@@ -419,7 +419,7 @@ fun VaultScreen() {
             if (currentFolder == null) {
                 Text("Vault folders", color = Color.White, fontWeight = FontWeight.SemiBold)
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(VaultCatalog.DEFAULT_FOLDERS, key = { it }) { folder ->
+                    items(catalog!!.folders.filter { !it.contains('/') }.sorted(), key = { it }) { folder ->
                         val count = catalog!!.files.count { file ->
                             file.encryptedFolder == folder ||
                                 (folder == "Pictures" && file.encryptedFolder == "Photos") ||
@@ -435,6 +435,9 @@ fun VaultScreen() {
                                 }
                                 TextButton(onClick = { launchVaultPicker(folder) }, enabled = !busy) {
                                     Icon(Icons.Default.Add, null); Text("Add")
+                                }
+                                if (folder !in VaultCatalog.DEFAULT_FOLDERS) {
+                                    TextButton(onClick = { folderToDelete = folder }) { Text("Delete") }
                                 }
                             }
                         }
