@@ -181,12 +181,12 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
 
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 18.dp),
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 14.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Gallery", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
-                Text("Browse photos and videos stored on this device", color = Color(0xFF718096), fontSize = 12.sp)
+                Text(if (startInAlbums) "Folders" else "Gallery", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
+                Text(if (startInAlbums) "Browse folders on this device" else "Photos and videos on this device", color = Color(0xFF718096), fontSize = 10.sp)
             }
             IconButton(onClick = { refreshKey++ }) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh gallery", tint = Color(0xFF0866E8))
@@ -198,13 +198,15 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                 Text(if (selectionMode) "Cancel" else "Select", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
             }
         }
-        Row(
-            Modifier.fillMaxWidth().background(Color.White),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            listOf("Photos", "Videos", "Albums").forEach { tab ->
-                TextButton(onClick = { selectedTab = tab }) {
-                    Text(tab, color = if (selectedTab == tab) Color(0xFF0866E8) else Color(0xFF718096), fontWeight = FontWeight.Bold)
+        if (!startInAlbums) {
+            Row(
+                Modifier.fillMaxWidth().background(Color.White),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                listOf("Photos", "Videos", "Albums").forEach { tab ->
+                    TextButton(onClick = { selectedTab = tab }) {
+                        Text(tab, fontSize = 12.sp, color = if (selectedTab == tab) Color(0xFF0866E8) else Color(0xFF718096), fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -212,9 +214,10 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).height(48.dp),
             singleLine = true,
-            placeholder = { Text("Search photos, videos and albums") }
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color(0xFF17243A)),
+            placeholder = { Text(if (startInAlbums) "Search folders" else "Search photos, videos and albums", fontSize = 12.sp) }
         )
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -407,17 +410,39 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                     } else if (albums.isEmpty()) {
                         GalleryEmptyState("No albums found on this device")
                     } else {
-                        DeviceMediaGrid(
-                            media = sortedVisibleMedia,
-                            videoImageLoader = videoImageLoader,
-                            selectionMode = selectionMode,
-                            selectedKeys = selectedMediaKeys,
-                            onItemClick = { item ->
-                                val key = "${item.isVideo}-${item.id}"
-                                if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
-                                else { previewItems = sortedVisibleMedia; previewItem = item }
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            gridItems(albums, key = { it.first }) { albumEntry ->
+                                val albumName = albumEntry.first
+                                val albumItems = albumEntry.second
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = albumName },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                                ) {
+                                    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                                        AsyncImage(
+                                            model = albumItems.firstOrNull()?.uri,
+                                            contentDescription = albumName,
+                                            modifier = Modifier.fillMaxWidth().height(94.dp).clip(RoundedCornerShape(10.dp)),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                        Spacer(Modifier.height(7.dp))
+                                        Text(albumName, color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "${albumItems.size} items • ${formatGallerySize(albumItems.sumOf { it.sizeBytes })}",
+                                            color = Color(0xFF718096), fontSize = 10.sp, maxLines = 1
+                                        )
+                                    }
+                                }
                             }
-                        )
+                        }
                     }
                 }
             }
