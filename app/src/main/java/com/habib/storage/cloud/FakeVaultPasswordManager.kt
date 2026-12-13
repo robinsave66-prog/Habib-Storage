@@ -72,6 +72,7 @@ internal class FakeVaultPasswordManager(
 
     fun create(originalPassword: CharArray, fakePassword: CharArray) {
         try {
+            recoverInterruptedMigration()
             requireDifferent(originalPassword, fakePassword)
             verifyOriginal(originalPassword)
             check(!catalogFile.exists()) { "Fake Vault has already been created." }
@@ -104,6 +105,7 @@ internal class FakeVaultPasswordManager(
     ) {
         var recovered: CharArray? = null
         try {
+            recoverInterruptedMigration()
             verifyOriginal(originalPassword)
             recovered = readRecoveryEnvelope(originalPassword.copyOf())
                 ?: throw IllegalStateException(
@@ -123,6 +125,7 @@ internal class FakeVaultPasswordManager(
         newFakePassword: CharArray
     ) {
         try {
+            recoverInterruptedMigration()
             verifyOriginal(originalPassword)
             rotateVerified(originalPassword.copyOf(), currentFakePassword.copyOf(), newFakePassword.copyOf())
         } finally {
@@ -178,12 +181,9 @@ internal class FakeVaultPasswordManager(
             )
             // Verify catalogue and every newly encrypted object before switching anything.
             val verified = EncryptedVaultCatalogStore(newCatalogFile, crypto, false).load(newFakePassword.copyOf())
-            check(
-                !verified.uploadsAllowed &&
-                    verified.files.map { it.fileId } == oldCatalog.files.map { it.fileId } &&
-                    verified.files.map { it.localEncryptedObjectId } == oldCatalog.files.map { it.localEncryptedObjectId } &&
-                    verified.folders == oldCatalog.folders
-            ) { "New Fake Vault catalogue verification failed. Original data remains unchanged." }
+            check(sameCatalog(verified, oldCatalog.copy(uploadsAllowed = false))) {
+                "New Fake Vault catalogue verification failed. Original data remains unchanged."
+            }
             newStaged.listFiles().orEmpty().forEach { verifyEncryptedObject(it, newFakePassword) }
 
             val newRecovery = File(txDir, RECOVERY_FILE)
@@ -303,6 +303,26 @@ internal class FakeVaultPasswordManager(
                 recoveryFile.delete()
             }
             throw failure
+        }
+    }
+
+    private fun sameCatalog(left: VaultCatalog, right: VaultCatalog): Boolean {
+        if (left.uploadsAllowed != right.uploadsAllowed || left.folders != right.folders ||
+            left.files.size != right.files.size) return false
+        return left.files.zip(right.files).all { (a, b) ->
+            a.fileId == b.fileId &&
+                a.encryptedName == b.encryptedName &&
+                a.encryptedFolder == b.encryptedFolder &&
+                a.encryptedMimeType == b.encryptedMimeType &&
+                a.createdAtEpochMillis == b.createdAtEpochMillis &&
+                a.originalSizeBytes == b.originalSizeBytes &&
+                a.encryptedObjectSizeBytes == b.encryptedObjectSizeBytes &&
+                ((a.contentFingerprintHmac == null && b.contentFingerprintHmac == null) ||
+                    (a.contentFingerprintHmac != null && b.contentFingerprintHmac != null &&
+                        a.contentFingerprintHmac.contentEquals(b.contentFingerprintHmac))) &&
+                a.destinations == b.destinations &&
+                a.automaticEnrollmentGenerationAtAdd == b.automaticEnrollmentGenerationAtAdd &&
+                a.localEncryptedObjectId == b.localEncryptedObjectId
         }
     }
 
