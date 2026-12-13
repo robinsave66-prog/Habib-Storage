@@ -106,12 +106,6 @@ class MainActivity : ComponentActivity() {
         externalPickerInProgress = false
     }
 
-    override fun onStop() {
-        // ACTION_OPEN_DOCUMENT temporarily backgrounds this Activity. Do not
-        // destroy navigation or Vault state while that picker is active.
-        if (!externalPickerInProgress) appUnlocked = false
-        super.onStop()
-    }
 }
 
 @Composable
@@ -330,35 +324,20 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
 private fun HabibStorageApp() {
     var page by remember { mutableStateOf("Home") }
     var tab by remember { mutableIntStateOf(0) }
-    var showExitConfirmation by remember { mutableStateOf(false) }
-    val activityContext = LocalContext.current
     MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold, background = Color(0xFFF7F9FE), surface = Color.White)) {
         BackHandler {
             if (page == "Private Vault") {
-                page = "Gallery"
-                tab = 1
+                // Leaving the Vault returns directly to Home; its in-memory
+                // Vault session is cleared when the Vault screen is disposed.
+                page = "Home"
+                tab = 0
             } else if (page != "Home") {
                 page = "Home"
                 tab = 0
             } else {
-                showExitConfirmation = true
+                // A second Back from Home exits immediately without a dialog.
+                (activityContext as? ComponentActivity)?.finish()
             }
-        }
-        if (showExitConfirmation) {
-            AlertDialog(
-                onDismissRequest = { showExitConfirmation = false },
-                title = { Text("Exit Habib Storage?") },
-                text = { Text("Are you sure you want to close the app?") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        showExitConfirmation = false
-                        (activityContext as? ComponentActivity)?.finish()
-                    }) { Text("Yes, exit") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showExitConfirmation = false }) { Text("No, stay") }
-                }
-            )
         }
         Scaffold(
             containerColor = Color(0xFFF7F9FE),
