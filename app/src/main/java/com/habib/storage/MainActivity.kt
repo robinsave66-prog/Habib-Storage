@@ -1345,7 +1345,7 @@ private fun UploadScreen() {
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         val resolver = context.contentResolver
-        selectedFiles = uris.map { uri ->
+        val newlySelectedFiles = uris.map { uri ->
             try {
                 resolver.takePersistableUriPermission(
                     uri,
@@ -1368,6 +1368,8 @@ private fun UploadScreen() {
             }
             SelectedLocalFile(uri, displayName, sizeBytes)
         }
+        // Add More must append to the current upload session instead of replacing it.
+        selectedFiles = (selectedFiles + newlySelectedFiles).distinctBy { it.uri }
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
