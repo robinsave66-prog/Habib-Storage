@@ -35,6 +35,32 @@ internal class FakeVaultPasswordManager(
     private val stagedDir get() = File(root, FAKE_STAGED)
     private val recoveryFile get() = File(root, RECOVERY_FILE)
 
+    fun recoverInterruptedMigration() {
+        val transactions = root.listFiles().orEmpty().filter {
+            it.isDirectory && it.name.startsWith(".$MIGRATION_PREFIX")
+        }
+        val oldStaged = File(root, "$FAKE_STAGED.old")
+        val oldCatalog = File(root, "$FAKE_CATALOG.old")
+        val oldRecovery = File(root, "$RECOVERY_FILE.old")
+        val committed = transactions.any { File(it, COMMITTED_MARKER).isFile }
+        if (committed) {
+            deleteTree(oldStaged)
+            oldCatalog.delete()
+            oldRecovery.delete()
+            transactions.forEach(::deleteTree)
+            return
+        }
+        if (oldStaged.exists() || oldCatalog.exists()) {
+            if (stagedDir.exists()) deleteTree(stagedDir)
+            if (catalogFile.exists()) catalogFile.delete()
+            if (recoveryFile.exists()) recoveryFile.delete()
+            if (oldStaged.exists()) move(oldStaged, stagedDir)
+            if (oldCatalog.exists()) move(oldCatalog, catalogFile)
+            if (oldRecovery.exists()) move(oldRecovery, recoveryFile)
+        }
+        transactions.forEach(::deleteTree)
+    }
+
     fun create(originalPassword: CharArray, fakePassword: CharArray) {
         try {
             requireDifferent(originalPassword, fakePassword)
@@ -136,15 +162,18 @@ internal class FakeVaultPasswordManager(
             )
             // Verify catalogue and every newly encrypted object before switching anything.
             val verified = EncryptedVaultCatalogStore(newCatalogFile, crypto, false).load(newFakePassword.copyOf())
-            check(verified == oldCatalog.copy(uploadsAllowed = false)) {
-                "New Fake Vault catalogue verification failed. Original data remains unchanged."
-            }
+            check(
+                !verified.uploadsAllowed &&
+                    verified.files.map { it.fileId } == oldCatalog.files.map { it.fileId } &&
+                    verified.files.map { it.localEncryptedObjectId } == oldCatalog.files.map { it.localEncryptedObjectId } &&
+                    verified.folders == oldCatalog.folders
+            ) { "New Fake Vault catalogue verification failed. Original data remains unchanged." }
             newStaged.listFiles().orEmpty().forEach { verifyEncryptedObject(it, newFakePassword) }
 
             val newRecovery = File(transaction, RECOVERY_FILE)
             writeRecoveryEnvelopeTo(newRecovery, originalPassword, newFakePassword)
 
-            commit(transaction, newStaged, newCatalogFile, newRecovery)
+            commit(transaction, newStaged, newCatalogFile, newRecovery, newFakePassword)
             transaction = null
         } finally {
             transaction?.let(::deleteTree)
@@ -202,7 +231,13 @@ internal class FakeVaultPasswordManager(
         }
     }
 
-    private fun commit(transaction: File, newStaged: File, newCatalog: File, newRecovery: File) {
+    private fun commit(
+        transaction: File,
+        newStaged: File,
+        newCatalog: File,
+        newRecovery: File,
+        newFakePassword: CharArray
+    ) {
         val oldStaged = File(root, "$FAKE_STAGED.old")
         val oldCatalog = File(root, "$FAKE_CATALOG.old")
         val oldRecovery = File(root, "$RECOVERY_FILE.old")
@@ -220,7 +255,7 @@ internal class FakeVaultPasswordManager(
 
             // Verify published paths before recording the transaction as committed.
             val newCatalogRead = EncryptedVaultCatalogStore(catalogFile, crypto, false)
-            val catalogProbe = newCatalogRead.load(readPasswordForVerification(transaction))
+            val catalogProbe = newCatalogRead.load(newFakePassword.copyOf())
             check(!catalogProbe.uploadsAllowed) { "Fake Vault upload policy verification failed." }
             val marker = File(transaction, COMMITTED_MARKER)
             FileOutputStream(marker).use { it.write(byteArrayOf(1)); it.fd.sync() }
@@ -238,17 +273,6 @@ internal class FakeVaultPasswordManager(
             if (oldRecovery.exists()) move(oldRecovery, recoveryFile)
             throw failure
         }
-    }
-
-    /*
-     * The commit-time catalogue probe is intentionally not performed with a
-     * password reconstructed from disk. Verification is completed before commit;
-     * this method is replaced by a structural marker check at publication.
-     */
-    private fun readPasswordForVerification(transaction: File): CharArray {
-        val marker = File(transaction, "verified")
-        check(marker.isFile) { "Fake Vault migration verification marker is missing." }
-        return marker.readText(Charsets.UTF_8).toCharArray().also { marker.delete() }
     }
 
     private fun verifyOriginal(password: CharArray) {
