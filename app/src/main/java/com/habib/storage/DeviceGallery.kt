@@ -115,7 +115,14 @@ private data class DeviceMediaItem(
 }
 
 @Composable
-internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage: (() -> Unit)? = null, isAppLocked: Boolean = false) {
+internal fun DeviceGalleryScreen(
+    startInAlbums: Boolean = false,
+    onBrowseStorage: (() -> Unit)? = null,
+    isAppLocked: Boolean = false,
+    vaultImportTargetFolder: String? = null,
+    onVaultImportSelected: ((List<Uri>, String) -> Unit)? = null,
+    onCancelVaultImport: (() -> Unit)? = null
+) {
     val context = LocalContext.current
     val videoImageLoader = remember(context) {
         ImageLoader.Builder(context)
@@ -127,13 +134,18 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
 
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var previewItems by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
-    var selectionMode by remember { mutableStateOf(false) }
+    val vaultImportMode = vaultImportTargetFolder != null && onVaultImportSelected != null
+    var selectionMode by remember(vaultImportMode) { mutableStateOf(vaultImportMode) }
     var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    BackHandler(enabled = selectedTab == "Albums" && selectedAlbum != null) {
-        selectedAlbum = null
-        selectionMode = false
-        selectedMediaKeys = emptySet()
+    BackHandler(enabled = vaultImportMode || (selectedTab == "Albums" && selectedAlbum != null)) {
+        if (vaultImportMode && selectedAlbum == null) {
+            onCancelVaultImport?.invoke()
+        } else {
+            selectedAlbum = null
+            selectionMode = vaultImportMode
+            selectedMediaKeys = emptySet()
+        }
     }
     var showUploadNotice by remember { mutableStateOf(false) }
     var showDeleteUnavailable by remember { mutableStateOf(false) }
@@ -369,20 +381,29 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(if (startInAlbums) "Folders" else "Gallery", modifier = Modifier.weight(1f),
-                fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
-            if (!startInAlbums) TextButton(onClick = {
-                selectionMode = !selectionMode
-                if (!selectionMode) selectedMediaKeys = emptySet()
-            }) { Text(if (selectionMode) "Done" else "Select", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold) }
-            IconButton(onClick = { searchExpanded = !searchExpanded; if (!searchExpanded) searchQuery = "" }) {
-                Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF17243A))
+            if (vaultImportMode) {
+                TextButton(onClick = onCancelVaultImport) { Text("Cancel", color = Color(0xFF0866E8)) }
             }
-            IconButton(onClick = { showGalleryMore = !showGalleryMore }) {
-                Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = Color(0xFF17243A))
+            Text(if (vaultImportMode) "Add from Gallery" else if (startInAlbums) "Folders" else "Gallery",
+                modifier = Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
+            if (vaultImportMode) {
+                if (onBrowseStorage != null) TextButton(onClick = onBrowseStorage) {
+                    Text("Browse files", color = Color(0xFF0866E8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                if (!startInAlbums) TextButton(onClick = {
+                    selectionMode = !selectionMode
+                    if (!selectionMode) selectedMediaKeys = emptySet()
+                }) { Text(if (selectionMode) "Done" else "Select", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold) }
+                IconButton(onClick = { searchExpanded = !searchExpanded; if (!searchExpanded) searchQuery = "" }) {
+                    Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF17243A))
+                }
+                IconButton(onClick = { showGalleryMore = !showGalleryMore }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = Color(0xFF17243A))
+                }
             }
         }
-        if (showGalleryMore) {
+        if (showGalleryMore && !vaultImportMode) {
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 12.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { refreshKey++; showGalleryMore = false }) { Text("Refresh") }
@@ -485,6 +506,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                 else -> visibleMedia.sortedByDescending { it.dateAdded }
             }
             val selectionCandidates = when {
+                vaultImportMode && selectedTab == "Albums" && selectedAlbum == "__recycle_bin__" -> emptyList()
                 selectedTab == "Albums" && selectedAlbum == "__recycle_bin__" -> filteredTrashMedia
                 selectedTab == "Albums" && selectedAlbum == "__favorites__" -> favoriteMedia
                 selectedTab == "Albums" && selectedAlbum != null -> filteredMedia.filter { it.album == selectedAlbum }
@@ -502,7 +524,21 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                             val keys = selectionCandidates.map { it.mediaKey }.toSet()
                             selectedMediaKeys = if (keys.all { it in selectedMediaKeys }) selectedMediaKeys - keys else selectedMediaKeys + keys
                         }) { Text("Select all", color = Color(0xFF0866E8), maxLines = 1) }
-                        if (selectedAlbum == "__recycle_bin__") {
+                        if (vaultImportMode) {
+                            Button(
+                                onClick = {
+                                    val selectedUris = selectionCandidates
+                                        .filter { it.mediaKey in selectedMediaKeys }
+                                        .map { it.uri }
+                                        .distinct()
+                                    if (selectedUris.isNotEmpty()) {
+                                        onVaultImportSelected?.invoke(selectedUris, vaultImportTargetFolder!!)
+                                    }
+                                },
+                                enabled = selectedMediaKeys.isNotEmpty(),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) { Text("Add to Vault (${selectedMediaKeys.size})", maxLines = 1, softWrap = false, fontSize = 12.sp) }
+                        } else if (selectedAlbum == "__recycle_bin__") {
                             TextButton(onClick = {
                                 requestRestore(trashMedia.filter { it.mediaKey in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
