@@ -58,18 +58,20 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 store.save(VaultCatalog(), vaultPassphrase.copyOf())
                 VaultCatalog()
             }
-            pendingImports.importAll { encryptedInput, metadata ->
-                create().import(
-                    source = encryptedInput,
-                    displayName = metadata.displayName,
-                    mimeType = metadata.mimeType,
-                    vaultPassphrase = vaultPassphrase.copyOf(),
-                    folder = metadata.folder
-                )
+            // A damaged/unavailable pending item must never prevent the user from unlocking
+            // their existing Vault. Failed items stay encrypted in the queue for retry.
+            runCatching {
+                pendingImports.importAll { encryptedInput, metadata ->
+                    create().import(
+                        source = encryptedInput,
+                        displayName = metadata.displayName,
+                        mimeType = metadata.mimeType,
+                        vaultPassphrase = vaultPassphrase.copyOf(),
+                        folder = metadata.folder
+                    )
+                }
             }
-            return if (opened.files.isEmpty() || pendingImports.pendingCount() == 0) {
-                store.load(vaultPassphrase.copyOf())
-            } else opened
+            return store.load(vaultPassphrase.copyOf())
         } finally {
             vaultPassphrase.fill('\\u0000')
         }
