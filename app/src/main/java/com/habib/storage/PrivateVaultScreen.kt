@@ -563,6 +563,7 @@ fun VaultScreen() {
                     items(visibleVaultFiles, key = { it.fileId }) { file ->
                         VaultFileRow(
                             file = file, factory = factory, sessionPassphrase = sessionPassphrase,
+                            vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL,
                             cachedThumbnail = thumbnailCache[file.fileId],
                             onThumbnailReady = { thumbnail ->
                                 if (thumbnailCache.containsKey(file.fileId)) factory.releasePreviewFile(thumbnail)
@@ -648,7 +649,7 @@ fun VaultScreen() {
                             thumbnailCache.remove(selected.fileId)?.let(factory::releasePreviewFile)
                             if (objectId != null && updated.files.none { it.localEncryptedObjectId == objectId }) {
                                 scope.launch {
-                                    withContext(Dispatchers.IO) { runCatching { factory.deleteLocalEncryptedObject(objectId) } }
+                                    withContext(Dispatchers.IO) { runCatching { factory.deleteLocalEncryptedObject(objectId, sessionVaultKind ?: VaultKind.ORIGINAL) } }
                                         .onFailure { error = "Vault entry removed; encrypted storage cleanup failed: ${it.message}" }
                                 }
                             }
@@ -698,6 +699,7 @@ private fun VaultFileRow(
     file: VaultCatalogFile,
     factory: AndroidVaultImportServiceFactory,
     sessionPassphrase: CharArray?,
+    vaultKind: VaultKind,
     cachedThumbnail: java.io.File?,
     onThumbnailReady: (java.io.File) -> Unit,
     onPreview: () -> Unit,
@@ -720,7 +722,8 @@ private fun VaultFileRow(
                             factory.decryptImagePreview(
                                 objectId,
                                 previewExtensionForMime(file.encryptedMimeType),
-                                credential.copyOf()
+                                credential.copyOf(),
+                                vaultKind
                             )
                         }
                     }
