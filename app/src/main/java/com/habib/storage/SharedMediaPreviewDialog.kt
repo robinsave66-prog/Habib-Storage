@@ -47,6 +47,8 @@ fun SharedMediaPreviewDialog(
     displayName: String,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    onSwipeNext: (() -> Unit)? = null,
+    onSwipePrevious: (() -> Unit)? = null,
     footerText: String? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -152,11 +154,26 @@ fun SharedMediaPreviewDialog(
                     }
                     AsyncImage(
                         model = model, contentDescription = displayName,
-                        modifier = Modifier.fillMaxSize().pointerInput(source) {
+                        modifier = Modifier.fillMaxSize().pointerInput(source, onSwipeNext, onSwipePrevious) {
+                            var swipeDistance = 0f
                             detectTransformGestures { _, pan, zoom, _ ->
+                                val wasZoomed = scale > 1.02f
                                 scale = (scale * zoom).coerceIn(1f, 6f)
                                 if (scale > 1f) { offsetX += pan.x; offsetY += pan.y }
                                 else { offsetX = 0f; offsetY = 0f }
+                                if (!wasZoomed && scale <= 1.02f && zoom == 1f ) {
+                                    swipeDistance += pan.x
+                                    val threshold = size.width * 0.18f
+                                    if (swipeDistance >= threshold) {
+                                        onSwipeNext?.invoke()
+                                        swipeDistance = 0f
+                                    } else if (swipeDistance <= -threshold) {
+                                        onSwipePrevious?.invoke()
+                                        swipeDistance = 0f
+                                    }
+                                } else if (zoom != 1f || scale > 1.02f) {
+                                    swipeDistance = 0f
+                                }
                             }
                         }.graphicsLayer {
                             scaleX = scale; scaleY = scale
