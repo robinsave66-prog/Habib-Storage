@@ -61,6 +61,7 @@ fun VaultScreen() {
     val factory = remember(context) { AndroidVaultImportServiceFactory(context) }
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
+    var vaultCategory by remember { mutableStateOf("All") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -361,17 +362,32 @@ fun VaultScreen() {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            if (catalog!!.files.isEmpty()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                listOf("All", "Photos", "Videos").forEach { category ->
+                    TextButton(onClick = { vaultCategory = category }) {
+                        Text(category, color = if (vaultCategory == category) Color(0xFFFFC928) else Color.White,
+                            fontWeight = if (vaultCategory == category) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+            }
+            val visibleVaultFiles = catalog!!.files.filter { file ->
+                vaultCategory == "All" ||
+                    (vaultCategory == "Photos" && file.encryptedFolder == "Photos") ||
+                    (vaultCategory == "Videos" && file.encryptedFolder == "Videos")
+            }
+            if (visibleVaultFiles.isEmpty()) {
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
                     Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.FolderOpen, null, tint = VaultBlue, modifier = Modifier.size(38.dp))
-                        Text("Your Vault is empty", color = VaultInk, fontWeight = FontWeight.SemiBold)
-                        Text("Import photos, videos, and documents to encrypt them.", color = VaultMuted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                        Text(if (catalog!!.files.isEmpty()) "Your Vault is empty" else "No files in $vaultCategory",
+                            color = VaultInk, fontWeight = FontWeight.SemiBold)
+                        Text("Imported photos and videos appear in their matching Vault section.", color = VaultMuted,
+                            fontSize = 12.sp, textAlign = TextAlign.Center)
                     }
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(catalog!!.files, key = { it.fileId }) { file -> VaultFileRow(file, factory, sessionPassphrase) { previewFile = file; previewError = null; previewContentFile = null } }
+                    items(visibleVaultFiles, key = { it.fileId }) { file -> VaultFileRow(file, factory, sessionPassphrase) { previewFile = file; previewError = null; previewContentFile = null } }
                 }
             }
             TextButton(onClick = {
@@ -457,6 +473,7 @@ private fun VaultFileRow(
             Column(Modifier.weight(1f)) {
                 Text(file.encryptedName, color = VaultInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Text("${file.encryptedMimeType ?: "File"} • ${formatVaultSize(file.originalSizeBytes)}", color = VaultMuted, fontSize = 11.sp)
+                Text(file.encryptedFolder ?: "Other files", color = VaultBlue, fontSize = 10.sp)
                 Text(
                     if (file.localEncryptedObjectId != null) "Encrypted on this phone"
                     else "Local copy released • remote copy required",
