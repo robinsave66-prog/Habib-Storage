@@ -331,6 +331,7 @@ private fun HabibStorageApp() {
     var page by remember { mutableStateOf("Home") }
     var tab by remember { mutableIntStateOf(0) }
     var showExitConfirmation by remember { mutableStateOf(false) }
+    val activityContext = LocalContext.current
     MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold, background = Color(0xFFF7F9FE), surface = Color.White)) {
         BackHandler {
             if (page != "Home") {
@@ -348,7 +349,7 @@ private fun HabibStorageApp() {
                 confirmButton = {
                     TextButton(onClick = {
                         showExitConfirmation = false
-                        (LocalContext.current as? ComponentActivity)?.finish()
+                        (activityContext as? ComponentActivity)?.finish()
                     }) { Text("Yes, exit") }
                 },
                 dismissButton = {
