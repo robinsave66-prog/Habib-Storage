@@ -52,12 +52,17 @@ class AndroidVaultImportServiceFactory(context: Context) {
         source: InputStream,
         displayName: String,
         mimeType: String?,
-        isVideo: Boolean
+        isVideo: Boolean,
+        isAudio: Boolean = false
     ): String = pendingImports.enqueue(
         source = source,
         displayName = displayName,
         mimeType = mimeType,
-        folder = if (isVideo) PendingVaultImportStore.VIDEOS_FOLDER else PendingVaultImportStore.PHOTOS_FOLDER
+        folder = when {
+            isVideo -> PendingVaultImportStore.VIDEOS_FOLDER
+            isAudio -> PendingVaultImportStore.AUDIO_FOLDER
+            else -> PendingVaultImportStore.PICTURES_FOLDER
+        }
     )
 
     fun pendingImportCount(): Int = pendingImports.pendingCount()
