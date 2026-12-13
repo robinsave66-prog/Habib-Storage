@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -417,7 +416,10 @@ fun VaultScreen() {
                             factory = factory,
                             sessionPassphrase = sessionPassphrase,
                             cachedThumbnail = thumbnailCache[file.fileId],
-                            onThumbnailReady = { thumbnail -> thumbnailCache.putIfAbsent(file.fileId, thumbnail) },
+                            onThumbnailReady = { thumbnail ->
+                                if (thumbnailCache.containsKey(file.fileId)) factory.releasePreviewFile(thumbnail)
+                                else thumbnailCache[file.fileId] = thumbnail
+                            },
                             onPreview = { previewFile = file; previewError = null; previewContentFile = null }
                         )
                     }
