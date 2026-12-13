@@ -448,7 +448,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Limited media access: some photos or videos may be hidden.",
+                        "Limited media access: some photos, videos or audio files may be hidden.",
                         modifier = Modifier.weight(1f),
                         color = Color(0xFF8A5A00),
                         fontSize = 11.sp
@@ -1126,7 +1126,7 @@ private fun copyGalleryItemToFolder(
     val resolver = context.contentResolver
     val treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
     val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocumentId)
-    val mime = resolver.getType(item.uri) ?: if (item.isVideo) "video/*" else "image/*"
+    val mime = resolver.getType(item.uri) ?: when { item.isVideo -> "video/*"; item.isAudio -> "audio/*"; else -> "image/*" }
     val target = DocumentsContract.createDocument(resolver, parentUri, mime, item.name)
         ?: throw IllegalStateException("The selected folder did not create a destination file.")
     try {
