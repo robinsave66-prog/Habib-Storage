@@ -122,4 +122,46 @@ class VaultCatalogImportRegistrarTest {
         }
     }
 
+    @Test
+    fun decoyVaultImportNeverReceivesManualOrAutomaticUploadMetadata() {
+        val directory = Files.createTempDirectory("vault-import-decoy").toFile()
+        try {
+            val store = EncryptedVaultCatalogStore(
+                File(directory, "decoy-catalog.bin"),
+                uploadsAllowedIfNew = false
+            )
+            val registrar = VaultCatalogImportRegistrar(
+                catalogStore = store,
+                settingsProvider = {
+                    BackupSettings(
+                        mode = BackupSettings.MODE_AUTOMATIC_ONLY,
+                        automaticEnrollmentGeneration = 99L
+                    )
+                },
+                uploadEnabled = false
+            )
+            val candidate = file("decoy-file").copy(
+                destinations = listOf(
+                    com.habib.storage.vault.VaultDestinationCopy(
+                        accountId = "must-not-leak",
+                        remoteObjectId = null,
+                        status = com.habib.storage.vault.VaultRemoteCopyStatus.QUEUED
+                    )
+                ),
+                automaticEnrollmentGenerationAtAdd = 99L
+            )
+
+            val registered = registrar.registerImportedFile(candidate, passphrase.toCharArray())
+            val restored = store.load(passphrase.toCharArray()).files.single()
+
+            assertTrue(registered.destinations.isEmpty())
+            assertNull(registered.automaticEnrollmentGenerationAtAdd)
+            assertTrue(restored.destinations.isEmpty())
+            assertNull(restored.automaticEnrollmentGenerationAtAdd)
+            assertTrue(!store.load(passphrase.toCharArray()).uploadsAllowed)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }

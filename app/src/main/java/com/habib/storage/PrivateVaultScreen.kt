@@ -51,6 +51,7 @@ import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultCatalogMutations
+import com.habib.storage.vault.VaultKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -92,6 +93,11 @@ fun VaultScreen() {
     var previewContentFile by remember { mutableStateOf<java.io.File?>(null) }
     // The Vault credential exists only in memory for the current unlocked session.
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
+    var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
+    var showFakeVaultSetup by remember { mutableStateOf(false) }
+    var fakePassword by remember { mutableStateOf("") }
+    var fakePasswordConfirmation by remember { mutableStateOf("") }
+    var showFakePassword by remember { mutableStateOf(false) }
     // Keep decrypted thumbnail files for the whole unlocked Vault screen session.
     // LazyColumn may dispose off-screen rows; this cache prevents decrypting them again on return.
     val thumbnailCache = remember { mutableStateMapOf<String, java.io.File>() }
@@ -113,11 +119,11 @@ fun VaultScreen() {
             try {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val opened = factory.openCatalog(passphrase.copyOf())
+                    var opened = factory.openByPassword(passphrase.copyOf())
                     var importedCount = 0
                     val failures = mutableListOf<String>()
                     if (imports.isNotEmpty()) {
-                        val service = factory.create()
+                        val service = factory.create(opened.kind)
                         imports.forEach { uri ->
                             try {
                                 val resolver = context.contentResolver
@@ -147,23 +153,24 @@ fun VaultScreen() {
                             }
                         }
                     }
-                    val latest = if (imports.isNotEmpty() && importedCount > 0) {
-                        factory.openCatalog(passphrase.copyOf())
-                    } else opened
-                    Triple(latest, importedCount, failures)
+                    if (imports.isNotEmpty() && importedCount > 0) {
+                        opened = factory.openByPassword(passphrase.copyOf())
+                    }
+                    Triple(opened, importedCount, failures)
                 }
             }
-            result.onSuccess { (latest, count, failures) ->
+            result.onSuccess { (opened, count, failures) ->
                 if (sessionPassphrase == null) clearVaultThumbnails()
-                catalog = latest
+                catalog = opened.catalog
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
+                sessionVaultKind = opened.kind
                 pendingUris = emptyList()
                 message = if (count > 0) "$count file(s) encrypted and added to Private Vault."
-                    else if (latest.files.isEmpty()) "Private Vault is ready. Choose files to add."
+                    else if (opened.catalog.files.isEmpty()) "Private Vault is ready. Choose files to add."
                     else "Vault unlocked."
                 if (failures.isNotEmpty()) error = failures.joinToString("\n")
-                val pendingCount = factory.pendingImportCount()
+                val pendingCount = if (opened.kind == VaultKind.ORIGINAL) factory.pendingImportCount() else 0
                 if (pendingCount > 0) {
                     error = "$pendingCount encrypted transfer(s) are still waiting to import. They remain protected and will retry the next time you unlock Vault."
                 }
@@ -214,7 +221,8 @@ fun VaultScreen() {
         busy = true
         error = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { factory.saveCatalog(updated, credential) } }
+            val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
+            val result = withContext(Dispatchers.IO) { runCatching { factory.saveCatalog(updated, credential, activeKind) } }
             result.onSuccess { catalog = updated; message = successMessage; afterSave?.invoke() }
                 .onFailure { error = it.message ?: "Unable to save Vault changes." }
             busy = false
@@ -254,16 +262,18 @@ fun VaultScreen() {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
                             when {
-                                isPdf -> factory.decryptPdfPreview(selected.localEncryptedObjectId, entered.copyOf())
+                                isPdf -> factory.decryptPdfPreview(selected.localEncryptedObjectId, entered.copyOf(), sessionVaultKind ?: VaultKind.ORIGINAL)
                                 isVideo -> factory.decryptVideoPreview(
                                     selected.localEncryptedObjectId,
                                     previewVideoExtensionForMime(selected.encryptedMimeType),
-                                    entered.copyOf()
+                                    entered.copyOf(),
+                                    sessionVaultKind ?: VaultKind.ORIGINAL
                                 )
                                 else -> factory.decryptImagePreview(
                                     selected.localEncryptedObjectId,
                                     previewExtensionForMime(selected.encryptedMimeType),
-                                    entered.copyOf()
+                                    entered.copyOf(),
+                                    sessionVaultKind ?: VaultKind.ORIGINAL
                                 )
                             }
                         }
@@ -370,6 +380,79 @@ fun VaultScreen() {
         )
     }
 
+    if (showFakeVaultSetup) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) { showFakeVaultSetup = false; fakePassword = ""; fakePasswordConfirmation = "" } },
+            title = { Text("Create Fake Vault") },
+            text = {
+                Column {
+                    Text(
+                        "Set a different password. Entering it later will open a separate empty Vault. Files added there stay local and are never uploaded.",
+                        color = VaultMuted,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = fakePassword,
+                        onValueChange = { fakePassword = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Fake Vault password") },
+                        visualTransformation = if (showFakePassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showFakePassword = !showFakePassword }) {
+                                Icon(if (showFakePassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showFakePassword) "Hide password" else "Show password")
+                            }
+                        },
+                        enabled = !busy
+                    )
+                    OutlinedTextField(
+                        value = fakePasswordConfirmation,
+                        onValueChange = { fakePasswordConfirmation = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Confirm Fake Vault password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !busy
+                    )
+                    Text("At least 6 characters. It must be different from your current Vault password.", color = VaultMuted, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy && fakePassword.length >= 6 && fakePassword == fakePasswordConfirmation,
+                    onClick = {
+                        val original = sessionPassphrase?.copyOf() ?: return@TextButton
+                        val fake = fakePassword.toCharArray()
+                        busy = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { factory.createFakeVault(original, fake) }
+                            }
+                            busy = false
+                            showFakeVaultSetup = false
+                            fakePassword = ""
+                            fakePasswordConfirmation = ""
+                            result.onSuccess {
+                                message = "Fake Vault created. Lock this Vault, then enter its separate password to open it."
+                            }.onFailure {
+                                error = it.message ?: "Unable to create the separate Vault."
+                            }
+                        }
+                    }
+                ) { Text("Create") }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = {
+                    showFakeVaultSetup = false
+                    fakePassword = ""
+                    fakePasswordConfirmation = ""
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
     Column(
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))
@@ -414,6 +497,12 @@ fun VaultScreen() {
                     Text("Encrypted and stored privately", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
                 }
                 TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
+            }
+            if (sessionVaultKind == VaultKind.ORIGINAL && !factory.hasFakeVault()) {
+                TextButton(
+                    onClick = { showFakeVaultSetup = true },
+                    enabled = !busy
+                ) { Text("Create Fake Vault", color = Color.White) }
             }
             Spacer(Modifier.height(8.dp))
             if (currentFolder == null) {
@@ -474,6 +563,7 @@ fun VaultScreen() {
                     items(visibleVaultFiles, key = { it.fileId }) { file ->
                         VaultFileRow(
                             file = file, factory = factory, sessionPassphrase = sessionPassphrase,
+                            vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL,
                             cachedThumbnail = thumbnailCache[file.fileId],
                             onThumbnailReady = { thumbnail ->
                                 if (thumbnailCache.containsKey(file.fileId)) factory.releasePreviewFile(thumbnail)
@@ -495,6 +585,7 @@ fun VaultScreen() {
                 clearVaultThumbnails()
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = null
+                sessionVaultKind = null
                 catalog = null
                 currentFolder = null
                 message = null
@@ -558,7 +649,7 @@ fun VaultScreen() {
                             thumbnailCache.remove(selected.fileId)?.let(factory::releasePreviewFile)
                             if (objectId != null && updated.files.none { it.localEncryptedObjectId == objectId }) {
                                 scope.launch {
-                                    withContext(Dispatchers.IO) { runCatching { factory.deleteLocalEncryptedObject(objectId) } }
+                                    withContext(Dispatchers.IO) { runCatching { factory.deleteLocalEncryptedObject(objectId, sessionVaultKind ?: VaultKind.ORIGINAL) } }
                                         .onFailure { error = "Vault entry removed; encrypted storage cleanup failed: ${it.message}" }
                                 }
                             }
@@ -608,6 +699,7 @@ private fun VaultFileRow(
     file: VaultCatalogFile,
     factory: AndroidVaultImportServiceFactory,
     sessionPassphrase: CharArray?,
+    vaultKind: VaultKind,
     cachedThumbnail: java.io.File?,
     onThumbnailReady: (java.io.File) -> Unit,
     onPreview: () -> Unit,
@@ -630,7 +722,8 @@ private fun VaultFileRow(
                             factory.decryptImagePreview(
                                 objectId,
                                 previewExtensionForMime(file.encryptedMimeType),
-                                credential.copyOf()
+                                credential.copyOf(),
+                                vaultKind
                             )
                         }
                     }

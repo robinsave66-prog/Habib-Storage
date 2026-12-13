@@ -28,7 +28,8 @@ object VaultUploadQueuePlanner {
         NO_LOCAL_STAGED_OBJECT,
         ALREADY_VERIFIED,
         ALREADY_IN_PROGRESS,
-        NOT_ENROLLED_IN_CURRENT_AUTOMATIC_GENERATION
+        NOT_ENROLLED_IN_CURRENT_AUTOMATIC_GENERATION,
+        UPLOADS_DISABLED_FOR_VAULT
     }
 
     data class Plan(
@@ -50,6 +51,17 @@ object VaultUploadQueuePlanner {
         require(manualSelections.keys.none { it.isBlank() })
         require(manualSelections.values.flatten().none { it.isBlank() })
         require(automaticDestinationIds.none { it.isBlank() })
+
+        if (!catalog.uploadsAllowed) {
+            val selectedDestinations = (manualSelections.values.flatten() + automaticDestinationIds).toSet()
+            val blocked = linkedMapOf<Pair<String, String>, SkipReason>()
+            catalog.files.forEach { file ->
+                selectedDestinations.forEach { destination ->
+                    blocked[file.fileId to destination] = SkipReason.UPLOADS_DISABLED_FOR_VAULT
+                }
+            }
+            return Plan(tasks = emptyList(), skipped = blocked)
+        }
 
         val tasks = mutableListOf<UploadTask>()
         val skipped = linkedMapOf<Pair<String, String>, SkipReason>()

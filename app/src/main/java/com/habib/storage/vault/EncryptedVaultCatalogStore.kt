@@ -28,7 +28,9 @@ import kotlin.concurrent.withLock
  */
 data class VaultCatalog(
     val files: List<VaultCatalogFile> = emptyList(),
-    val folders: List<String> = DEFAULT_FOLDERS
+    val folders: List<String> = DEFAULT_FOLDERS,
+    /** False for a decoy Vault; blocks both manual and automatic upload paths. */
+    val uploadsAllowed: Boolean = true
 ) {
     init {
         require(files.map { it.fileId }.distinct().size == files.size) {
@@ -220,12 +222,14 @@ object VaultCatalogUsage {
  */
 class EncryptedVaultCatalogStore(
     private val catalogFile: File,
-    private val crypto: VaultFileCrypto = VaultFileCrypto()
+    private val crypto: VaultFileCrypto = VaultFileCrypto(),
+    /** Policy applied when this namespace has not been initialized yet. */
+    private val uploadsAllowedIfNew: Boolean = true
 ) {
     fun load(passphrase: CharArray): VaultCatalog {
         try {
             return withCatalogLock(createParent = false) {
-                if (!catalogFile.isFile) return@withCatalogLock VaultCatalog()
+                if (!catalogFile.isFile) return@withCatalogLock VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 val encrypted = catalogFile.readBytes()
                 if (encrypted.size > MAX_CATALOG_FILE_BYTES) {
                     encrypted.fill(0)
@@ -283,7 +287,7 @@ class EncryptedVaultCatalogStore(
                         output.wipe()
                     }
                 } else {
-                    VaultCatalog()
+                    VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 }
                 val updated = VaultCatalogMutations.putFile(existing, file)
                 val parent = requireNotNull(catalogFile.absoluteFile.parentFile)
@@ -407,6 +411,7 @@ class EncryptedVaultCatalogStore(
                 }
                 out.writeInt(catalog.folders.size)
                 catalog.folders.forEach { folder -> out.writeString(folder) }
+                out.writeBoolean(catalog.uploadsAllowed)
             }
             return bytes.copyBytes()
         } finally {
@@ -463,8 +468,9 @@ class EncryptedVaultCatalogStore(
             } else {
                 VaultCatalog.DEFAULT_FOLDERS
             }
+            val uploadsAllowed = if (version >= 5) input.readBoolean() else true
             if (input.read() != -1) throw IOException("Unexpected trailing catalogue data.")
-            return VaultCatalog(files, folders)
+            return VaultCatalog(files, folders, uploadsAllowed)
             }
         } catch (error: EOFException) {
             throw IOException("Vault catalogue is truncated.", error)
@@ -543,7 +549,7 @@ class EncryptedVaultCatalogStore(
     companion object {
         private const val MAGIC = 0x48424331 // HBC1
         private const val MIN_SUPPORTED_FORMAT_VERSION = 1
-        private const val FORMAT_VERSION = 4
+        private const val FORMAT_VERSION = 5
         private const val MAX_FILES = 100_000
         private const val MAX_FOLDERS = 20_000
         private const val MAX_DESTINATIONS_PER_FILE = 128

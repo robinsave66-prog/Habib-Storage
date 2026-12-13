@@ -5,24 +5,36 @@ import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
+import com.habib.storage.vault.VaultKind
 import com.habib.storage.vault.PendingVaultImportStore
 import java.io.InputStream
 import java.io.File
 import java.io.FileOutputStream
+
+data class OpenedPrivateVault(val catalog: VaultCatalog, val kind: VaultKind)
 
 /** Private Vault pipeline backed only by Android no-backup app-private storage. */
 class AndroidVaultImportServiceFactory(context: Context) {
     private val appContext = context.applicationContext
     private val pendingImports = PendingVaultImportStore(appContext)
 
-    fun create(): VaultImportService {
+    fun create(kind: VaultKind = VaultKind.ORIGINAL): VaultImportService {
         val root = privateRoot()
         val crypto = VaultFileCrypto()
-        val stagedStore = VaultEncryptedStagedFileStore(File(root, STAGED_DIRECTORY), crypto)
-        val catalogStore = EncryptedVaultCatalogStore(File(root, CATALOG_FILE), crypto)
+        val stagedStore = VaultEncryptedStagedFileStore(File(root, stagedDirectory(kind)), crypto)
+        val catalogStore = EncryptedVaultCatalogStore(
+            File(root, catalogFileName(kind)),
+            crypto,
+            uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
+        )
         val registrar = VaultCatalogImportRegistrar(
             catalogStore = catalogStore,
-            settingsProvider = BackupSettingsRepository(appContext)::getSettings
+            settingsProvider = if (kind == VaultKind.ORIGINAL) {
+                BackupSettingsRepository(appContext)::getSettings
+            } else {
+                { BackupSettings(mode = BackupSettings.MODE_MANUAL_ONLY) }
+            },
+            uploadEnabled = kind == VaultKind.ORIGINAL
         )
         return VaultImportService(
             stage = { input, passphrase -> stagedStore.store(input, passphrase) },
@@ -50,44 +62,122 @@ class AndroidVaultImportServiceFactory(context: Context) {
 
     fun pendingImportCount(): Int = pendingImports.pendingCount()
 
-    fun openCatalog(vaultPassphrase: CharArray): VaultCatalog {
-        val file = File(privateRoot(), CATALOG_FILE)
-        val store = EncryptedVaultCatalogStore(file, VaultFileCrypto())
+    fun openCatalog(vaultPassphrase: CharArray): VaultCatalog =
+        openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase, processPendingImports = true)
+
+    private fun openCatalogForKind(
+        kind: VaultKind,
+        vaultPassphrase: CharArray,
+        processPendingImports: Boolean
+    ): VaultCatalog {
+        val file = File(privateRoot(), catalogFileName(kind))
+        val store = EncryptedVaultCatalogStore(
+            file,
+            VaultFileCrypto(),
+            uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
+        )
         try {
             val opened = if (file.isFile) store.load(vaultPassphrase.copyOf()) else {
-                store.save(VaultCatalog(), vaultPassphrase.copyOf())
-                VaultCatalog()
+                val emptyCatalog = VaultCatalog(uploadsAllowed = kind == VaultKind.ORIGINAL)
+                store.save(emptyCatalog, vaultPassphrase.copyOf())
+                emptyCatalog
             }
-            // A damaged/unavailable pending item must never prevent the user from unlocking
-            // their existing Vault. Failed items stay encrypted in the queue for retry.
-            runCatching {
-                pendingImports.importAll { encryptedInput, metadata ->
-                    create().import(
-                        source = encryptedInput,
-                        displayName = metadata.displayName,
-                        mimeType = metadata.mimeType,
-                        vaultPassphrase = vaultPassphrase.copyOf(),
-                        folder = metadata.folder
-                    )
+            if (processPendingImports && kind == VaultKind.ORIGINAL) {
+                // The legacy gallery transfer queue belongs only to the Original Vault.
+                // Decoy unlocks must never consume or expose these queued items.
+                runCatching {
+                    pendingImports.importAll { encryptedInput, metadata ->
+                        create(VaultKind.ORIGINAL).import(
+                            source = encryptedInput,
+                            displayName = metadata.displayName,
+                            mimeType = metadata.mimeType,
+                            vaultPassphrase = vaultPassphrase.copyOf(),
+                            folder = metadata.folder
+                        )
+                    }
                 }
             }
-            return store.load(vaultPassphrase.copyOf())
+            return if (processPendingImports) store.load(vaultPassphrase.copyOf()) else opened
         } finally {
             vaultPassphrase.fill('\u0000')
         }
     }
 
-    fun saveCatalog(catalog: VaultCatalog, vaultPassphrase: CharArray) {
-        EncryptedVaultCatalogStore(File(privateRoot(), CATALOG_FILE), VaultFileCrypto())
+    /** Password routing: either credential opens only its matching encrypted catalogue. */
+    fun openByPassword(vaultPassphrase: CharArray): OpenedPrivateVault {
+        try {
+            val originalFile = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL))
+            if (!originalFile.isFile) {
+                return OpenedPrivateVault(
+                    openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true),
+                    VaultKind.ORIGINAL
+                )
+            }
+            runCatching {
+                openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true)
+            }.getOrNull()?.let { return OpenedPrivateVault(it, VaultKind.ORIGINAL) }
+
+            val fakeFile = File(privateRoot(), catalogFileName(VaultKind.FAKE))
+            if (fakeFile.isFile) {
+                runCatching {
+                    openCatalogForKind(VaultKind.FAKE, vaultPassphrase.copyOf(), processPendingImports = false)
+                }.getOrNull()?.let { return OpenedPrivateVault(it, VaultKind.FAKE) }
+            }
+            throw IllegalArgumentException("Incorrect Vault password.")
+        } finally {
+            vaultPassphrase.fill('\u0000')
+        }
+    }
+
+    /** Creates the separate decoy catalogue only after the Original Vault password is verified. */
+    fun createFakeVault(originalPassphrase: CharArray, fakePassphrase: CharArray) {
+        try {
+            require(fakePassphrase.size >= 6) { "Fake Vault password must contain at least 6 characters." }
+            require(!originalPassphrase.contentEquals(fakePassphrase)) {
+                "The two Vault passwords must be different."
+            }
+            val originalFile = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL))
+            require(originalFile.isFile) { "Create the Original Vault before setting up the second Vault." }
+            EncryptedVaultCatalogStore(originalFile, VaultFileCrypto()).load(originalPassphrase.copyOf())
+            val fakeFile = File(privateRoot(), catalogFileName(VaultKind.FAKE))
+            check(!fakeFile.exists()) { "The second Vault has already been created." }
+            EncryptedVaultCatalogStore(fakeFile, VaultFileCrypto(), uploadsAllowedIfNew = false).save(
+                VaultCatalog(uploadsAllowed = false),
+                fakePassphrase.copyOf()
+            )
+        } finally {
+            originalPassphrase.fill('\u0000')
+            fakePassphrase.fill('\u0000')
+        }
+    }
+
+    fun saveCatalog(
+        catalog: VaultCatalog,
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
+    ) {
+        EncryptedVaultCatalogStore(
+            File(privateRoot(), catalogFileName(kind)),
+            VaultFileCrypto(),
+            uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
+        )
             .save(catalog, vaultPassphrase)
     }
 
-    fun deleteLocalEncryptedObject(objectId: String) {
-        VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
+    fun deleteLocalEncryptedObject(objectId: String, kind: VaultKind = VaultKind.ORIGINAL) {
+        VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
             .deleteObject(objectId)
     }
 
-    fun hasVault(): Boolean = File(privateRoot(), CATALOG_FILE).isFile
+    fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile
+
+    fun hasFakeVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.FAKE)).isFile
+
+    private fun catalogFileName(kind: VaultKind): String =
+        if (kind == VaultKind.ORIGINAL) CATALOG_FILE else FAKE_CATALOG_FILE
+
+    private fun stagedDirectory(kind: VaultKind): String =
+        if (kind == VaultKind.ORIGINAL) STAGED_DIRECTORY else FAKE_STAGED_DIRECTORY
 
     /**
      * Decrypts an image only into this app's private cache for an in-app preview.
@@ -96,7 +186,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
     fun decryptImagePreview(
         objectId: String,
         previewExtension: String,
-        vaultPassphrase: CharArray
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
     ): File {
         check(previewExtension in setOf("jpg", "jpeg", "png", "webp", "gif", "img")) {
             "Unsupported private preview image format."
@@ -123,7 +214,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
             }
             val preview = File.createTempFile("vault-preview-", ".$previewExtension", directory)
             try {
-                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
+                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
                 staged.openEncrypted(objectId).use { encrypted ->
                     FileOutputStream(preview).use { output ->
                         VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
@@ -150,7 +241,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
     fun decryptVideoPreview(
         objectId: String,
         previewExtension: String,
-        vaultPassphrase: CharArray
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
     ): File {
         check(previewExtension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")) {
             "Unsupported private preview video format."
@@ -176,7 +268,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
             }
             val preview = File.createTempFile("vault-video-preview-", ".$previewExtension", directory)
             try {
-                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
+                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
                 staged.openEncrypted(objectId).use { encrypted ->
                     FileOutputStream(preview).use { output ->
                         VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
@@ -202,7 +294,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
      */
     fun decryptPdfPreview(
         objectId: String,
-        vaultPassphrase: CharArray
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
     ): File {
         val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
         try {
@@ -225,7 +318,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
             }
             val preview = File.createTempFile("vault-pdf-preview-", ".pdf", directory)
             try {
-                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
+                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
                 staged.openEncrypted(objectId).use { encrypted ->
                     FileOutputStream(preview).use { output ->
                         VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
@@ -269,6 +362,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
         const val VAULT_DIRECTORY = "private_vault"
         const val STAGED_DIRECTORY = "staged"
         const val CATALOG_FILE = "catalog.enc"
+        const val FAKE_CATALOG_FILE = "decoy_catalog.enc"
+        const val FAKE_STAGED_DIRECTORY = "decoy_staged"
         const val PREVIEW_DIRECTORY = "private_vault_previews"
         const val ABANDONED_PREVIEW_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         private val activePreviewPaths: MutableSet<String> =
