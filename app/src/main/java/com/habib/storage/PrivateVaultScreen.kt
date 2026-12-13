@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -83,6 +84,18 @@ fun VaultScreen() {
     var previewContentFile by remember { mutableStateOf<java.io.File?>(null) }
     // The Vault credential exists only in memory for the current unlocked session.
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
+    // Keep decrypted thumbnail files for the whole unlocked Vault screen session.
+    // LazyColumn may dispose off-screen rows; this cache prevents decrypting them again on return.
+    val thumbnailCache = remember { mutableStateMapOf<String, java.io.File>() }
+
+    fun clearVaultThumbnails() {
+        thumbnailCache.values.toList().forEach(factory::releasePreviewFile)
+        thumbnailCache.clear()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { clearVaultThumbnails() }
+    }
 
     fun openVaultAndImport(passphrase: CharArray, imports: List<Uri>) {
         busy = true
@@ -132,6 +145,7 @@ fun VaultScreen() {
                 }
             }
             result.onSuccess { (latest, count, failures) ->
+                if (sessionPassphrase == null) clearVaultThumbnails()
                 catalog = latest
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
@@ -397,10 +411,20 @@ fun VaultScreen() {
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(visibleVaultFiles, key = { it.fileId }) { file -> VaultFileRow(file, factory, sessionPassphrase) { previewFile = file; previewError = null; previewContentFile = null } }
+                    items(visibleVaultFiles, key = { it.fileId }) { file ->
+                        VaultFileRow(
+                            file = file,
+                            factory = factory,
+                            sessionPassphrase = sessionPassphrase,
+                            cachedThumbnail = thumbnailCache[file.fileId],
+                            onThumbnailReady = { thumbnail -> thumbnailCache.putIfAbsent(file.fileId, thumbnail) },
+                            onPreview = { previewFile = file; previewError = null; previewContentFile = null }
+                        )
+                    }
                 }
             }
             TextButton(onClick = {
+                clearVaultThumbnails()
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = null
                 catalog = null
@@ -433,11 +457,13 @@ private fun VaultFileRow(
     file: VaultCatalogFile,
     factory: AndroidVaultImportServiceFactory,
     sessionPassphrase: CharArray?,
+    cachedThumbnail: java.io.File?,
+    onThumbnailReady: (java.io.File) -> Unit,
     onPreview: () -> Unit
 ) {
-    var thumbnailFile by remember(file.fileId) { mutableStateOf<java.io.File?>(null) }
-    LaunchedEffect(file.fileId, sessionPassphrase) {
-        thumbnailFile = null
+    var thumbnailFile by remember(file.fileId) { mutableStateOf(cachedThumbnail) }
+    LaunchedEffect(file.fileId, sessionPassphrase, cachedThumbnail) {
+        thumbnailFile = cachedThumbnail
         val isImage = file.encryptedMimeType?.startsWith("image/") == true
         val activePassphrase = sessionPassphrase
         val objectId = file.localEncryptedObjectId
@@ -455,15 +481,14 @@ private fun VaultFileRow(
                         }
                     }
                 }
-                result.onSuccess { thumbnailFile = it }
+                result.onSuccess {
+                    thumbnailFile = it
+                    onThumbnailReady(it)
+                }
             } finally {
                 credential.fill('\u0000')
             }
         }
-    }
-    DisposableEffect(thumbnailFile) {
-        val active = thumbnailFile
-        onDispose { active?.let(factory::releasePreviewFile) }
     }
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onPreview),
