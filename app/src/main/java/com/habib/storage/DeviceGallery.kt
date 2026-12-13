@@ -2,6 +2,7 @@ package com.habib.storage
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -907,7 +909,7 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
             val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val queryArgs = Bundle().apply {
                     putInt(
-                        ContentResolver.QUERY_ARG_MATCH_TRASHED,
+                        MediaStore.QUERY_ARG_MATCH_TRASHED,
                         if (onlyTrashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE
                     )
                 }
