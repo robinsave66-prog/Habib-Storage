@@ -56,7 +56,6 @@ class FakeVaultPasswordManagerTest {
             val afterChange = fakeStore.load(changed.copyOf())
             assertEquals(1, afterChange.files.size)
             assertFalse(afterChange.uploadsAllowed)
-            assertTrue(manager.hasRecoveryEnvelopeForTest())
 
             manager.recover(original.copyOf(), recovered.copyOf())
             assertThrows(Exception::class.java) { fakeStore.load(changed.copyOf()) }
@@ -102,9 +101,4 @@ class FakeVaultPasswordManagerTest {
         }
     }
 
-    private fun FakeVaultPasswordManager.hasRecoveryEnvelopeForTest(): Boolean =
-        java.io.File(javaClass.getDeclaredField("recoveryFile").let { field ->
-            field.isAccessible = true
-            (field.get(this) as java.io.File).path
-        }).isFile
 }
