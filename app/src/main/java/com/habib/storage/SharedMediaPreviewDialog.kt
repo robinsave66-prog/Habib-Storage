@@ -156,21 +156,20 @@ fun SharedMediaPreviewDialog(
                         model = model, contentDescription = displayName,
                         modifier = Modifier.fillMaxSize().pointerInput(source, onSwipeNext, onSwipePrevious) {
                             var swipeDistance = 0f
-                            var swipeTriggered = false
                             detectTransformGestures { _, pan, zoom, _ ->
                                 val wasZoomed = scale > 1.02f
                                 scale = (scale * zoom).coerceIn(1f, 6f)
                                 if (scale > 1f) { offsetX += pan.x; offsetY += pan.y }
                                 else { offsetX = 0f; offsetY = 0f }
-                                if (!wasZoomed && scale <= 1.02f && zoom == 1f && !swipeTriggered) {
+                                if (!wasZoomed && scale <= 1.02f && zoom == 1f ) {
                                     swipeDistance += pan.x
-                                    val threshold = 72.dp.toPx()
+                                    val threshold = size.width * 0.18f
                                     if (swipeDistance >= threshold) {
-                                        swipeTriggered = true
                                         onSwipeNext?.invoke()
+                                        swipeDistance = 0f
                                     } else if (swipeDistance <= -threshold) {
-                                        swipeTriggered = true
                                         onSwipePrevious?.invoke()
+                                        swipeDistance = 0f
                                     }
                                 } else if (zoom != 1f || scale > 1.02f) {
                                     swipeDistance = 0f
