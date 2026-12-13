@@ -76,7 +76,7 @@ class VaultKeyDerivation(
     }
 
     companion object {
-        const val MIN_PASSPHRASE_CHARACTERS = 12
+        const val MIN_PASSPHRASE_CHARACTERS = 6
         const val KEY_LENGTH_BYTES = 32
         const val ITERATIONS = 3
         const val MEMORY_KIB = 65_536
