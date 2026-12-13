@@ -549,7 +549,9 @@ fun SharedMediaPreviewDialog(
                             }
                         }
                     }
-confirmVaultTransfer) {
+                }
+            }
+            if (confirmVaultTransfer) {
                 AlertDialog(
                     onDismissRequest = { confirmVaultTransfer = false },
                     title = { Text("Transfer to Vault?") },
