@@ -75,6 +75,8 @@ fun SharedMediaPreviewDialog(
     nextSource: PreviewMediaSource? = null,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    isInRecycleBin: Boolean = false,
+    onRestore: (() -> Unit)? = null,
     onSwipeNext: (() -> Unit)? = null,
     onSwipePrevious: (() -> Unit)? = null,
     footerText: String? = null,
@@ -488,45 +490,62 @@ fun SharedMediaPreviewDialog(
                     }
                     Text(displayName, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
-                            .background(Color(0xDD171717), RoundedCornerShape(18.dp))
-                            .padding(horizontal = 4.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ViewerAction(Icons.Default.Share, "Share", onShare)
-                        ViewerAction(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (isFavorite) "Favorited" else "Favorite", onFavorite)
-                        ViewerAction(Icons.Default.Edit, "Edit", onEdit)
-                        ViewerAction(Icons.Default.Delete, "Delete", onDelete)
-                        Box {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                IconButton(onClick = { moreExpanded = true }) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "More actions", tint = Color.White)
-                                }
-                                Text("More", color = Color.White, fontSize = 9.sp)
+                    if (isInRecycleBin) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
+                                .background(Color(0xDD171717), RoundedCornerShape(18.dp))
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = { onRestore?.invoke() }) {
+                                Text("Restore", color = Color(0xFF72D6A0), fontWeight = FontWeight.SemiBold)
                             }
-                            DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
-                                if (onCopy != null) DropdownMenuItem(
-                                    text = { Text("Copy") },
-                                    leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
-                                    onClick = { moreExpanded = false; onCopy() }
-                                )
-                                if (onMove != null) DropdownMenuItem(
-                                    text = { Text("Move") },
-                                    leadingIcon = { Icon(Icons.Default.DriveFileMove, null) },
-                                    onClick = { moreExpanded = false; onMove() }
-                                )
-                                if (onHide != null) DropdownMenuItem(
-                                    text = { Text("Hide") },
-                                    leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
-                                    onClick = { moreExpanded = false; if (!isVideo) confirmVaultTransfer = true }
-                                )
-                                if (onWallpaper != null && isImage) DropdownMenuItem(
-                                    text = { Text("Use as Wallpaper") },
-                                    leadingIcon = { Icon(Icons.Default.Wallpaper, null) },
-                                    onClick = { moreExpanded = false; onWallpaper() }
-                                )
+                            TextButton(onClick = { onDelete?.invoke() }) {
+                                Text("Delete permanently", color = Color(0xFFFF8A80), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
+                                .background(Color(0xDD171717), RoundedCornerShape(18.dp))
+                                .padding(horizontal = 4.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ViewerAction(Icons.Default.Share, "Share", onShare)
+                            ViewerAction(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (isFavorite) "Favorited" else "Favorite", onFavorite)
+                            ViewerAction(Icons.Default.Edit, "Edit", onEdit)
+                            ViewerAction(Icons.Default.Delete, "Delete", onDelete)
+                            Box {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    IconButton(onClick = { moreExpanded = true }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "More actions", tint = Color.White)
+                                    }
+                                    Text("More", color = Color.White, fontSize = 9.sp)
+                                }
+                                DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
+                                    if (onCopy != null) DropdownMenuItem(
+                                        text = { Text("Copy") },
+                                        leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                                        onClick = { moreExpanded = false; onCopy() }
+                                    )
+                                    if (onMove != null) DropdownMenuItem(
+                                        text = { Text("Move") },
+                                        leadingIcon = { Icon(Icons.Default.DriveFileMove, null) },
+                                        onClick = { moreExpanded = false; onMove() }
+                                    )
+                                    if (onHide != null) DropdownMenuItem(
+                                        text = { Text("Hide") },
+                                        leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
+                                        onClick = { moreExpanded = false; if (!isVideo) confirmVaultTransfer = true }
+                                    )
+                                    if (onWallpaper != null && isImage) DropdownMenuItem(
+                                        text = { Text("Use as Wallpaper") },
+                                        leadingIcon = { Icon(Icons.Default.Wallpaper, null) },
+                                        onClick = { moreExpanded = false; onWallpaper() }
+                                    )
+                                }
                             }
                         }
                     }

@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
@@ -111,10 +112,13 @@ class MainActivity : ComponentActivity() {
         }
         screenOffReceiverRegistered = true
         setContent {
-            if (appUnlocked) {
-                HabibStorageApp()
-            } else {
-                AppLockGate(onUnlocked = { appUnlocked = true })
+            Box(Modifier.fillMaxSize()) {
+                // Keep the active navigation and media-preview composition alive while locked.
+                HabibStorageApp(isAppLocked = !appUnlocked)
+                if (!appUnlocked) {
+                    BackHandler(enabled = true) { }
+                    AppLockGate(onUnlocked = { appUnlocked = true })
+                }
             }
         }
     }
@@ -352,7 +356,7 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
 }
 
 @Composable
-private fun HabibStorageApp() {
+private fun HabibStorageApp(isAppLocked: Boolean = false) {
     val backStack = remember { mutableStateListOf("Home") }
     var page by remember { mutableStateOf("Home") }
     var tab by remember { mutableIntStateOf(0) }
@@ -415,8 +419,8 @@ private fun HabibStorageApp() {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
                     "Home" -> HomeScreen { navigateTo(it) }
-                    "Gallery" -> GalleryScreen()
-                    "Folders" -> FoldersScreen()
+                    "Gallery" -> GalleryScreen(isAppLocked)
+                    "Folders" -> FoldersScreen(isAppLocked)
                     "Backup" -> BackupScreen { navigateTo(it) }
                     "Settings" -> SettingsScreen { navigateTo(it) }
                     "Cloud Accounts" -> CloudAccountsScreen()
@@ -546,10 +550,10 @@ private fun PageHeader(title: String, subtitle: String) {
 }
 
 @Composable
-private fun GalleryScreen() = DeviceGalleryScreen()
+private fun GalleryScreen(isAppLocked: Boolean = false) = DeviceGalleryScreen(isAppLocked = isAppLocked)
 
 @Composable
-private fun FoldersScreen() {
+private fun FoldersScreen(isAppLocked: Boolean = false) {
     var showManualFolders by remember { mutableStateOf(false) }
     if (showManualFolders) {
         Column(Modifier.fillMaxSize()) {
@@ -565,7 +569,7 @@ private fun FoldersScreen() {
             ManualFoldersScreen()
         }
     } else {
-        DeviceGalleryScreen(startInAlbums = true, onBrowseStorage = { showManualFolders = true })
+        DeviceGalleryScreen(startInAlbums = true, onBrowseStorage = { showManualFolders = true }, isAppLocked = isAppLocked)
     }
 }
 
