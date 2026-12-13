@@ -82,6 +82,7 @@ private val Green = Color(0xFF13B981)
 
 class MainActivity : ComponentActivity() {
     private var appUnlocked by mutableStateOf(false)
+    private var externalPickerInProgress = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,10 +95,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Keep the active app session while Android's system document picker is open. */
+    fun beginExternalPicker() {
+        externalPickerInProgress = true
+    }
+
+    /** Called after the user selects files or cancels the system picker. */
+    fun finishExternalPicker() {
+        externalPickerInProgress = false
+    }
+
     override fun onStop() {
-        // Require the independent App Lock credential whenever the app leaves
-        // the foreground, including returning after the device was locked.
-        appUnlocked = false
+        // ACTION_OPEN_DOCUMENT temporarily backgrounds this Activity. Do not
+        // destroy navigation or Vault state while that picker is active.
+        if (!externalPickerInProgress) appUnlocked = false
         super.onStop()
     }
 }
