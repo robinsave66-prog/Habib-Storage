@@ -64,14 +64,16 @@ class VaultFileManagerMutationTest {
 
     @Test
     fun requiredFoldersCannotBeDeletedAndNonEmptyFoldersNeedExplicitCleanup() {
-        val catalog = VaultCatalogMutations.createFolder(sampleCatalog(), "Pictures", "Family")
+        val withFamily = VaultCatalogMutations.createFolder(sampleCatalog(), "Pictures", "Family")
+        val catalog = VaultCatalogMutations.moveFile(withFamily, "photo-original", "Pictures/Family")
         assertThrows(IllegalArgumentException::class.java) {
             VaultCatalogMutations.deleteFolder(catalog, "Pictures", true)
         }
         assertThrows(IllegalArgumentException::class.java) {
             VaultCatalogMutations.deleteFolder(catalog, "Pictures/Family", false)
         }
-        val empty = VaultCatalogMutations.deleteFolder(catalog, "Pictures/Family", false)
+        val withoutFile = VaultCatalogMutations.removeLocalEntry(catalog, "photo-original")
+        val empty = VaultCatalogMutations.deleteFolder(withoutFile, "Pictures/Family", false)
         assertTrue("Pictures/Family" !in empty.folders)
         assertTrue(VaultCatalog.DEFAULT_FOLDERS.all { it in empty.folders })
     }
