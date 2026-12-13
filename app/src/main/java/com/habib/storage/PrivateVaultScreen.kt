@@ -41,6 +41,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,6 +57,9 @@ import kotlinx.coroutines.withContext
 private val VaultBlue = Color(0xFF0866E8)
 private val VaultInk = Color(0xFF17243A)
 private val VaultMuted = Color(0xFF718096)
+
+// Avoid several large encrypted images being decrypted at once while the user scrolls.
+private val vaultThumbnailSemaphore = Semaphore(permits = 2)
 
 @Composable
 fun VaultScreen() {
@@ -438,13 +444,15 @@ private fun VaultFileRow(
         if (isImage && activePassphrase != null && objectId != null) {
             val credential = activePassphrase.copyOf()
             try {
-                val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        factory.decryptImagePreview(
-                            objectId,
-                            previewExtensionForMime(file.encryptedMimeType),
-                            credential.copyOf()
-                        )
+                val result = vaultThumbnailSemaphore.withPermit {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            factory.decryptImagePreview(
+                                objectId,
+                                previewExtensionForMime(file.encryptedMimeType),
+                                credential.copyOf()
+                            )
+                        }
                     }
                 }
                 result.onSuccess { thumbnailFile = it }
@@ -465,7 +473,12 @@ private fun VaultFileRow(
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (thumbnailFile != null) {
                 AsyncImage(
-                    model = thumbnailFile,
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(thumbnailFile)
+                        // Decode a thumbnail-sized bitmap instead of the original full-resolution photo.
+                        .size(256, 256)
+                        .crossfade(false)
+                        .build(),
                     contentDescription = file.encryptedName,
                     modifier = Modifier.size(76.dp).clip(RoundedCornerShape(10.dp)),
                     contentScale = ContentScale.Crop
