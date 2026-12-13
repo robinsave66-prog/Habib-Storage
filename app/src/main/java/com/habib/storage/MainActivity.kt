@@ -334,7 +334,10 @@ private fun HabibStorageApp() {
     val activityContext = LocalContext.current
     MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold, background = Color(0xFFF7F9FE), surface = Color.White)) {
         BackHandler {
-            if (page != "Home") {
+            if (page == "Private Vault") {
+                page = "Gallery"
+                tab = 1
+            } else if (page != "Home") {
                 page = "Home"
                 tab = 0
             } else {
