@@ -2,8 +2,10 @@ package com.habib.storage
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.provider.DocumentsContract
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -61,6 +63,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,6 +110,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
     var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showUploadNotice by remember { mutableStateOf(false) }
     var showDeleteUnavailable by remember { mutableStateOf(false) }
+    var pendingFolderItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
+    var pendingFolderAction by remember { mutableStateOf<String?>(null) }
+    var galleryActionMessage by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val vaultImportFactory = remember(context) { com.habib.storage.cloud.AndroidVaultImportServiceFactory(context) }
     var sortOrder by remember { mutableStateOf("Newest") }
     var searchQuery by remember { mutableStateOf("") }
     var dateFilter by remember { mutableStateOf("All time") }
@@ -133,6 +141,29 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                 deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
             } else {
                 showDeleteUnavailable = true
+            }
+        }
+    }
+
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        val item = pendingFolderItem
+        val action = pendingFolderAction
+        pendingFolderItem = null
+        pendingFolderAction = null
+        if (treeUri != null && item != null && action != null) {
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { copyGalleryItemToFolder(context, item, treeUri) }
+                }
+                result.onSuccess {
+                    refreshKey++
+                    galleryActionMessage = if (action == "Move") {
+                        "Copy completed. Android will now ask permission to remove the original."
+                    } else "File copied successfully."
+                    if (action == "Move") requestDelete(listOf(item))
+                }.onFailure {
+                    galleryActionMessage = "Could not ${action.lowercase()} this file: ${it.message ?: "Unknown error"}"
+                }
             }
         }
     }
@@ -391,6 +422,14 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
             }
         }
     }
+    galleryActionMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { galleryActionMessage = null },
+            title = { Text("Gallery") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { galleryActionMessage = null }) { Text("OK") } }
+        )
+    }
     if (showDeleteUnavailable) {
         AlertDialog(
             onDismissRequest = { showDeleteUnavailable = false },
@@ -420,6 +459,85 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
             onSwipePrevious = {
                 val index = previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id }
                 previewItems.getOrNull(index - 1)?.let { previewItem = it }
+            },
+            onShare = {
+                runCatching {
+                    val mime = context.contentResolver.getType(item.uri) ?: if (item.isVideo) "video/*" else "image/*"
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = mime
+                        putExtra(Intent.EXTRA_STREAM, item.uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share ${item.name}"))
+                }.onFailure { galleryActionMessage = "Unable to share this file: ${it.message}" }
+            },
+            onFavorite = {
+                val prefs = context.getSharedPreferences("gallery_favorites", Context.MODE_PRIVATE)
+                val key = item.uri.toString()
+                val favorite = !prefs.getBoolean(key, false)
+                prefs.edit().putBoolean(key, favorite).apply()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching {
+                        val values = ContentValues().apply {
+                            put(MediaStore.MediaColumns.IS_FAVORITE, if (favorite) 1 else 0)
+                        }
+                        context.contentResolver.update(item.uri, values, null, null)
+                    }
+                }
+                galleryActionMessage = if (favorite) "Added to Favorites." else "Removed from Favorites."
+            },
+            onEdit = {
+                runCatching {
+                    val mime = context.contentResolver.getType(item.uri) ?: if (item.isVideo) "video/*" else "image/*"
+                    val edit = Intent(Intent.ACTION_EDIT).apply {
+                        setDataAndType(item.uri, mime)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(edit, "Edit ${item.name}"))
+                }.onFailure { galleryActionMessage = "No compatible editor was found: ${it.message}" }
+            },
+            onCopy = {
+                pendingFolderItem = item
+                pendingFolderAction = "Copy"
+                folderPicker.launch(null)
+            },
+            onMove = {
+                pendingFolderItem = item
+                pendingFolderAction = "Move"
+                folderPicker.launch(null)
+            },
+            onHide = {
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val input = context.contentResolver.openInputStream(item.uri)
+                                ?: throw IllegalStateException("Cannot read the selected media.")
+                            vaultImportFactory.enqueueLockedImport(
+                                source = input,
+                                displayName = item.name,
+                                mimeType = context.contentResolver.getType(item.uri),
+                                isVideo = item.isVideo
+                            )
+                        }
+                    }
+                    result.onSuccess {
+                        refreshKey++
+                        galleryActionMessage = "Encrypted transfer saved. It will be added to Vault/Photos or Vault/Videos when you next unlock Private Vault."
+                        requestDelete(listOf(item))
+                    }.onFailure {
+                        galleryActionMessage = "Vault transfer failed. The original file has not been deleted. ${it.message ?: ""}"
+                    }
+                }
+            },
+            onWallpaper = {
+                runCatching {
+                    val wallpaper = Intent(Intent.ACTION_ATTACH_DATA).apply {
+                        setDataAndType(item.uri, "image/*")
+                        putExtra("mimeType", "image/*")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(wallpaper, "Set as wallpaper"))
+                }.onFailure { galleryActionMessage = "Unable to open wallpaper selection: ${it.message}" }
             }
         )
     }
@@ -607,4 +725,31 @@ private fun formatGallerySize(bytes: Long): String {
         index++
     } while (value >= 1024.0 && index < units.lastIndex)
     return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
+}
+
+private fun copyGalleryItemToFolder(
+    context: Context,
+    item: DeviceMediaItem,
+    treeUri: Uri
+): Uri {
+    val resolver = context.contentResolver
+    val treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+    val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocumentId)
+    val mime = resolver.getType(item.uri) ?: if (item.isVideo) "video/*" else "image/*"
+    val target = DocumentsContract.createDocument(resolver, parentUri, mime, item.name)
+        ?: throw IllegalStateException("The selected folder did not create a destination file.")
+    try {
+        val input = resolver.openInputStream(item.uri)
+            ?: throw IllegalStateException("Cannot read the original media.")
+        val output = resolver.openOutputStream(target, "w")
+            ?: throw IllegalStateException("Cannot write to the selected folder.")
+        val copied = input.use { source -> output.use { destination -> source.copyTo(destination) } }
+        if (item.sizeBytes > 0L && copied != item.sizeBytes) {
+            throw IllegalStateException("The copied file size did not match the original.")
+        }
+        return target
+    } catch (failure: Exception) {
+        runCatching { DocumentsContract.deleteDocument(resolver, target) }
+        throw failure
+    }
 }
