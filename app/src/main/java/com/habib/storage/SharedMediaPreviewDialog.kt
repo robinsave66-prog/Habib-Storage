@@ -14,14 +14,10 @@ import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.input.pointer.calculatePan
-import androidx.compose.ui.input.pointer.calculateZoom
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -146,6 +142,8 @@ fun SharedMediaPreviewDialog(
                     var playbackSpeed by remember(source) { mutableFloatStateOf(1f) }
                     var videoZoom by remember(source) { mutableFloatStateOf(1f) }
                     var videoRotation by remember(source) { mutableFloatStateOf(0f) }
+                    var isFullscreen by remember(source) { mutableStateOf(false) }
+                    var playbackError by remember(source) { mutableStateOf<String?>(null) }
                     var speedMenuExpanded by remember(source) { mutableStateOf(false) }
                     var seekText by remember(source) { mutableStateOf<String?>(null) }
                     var seekLeft by remember(source) { mutableStateOf(false) }
@@ -210,6 +208,11 @@ fun SharedMediaPreviewDialog(
                                         start()
                                         isPlaying = true
                                     }
+                                    setOnErrorListener { _, what, extra ->
+                                        playbackError = "Video playback error ($what/$extra)"
+                                        isPlaying = false
+                                        true
+                                    }
                                     setOnCompletionListener {
                                         if (isLooping) {
                                             seekTo(0)
@@ -226,8 +229,22 @@ fun SharedMediaPreviewDialog(
                                 it.stopPlayback()
                                 player = null
                                 mediaPlayer = null
+                                if (isFullscreen) (context as? android.app.Activity)?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                             }
                         )
+                        if (playbackError != null) {
+                            Text(playbackError!!, color = Color.White, modifier = Modifier.align(Alignment.Center)
+                                .background(Color(0xCC8B0000), RoundedCornerShape(12.dp)).padding(16.dp))
+                        }
+                        if (controlsVisible && !isPlaying && playbackError == null) {
+                            FilledIconButton(
+                                onClick = { player?.start(); isPlaying = player != null },
+                                modifier = Modifier.align(Alignment.Center).size(68.dp),
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xCC0866E8), contentColor = Color.White)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Play video", modifier = Modifier.size(38.dp))
+                            }
+                        }
                         seekText?.let {
                             Text(it, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp,
                                 modifier = Modifier.align(if (seekLeft) Alignment.CenterStart else Alignment.CenterEnd)
@@ -244,6 +261,14 @@ fun SharedMediaPreviewDialog(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(onClick = { videoRotation = (videoRotation - 90f + 360f) % 360f }) {
                                         Text("↶", color = Color.White, fontSize = 22.sp)
+                                    }
+                                    IconButton(onClick = {
+                                        isFullscreen = !isFullscreen
+                                        (context as? android.app.Activity)?.requestedOrientation = if (isFullscreen)
+                                            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                                    }) {
+                                        Icon(if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, contentDescription = "Toggle fullscreen", tint = Color.White)
                                     }
                                     IconButton(onClick = { videoRotation = (videoRotation + 90f) % 360f }) {
                                         Text("↷", color = Color.White, fontSize = 22.sp)
@@ -284,7 +309,10 @@ fun SharedMediaPreviewDialog(
                                             val current = player ?: return@IconButton
                                             if (current.isPlaying) { current.pause(); isPlaying = false }
                                             else { current.start(); isPlaying = true }
-                                        }) { Text(if (isPlaying) "Ⅱ" else "▶", color = Color.White, fontSize = 22.sp) }
+                                        }) {
+                                            Icon(if (isPlaying) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled,
+                                                contentDescription = if (isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(34.dp))
+                                        }
                                         IconButton(onClick = {
                                             val target = ((player?.currentPosition ?: positionMs) + 10_000).coerceAtMost(durationMs)
                                             player?.seekTo(target); positionMs = target
@@ -330,55 +358,41 @@ fun SharedMediaPreviewDialog(
                     var offsetX by remember(source) { mutableFloatStateOf(0f) }
                     var offsetY by remember(source) { mutableFloatStateOf(0f) }
                     var rotation by remember(source) { mutableFloatStateOf(0f) }
-                    val swipeOffset = remember(source) { Animatable(0f) }
+                    var swipeOffset by remember(source) { mutableFloatStateOf(0f) }
+                    val swipeScope = rememberCoroutineScope()
                     val model: Any = previewSourceModel(source)
                     val previousModel = previousSource?.let { previewSourceModel(it) }
                     val nextModel = nextSource?.let { previewSourceModel(it) }
                     Box(
                         Modifier.fillMaxSize()
                             .pointerInput(source, previousSource, nextSource, scale) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                    var dragDistance = 0f
-                                    val zoomedAtStart = scale > 1.02f
-                                    do {
-                                        val event = awaitPointerEvent()
-                                        val pressed = event.changes.filter { it.pressed }
-                                        if (pressed.size >= 2) {
-                                            val zoomChange = event.calculateZoom()
-                                            val panChange = event.calculatePan()
-                                            scale = (scale * zoomChange).coerceIn(1f, 6f)
-                                            if (scale > 1f) {
-                                                offsetX += panChange.x
-                                                offsetY += panChange.y
-                                            } else {
-                                                offsetX = 0f
-                                                offsetY = 0f
-                                            }
-                                            event.changes.forEach { it.consume() }
-                                        } else if (pressed.size == 1) {
-                                            val change = pressed.first()
-                                            val delta = change.positionChange()
-                                            if (zoomedAtStart || scale > 1.02f) {
-                                                offsetX += delta.x
-                                                offsetY += delta.y
-                                            } else if (kotlin.math.abs(delta.x) > kotlin.math.abs(delta.y) * 0.8f) {
-                                                dragDistance += delta.x
-                                                swipeOffset.snapTo(dragDistance)
-                                            }
+                                if (scale <= 1.02f) {
+                                    detectHorizontalDragGestures(
+                                        onHorizontalDrag = { change, dragAmount ->
                                             change.consume()
+                                            swipeOffset = (swipeOffset + dragAmount).coerceIn(-size.width.toFloat(), size.width.toFloat())
+                                        },
+                                        onDragEnd = {
+                                            val distance = swipeOffset
+                                            if (kotlin.math.abs(distance) >= size.width * 0.22f) {
+                                                if (distance > 0f) onSwipeNext?.invoke() else onSwipePrevious?.invoke()
+                                            }
+                                            swipeScope.launch {
+                                                val animation = Animatable(swipeOffset)
+                                                animation.animateTo(0f, animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f)) {
+                                                    swipeOffset = value
+                                                }
+                                                swipeOffset = 0f
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            swipeScope.launch {
+                                                val animation = Animatable(swipeOffset)
+                                                animation.animateTo(0f, animationSpec = spring()) { swipeOffset = value }
+                                                swipeOffset = 0f
+                                            }
                                         }
-                                    } while (event.changes.any { it.pressed })
-                                    if (!zoomedAtStart && scale <= 1.02f &&
-                                        kotlin.math.abs(dragDistance) >= size.width * 0.22f
-                                    ) {
-                                        val target = if (dragDistance > 0f) size.width.toFloat() else -size.width.toFloat()
-                                        swipeOffset.animateTo(target, animationSpec = tween(durationMillis = 135))
-                                        if (dragDistance > 0f) onSwipeNext?.invoke() else onSwipePrevious?.invoke()
-                                        swipeOffset.snapTo(0f)
-                                    } else {
-                                        swipeOffset.animateTo(0f, animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f))
-                                    }
+                                    )
                                 }
                             }
                             .pointerInput(source) {
@@ -391,7 +405,7 @@ fun SharedMediaPreviewDialog(
                                 model = nextModel, contentDescription = "Next photo",
                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                                    translationX = -size.width + swipeOffset.value
+                                    translationX = -size.width + swipeOffset
                                 }
                             )
                         } else if (swipeOffset.value < 0f && previousModel != null) {
@@ -399,7 +413,7 @@ fun SharedMediaPreviewDialog(
                                 model = previousModel, contentDescription = "Previous photo",
                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                                    translationX = size.width + swipeOffset.value
+                                    translationX = size.width + swipeOffset
                                 }
                             )
                         }
@@ -409,7 +423,7 @@ fun SharedMediaPreviewDialog(
                             modifier = Modifier.fillMaxSize().graphicsLayer {
                                 scaleX = scale
                                 scaleY = scale
-                                translationX = if (scale > 1.02f) offsetX else swipeOffset.value
+                                translationX = if (scale > 1.02f) offsetX else swipeOffset
                                 translationY = offsetY
                                 rotationZ = rotation
                             }
