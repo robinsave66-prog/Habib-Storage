@@ -95,7 +95,7 @@ class PendingVaultImportStore(context: Context) {
                 pendingFile(id) // validates the UUID and canonical parent
                 FileInputStream(file).use { encryptedFile ->
                     val nonce = ByteArray(NONCE_BYTES)
-                    encryptedFile.readFully(nonce)
+                    DataInputStream(encryptedFile).readFully(nonce)
                     val cipher = Cipher.getInstance(TRANSFORMATION).apply {
                         init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, nonce))
                     }
