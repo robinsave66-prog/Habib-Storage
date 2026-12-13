@@ -48,7 +48,7 @@ private fun isValidVaultFolderPath(path: String): Boolean =
     path.isNotBlank() && path.length <= 1024 && !path.startsWith("/") &&
         !path.endsWith("/") && path.split('/').all { segment ->
             segment.isNotBlank() && segment != "." && segment != ".." &&
-                segment.none { it == '\\\\' || it == '\\u0000' }
+                segment.none { it == '\\' || it == '\u0000' }
         }
 
 data class VaultCatalogFile(
@@ -142,7 +142,7 @@ object VaultCatalogMutations {
     fun createFolder(catalog: VaultCatalog, parentPath: String?, name: String): VaultCatalog {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty() && cleanName.length <= 80)
-        require(cleanName.none { it == '/' || it == '\\\\' || it == '\\u0000' })
+        require(cleanName.none { it == '/' || it == '\\' || it == '\u0000' })
         val path = listOfNotNull(parentPath?.takeIf { it.isNotBlank() }, cleanName).joinToString("/")
         require(isValidVaultFolderPath(path))
         require(path !in catalog.folders) { "A folder with this name already exists." }
