@@ -3,6 +3,7 @@ package com.habib.storage
 import android.os.Bundle
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
@@ -329,7 +330,32 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
 private fun HabibStorageApp() {
     var page by remember { mutableStateOf("Home") }
     var tab by remember { mutableIntStateOf(0) }
+    var showExitConfirmation by remember { mutableStateOf(false) }
     MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold, background = Color(0xFFF7F9FE), surface = Color.White)) {
+        BackHandler {
+            if (page != "Home") {
+                page = "Home"
+                tab = 0
+            } else {
+                showExitConfirmation = true
+            }
+        }
+        if (showExitConfirmation) {
+            AlertDialog(
+                onDismissRequest = { showExitConfirmation = false },
+                title = { Text("Exit Habib Storage?") },
+                text = { Text("Are you sure you want to close the app?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showExitConfirmation = false
+                        (LocalContext.current as? ComponentActivity)?.finish()
+                    }) { Text("Yes, exit") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showExitConfirmation = false }) { Text("No, stay") }
+                }
+            )
+        }
         Scaffold(
             containerColor = Color(0xFFF7F9FE),
             bottomBar = {
