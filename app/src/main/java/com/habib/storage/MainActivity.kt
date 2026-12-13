@@ -503,28 +503,21 @@ private fun GalleryScreen() = DeviceGalleryScreen()
 @Composable
 private fun FoldersScreen() {
     var showManualFolders by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Phone Folders", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(
-                    if (showManualFolders) "Browse other folders with Android permission"
-                    else "Photo and video folders detected automatically",
-                    color = Muted,
-                    fontSize = 10.sp
-                )
+    if (showManualFolders) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Device storage", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showManualFolders = false }) {
+                    Text("Media folders", color = Blue, fontSize = 11.sp)
+                }
             }
-            TextButton(onClick = { showManualFolders = !showManualFolders }) {
-                Text(if (showManualFolders) "Auto folders" else "Other folders", color = Blue)
-            }
+            ManualFoldersScreen()
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (showManualFolders) ManualFoldersScreen() else DeviceGalleryScreen(startInAlbums = true)
-        }
+    } else {
+        DeviceGalleryScreen(startInAlbums = true, onBrowseStorage = { showManualFolders = true })
     }
 }
 
