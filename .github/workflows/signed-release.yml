@@ -1,6 +1,9 @@
 name: Signed Release APK (Manual Only)
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       source_branch:
