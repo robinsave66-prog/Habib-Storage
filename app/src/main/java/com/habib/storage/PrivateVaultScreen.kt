@@ -797,6 +797,9 @@ private fun VaultFileRow(
     var thumbnailFile by remember(file.fileId) { mutableStateOf(cachedThumbnail) }
     LaunchedEffect(file.fileId, sessionPassphrase, cachedThumbnail) {
         thumbnailFile = cachedThumbnail
+        // A cached decrypted thumbnail is already ready. Do not decrypt it again:
+        // the duplicate result could be released while the row is displaying it.
+        if (cachedThumbnail != null) return@LaunchedEffect
         val isImage = file.encryptedMimeType?.startsWith("image/") == true
         val activePassphrase = sessionPassphrase
         val objectId = file.localEncryptedObjectId
