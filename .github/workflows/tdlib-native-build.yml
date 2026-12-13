@@ -1,0 +1,87 @@
+name: Build Telegram TDLib Android Native Libraries
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/telegram-tdlib-foundation
+    paths:
+      - ".github/workflows/tdlib-native-build.yml"
+      - "docs/TELEGRAM_TDLIB_ANDROID.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tdlib-native-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-tdlib:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout Habib Storage
+        uses: actions/checkout@v4
+
+      - name: Set pinned TDLib source revision
+        id: pins
+        shell: bash
+        run: |
+          echo "tdlib_commit=13dc0eb1222c037858df722cb0141ec436bb23b2" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout official TDLib source
+        uses: actions/checkout@v4
+        with:
+          repository: tdlib/td
+          ref: ${{ steps.pins.outputs.tdlib_commit }}
+          path: tdlib-source
+
+      - name: Verify upstream revision and version
+        working-directory: tdlib-source
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ steps.pins.outputs.tdlib_commit }}"
+          grep -q '1.8.72' td/telegram/Version.h || grep -R -q '1.8.72' td/telegram
+
+      - name: Build official TDLib Android Java/JNI package
+        working-directory: tdlib-source/example/android
+        shell: bash
+        run: |
+          docker buildx build \
+            --platform linux/amd64 \
+            --build-arg COMMIT_HASH=${{ steps.pins.outputs.tdlib_commit }} \
+            --output type=local,dest="$GITHUB_WORKSPACE/tdlib-output" \
+            .
+
+      - name: Verify native libraries and Java bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s tdlib-output/tdlib.zip
+          mkdir -p tdlib-verified
+          unzip -q tdlib-output/tdlib.zip -d tdlib-verified
+          find tdlib-verified -type f | sort
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            test -n "$(find tdlib-verified -path "*/$abi/libtdjni.so" -type f -print -quit)"
+          done
+          test -n "$(find tdlib-verified -name Client.java -type f -print -quit)"
+          test -n "$(find tdlib-verified -name TdApi.java -type f -print -quit)"
+          sha256sum tdlib-output/tdlib.zip > tdlib-output/SHA256SUMS
+          {
+            echo "TDLib commit: ${{ steps.pins.outputs.tdlib_commit }}"
+            echo "TDLib version: 1.8.72"
+            echo "Verified ABIs: arm64-v8a, armeabi-v7a, x86_64"
+            cat tdlib-output/SHA256SUMS
+          } > tdlib-output/BUILD-VERIFICATION.txt
+
+      - name: Upload verified TDLib package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Habib-Storage-TDLib-1.8.72-Android
+          path: |
+            tdlib-output/tdlib.zip
+            tdlib-output/SHA256SUMS
+            tdlib-output/BUILD-VERIFICATION.txt
+          if-no-files-found: error
+          retention-days: 90
