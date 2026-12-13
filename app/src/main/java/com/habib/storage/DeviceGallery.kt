@@ -523,8 +523,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false) {
                     }
                     result.onSuccess {
                         refreshKey++
-                        galleryActionMessage = "Encrypted transfer saved. It will be added to Vault/Photos or Vault/Videos when you next unlock Private Vault."
-                        requestDelete(listOf(item))
+                        galleryActionMessage = "Encrypted transfer saved. It will be added to Vault/Photos or Vault/Videos when you next unlock Private Vault. The original remains in Gallery until you verify the Vault copy."
                     }.onFailure {
                         galleryActionMessage = "Vault transfer failed. The original file has not been deleted. ${it.message ?: ""}"
                     }
