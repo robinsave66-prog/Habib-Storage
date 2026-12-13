@@ -18,6 +18,36 @@ import org.junit.Test
 
 class FakeVaultPasswordManagerTest {
     @Test
+    fun emptyFakeVaultCanChangeAndRecoverItsPassword() {
+        val root = Files.createTempDirectory("fake-vault-empty-password").toFile()
+        val original = "original vault credential".toCharArray()
+        val first = "first fake password".toCharArray()
+        val second = "second fake password".toCharArray()
+        val third = "third fake password".toCharArray()
+        try {
+            EncryptedVaultCatalogStore(File(root, "catalog.enc")).save(VaultCatalog(), original.copyOf())
+            val manager = FakeVaultPasswordManager(root)
+            manager.create(original.copyOf(), first.copyOf())
+            manager.change(original.copyOf(), first.copyOf(), second.copyOf())
+            manager.recover(original.copyOf(), third.copyOf())
+            val fake = EncryptedVaultCatalogStore(File(root, "decoy_catalog.enc"), uploadsAllowedIfNew = false)
+                .load(third.copyOf())
+            assertTrue(fake.files.isEmpty())
+            assertFalse(fake.uploadsAllowed)
+            assertThrows(Exception::class.java) {
+                EncryptedVaultCatalogStore(File(root, "decoy_catalog.enc"), uploadsAllowedIfNew = false)
+                    .load(second.copyOf())
+            }
+        } finally {
+            original.fill('\\u0000')
+            first.fill('\\u0000')
+            second.fill('\\u0000')
+            third.fill('\\u0000')
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun changeAndOriginalPasswordRecoveryReencryptCatalogAndEveryLocalObject() {
         val root = Files.createTempDirectory("fake-vault-password-manager").toFile()
         val original = "original credential 2026".toCharArray()
