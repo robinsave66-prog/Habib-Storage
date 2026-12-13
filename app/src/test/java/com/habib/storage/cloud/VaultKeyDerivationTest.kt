@@ -46,8 +46,15 @@ class VaultKeyDerivationTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
-    fun rejectsShortPassphrase() {
-        derivation.deriveKey("short".toCharArray(), derivation.createHeader())
+    fun rejectsPassphraseShorterThanSixCharacters() {
+        derivation.deriveKey("12345".toCharArray(), derivation.createHeader())
+    }
+
+    @Test
+    fun acceptsSixCharacterPassphrase() {
+        val key = derivation.deriveKey("123456".toCharArray(), derivation.createHeader())
+        assertEqualsKeyLength(key)
+        key.fill(0)
     }
 
     @Test(expected = IllegalArgumentException::class)
