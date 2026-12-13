@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
@@ -111,10 +112,13 @@ class MainActivity : ComponentActivity() {
         }
         screenOffReceiverRegistered = true
         setContent {
-            if (appUnlocked) {
+            Box(Modifier.fillMaxSize()) {
+                // Keep the active navigation and media-preview composition alive while locked.
                 HabibStorageApp()
-            } else {
-                AppLockGate(onUnlocked = { appUnlocked = true })
+                if (!appUnlocked) {
+                    BackHandler(enabled = true) { }
+                    AppLockGate(onUnlocked = { appUnlocked = true })
+                }
             }
         }
     }
