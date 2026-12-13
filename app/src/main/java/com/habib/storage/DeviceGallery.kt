@@ -11,14 +11,17 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -118,10 +121,17 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     }
     var selectedTab by remember { mutableStateOf(if (startInAlbums) "Albums" else "Photos") }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
+
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var previewItems by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    BackHandler(enabled = selectedTab == "Albums" && selectedAlbum != null) {
+        selectedAlbum = null
+        selectionMode = false
+        selectedMediaKeys = emptySet()
+    }
     var showUploadNotice by remember { mutableStateOf(false) }
     var showDeleteUnavailable by remember { mutableStateOf(false) }
     var pendingDeleteConfirmationTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
@@ -524,6 +534,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                 val key = "${item.isVideo}-${item.id}"
                                 if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
                                 else { previewItems = sortedVisibleMedia; previewItem = item }
+                            },
+                            onItemLongClick = { item ->
+                                val key = "${item.isVideo}-${item.id}"
+                                selectionMode = true
+                                selectedMediaKeys = selectedMediaKeys + key
                             }
                         )
                     }
@@ -589,6 +604,11 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                         val key = "${item.isVideo}-${item.id}"
                                         if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
                                         else { previewItems = sortedAlbumMedia; previewItem = item }
+                                    },
+                                    onItemLongClick = { item ->
+                                        val key = "${item.isVideo}-${item.id}"
+                                        selectionMode = true
+                                        selectedMediaKeys = selectedMediaKeys + key
                                     }
                                 )
                             }
@@ -621,29 +641,6 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                             Text("Saved here without moving originals", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
                                         }
                                         AsyncImage(model = favoriteMedia.firstOrNull()?.uri, contentDescription = null,
-                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
-                                    }
-                                }
-                            }
-                            item(key = "recycle-bin-virtual-folder") {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__recycle_bin__" },
-                                    shape = RoundedCornerShape(18.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF1E8)),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                                ) {
-                                    Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .88f)),
-                                            contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFD66A32), modifier = Modifier.size(27.dp))
-                                        }
-                                        Spacer(Modifier.width(11.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                            Text("${trashMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
-                                            Text("Restore or permanently delete", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
-                                        }
-                                        AsyncImage(model = trashMedia.firstOrNull()?.uri, contentDescription = null,
                                             modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
                                     }
                                 }
@@ -692,6 +689,29 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                                 color = Color(0xFF718096), fontSize = 10.sp, maxLines = 1)
                                         }
                                         AsyncImage(model = albumItems.firstOrNull()?.uri, contentDescription = null,
+                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
+                                    }
+                                }
+                            }
+                            item(key = "recycle-bin-virtual-folder") {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__recycle_bin__" },
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF1E8)),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                                ) {
+                                    Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .88f)),
+                                            contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFD66A32), modifier = Modifier.size(27.dp))
+                                        }
+                                        Spacer(Modifier.width(11.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            Text("${trashMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
+                                            Text("Restore or permanently delete", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
+                                        }
+                                        AsyncImage(model = trashMedia.firstOrNull()?.uri, contentDescription = null,
                                             modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
                                     }
                                 }
@@ -859,12 +879,14 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
     }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun DeviceMediaGrid(
     media: List<DeviceMediaItem>,
     videoImageLoader: ImageLoader,
     selectionMode: Boolean,
     selectedKeys: Set<String>,
-    onItemClick: (DeviceMediaItem) -> Unit
+    onItemClick: (DeviceMediaItem) -> Unit,
+    onItemLongClick: (DeviceMediaItem) -> Unit
 ) {
     val context = LocalContext.current
     LazyVerticalGrid(
@@ -889,7 +911,10 @@ private fun DeviceMediaGrid(
                 val key = "${item.isVideo}-${item.id}"
                 val selected = key in selectedKeys
                 Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp))
-                    .background(Color(0xFFE8EEF7)).clickable { onItemClick(item) }) {
+                    .background(Color(0xFFE8EEF7)).combinedClickable(
+                        onClick = { onItemClick(item) },
+                        onLongClick = { onItemLongClick(item) }
+                    )) {
                     if (item.isVideo) {
                         AsyncImage(model = ImageRequest.Builder(context).data(item.uri).videoFrameMillis(1_000).crossfade(true).build(),
                             imageLoader = videoImageLoader, contentDescription = item.name,

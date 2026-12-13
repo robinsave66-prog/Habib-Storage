@@ -362,7 +362,13 @@ private fun HabibStorageApp(isAppLocked: Boolean = false) {
     var tab by remember { mutableIntStateOf(0) }
     val activityContext = LocalContext.current
     val navigateTo: (String) -> Unit = { destination ->
-        if (destination != page) {
+        if (destination == "Home") {
+            // Home is the navigation root: discard visited-page history so Back exits the app.
+            backStack.clear()
+            backStack.add("Home")
+            page = "Home"
+            tab = 0
+        } else if (destination != page) {
             backStack.add(destination)
             page = destination
             tab = when (destination) {
@@ -400,10 +406,17 @@ private fun HabibStorageApp(isAppLocked: Boolean = false) {
                     val icons = listOf(Icons.Default.Home, Icons.Default.Photo, Icons.Default.Folder, Icons.Default.CloudUpload, Icons.Default.Settings)
                     names.forEachIndexed { i, name ->
                         NavigationBarItem(
-                            selected = tab == i,
+                            selected = if (i == 0) page == "Home" else tab == i,
                             onClick = { navigateTo(name) },
                             icon = { Icon(icons[i], contentDescription = name) },
-                            label = { Text(name, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+                            label = { Text(name, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Blue,
+                                selectedTextColor = Blue,
+                                indicatorColor = Blue.copy(alpha = 0.12f),
+                                unselectedIconColor = Muted,
+                                unselectedTextColor = Muted
+                            )
                         )
                     }
                 }
@@ -1332,7 +1345,7 @@ private fun UploadScreen() {
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         val resolver = context.contentResolver
-        selectedFiles = uris.map { uri ->
+        val newlySelectedFiles = uris.map { uri ->
             try {
                 resolver.takePersistableUriPermission(
                     uri,
@@ -1355,6 +1368,8 @@ private fun UploadScreen() {
             }
             SelectedLocalFile(uri, displayName, sizeBytes)
         }
+        // Add More must append to the current upload session instead of replacing it.
+        selectedFiles = (selectedFiles + newlySelectedFiles).distinctBy { it.uri }
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
