@@ -55,6 +55,53 @@ class AppLockRepository(context: Context) {
         }
     }
 
+    /** Change App Lock only after authenticating the current App Lock password. */
+    fun changePassword(current: CharArray, next: CharArray, confirmation: CharArray) {
+        try {
+            require(next.contentEquals(confirmation)) { "Passwords do not match." }
+            require(next.size >= MIN_PASSWORD_LENGTH) {
+                "App password must contain at least $MIN_PASSWORD_LENGTH characters."
+            }
+            if (!verifySecret(current, KEY_SALT, KEY_VERIFIER, APP_LOCK_CONTEXT)) {
+                throw SecurityException("Current App Lock password is incorrect.")
+            }
+            val existingRecovery = generateRecoveryCode()
+            persistCredentials(next, existingRecovery)
+        } finally {
+            current.fill('\u0000')
+            next.fill('\u0000')
+            confirmation.fill('\u0000')
+        }
+    }
+
+    /** Disables App Lock only after verifying its current password. */
+    fun disable(password: CharArray) {
+        try {
+            if (!verifySecret(password, KEY_SALT, KEY_VERIFIER, APP_LOCK_CONTEXT)) {
+                throw SecurityException("Current App Lock password is incorrect.")
+            }
+            val saved = preferences.edit()
+                .remove(KEY_SALT)
+                .remove(KEY_VERIFIER)
+                .remove(KEY_RECOVERY_SALT)
+                .remove(KEY_RECOVERY_VERIFIER)
+                .putBoolean(KEY_BIOMETRIC_ENABLED, false)
+                .commit()
+            check(saved) { "Unable to disable App Lock securely." }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    fun isBiometricEnabled(): Boolean =
+        isConfigured() && preferences.getBoolean(KEY_BIOMETRIC_ENABLED, false)
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        check(isConfigured()) { "Set an App Lock password before enabling fingerprint unlock." }
+        val saved = preferences.edit().putBoolean(KEY_BIOMETRIC_ENABLED, enabled).commit()
+        check(saved) { "Unable to save biometric setting." }
+    }
+
     /**
      * Replaces only the App Lock password after validating the one-time recovery
      * code. A fresh recovery code is returned; the previous code is invalidated.
@@ -178,6 +225,7 @@ class AppLockRepository(context: Context) {
         private const val KEY_VERIFIER = "verifier_v1"
         private const val KEY_RECOVERY_SALT = "recovery_salt_v1"
         private const val KEY_RECOVERY_VERIFIER = "recovery_verifier_v1"
+        private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled_v1"
         private const val APP_LOCK_CONTEXT = "HabibStorage/AppEntryLock/v1"
         private const val RECOVERY_CONTEXT = "HabibStorage/AppEntryLockRecovery/v1"
     }
