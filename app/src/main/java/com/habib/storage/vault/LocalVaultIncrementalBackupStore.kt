@@ -88,6 +88,21 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             val recoveryEnvelope = ensureRecoveryEnvelope(
                 backupFolder, snapshotDir, pass.copyOf(), code.copyOf(), crypto
             )
+            val latest = runCatching { newestCompleteManifest(backupFolder) }.getOrNull()
+            if (latest != null) {
+                val currentCatalogDigest = sha256(snapshotCatalog)
+                try {
+                    val sameObjectSet = latest.objects.map { it.id }.toSet() == ids
+                    if (sameObjectSet && latest.catalogDigest.contentEquals(currentCatalogDigest)) {
+                        return Result(ids.size, 0, 0L, latest.generation)
+                    }
+                } finally {
+                    currentCatalogDigest.fill(0)
+                    latest.catalogDigest.fill(0)
+                    latest.recoveryDigest.fill(0)
+                    latest.objects.forEach { it.digest.fill(0) }
+                }
+            }
             val catalogGeneration = System.currentTimeMillis().coerceAtLeast(1L)
             val catalogName = "catalog-$catalogGeneration-${UUID.randomUUID()}.enc"
             val catalogDoc = copyVerifiedDocument(snapshotCatalog, backupFolder, catalogName)
