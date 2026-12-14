@@ -527,7 +527,7 @@ internal fun DeviceGalleryScreen(
                         if (vaultImportMode) {
                             Button(
                                 onClick = {
-                                    val selectedUris = selectionCandidates
+                                    val selectedUris = media
                                         .filter { it.mediaKey in selectedMediaKeys }
                                         .map { it.uri }
                                         .distinct()
