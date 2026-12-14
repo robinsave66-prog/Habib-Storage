@@ -47,12 +47,12 @@ The generated bindings and native libraries are CI build inputs, not committed g
 
 ## Current implementation status
 
-The pinned TDLib 1.8.72 native package has been built and verified for all four ABIs. This change wires the generated Java bindings and JNI libraries into Android CI so the app build compiles and packages them. A concrete one-account TDLib adapter and authorization-state mapper are now present. The adapter handles TDLib initialization, isolated database/files directories, phone/code, QR, email verification, 2-step password, registration, logout, and session close. It emits Ready only from TDLib's AuthorizationStateReady update. It does not yet provide a login screen, an Android Keystore-backed TelegramDatabaseKeyProvider implementation, or live device-tested sign-in.
+The pinned TDLib 1.8.72 native package has been built and verified for all four ABIs. This change wires the generated Java bindings and JNI libraries into Android CI so the app build compiles and packages them. A concrete one-account TDLib adapter and authorization-state mapper are now present. The adapter handles TDLib initialization, isolated database/files directories, phone/code, QR, email verification, 2-step password, registration, logout, and session close. It emits Ready only from TDLib's AuthorizationStateReady update. A concrete Android Keystore-backed TelegramDatabaseKeyProvider is now implemented in the follow-up key-storage change. Login UI and live device-tested sign-in are still outstanding.
 
 ## Adapter and credential wiring
 
 - Construct one TdLibTelegramPersonalAccountClient for each CloudAccount UUID.
-- Supply a TelegramDatabaseKeyProvider that returns a fresh per-account database key from Android Keystore-backed storage. Do not use SharedPreferences or a hard-coded key. The concrete secure key provider is a separate required step before production sign-in.
+- Supply AndroidKeystoreTelegramDatabaseKeyProvider(context), which creates a random 256-bit key per account, wraps it with a non-exportable Android Keystore AES-GCM key, and stores only authenticated ciphertext in app-private storage. Do not use SharedPreferences or a hard-coded key. See docs/TELEGRAM_KEY_STORAGE.md. Physical-device persistence and TDLib reopen tests remain required before production sign-in.
 - Register a TelegramAuthorizationState listener before start(). The app must show the state to the user and call the matching action only when appropriate.
 - WaitingForRegistration carries the terms text and minimum age. Registration must pass explicit termsAccepted=true when TDLib supplied terms; do not silently accept.
 - TelegramApiCredentials.fromBuildConfig() reads TELEGRAM_API_ID and TELEGRAM_API_HASH injected into Gradle from GitHub Actions secrets. If the values are missing or malformed, construction fails safely rather than attempting login.
@@ -63,4 +63,4 @@ The pinned TDLib 1.8.72 native package has been built and verified for all four 
 
 - Added unit coverage for phone/code, QR, email, password, registration/terms, ready, logout/closing, and internal TDLib-parameter initialization state mapping.
 - Android CI must pass on the current branch before this stage is considered verified.
-- Physical-device JNI loading, a real Telegram sign-in, Keystore key-provider implementation, login UI, and multi-account lifecycle/recovery tests remain open gates.
+- Physical-device JNI loading, Keystore persistence/reopen validation, a real Telegram sign-in, login UI, and multi-account lifecycle/recovery tests remain open gates.
