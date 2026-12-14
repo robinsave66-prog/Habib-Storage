@@ -216,11 +216,11 @@ class AndroidVaultImportServiceFactory(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val collection = when (mediaKind) {
                     com.habib.storage.vault.VaultGalleryMediaKind.IMAGE ->
-                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                     com.habib.storage.vault.VaultGalleryMediaKind.VIDEO ->
-                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                     com.habib.storage.vault.VaultGalleryMediaKind.AUDIO ->
-                        MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                        MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 }
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
@@ -240,6 +240,18 @@ class AndroidVaultImportServiceFactory(context: Context) {
                         staged.openEncrypted(objectId).use { encrypted ->
                             VaultFileCrypto().decrypt(encrypted, destination, vaultPassphrase.copyOf())
                         }
+                    }
+                    val actualSize = appContext.contentResolver.query(
+                        uri,
+                        arrayOf(MediaStore.MediaColumns.SIZE),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getLong(0) else -1L
+                    } ?: -1L
+                    if (actualSize != file.originalSizeBytes) {
+                        throw IllegalStateException("The Gallery copy size could not be verified; the Vault original was kept.")
                     }
                     val published = ContentValues().apply {
                         put(MediaStore.MediaColumns.IS_PENDING, 0)
@@ -283,6 +295,9 @@ class AndroidVaultImportServiceFactory(context: Context) {
                         VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
                     }
                     output.fd.sync()
+                }
+                if (destination.length() != file.originalSizeBytes) {
+                    throw IllegalStateException("The Gallery copy size could not be verified; the Vault original was kept.")
                 }
                 MediaScannerConnection.scanFile(
                     appContext,
