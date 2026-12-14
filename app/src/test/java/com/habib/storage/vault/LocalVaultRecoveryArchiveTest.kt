@@ -38,11 +38,11 @@ class LocalVaultRecoveryArchiveTest {
         val archive = ByteArrayOutputStream()
         val exported = LocalVaultRecoveryArchive(sourceRoot, VaultKind.ORIGINAL)
             .export(archive, password.copyOf())
-        assertEquals(3, exported.fileCount)
+        assertEquals(4, exported.fileCount)
 
         val restored = LocalVaultRecoveryArchive(targetRoot, VaultKind.ORIGINAL)
             .restore(ByteArrayInputStream(archive.toByteArray()), password.copyOf())
-        assertEquals(3, restored.fileCount)
+        assertEquals(4, restored.fileCount)
 
         assertFalse(restored.usedRecoveryCode)
         val recoveredCatalog = EncryptedVaultCatalogStore(File(targetRoot, "catalog.enc"))
