@@ -1,0 +1,102 @@
+package com.habib.storage.cloud
+
+import com.habib.storage.vault.VaultCatalogFile
+import com.habib.storage.vault.VaultDestinationCopy
+import com.habib.storage.vault.VaultRemoteCopyStatus
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class VaultDestinationProjectionTest {
+    private fun account(
+        id: String,
+        provider: CloudProvider = CloudProvider.TELEGRAM,
+        enabled: Boolean = true,
+        state: CloudConnectionState = CloudConnectionState.CONNECTED
+    ) = CloudAccount(
+        id = id,
+        provider = provider,
+        displayName = id,
+        enabled = enabled,
+        connectionState = state
+    )
+
+    private fun file(id: String, vararg copies: VaultDestinationCopy) = VaultCatalogFile(
+        fileId = id,
+        encryptedName = "$id.jpg",
+        createdAtEpochMillis = 1L,
+        originalSizeBytes = 100L,
+        encryptedObjectSizeBytes = 110L,
+        destinations = copies.toList()
+    )
+
+    private fun verified(accountId: String, size: Long) = VaultDestinationCopy(
+        accountId = accountId,
+        remoteObjectId = "opaque-$accountId",
+        status = VaultRemoteCopyStatus.VERIFIED,
+        uploadedBytes = size,
+        actualRemoteSizeBytes = size,
+        lastVerifiedAtEpochMillis = 10L
+    )
+
+    @Test
+    fun eachAccountShowsOnlyItsOwnVerifiedCopies() {
+        val sections = buildVaultDestinationSections(
+            accounts = listOf(account("tg-1"), account("drive-1", CloudProvider.GOOGLE_DRIVE)),
+            files = listOf(
+                file("shared", verified("tg-1", 120L), verified("drive-1", 130L)),
+                file("telegram-only", verified("tg-1", 50L))
+            )
+        )
+
+        val telegram = sections.single { it.account.id == "tg-1" }
+        val drive = sections.single { it.account.id == "drive-1" }
+        assertEquals(listOf("shared", "telegram-only"), telegram.files.map { it.fileId })
+        assertEquals(170L, telegram.storedBytes)
+        assertEquals(listOf("shared"), drive.files.map { it.fileId })
+        assertEquals(130L, drive.storedBytes)
+    }
+
+    @Test
+    fun pendingFailedAndUnverifiedCopiesAreNotCountedAsStored() {
+        val sections = buildVaultDestinationSections(
+            accounts = listOf(account("tg-1")),
+            files = listOf(
+                file("queued", VaultDestinationCopy("tg-1", null, VaultRemoteCopyStatus.QUEUED)),
+                file("failed", VaultDestinationCopy("tg-1", null, VaultRemoteCopyStatus.FAILED)),
+                file("not-verified", VaultDestinationCopy(
+                    "tg-1", "remote", VaultRemoteCopyStatus.VERIFIED,
+                    actualRemoteSizeBytes = null, lastVerifiedAtEpochMillis = null
+                ))
+            )
+        )
+
+        assertEquals(0, sections.single().verifiedFileCount)
+        assertEquals(0L, sections.single().storedBytes)
+    }
+
+    @Test
+    fun disabledAndDisconnectedAccountsAreHidden() {
+        val sections = buildVaultDestinationSections(
+            accounts = listOf(
+                account("enabled"),
+                account("disabled", enabled = false),
+                account("offline", state = CloudConnectionState.DISCONNECTED)
+            ),
+            files = emptyList()
+        )
+
+        assertEquals(listOf("enabled"), sections.map { it.account.id })
+    }
+
+    @Test
+    fun connectedAccountWithoutCopiesStillHasAnEmptySection() {
+        val sections = buildVaultDestinationSections(
+            accounts = listOf(account("empty-drive", CloudProvider.GOOGLE_DRIVE)),
+            files = emptyList()
+        )
+
+        assertEquals(1, sections.size)
+        assertEquals(0, sections.single().verifiedFileCount)
+        assertEquals(0L, sections.single().storedBytes)
+    }
+}
