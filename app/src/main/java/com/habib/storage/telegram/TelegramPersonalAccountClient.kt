@@ -43,12 +43,15 @@ data class TelegramSessionLocation(
 sealed interface TelegramAuthorizationState {
     data object WaitingForPhoneNumber : TelegramAuthorizationState
     data object WaitingForCode : TelegramAuthorizationState
-
-    /** QR link to render as a QR code and approve from an already logged-in Telegram app. */
-    data class WaitingForQrCode(val loginLink: String, val expiresAtEpochSeconds: Long) :
+    data class WaitingForEmailAddress(val allowAppleId: Boolean, val allowGoogleId: Boolean) :
+        TelegramAuthorizationState
+    data class WaitingForEmailCode(val emailPattern: String, val codeLength: Int) :
         TelegramAuthorizationState
 
-    /** Telegram may still require this if the account has two-step verification enabled. */
+    /** TDLib supplies a tg:// link; its expiry is not exposed by this TDLib update. */
+    data class WaitingForQrCode(val loginLink: String, val expiresAtEpochSeconds: Long = 0L) :
+        TelegramAuthorizationState
+
     data object WaitingForPassword : TelegramAuthorizationState
     data object WaitingForRegistration : TelegramAuthorizationState
     data object Ready : TelegramAuthorizationState
@@ -57,20 +60,26 @@ sealed interface TelegramAuthorizationState {
     data class Failed(val reason: String) : TelegramAuthorizationState
 }
 
+/** Supplies a per-account database key from a secure store; never persist it in preferences. */
+fun interface TelegramDatabaseKeyProvider {
+    fun getOrCreateKey(accountId: String): ByteArray
+}
+
 /**
- * Boundary implemented by the TDLib adapter. Each instance must own exactly one
- * Telegram account/session; it must never share a TDLib database between accounts.
- *
- * Supported sign-in methods:
- * 1. Phone number followed by Telegram's authentication code.
- * 2. QR login approved from an already logged-in Telegram app (Settings > Devices > Scan QR).
+ * Boundary implemented by the TDLib adapter. Each instance owns exactly one
+ * Telegram account/session and must never share a TDLib database between accounts.
  */
 interface TelegramPersonalAccountClient {
+    fun setAuthorizationStateListener(listener: (TelegramAuthorizationState) -> Unit)
     suspend fun start(credentials: TelegramApiCredentials, location: TelegramSessionLocation)
     suspend fun submitPhoneNumber(phoneNumber: String)
     suspend fun submitAuthenticationCode(code: String)
+    suspend fun submitEmailAddress(emailAddress: String)
+    suspend fun submitEmailCode(code: String)
+    suspend fun registerUser(firstName: String, lastName: String)
     suspend fun requestQrCodeAuthentication()
     suspend fun submitTwoStepVerificationPassword(password: CharArray)
     suspend fun logOut()
+    /** Closes the TDLib client while preserving its on-disk session for later recovery. */
     fun close()
 }
