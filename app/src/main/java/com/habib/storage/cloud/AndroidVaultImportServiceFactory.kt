@@ -127,11 +127,15 @@ class AndroidVaultImportServiceFactory(context: Context) {
             originalPasswordManager.recoverInterruptedMigration()
             val originalFile = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL))
             if (!originalFile.isFile) {
+                LocalVaultRecoveryArchive(privateRoot(), VaultKind.ORIGINAL).recoverInterruptedRestore()
                 return OpenedPrivateVault(
                     openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true),
                     VaultKind.ORIGINAL
                 )
             }
+            // A stale marker must not prevent opening a valid existing Vault; the
+            // recovery path itself still refuses to overwrite inconsistent data.
+            runCatching { LocalVaultRecoveryArchive(privateRoot(), VaultKind.ORIGINAL).recoverInterruptedRestore() }
             runCatching {
                 openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true)
             }.getOrNull()?.let { return OpenedPrivateVault(it, VaultKind.ORIGINAL) }
