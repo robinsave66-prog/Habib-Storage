@@ -89,6 +89,10 @@ class EncryptedCloudMediaCacheTest {
             cache.putRange(key(), CloudMediaByteRange(4, 8), 8, "video/mp4",
                 ByteArrayInputStream(byteArrayOf(5, 6)), password.copyOf())
         }
+        assertThrows(Exception::class.java) {
+            cache.putRange(key(objectId = "oversized-response"), CloudMediaByteRange(0, 4), 4, "video/mp4",
+                ByteArrayInputStream(byteArrayOf(1, 2, 3, 4, 5)), password.copyOf())
+        }
         assertThrows(IllegalArgumentException::class.java) {
             cache.putRange(key(), CloudMediaByteRange(4, 8), 9, "video/mp4",
                 ByteArrayInputStream(byteArrayOf(5, 6, 7, 8)), password.copyOf())
