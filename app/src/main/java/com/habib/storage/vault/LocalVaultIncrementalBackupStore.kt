@@ -347,11 +347,11 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         parsed.drop(2).forEach { it.first.delete() }
         folder.listFiles().filter {
             it.isFile && it.name?.startsWith("manifest-") == true &&
-                it.name?.endsWith(".bin") == true && it.name !in keepManifestNames
+                it.name?.endsWith(".bin") == true && it.name.orEmpty() !in keepManifestNames
         }.forEach { it.delete() }
         folder.listFiles().filter {
             it.isFile && it.name?.startsWith("catalog-") == true &&
-                it.name.endsWith(".enc") && it.name !in keepCatalogNames
+                it.name?.endsWith(".enc") == true && it.name.orEmpty() !in keepCatalogNames
         }.forEach { it.delete() }
         objectFolder.listFiles().filter {
             it.isFile && it.name?.endsWith(".vault") == true &&
