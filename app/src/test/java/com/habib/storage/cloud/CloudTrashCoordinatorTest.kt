@@ -199,3 +199,17 @@ class CloudTrashCoordinatorTest {
         }
     }
 }
+
+private fun trashItemForTest(
+    account: CloudAccount,
+    trashId: String,
+    originalId: String
+) = CloudTrashItem(
+    accountId = account.id,
+    provider = account.provider,
+    trashItemId = trashId,
+    originalRemoteObjectId = originalId,
+    displayName = "provider-confirmed item.jpg",
+    sizeBytes = 1024L,
+    deletedAtEpochMillis = 100L
+)
