@@ -61,7 +61,7 @@ sealed interface TelegramAuthorizationState {
         TelegramAuthorizationState
 
     data object WaitingForPassword : TelegramAuthorizationState
-    data object WaitingForRegistration : TelegramAuthorizationState
+    data class WaitingForRegistration(val termsOfServiceText: String?, val minimumAge: Int, val showPopup: Boolean) : TelegramAuthorizationState
     data object Ready : TelegramAuthorizationState
     data object LoggingOut : TelegramAuthorizationState
     data object Closed : TelegramAuthorizationState
@@ -84,7 +84,7 @@ interface TelegramPersonalAccountClient {
     suspend fun submitAuthenticationCode(code: String)
     suspend fun submitEmailAddress(emailAddress: String)
     suspend fun submitEmailCode(code: String)
-    suspend fun registerUser(firstName: String, lastName: String)
+    suspend fun registerUser(firstName: String, lastName: String, termsAccepted: Boolean)
     suspend fun requestQrCodeAuthentication()
     suspend fun submitTwoStepVerificationPassword(password: CharArray)
     suspend fun logOut()
