@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.activity.ComponentActivity
 import androidx.fragment.app.FragmentActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -114,7 +115,7 @@ class MainActivity : FragmentActivity() {
             registerReceiver(screenOffReceiver, screenOffFilter)
         }
         screenOffReceiverRegistered = true
-        appUnlocked = !AppLockRepository(this).isConfigured()
+        appUnlocked = AppLockRepository(this).isDisabledByUser()
         setContent {
             Box(Modifier.fillMaxSize()) {
                 // Keep the active navigation and media-preview composition alive while locked.
