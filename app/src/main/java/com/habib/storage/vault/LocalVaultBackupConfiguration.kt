@@ -6,6 +6,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.nio.charset.StandardCharsets
+import java.nio.CharBuffer
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -34,7 +35,8 @@ internal class LocalVaultBackupConfiguration(context: Context) {
         }
         require(vaultPassphrase.size in 6..128) { "Vault password is invalid." }
         val recoveryCode = createRecoveryCode()
-        val passBytes = String(vaultPassphrase).toByteArray(StandardCharsets.UTF_8)
+        val encodedPassword = StandardCharsets.UTF_8.encode(CharBuffer.wrap(vaultPassphrase))
+        val passBytes = ByteArray(encodedPassword.remaining()).also(encodedPassword::get)
         val codeBytes = recoveryCode.toByteArray(StandardCharsets.US_ASCII)
         try {
             val encryptedPass = encrypt(passBytes)
@@ -48,6 +50,7 @@ internal class LocalVaultBackupConfiguration(context: Context) {
             return recoveryCode
         } finally {
             passBytes.fill(0)
+            if (encodedPassword.hasArray()) encodedPassword.array().fill(0)
             codeBytes.fill(0)
             vaultPassphrase.fill('\u0000')
         }
