@@ -190,6 +190,17 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
      * backup is not duplicated into a second temporary archive on the phone.
      */
     fun restore(treeUri: Uri, passwordOrRecoveryCode: CharArray): LocalVaultRecoveryArchive.RestoreResult {
+        try {
+            return restoreInternal(treeUri, passwordOrRecoveryCode)
+        } finally {
+            passwordOrRecoveryCode.fill('\\u0000')
+        }
+    }
+
+    private fun restoreInternal(
+        treeUri: Uri,
+        passwordOrRecoveryCode: CharArray
+    ): LocalVaultRecoveryArchive.RestoreResult {
         require(treeUri.scheme == "content" &&
             treeUri.authority == "com.android.externalstorage.documents" &&
             treeUri.path?.contains("/tree/") == true) {
