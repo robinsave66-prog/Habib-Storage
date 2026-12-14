@@ -129,4 +129,51 @@ class VaultRecycleBinCatalogTest {
             VaultCatalogMutations.restoreFromRecycleBin(VaultCatalog(), "missing")
         }
     }
+    @Test
+    fun permanentRemovalOnlyReleasesObjectsNoLongerReferencedAnywhereLocally() {
+        val activeShared = VaultCatalogFile(
+            fileId = "active-copy",
+            encryptedName = "active",
+            createdAtEpochMillis = 1L,
+            originalSizeBytes = 1L,
+            encryptedObjectSizeBytes = 2L,
+            localEncryptedObjectId = "shared-object"
+        )
+        val deletedShared = activeShared.copy(fileId = "deleted-copy")
+        val deletedUnique = activeShared.copy(fileId = "deleted-unique", localEncryptedObjectId = "unique-object")
+        val catalog = VaultCatalog(
+            files = listOf(activeShared),
+            recycleBin = listOf(
+                VaultRecycleBinEntry(deletedShared, null, 2L),
+                VaultRecycleBinEntry(deletedUnique, null, 3L)
+            )
+        )
+
+        val candidates = VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterRecycleBinRemoval(
+            catalog,
+            setOf("deleted-copy", "deleted-unique")
+        )
+        assertEquals(setOf("unique-object"), candidates)
+
+        val remaining = VaultCatalogMutations.removeFromRecycleBin(catalog, "deleted-unique")
+        assertEquals(listOf("deleted-copy"), remaining.recycleBin.map { it.file.fileId })
+        assertEquals(setOf("shared-object"), VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterRecycleBinRemoval(
+            catalog.copy(recycleBin = listOf(VaultRecycleBinEntry(deletedShared, null, 2L))),
+            setOf("deleted-copy")
+        ))
+    }
+
+    @Test
+    fun removingUnknownRecycleBinEntryFailsClosed() {
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.removeFromRecycleBin(VaultCatalog(), "missing")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterRecycleBinRemoval(
+                VaultCatalog(),
+                setOf("missing")
+            )
+        }
+    }
+
 }
