@@ -40,6 +40,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
@@ -87,14 +91,14 @@ private val Muted = Color(0xFF718096)
 private val Pale = Color(0xFFF3F7FF)
 private val Green = Color(0xFF13B981)
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private var appUnlocked by mutableStateOf(false)
     private var externalPickerInProgress = false
     private var screenOffReceiverRegistered = false
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF && AppLockRepository(this@MainActivity).isConfigured()) {
                 // Lock the app when the device screen turns off; ordinary app switching is unaffected.
                 appUnlocked = false
             }
@@ -111,10 +115,11 @@ class MainActivity : ComponentActivity() {
             registerReceiver(screenOffReceiver, screenOffFilter)
         }
         screenOffReceiverRegistered = true
+        appUnlocked = AppLockRepository(this).isDisabledByUser()
         setContent {
             Box(Modifier.fillMaxSize()) {
                 // Keep the active navigation and media-preview composition alive while locked.
-                HabibStorageApp(isAppLocked = !appUnlocked)
+                HabibStorageApp(isAppLocked = !appUnlocked, onAppLockDisabled = { appUnlocked = true })
                 if (!appUnlocked) {
                     BackHandler(enabled = true) { }
                     AppLockGate(onUnlocked = { appUnlocked = true })
@@ -147,6 +152,7 @@ class MainActivity : ComponentActivity() {
 private fun AppLockGate(onUnlocked: () -> Unit) {
     val context = LocalContext.current
     val repository = remember(context) { AppLockRepository(context) }
+    val activity = context as? FragmentActivity
     var configured by remember(repository) { mutableStateOf(repository.isConfigured()) }
     var recoveryMode by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
@@ -334,6 +340,31 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
                                 )
                             }
                         }
+                        if (configured && repository.isBiometricEnabled() && activity != null && !recoveryMode) {
+                            TextButton(enabled = !busy, onClick = {
+                                val status = BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                                if (status != BiometricManager.BIOMETRIC_SUCCESS) {
+                                    error = "Fingerprint authentication is unavailable. Use your App Lock password."
+                                } else {
+                                    val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(context),
+                                        object : BiometricPrompt.AuthenticationCallback() {
+                                            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                                onUnlocked()
+                                            }
+                                            override fun onAuthenticationError(code: Int, errString: CharSequence) {
+                                                error = errString.toString()
+                                            }
+                                        })
+                                    val info = BiometricPrompt.PromptInfo.Builder()
+                                        .setTitle("Unlock Habib Storage")
+                                        .setSubtitle("Authenticate to enter the app. Private Vault still requires its own password.")
+                                        .setNegativeButtonText("Use App Password")
+                                        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                                        .build()
+                                    prompt.authenticate(info)
+                                }
+                            }) { Text("Use Fingerprint") }
+                        }
                         if (configured) {
                             TextButton(
                                 onClick = {
@@ -356,7 +387,7 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
 }
 
 @Composable
-private fun HabibStorageApp(isAppLocked: Boolean = false) {
+private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () -> Unit = {}) {
     val backStack = remember { mutableStateListOf("Home") }
     var page by remember { mutableStateOf("Home") }
     var tab by remember { mutableIntStateOf(0) }
@@ -436,6 +467,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false) {
                     "Folders" -> FoldersScreen(isAppLocked)
                     "Backup" -> BackupScreen { navigateTo(it) }
                     "Settings" -> SettingsScreen { navigateTo(it) }
+                    "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
                     "Cloud Accounts" -> CloudAccountsScreen()
                     "Upload Manager" -> UploadScreen()
                     "Private Vault" -> VaultScreen()
@@ -1516,7 +1548,7 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
             )
             rows.forEach { item ->
                 Card(Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
-                    navigate(when (item.first) { "Cloud Accounts" -> "Cloud Accounts"; "Private Vault" -> "Private Vault"; else -> "Backup" })
+                    navigate(when (item.first) { "Cloud Accounts" -> "Cloud Accounts"; "Private Vault" -> "Private Vault"; "Security & Privacy" -> "Security & Privacy"; else -> "Backup" })
                 }, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
                     Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(item.second, null, tint = Blue); Spacer(Modifier.width(12.dp))

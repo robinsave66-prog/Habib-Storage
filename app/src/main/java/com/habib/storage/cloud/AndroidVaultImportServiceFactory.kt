@@ -17,6 +17,8 @@ data class OpenedPrivateVault(val catalog: VaultCatalog, val kind: VaultKind)
 class AndroidVaultImportServiceFactory(context: Context) {
     private val appContext = context.applicationContext
     private val pendingImports = PendingVaultImportStore(appContext)
+    private val fakePasswordManager by lazy { FakeVaultPasswordManager(privateRoot()) }
+    private val originalPasswordManager by lazy { OriginalVaultPasswordManager(privateRoot()) }
 
     fun create(kind: VaultKind = VaultKind.ORIGINAL): VaultImportService {
         val root = privateRoot()
@@ -52,12 +54,17 @@ class AndroidVaultImportServiceFactory(context: Context) {
         source: InputStream,
         displayName: String,
         mimeType: String?,
-        isVideo: Boolean
+        isVideo: Boolean,
+        isAudio: Boolean = false
     ): String = pendingImports.enqueue(
         source = source,
         displayName = displayName,
         mimeType = mimeType,
-        folder = if (isVideo) PendingVaultImportStore.VIDEOS_FOLDER else PendingVaultImportStore.PHOTOS_FOLDER
+        folder = when {
+            isVideo -> PendingVaultImportStore.VIDEOS_FOLDER
+            isAudio -> PendingVaultImportStore.AUDIO_FOLDER
+            else -> PendingVaultImportStore.PICTURES_FOLDER
+        }
     )
 
     fun pendingImportCount(): Int = pendingImports.pendingCount()
@@ -106,6 +113,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
     /** Password routing: either credential opens only its matching encrypted catalogue. */
     fun openByPassword(vaultPassphrase: CharArray): OpenedPrivateVault {
         try {
+            originalPasswordManager.recoverInterruptedMigration()
             val originalFile = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL))
             if (!originalFile.isFile) {
                 return OpenedPrivateVault(
@@ -117,6 +125,9 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true)
             }.getOrNull()?.let { return OpenedPrivateVault(it, VaultKind.ORIGINAL) }
 
+            // Only repair the Fake namespace after Original authentication failed;
+            // a Fake Vault recovery issue must never prevent access to Original Vault.
+            fakePasswordManager.recoverInterruptedMigration()
             val fakeFile = File(privateRoot(), catalogFileName(VaultKind.FAKE))
             if (fakeFile.isFile) {
                 runCatching {
@@ -129,26 +140,30 @@ class AndroidVaultImportServiceFactory(context: Context) {
         }
     }
 
-    /** Creates the separate decoy catalogue only after the Original Vault password is verified. */
-    fun createFakeVault(originalPassphrase: CharArray, fakePassphrase: CharArray) {
-        try {
-            require(fakePassphrase.size >= 6) { "Fake Vault password must contain at least 6 characters." }
-            require(!originalPassphrase.contentEquals(fakePassphrase)) {
-                "The two Vault passwords must be different."
-            }
-            val originalFile = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL))
-            require(originalFile.isFile) { "Create the Original Vault before setting up the second Vault." }
-            EncryptedVaultCatalogStore(originalFile, VaultFileCrypto()).load(originalPassphrase.copyOf())
-            val fakeFile = File(privateRoot(), catalogFileName(VaultKind.FAKE))
-            check(!fakeFile.exists()) { "The second Vault has already been created." }
-            EncryptedVaultCatalogStore(fakeFile, VaultFileCrypto(), uploadsAllowedIfNew = false).save(
-                VaultCatalog(uploadsAllowed = false),
-                fakePassphrase.copyOf()
-            )
-        } finally {
-            originalPassphrase.fill('\u0000')
-            fakePassphrase.fill('\u0000')
-        }
+    /** Change the Original Vault password after re-encrypting its catalogue and local objects. */
+    fun changeOriginalVaultPassword(currentPassphrase: CharArray, newPassphrase: CharArray) =
+        OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
+
+    /** Creates the separate decoy catalogue only after the Original password is verified. */
+    fun createFakeVault(originalPassphrase: CharArray, fakePassphrase: CharArray) =
+        fakePasswordManager.create(originalPassphrase, fakePassphrase)
+
+    /** Change the Fake Vault password after authenticating both vault credentials. */
+    fun changeFakeVaultPassword(
+        originalPassphrase: CharArray,
+        currentFakePassphrase: CharArray,
+        newFakePassphrase: CharArray
+    ) = fakePasswordManager.change(originalPassphrase, currentFakePassphrase, newFakePassphrase)
+
+    /** Recover a forgotten Fake Vault password using the Original Vault credential. */
+    fun recoverFakeVaultPassword(
+        originalPassphrase: CharArray,
+        newFakePassphrase: CharArray
+    ) = fakePasswordManager.recover(originalPassphrase, newFakePassphrase)
+
+    fun hasFakeVaultRecovery(): Boolean {
+        fakePasswordManager.recoverInterruptedMigration()
+        return File(privateRoot(), FAKE_RECOVERY_FILE).isFile
     }
 
     fun saveCatalog(
@@ -171,7 +186,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
 
     fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile
 
-    fun hasFakeVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.FAKE)).isFile
+    fun hasFakeVault(): Boolean {
+        fakePasswordManager.recoverInterruptedMigration()
+        return File(privateRoot(), catalogFileName(VaultKind.FAKE)).isFile
+    }
 
     private fun catalogFileName(kind: VaultKind): String =
         if (kind == VaultKind.ORIGINAL) CATALOG_FILE else FAKE_CATALOG_FILE
@@ -364,6 +382,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
         const val CATALOG_FILE = "catalog.enc"
         const val FAKE_CATALOG_FILE = "decoy_catalog.enc"
         const val FAKE_STAGED_DIRECTORY = "decoy_staged"
+        const val FAKE_RECOVERY_FILE = "decoy_recovery.enc"
         const val PREVIEW_DIRECTORY = "private_vault_previews"
         const val ABANDONED_PREVIEW_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         private val activePreviewPaths: MutableSet<String> =

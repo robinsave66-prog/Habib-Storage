@@ -108,11 +108,21 @@ private data class DeviceMediaItem(
     val sizeBytes: Long,
     val dateAdded: Long,
     val isVideo: Boolean,
+    val isAudio: Boolean = false,
     val isTrashed: Boolean = false
-)
+) {
+    val mediaKey: String get() = "${if (isVideo) "video" else if (isAudio) "audio" else "image"}-$id"
+}
 
 @Composable
-internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage: (() -> Unit)? = null, isAppLocked: Boolean = false) {
+internal fun DeviceGalleryScreen(
+    startInAlbums: Boolean = false,
+    onBrowseStorage: (() -> Unit)? = null,
+    isAppLocked: Boolean = false,
+    vaultImportTargetFolder: String? = null,
+    onVaultImportSelected: ((List<Uri>, String) -> Unit)? = null,
+    onCancelVaultImport: (() -> Unit)? = null
+) {
     val context = LocalContext.current
     val videoImageLoader = remember(context) {
         ImageLoader.Builder(context)
@@ -124,13 +134,18 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
 
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var previewItems by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
-    var selectionMode by remember { mutableStateOf(false) }
+    val vaultImportMode = vaultImportTargetFolder != null && onVaultImportSelected != null
+    var selectionMode by remember(vaultImportMode) { mutableStateOf(vaultImportMode) }
     var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    BackHandler(enabled = selectedTab == "Albums" && selectedAlbum != null) {
-        selectedAlbum = null
-        selectionMode = false
-        selectedMediaKeys = emptySet()
+    BackHandler(enabled = vaultImportMode || (selectedTab == "Albums" && selectedAlbum != null)) {
+        if (vaultImportMode && selectedAlbum == null) {
+            onCancelVaultImport?.invoke()
+        } else {
+            selectedAlbum = null
+            selectionMode = vaultImportMode
+            selectedMediaKeys = emptySet()
+        }
     }
     var showUploadNotice by remember { mutableStateOf(false) }
     var showDeleteUnavailable by remember { mutableStateOf(false) }
@@ -206,14 +221,14 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             val succeededTargets = targets.filterNot { it in failed }
             val activePreview = previewItem
             val activePreviewWasRemoved = activePreview != null && succeededTargets.any {
-                it.isVideo == activePreview.isVideo && it.id == activePreview.id
+                it.uri == activePreview.uri
             }
             if (activePreviewWasRemoved) {
                 val currentIndex = previewItems.indexOfFirst {
-                    it.isVideo == activePreview!!.isVideo && it.id == activePreview!!.id
+                    it.uri == activePreview!!.uri
                 }.coerceAtLeast(0)
                 val remainingPreviewItems = previewItems.filterNot { candidate ->
-                    succeededTargets.any { it.isVideo == candidate.isVideo && it.id == candidate.id }
+                    succeededTargets.any { it.uri == candidate.uri }
                 }
                 previewItems = remainingPreviewItems
                 previewItem = remainingPreviewItems.getOrNull(currentIndex.coerceAtMost(remainingPreviewItems.lastIndex))
@@ -366,20 +381,29 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(if (startInAlbums) "Folders" else "Gallery", modifier = Modifier.weight(1f),
-                fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
-            if (!startInAlbums) TextButton(onClick = {
-                selectionMode = !selectionMode
-                if (!selectionMode) selectedMediaKeys = emptySet()
-            }) { Text(if (selectionMode) "Done" else "Select", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold) }
-            IconButton(onClick = { searchExpanded = !searchExpanded; if (!searchExpanded) searchQuery = "" }) {
-                Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF17243A))
+            if (vaultImportMode) {
+                TextButton(onClick = { onCancelVaultImport?.invoke() }) { Text("Cancel", color = Color(0xFF0866E8)) }
             }
-            IconButton(onClick = { showGalleryMore = !showGalleryMore }) {
-                Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = Color(0xFF17243A))
+            Text(if (vaultImportMode) "Add from Gallery" else if (startInAlbums) "Folders" else "Gallery",
+                modifier = Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
+            if (vaultImportMode) {
+                if (onBrowseStorage != null) TextButton(onClick = onBrowseStorage) {
+                    Text("Browse files", color = Color(0xFF0866E8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                if (!startInAlbums) TextButton(onClick = {
+                    selectionMode = !selectionMode
+                    if (!selectionMode) selectedMediaKeys = emptySet()
+                }) { Text(if (selectionMode) "Done" else "Select", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold) }
+                IconButton(onClick = { searchExpanded = !searchExpanded; if (!searchExpanded) searchQuery = "" }) {
+                    Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF17243A))
+                }
+                IconButton(onClick = { showGalleryMore = !showGalleryMore }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = Color(0xFF17243A))
+                }
             }
         }
-        if (showGalleryMore) {
+        if (showGalleryMore && !vaultImportMode) {
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 12.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { refreshKey++; showGalleryMore = false }) { Text("Refresh") }
@@ -401,7 +425,13 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
         if (!startInAlbums) {
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly) {
-                listOf("Photos", "Videos", "Albums").forEach { tab ->
+                val availableTabs = when (vaultImportTargetFolder?.substringBefore('/')) {
+                    "Pictures" -> listOf("Photos", "Albums")
+                    "Videos" -> listOf("Videos", "Albums")
+                    "Audio" -> listOf("Audio", "Albums")
+                    else -> listOf("Photos", "Videos", "Audio", "Albums")
+                }
+                availableTabs.forEach { tab ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         TextButton(onClick = { selectedTab = tab; selectedAlbum = null }) {
                             Text(tab, fontSize = 14.sp,
@@ -418,7 +448,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(52.dp),
                 singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = Color(0xFF17243A)),
-                placeholder = { Text(if (startInAlbums) "Search folders" else "Search photos, videos and albums") })
+                placeholder = { Text(if (startInAlbums) "Search folders" else "Search photos, videos, audio and albums") })
         }
 
         if (!hasAccess) {
@@ -445,7 +475,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Limited media access: some photos or videos may be hidden.",
+                        "Limited media access: some photos, videos or audio files may be hidden.",
                         modifier = Modifier.weight(1f),
                         color = Color(0xFF8A5A00),
                         fontSize = 11.sp
@@ -471,8 +501,9 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                     it.album.contains(searchQuery.trim(), ignoreCase = true)
             }
             val visibleMedia = when (selectedTab) {
-                "Photos" -> filteredMedia.filterNot { it.isVideo }
+                "Photos" -> filteredMedia.filter { !it.isVideo && !it.isAudio }
                 "Videos" -> filteredMedia.filter { it.isVideo }
+                "Audio" -> filteredMedia.filter { it.isAudio }
                 else -> emptyList()
             }
             val sortedVisibleMedia = when (sortOrder) {
@@ -481,37 +512,76 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                 else -> visibleMedia.sortedByDescending { it.dateAdded }
             }
             val selectionCandidates = when {
+                vaultImportMode && selectedTab == "Albums" && selectedAlbum == "__recycle_bin__" -> emptyList()
                 selectedTab == "Albums" && selectedAlbum == "__recycle_bin__" -> filteredTrashMedia
                 selectedTab == "Albums" && selectedAlbum == "__favorites__" -> favoriteMedia
                 selectedTab == "Albums" && selectedAlbum != null -> filteredMedia.filter { it.album == selectedAlbum }
                 else -> sortedVisibleMedia
+            }.filter { item ->
+                when (vaultImportTargetFolder?.substringBefore('/')) {
+                    "Pictures" -> !item.isVideo && !item.isAudio
+                    "Videos" -> item.isVideo
+                    "Audio" -> item.isAudio
+                    else -> true
+                }
             }
             if (selectionMode && (selectedTab != "Albums" || selectedAlbum != null)) {
+                val selectedImportUris = media
+                    .filter { it.mediaKey in selectedMediaKeys }
+                    .map { it.uri }
+                    .distinct()
+                val selectedCount = if (vaultImportMode) selectedImportUris.size else selectedMediaKeys.size
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    Text("${selectedMediaKeys.size} selected", color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (selectedCount == 0 && vaultImportMode) "Tap one or more items to select" else "$selectedCount selected",
+                        color = Color(0xFF17243A),
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = {
-                            val keys = selectionCandidates.map { "${it.isVideo}-${it.id}" }.toSet()
-                            selectedMediaKeys = if (keys.all { it in selectedMediaKeys }) selectedMediaKeys - keys else selectedMediaKeys + keys
-                        }) { Text("Select all", color = Color(0xFF0866E8), maxLines = 1) }
-                        if (selectedAlbum == "__recycle_bin__") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = {
-                                requestRestore(trashMedia.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
+                                val keys = selectionCandidates.map { it.mediaKey }.toSet()
+                                selectedMediaKeys = if (keys.isNotEmpty() && keys.all { it in selectedMediaKeys }) {
+                                    selectedMediaKeys - keys
+                                } else {
+                                    selectedMediaKeys + keys
+                                }
+                            }) { Text("Select all", color = Color(0xFF0866E8), maxLines = 1) }
+                            if (vaultImportMode) {
+                                TextButton(
+                                    onClick = { selectedMediaKeys = emptySet() },
+                                    enabled = selectedMediaKeys.isNotEmpty()
+                                ) { Text("Clear", color = Color(0xFF667085), maxLines = 1) }
+                            }
+                        }
+                        if (vaultImportMode) {
+                            Button(
+                                onClick = {
+                                    if (selectedImportUris.isNotEmpty()) {
+                                        onVaultImportSelected?.invoke(selectedImportUris, vaultImportTargetFolder!!)
+                                    }
+                                },
+                                enabled = selectedImportUris.isNotEmpty(),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) { Text("Add to Vault ($selectedCount)", maxLines = 1, softWrap = false, fontSize = 12.sp) }
+                        } else if (selectedAlbum == "__recycle_bin__") {
+                            TextButton(onClick = {
+                                requestRestore(trashMedia.filter { it.mediaKey in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
                                 Text("Restore", color = Color(0xFF16834A), maxLines = 1)
                             }
                             TextButton(onClick = {
-                                requestPermanentDelete(trashMedia.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
+                                requestPermanentDelete(trashMedia.filter { it.mediaKey in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
                                 Text("Delete forever", color = Color(0xFFB42318), maxLines = 1)
                             }
                         } else {
                             TextButton(onClick = {
-                                requestTrash(media.filter { "${it.isVideo}-${it.id}" in selectedMediaKeys })
+                                requestTrash(media.filter { it.mediaKey in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
                                 Text("Delete", color = Color(0xFFB42318), maxLines = 1)
                             }
@@ -528,9 +598,9 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             }
 
             when (selectedTab) {
-                "Photos", "Videos" -> {
+                "Photos", "Videos", "Audio" -> {
                     if (sortedVisibleMedia.isEmpty()) {
-                        GalleryEmptyState(if (selectedTab == "Photos") "No photos found on this device" else "No videos found on this device")
+                        GalleryEmptyState(if (selectedTab == "Photos") "No photos found on this device" else if (selectedTab == "Videos") "No videos found on this device" else "No audio files found on this device")
                     } else {
                         DeviceMediaGrid(
                             media = sortedVisibleMedia,
@@ -538,12 +608,12 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                             selectionMode = selectionMode,
                             selectedKeys = selectedMediaKeys,
                             onItemClick = { item ->
-                                val key = "${item.isVideo}-${item.id}"
+                                val key = item.mediaKey
                                 if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
                                 else { previewItems = sortedVisibleMedia; previewItem = item }
                             },
                             onItemLongClick = { item ->
-                                val key = "${item.isVideo}-${item.id}"
+                                val key = item.mediaKey
                                 selectionMode = true
                                 selectedMediaKeys = selectedMediaKeys + key
                             }
@@ -608,12 +678,12 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                     selectionMode = selectionMode,
                                     selectedKeys = selectedMediaKeys,
                                     onItemClick = { item ->
-                                        val key = "${item.isVideo}-${item.id}"
+                                        val key = item.mediaKey
                                         if (selectionMode) selectedMediaKeys = if (key in selectedMediaKeys) selectedMediaKeys - key else selectedMediaKeys + key
                                         else { previewItems = sortedAlbumMedia; previewItem = item }
                                     },
                                     onItemLongClick = { item ->
-                                        val key = "${item.isVideo}-${item.id}"
+                                        val key = item.mediaKey
                                         selectionMode = true
                                         selectedMediaKeys = selectedMediaKeys + key
                                     }
@@ -788,9 +858,9 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.UriSource(item.uri),
             displayName = item.name,
-            previousSource = previewItems.getOrNull(previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id } - 1)
+            previousSource = previewItems.getOrNull(previewItems.indexOfFirst { it.uri == item.uri } - 1)
                 ?.let { PreviewMediaSource.UriSource(it.uri) },
-            nextSource = previewItems.getOrNull(previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id } + 1)
+            nextSource = previewItems.getOrNull(previewItems.indexOfFirst { it.uri == item.uri } + 1)
                 ?.let { PreviewMediaSource.UriSource(it.uri) },
             onDismiss = { previewItem = null },
             isInRecycleBin = item.isTrashed,
@@ -800,16 +870,16 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             },
             onRestore = { requestRestore(listOf(item)) },
             onSwipeNext = {
-                val index = previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id }
+                val index = previewItems.indexOfFirst { it.uri == item.uri }
                 previewItems.getOrNull(index + 1)?.let { previewItem = it }
             },
             onSwipePrevious = {
-                val index = previewItems.indexOfFirst { it.isVideo == item.isVideo && it.id == item.id }
+                val index = previewItems.indexOfFirst { it.uri == item.uri }
                 previewItems.getOrNull(index - 1)?.let { previewItem = it }
             },
             onShare = {
                 runCatching {
-                    val mime = context.contentResolver.getType(item.uri) ?: if (item.isVideo) "video/*" else "image/*"
+                    val mime = context.contentResolver.getType(item.uri) ?: when { item.isVideo -> "video/*"; item.isAudio -> "audio/*"; else -> "image/*" }
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = mime
                         putExtra(Intent.EXTRA_STREAM, item.uri)
@@ -831,7 +901,7 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
             },
             onEdit = {
                 runCatching {
-                    val mime = context.contentResolver.getType(item.uri) ?: if (item.isVideo) "video/*" else "image/*"
+                    val mime = context.contentResolver.getType(item.uri) ?: when { item.isVideo -> "video/*"; item.isAudio -> "audio/*"; else -> "image/*" }
                     val edit = Intent(Intent.ACTION_EDIT).apply {
                         setDataAndType(item.uri, mime)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -861,7 +931,8 @@ internal fun DeviceGalleryScreen(startInAlbums: Boolean = false, onBrowseStorage
                                     source = source,
                                     displayName = item.name,
                                     mimeType = context.contentResolver.getType(item.uri),
-                                    isVideo = item.isVideo
+                                    isVideo = item.isVideo,
+                                    isAudio = item.isAudio
                                 )
                             }
                         }
@@ -937,8 +1008,8 @@ private fun DeviceMediaGrid(
                 Text(monthTitle, modifier = Modifier.fillMaxWidth().padding(start = 5.dp, top = 10.dp, bottom = 5.dp),
                     color = Color(0xFF17243A), fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
-            gridItems(monthItems, key = { "${it.isVideo}-${it.id}" }) { item ->
-                val key = "${item.isVideo}-${item.id}"
+            gridItems(monthItems, key = { it.mediaKey }) { item ->
+                val key = item.mediaKey
                 val selected = key in selectedKeys
                 Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp))
                     .background(Color(0xFFE8EEF7)).combinedClickable(
@@ -952,6 +1023,13 @@ private fun DeviceMediaGrid(
                         Icon(Icons.Default.VideoLibrary, "Video", tint = Color.White,
                             modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
                                 .background(Color(0x99000000), RoundedCornerShape(20.dp)).padding(4.dp))
+                    } else if (item.isAudio) {
+                        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center) {
+                            Icon(Icons.Default.Collections, contentDescription = "Audio", tint = Color(0xFF0866E8),
+                                modifier = Modifier.size(42.dp))
+                            Text("AUDIO", color = Color(0xFF536176), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
                     } else {
                         AsyncImage(model = item.uri, contentDescription = item.name,
                             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -984,11 +1062,13 @@ private fun galleryPermissions(): Array<String> = when {
     Build.VERSION.SDK_INT >= 34 -> arrayOf(
         Manifest.permission.READ_MEDIA_IMAGES,
         Manifest.permission.READ_MEDIA_VIDEO,
+        Manifest.permission.READ_MEDIA_AUDIO,
         Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
     )
     Build.VERSION.SDK_INT >= 33 -> arrayOf(
         Manifest.permission.READ_MEDIA_IMAGES,
-        Manifest.permission.READ_MEDIA_VIDEO
+        Manifest.permission.READ_MEDIA_VIDEO,
+        Manifest.permission.READ_MEDIA_AUDIO
     )
     else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 }
@@ -997,11 +1077,13 @@ private fun hasGalleryAccess(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= 34) {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
     }
     if (Build.VERSION.SDK_INT >= 33) {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
     return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 }
@@ -1009,7 +1091,8 @@ private fun hasGalleryAccess(context: Context): Boolean {
 private fun hasFullGalleryAccess(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= 33) {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
     return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 }
@@ -1017,16 +1100,15 @@ private fun hasFullGalleryAccess(context: Context): Boolean {
 private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): List<DeviceMediaItem> {
     val resolver = context.contentResolver
     val result = mutableListOf<DeviceMediaItem>()
-    val columns = buildList {
-        add(MediaStore.MediaColumns._ID)
-        add(MediaStore.MediaColumns.DISPLAY_NAME)
-        add(MediaStore.MediaColumns.SIZE)
-        add(MediaStore.MediaColumns.DATE_ADDED)
-        add(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.IS_TRASHED)
-    }.toTypedArray()
-
-    fun readCollection(collection: Uri, isVideo: Boolean) {
+    fun readCollection(collection: Uri, isVideo: Boolean, isAudio: Boolean = false) {
+        val columns = buildList {
+            add(MediaStore.MediaColumns._ID)
+            add(MediaStore.MediaColumns.DISPLAY_NAME)
+            add(MediaStore.MediaColumns.SIZE)
+            add(MediaStore.MediaColumns.DATE_ADDED)
+            add(if (isAudio) MediaStore.Audio.Media.ALBUM else MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.IS_TRASHED)
+        }.toTypedArray()
         try {
             val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val queryArgs = Bundle().apply {
@@ -1048,7 +1130,7 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
                 val nameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                 val sizeIndex = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
                 val dateIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
-                val albumIndex = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                val albumIndex = cursor.getColumnIndex(if (isAudio) MediaStore.Audio.Media.ALBUM else MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
                 val trashedIndex = cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idIndex)
@@ -1060,6 +1142,7 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
                         sizeBytes = if (sizeIndex >= 0) cursor.getLong(sizeIndex) else 0L,
                         dateAdded = if (dateIndex >= 0) cursor.getLong(dateIndex) else 0L,
                         isVideo = isVideo,
+                        isAudio = isAudio,
                         isTrashed = trashedIndex >= 0 && cursor.getInt(trashedIndex) != 0
                     )
                 }
@@ -1081,6 +1164,10 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
 
     readCollection(images, false)
     readCollection(videos, true)
+    val audio = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+    } else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    readCollection(audio, false, true)
     return result.distinctBy { it.uri }.sortedByDescending { it.dateAdded }
 }
 
@@ -1105,7 +1192,7 @@ private fun copyGalleryItemToFolder(
     val resolver = context.contentResolver
     val treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
     val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocumentId)
-    val mime = resolver.getType(item.uri) ?: if (item.isVideo) "video/*" else "image/*"
+    val mime = resolver.getType(item.uri) ?: when { item.isVideo -> "video/*"; item.isAudio -> "audio/*"; else -> "image/*" }
     val target = DocumentsContract.createDocument(resolver, parentUri, mime, item.name)
         ?: throw IllegalStateException("The selected folder did not create a destination file.")
     try {

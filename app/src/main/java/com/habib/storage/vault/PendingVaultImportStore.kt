@@ -46,7 +46,7 @@ class PendingVaultImportStore(context: Context) {
         folder: String
     ): String {
         require(displayName.isNotBlank())
-        require(folder == PHOTOS_FOLDER || folder == VIDEOS_FOLDER)
+        require(folder in setOf(PICTURES_FOLDER, VIDEOS_FOLDER, AUDIO_FOLDER, PHOTOS_FOLDER))
         require(mimeType == null || mimeType.isNotBlank())
         val id = UUID.randomUUID().toString()
         ensureDirectory()
@@ -107,7 +107,7 @@ class PendingVaultImportStore(context: Context) {
                         mimeType = if (metadataInput.readBoolean()) metadataInput.readUTF() else null,
                         folder = metadataInput.readUTF()
                     )
-                    require(metadata.folder == PHOTOS_FOLDER || metadata.folder == VIDEOS_FOLDER) {
+                    require(metadata.folder in setOf(PICTURES_FOLDER, VIDEOS_FOLDER, AUDIO_FOLDER, PHOTOS_FOLDER)) {
                         "Invalid pending Vault destination."
                     }
                     // importOne consumes this stream fully; GCM authentication is checked at EOF.
@@ -162,8 +162,10 @@ class PendingVaultImportStore(context: Context) {
     }
 
     companion object {
-        const val PHOTOS_FOLDER = "Photos"
+        const val PICTURES_FOLDER = "Pictures"
+        const val PHOTOS_FOLDER = "Photos" // Legacy queued transfers remain readable.
         const val VIDEOS_FOLDER = "Videos"
+        const val AUDIO_FOLDER = "Audio"
         private const val DIRECTORY = "pending_vault_imports"
         private const val EXTENSION = ".pending"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"

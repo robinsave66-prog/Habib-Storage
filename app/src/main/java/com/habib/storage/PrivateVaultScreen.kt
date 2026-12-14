@@ -1,6 +1,13 @@
 package com.habib.storage
 
 import android.net.Uri
+import android.app.Activity
+import android.content.ContentUris
+import android.os.Build
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.compose.BackHandler
 import android.widget.MediaController
 import android.widget.VideoView
 import android.graphics.Bitmap
@@ -39,6 +46,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -70,6 +78,11 @@ fun VaultScreen() {
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
     var currentFolder by remember { mutableStateOf<String?>(null) }
+    // System Back inside a Vault folder navigates to its parent instead of
+    // triggering the app-level BackHandler and leaving the unlocked Vault.
+    BackHandler(enabled = catalog != null && currentFolder != null) {
+        currentFolder = currentFolder?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }
+    }
     var importTargetFolder by remember { mutableStateOf("Files") }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
@@ -84,6 +97,10 @@ fun VaultScreen() {
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var showVaultGalleryPicker by remember { mutableStateOf(false) }
+    var pendingSourceDeleteUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var pendingSourceDeleteImportedCount by remember { mutableIntStateOf(0) }
+    var pendingSourceDeleteUnsupportedCount by remember { mutableIntStateOf(0) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var previewFile by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var previewPassword by remember { mutableStateOf("") }
@@ -111,6 +128,49 @@ fun VaultScreen() {
         onDispose { clearVaultThumbnails() }
     }
 
+    val sourceDeleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val targets = pendingSourceDeleteUris
+        val importedCount = pendingSourceDeleteImportedCount
+        val unsupportedCount = pendingSourceDeleteUnsupportedCount
+        pendingSourceDeleteUris = emptyList()
+        pendingSourceDeleteImportedCount = 0
+        pendingSourceDeleteUnsupportedCount = 0
+        if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty()) {
+            scope.launch {
+                val remaining = withContext(Dispatchers.IO) {
+                    targets.filter { uri ->
+                        runCatching {
+                            context.contentResolver.query(
+                                uri,
+                                arrayOf(MediaStore.MediaColumns._ID),
+                                null,
+                                null,
+                                null
+                            )?.use { it.moveToFirst() } ?: true
+                        }.getOrDefault(true)
+                    }
+                }
+                val removedCount = targets.size - remaining.size
+                message = "$importedCount file(s) encrypted in Vault; $removedCount original media file(s) removed from Gallery."
+                val warnings = mutableListOf<String>()
+                if (remaining.isNotEmpty()) {
+                    warnings += "${remaining.size} original file(s) could not be verified as removed. Their encrypted Vault copies are retained."
+                }
+                if (unsupportedCount > 0) {
+                    warnings += "$unsupportedCount selected source file(s) came from providers that do not support safe MediaStore removal; those originals remain unchanged."
+                }
+                if (warnings.isNotEmpty()) error = warnings.joinToString("\\n")
+            }
+        } else if (importedCount > 0) {
+            message = "$importedCount file(s) encrypted in Vault. Original media files remain in Gallery because deletion permission was not approved."
+            if (unsupportedCount > 0) {
+                error = "$unsupportedCount source file(s) are from providers that do not support safe MediaStore removal; their originals remain unchanged."
+            }
+        }
+    }
+
     fun openVaultAndImport(passphrase: CharArray, imports: List<Uri>, targetFolder: String = "Files") {
         busy = true
         error = null
@@ -122,6 +182,8 @@ fun VaultScreen() {
                     var opened = factory.openByPassword(passphrase.copyOf())
                     var importedCount = 0
                     val failures = mutableListOf<String>()
+                    val importedMediaUris = mutableListOf<Uri>()
+                    var unsupportedMediaSourceCount = 0
                     if (imports.isNotEmpty()) {
                         val service = factory.create(opened.kind)
                         imports.forEach { uri ->
@@ -140,14 +202,21 @@ fun VaultScreen() {
                                 val displayName = metadata?.takeIf { it.isNotBlank() } ?: "Imported file"
                                 val mime = resolver.getType(uri)
                                 val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Cannot open $displayName")
-                                service.import(
-                                    source = input,
-                                    displayName = displayName,
-                                    mimeType = mime,
-                                    vaultPassphrase = passphrase.copyOf(),
-                                    folder = targetFolder
-                                )
+                                input.use { source ->
+                                    service.import(
+                                        source = source,
+                                        displayName = displayName,
+                                        mimeType = mime,
+                                        vaultPassphrase = passphrase.copyOf(),
+                                        folder = targetFolder
+                                    )
+                                }
                                 importedCount++
+                                if (mime?.startsWith("image/") == true || mime?.startsWith("video/") == true) {
+                                    val mediaUri = mediaStoreUriForVaultImport(context, uri, mime)
+                                    if (mediaUri != null) importedMediaUris += mediaUri
+                                    else unsupportedMediaSourceCount++
+                                }
                             } catch (failure: Exception) {
                                 failures += failure.message ?: "Import failed"
                             }
@@ -156,10 +225,13 @@ fun VaultScreen() {
                     if (imports.isNotEmpty() && importedCount > 0) {
                         opened = factory.openByPassword(passphrase.copyOf())
                     }
-                    Triple(opened, importedCount, failures)
+                    VaultImportBatchResult(opened, importedCount, failures, importedMediaUris.distinct(), unsupportedMediaSourceCount)
                 }
             }
-            result.onSuccess { (opened, count, failures) ->
+            result.onSuccess { batch ->
+                val opened = batch.opened
+                val count = batch.importedCount
+                val failures = batch.failures
                 if (sessionPassphrase == null) clearVaultThumbnails()
                 catalog = opened.catalog
                 sessionPassphrase?.fill('\u0000')
@@ -169,6 +241,29 @@ fun VaultScreen() {
                 message = if (count > 0) "$count file(s) encrypted and added to Private Vault."
                     else if (opened.catalog.files.isEmpty()) "Private Vault is ready. Choose files to add."
                     else "Vault unlocked."
+                if (count > 0 && batch.importedMediaUris.isNotEmpty()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        pendingSourceDeleteUris = batch.importedMediaUris
+                        pendingSourceDeleteImportedCount = count
+                        pendingSourceDeleteUnsupportedCount = batch.unsupportedMediaSourceCount
+                        runCatching {
+                            val request = MediaStore.createDeleteRequest(
+                                context.contentResolver,
+                                batch.importedMediaUris
+                            )
+                            sourceDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                        }.onFailure {
+                            pendingSourceDeleteUris = emptyList()
+                            pendingSourceDeleteImportedCount = 0
+                            pendingSourceDeleteUnsupportedCount = 0
+                            error = "Vault copy is safely encrypted, but Android could not request removal of the original media. Originals remain unchanged: ${it.message ?: "Unknown error"}"
+                        }
+                    } else {
+                        error = "Vault copy is safely encrypted. Removing originals requires Android 11 or newer; original media files remain unchanged."
+                    }
+                } else if (count > 0 && batch.unsupportedMediaSourceCount > 0) {
+                    error = "Vault copy is safely encrypted. ${batch.unsupportedMediaSourceCount} source file(s) cannot be safely removed through MediaStore, so their originals remain unchanged."
+                }
                 if (failures.isNotEmpty()) error = failures.joinToString("\n")
                 val pendingCount = if (opened.kind == VaultKind.ORIGINAL) factory.pendingImportCount() else 0
                 if (pendingCount > 0) {
@@ -187,6 +282,7 @@ fun VaultScreen() {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         (context as? MainActivity)?.finishExternalPicker()
+        showVaultGalleryPicker = false
         if (uris.isNotEmpty()) {
             pendingUris = uris
             val activePassphrase = sessionPassphrase
@@ -201,8 +297,14 @@ fun VaultScreen() {
         }
     }
 
+    fun launchVaultGallery(folder: String) {
+        importTargetFolder = folder
+        showVaultGalleryPicker = true
+    }
+
     fun launchVaultPicker(folder: String) {
         importTargetFolder = folder
+        showVaultGalleryPicker = false
         (context as? MainActivity)?.beginExternalPicker()
         val root = folder.substringBefore('/')
         val mime = when (root) {
@@ -498,12 +600,6 @@ fun VaultScreen() {
                 }
                 TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
             }
-            if (sessionVaultKind == VaultKind.ORIGINAL && !factory.hasFakeVault()) {
-                TextButton(
-                    onClick = { showFakeVaultSetup = true },
-                    enabled = !busy
-                ) { Text("Create Fake Vault", color = Color.White) }
-            }
             Spacer(Modifier.height(8.dp))
             if (currentFolder == null) {
                 Text("Vault folders", color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -522,13 +618,42 @@ fun VaultScreen() {
                                     Text(folder, color = VaultInk, fontWeight = FontWeight.SemiBold)
                                     Text("$count item(s)", color = VaultMuted, fontSize = 11.sp)
                                 }
-                                TextButton(onClick = { launchVaultPicker(folder) }, enabled = !busy) {
+                                TextButton(onClick = { launchVaultGallery(folder) }, enabled = !busy) {
                                     Icon(Icons.Default.Add, null); Text("Add")
                                 }
                                 if (folder !in VaultCatalog.DEFAULT_FOLDERS) {
                                     TextButton(onClick = { folderToDelete = folder }) { Text("Delete") }
                                 }
                             }
+                        }
+                    }
+                    if (sessionVaultKind == VaultKind.ORIGINAL) {
+                        item(key = "fake-vault-settings") {
+                            FakeVaultSettingsSection(
+                                factory = factory,
+                                originalPassphrase = sessionPassphrase,
+                                enabled = !busy,
+                                onBusyChange = { busy = it },
+                                onMessage = { message = it },
+                                onError = { error = it }
+                            )
+                        }
+                    }
+                    if (sessionVaultKind == VaultKind.ORIGINAL) {
+                        item(key = "original-vault-password-settings") {
+                            OriginalVaultPasswordSection(
+                                factory = factory,
+                                currentPassphrase = sessionPassphrase,
+                                enabled = !busy,
+                                onBusyChange = { busy = it },
+                                onPasswordChanged = { updated ->
+                                    sessionPassphrase?.fill('\u0000')
+                                    sessionPassphrase = updated.copyOf()
+                                    updated.fill('\u0000')
+                                },
+                                onMessage = { message = it },
+                                onError = { error = it }
+                            )
                         }
                     }
                 }
@@ -540,7 +665,7 @@ fun VaultScreen() {
                     TextButton(onClick = { currentFolder = parentFolder }) { Text("‹ Back", color = Color.White) }
                     Text(activeFolder, color = Color.White, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { launchVaultPicker(activeFolder) }, enabled = !busy) {
+                    TextButton(onClick = { launchVaultGallery(activeFolder) }, enabled = !busy) {
                         Icon(Icons.Default.Add, null, tint = Color.White); Text("Add", color = Color.White)
                     }
                 }
@@ -691,6 +816,31 @@ fun VaultScreen() {
             Text(it, color = Color(0xFFFFB4AB), fontSize = 12.sp)
         }
     }
+
+    if (showVaultGalleryPicker) {
+        Dialog(
+            onDismissRequest = { showVaultGalleryPicker = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.White)) {
+                DeviceGalleryScreen(
+                    vaultImportTargetFolder = importTargetFolder,
+                    onBrowseStorage = { launchVaultPicker(importTargetFolder) },
+                    onVaultImportSelected = { uris, targetFolder ->
+                        pendingUris = uris
+                        showVaultGalleryPicker = false
+                        val activePassphrase = sessionPassphrase
+                        if (activePassphrase != null) {
+                            openVaultAndImport(activePassphrase.copyOf(), uris, targetFolder)
+                        } else {
+                            showPasswordDialog = true
+                        }
+                    },
+                    onCancelVaultImport = { showVaultGalleryPicker = false }
+                )
+            }
+        }
+    }
 }
 
 
@@ -710,6 +860,9 @@ private fun VaultFileRow(
     var thumbnailFile by remember(file.fileId) { mutableStateOf(cachedThumbnail) }
     LaunchedEffect(file.fileId, sessionPassphrase, cachedThumbnail) {
         thumbnailFile = cachedThumbnail
+        // A cached decrypted thumbnail is already ready. Do not decrypt it again:
+        // the duplicate result could be released while the row is displaying it.
+        if (cachedThumbnail != null) return@LaunchedEffect
         val isImage = file.encryptedMimeType?.startsWith("image/") == true
         val activePassphrase = sessionPassphrase
         val objectId = file.localEncryptedObjectId
@@ -782,6 +935,39 @@ private fun VaultFileRow(
             }
         }
     }
+}
+
+
+private data class VaultImportBatchResult(
+    val opened: com.habib.storage.cloud.OpenedPrivateVault,
+    val importedCount: Int,
+    val failures: List<String>,
+    val importedMediaUris: List<Uri>,
+    val unsupportedMediaSourceCount: Int
+)
+
+/**
+ * Returns a deletable MediaStore URI only for image/video items selected from MediaStore.
+ * SAF/cloud/document-provider URIs are deliberately excluded: their originals are never
+ * removed by guessing provider-specific delete behavior.
+ */
+private fun mediaStoreUriForVaultImport(context: android.content.Context, uri: Uri, mimeType: String): Uri? {
+    if (!mimeType.startsWith("image/") && !mimeType.startsWith("video/")) return null
+    if (uri.authority == "media") return uri
+    if (!DocumentsContract.isDocumentUri(context, uri) ||
+        uri.authority != "com.android.providers.media.documents") return null
+
+    val documentId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return null
+    val separator = documentId.indexOf(':')
+    if (separator <= 0 || separator == documentId.lastIndex) return null
+    val type = documentId.substring(0, separator)
+    val mediaId = documentId.substring(separator + 1).toLongOrNull() ?: return null
+    val collection = when (type) {
+        "image" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        else -> return null
+    }
+    return ContentUris.withAppendedId(collection, mediaId)
 }
 
 private fun formatVaultSize(bytes: Long): String {

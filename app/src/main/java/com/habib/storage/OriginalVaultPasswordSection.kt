@@ -1,0 +1,100 @@
+package com.habib.storage
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.habib.storage.cloud.AndroidVaultImportServiceFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun OriginalVaultPasswordSection(
+    factory: AndroidVaultImportServiceFactory,
+    currentPassphrase: CharArray?,
+    enabled: Boolean,
+    onBusyChange: (Boolean) -> Unit,
+    onPasswordChanged: (CharArray) -> Unit,
+    onMessage: (String) -> Unit,
+    onError: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var showDialog by remember { mutableStateOf(false) }
+    var next by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text("Original Vault Password", fontWeight = FontWeight.Bold)
+            Text("Change the password protecting the Original Vault. Its encrypted catalogue and local files will be re-encrypted and verified. For safety, rotation is blocked while cloud replicas or uploads remain, because those remote encrypted copies also need migration.", fontSize = 11.sp)
+            TextButton(onClick = { showDialog = true }, enabled = enabled && currentPassphrase != null) {
+                Text("Change Vault Password")
+            }
+        }
+    }
+
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { if (enabled) { showDialog = false; next = ""; confirmation = "" } },
+            title = { Text("Change Original Vault Password") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("The current unlocked Vault password will be verified automatically. Do not close the app while encrypted files are being migrated.")
+                    OutlinedTextField(value = next, onValueChange = { next = it }, label = { Text("New Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    Text("At least 6 characters. Fake Vault data stays separate; its Original-password recovery envelope is re-wrapped. Password change is refused if cloud replicas or pending uploads exist.", fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = enabled && next.length in 6..128 && next == confirmation && currentPassphrase != null,
+                    onClick = {
+                        val oldCredential = currentPassphrase?.copyOf() ?: return@TextButton
+                        val newCredentialForSession = next.toCharArray()
+                        val newCredentialForMigration = next.toCharArray()
+                        onBusyChange(true)
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { factory.changeOriginalVaultPassword(oldCredential, newCredentialForMigration) }
+                            }
+                            onBusyChange(false)
+                            result.onSuccess {
+                                onPasswordChanged(newCredentialForSession)
+                                onMessage("Original Vault password changed. The encrypted catalogue and local files were re-encrypted and verified. Fake Vault remains unchanged.")
+                            }.onFailure {
+                                newCredentialForSession.fill('\u0000')
+                                onError(it.message ?: "Original Vault password could not be changed. Existing data was retained.")
+                            }
+                            showDialog = false
+                            next = ""; confirmation = ""
+                        }
+                    }) { Text("Change Password") }
+            },
+            dismissButton = {
+                TextButton(enabled = enabled, onClick = { showDialog = false; next = ""; confirmation = "" }) { Text("Cancel") }
+            }
+        )
+    }
+}

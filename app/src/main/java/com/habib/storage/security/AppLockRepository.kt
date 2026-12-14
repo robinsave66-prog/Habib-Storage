@@ -23,6 +23,8 @@ class AppLockRepository(context: Context) {
     fun isConfigured(): Boolean =
         preferences.contains(KEY_SALT) && preferences.contains(KEY_VERIFIER)
 
+    fun isDisabledByUser(): Boolean = preferences.getBoolean(KEY_DISABLED_BY_USER, false)
+
     /**
      * Creates App Lock and returns a high-entropy recovery code.
      * The caller must show this code once and ask the user to save it securely.
@@ -53,6 +55,53 @@ class AppLockRepository(context: Context) {
         } finally {
             password.fill('\u0000')
         }
+    }
+
+    /** Change App Lock only after authenticating the current App Lock password. */
+    fun changePassword(current: CharArray, next: CharArray, confirmation: CharArray) {
+        try {
+            require(next.contentEquals(confirmation)) { "Passwords do not match." }
+            require(next.size >= MIN_PASSWORD_LENGTH) {
+                "App password must contain at least $MIN_PASSWORD_LENGTH characters."
+            }
+            if (!verifySecret(current, KEY_SALT, KEY_VERIFIER, APP_LOCK_CONTEXT)) {
+                throw SecurityException("Current App Lock password is incorrect.")
+            }
+            persistPasswordVerifier(next)
+        } finally {
+            current.fill('\u0000')
+            next.fill('\u0000')
+            confirmation.fill('\u0000')
+        }
+    }
+
+    /** Disables App Lock only after verifying its current password. */
+    fun disable(password: CharArray) {
+        try {
+            if (!verifySecret(password, KEY_SALT, KEY_VERIFIER, APP_LOCK_CONTEXT)) {
+                throw SecurityException("Current App Lock password is incorrect.")
+            }
+            val saved = preferences.edit()
+                .remove(KEY_SALT)
+                .remove(KEY_VERIFIER)
+                .remove(KEY_RECOVERY_SALT)
+                .remove(KEY_RECOVERY_VERIFIER)
+                .putBoolean(KEY_BIOMETRIC_ENABLED, false)
+                .putBoolean(KEY_DISABLED_BY_USER, true)
+                .commit()
+            check(saved) { "Unable to disable App Lock securely." }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    fun isBiometricEnabled(): Boolean =
+        isConfigured() && preferences.getBoolean(KEY_BIOMETRIC_ENABLED, false)
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        check(isConfigured()) { "Set an App Lock password before enabling fingerprint unlock." }
+        val saved = preferences.edit().putBoolean(KEY_BIOMETRIC_ENABLED, enabled).commit()
+        check(saved) { "Unable to save biometric setting." }
     }
 
     /**
@@ -88,6 +137,22 @@ class AppLockRepository(context: Context) {
         }
     }
 
+    private fun persistPasswordVerifier(password: CharArray) {
+        val salt = randomSalt()
+        val verifier = deriveVerifier(password, salt, APP_LOCK_CONTEXT)
+        try {
+            val saved = preferences.edit()
+                .putString(KEY_SALT, encode(salt))
+                .putString(KEY_VERIFIER, encode(verifier))
+                .putBoolean(KEY_DISABLED_BY_USER, false)
+                .commit()
+            check(saved) { "Unable to securely save the new App Lock password." }
+        } finally {
+            salt.fill(0)
+            verifier.fill(0)
+        }
+    }
+
     private fun persistCredentials(password: CharArray, recoveryCode: String) {
         val passwordSalt = randomSalt()
         val recoverySalt = randomSalt()
@@ -105,6 +170,7 @@ class AppLockRepository(context: Context) {
                 .putString(KEY_VERIFIER, encode(passwordVerifier))
                 .putString(KEY_RECOVERY_SALT, encode(recoverySalt))
                 .putString(KEY_RECOVERY_VERIFIER, encode(recoveryVerifier))
+                .putBoolean(KEY_DISABLED_BY_USER, false)
                 .commit()
             check(saved) { "Unable to securely save App Lock credentials." }
         } finally {
@@ -178,6 +244,8 @@ class AppLockRepository(context: Context) {
         private const val KEY_VERIFIER = "verifier_v1"
         private const val KEY_RECOVERY_SALT = "recovery_salt_v1"
         private const val KEY_RECOVERY_VERIFIER = "recovery_verifier_v1"
+        private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled_v1"
+        private const val KEY_DISABLED_BY_USER = "disabled_by_user_v1"
         private const val APP_LOCK_CONTEXT = "HabibStorage/AppEntryLock/v1"
         private const val RECOVERY_CONTEXT = "HabibStorage/AppEntryLockRecovery/v1"
     }
