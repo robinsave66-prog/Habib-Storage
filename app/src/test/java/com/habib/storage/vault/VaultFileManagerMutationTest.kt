@@ -116,6 +116,12 @@ class VaultFileManagerMutationTest {
     }
 
     @Test
+    fun renamingFolderToItsCurrentNameIsAnIdempotentNoOp() {
+        val catalog = VaultCatalogMutations.createFolder(VaultCatalog(), "Pictures", "Family")
+        assertEquals(catalog, VaultCatalogMutations.renameFolder(catalog, "Pictures/Family", "Family"))
+    }
+
+    @Test
     fun deletingFolderTreeRemovesOnlyEmptyFoldersAndBlocksActiveOrRecycledFiles() {
         val root = VaultCatalogMutations.createFolder(VaultCatalog(), "Pictures", "Family")
         val nested = VaultCatalogMutations.createFolder(root, "Pictures/Family", "2026")
