@@ -988,11 +988,7 @@ fun VaultScreen() {
             text = {
                 Column {
                     Text(
-                        if (pendingRecoveryIsLocalFolder) {
-                            "Enter the 32-character Recovery Code for this phone-local backup set. It also reconnects automatic backup after recovery."
-                        } else {
-                            "Enter your Vault password or the 32-character recovery code saved when you created the ZIP backup. Recovery verifies every file before installing anything."
-                        },
+                        "Enter your Vault password or the 32-character Recovery Code saved for this backup. Recovery verifies the encrypted catalogue and every file before installing anything.",
                         color = VaultMuted,
                         fontSize = 12.sp
                     )
@@ -1002,7 +998,7 @@ fun VaultScreen() {
                         onValueChange = { recoveryPassword = it.take(128) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text(if (pendingRecoveryIsLocalFolder) "32-character Recovery Code" else "Vault password or recovery code") },
+                        label = { Text("Vault password or Recovery Code") },
                         visualTransformation = PasswordVisualTransformation(),
                         enabled = !busy
                     )
@@ -1010,7 +1006,7 @@ fun VaultScreen() {
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy && (if (pendingRecoveryIsLocalFolder) recoveryPassword.length == 32 else recoveryPassword.length >= 6) && pendingRecoveryUri != null,
+                    enabled = !busy && recoveryPassword.length >= 6 && pendingRecoveryUri != null,
                     onClick = {
                         val uri = pendingRecoveryUri ?: return@TextButton
                         val credential = recoveryPassword.toCharArray()
