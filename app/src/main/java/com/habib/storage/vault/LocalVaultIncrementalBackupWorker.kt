@@ -30,12 +30,17 @@ internal class LocalVaultIncrementalBackupWorker(
                 credentials.vaultPassphrase,
                 credentials.recoveryCode
             )
-            LocalVaultBackupStatus(applicationContext).markSuccess(
+            val status = LocalVaultBackupStatus(applicationContext)
+            status.markSuccess(
                 result.generation,
                 result.fileCount,
                 result.copiedObjects,
                 result.copiedBytes
             )
+            if (status.consumeDirty()) {
+                // One follow-up covers every Vault change that arrived during this run.
+                LocalVaultBackupScheduler.enqueue(applicationContext)
+            }
             Result.success(
                 workDataOf(
                     KEY_GENERATION to result.generation,
@@ -82,6 +87,17 @@ internal class LocalVaultBackupStatus(context: Context) {
         prefs.edit().putString(KEY_STATE, STATE_RUNNING).putLong(KEY_UPDATED, System.currentTimeMillis()).apply()
     }
 
+    fun markDirty() {
+        prefs.edit().putBoolean(KEY_DIRTY, true).commit()
+    }
+
+    @Synchronized
+    fun consumeDirty(): Boolean {
+        val dirty = prefs.getBoolean(KEY_DIRTY, false)
+        if (dirty) prefs.edit().putBoolean(KEY_DIRTY, false).commit()
+        return dirty
+    }
+
     fun markSuccess(generation: Long, files: Int, copiedObjects: Int, copiedBytes: Long) {
         prefs.edit()
             .putString(KEY_STATE, STATE_UP_TO_DATE)
@@ -109,6 +125,7 @@ internal class LocalVaultBackupStatus(context: Context) {
         const val STATE_UP_TO_DATE = "UP_TO_DATE"
         const val STATE_ERROR = "ERROR"
         private const val KEY_STATE = "state"
+        private const val KEY_DIRTY = "dirty_during_backup"
         private const val KEY_ERROR = "error"
         private const val KEY_GENERATION = "generation"
         private const val KEY_FILES = "files"
@@ -123,7 +140,13 @@ internal object LocalVaultBackupScheduler {
     fun enqueue(context: Context) {
         val app = context.applicationContext
         if (!LocalVaultBackupConfiguration(app).isConfigured()) return
-        LocalVaultBackupStatus(app).markPending()
+        val status = LocalVaultBackupStatus(app)
+        if (status.state() == LocalVaultBackupStatus.STATE_PENDING ||
+            status.state() == LocalVaultBackupStatus.STATE_RUNNING) {
+            status.markDirty()
+            return
+        }
+        status.markPending()
         val request = OneTimeWorkRequestBuilder<LocalVaultIncrementalBackupWorker>()
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
