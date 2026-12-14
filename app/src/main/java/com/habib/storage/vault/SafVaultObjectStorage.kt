@@ -56,19 +56,17 @@ class SafVaultObjectStorage(
         check(findChild(parent, name) == null) { "Encrypted Vault object already exists." }
 
         val temporaryName = ".tmp-${UUID.randomUUID()}"
-        val temporary = DocumentsContract.createDocument(
-            resolver, parent, ENCRYPTED_MIME, temporaryName
-        ) ?: throw IOException("Could not create a temporary encrypted Vault object.")
-
+        var temporary: Uri? = null
+        var publishedForCleanup: Uri? = null
         try {
-            try {
-                resolver.openOutputStream(temporary, "w")?.use { output ->
-                    encryptedBytes.copyTo(output, BUFFER_SIZE)
-                    output.flush()
-                } ?: throw IOException("Could not write the encrypted Vault object.")
-            } finally {
-                encryptedBytes.close()
-            }
+            temporary = DocumentsContract.createDocument(
+                resolver, parent, ENCRYPTED_MIME, temporaryName
+            ) ?: throw IOException("Could not create a temporary encrypted Vault object.")
+
+            resolver.openOutputStream(temporary, "w")?.use { output ->
+                encryptedBytes.copyTo(output, BUFFER_SIZE)
+                output.flush()
+            } ?: throw IOException("Could not write the encrypted Vault object.")
 
             val writtenSize = querySize(temporary)
             check(writtenSize != null && writtenSize > 0L) {
@@ -76,15 +74,22 @@ class SafVaultObjectStorage(
             }
             val renamed = DocumentsContract.renameDocument(resolver, temporary, name)
                 ?: throw IOException("Storage provider cannot safely publish the encrypted object.")
+            publishedForCleanup = renamed
             val published = findChild(parent, name)
                 ?: throw IOException("Encrypted Vault object could not be verified after publication.")
-            check(published == renamed && querySize(published) == writtenSize) {
+            publishedForCleanup = published
+            val sameDocument = DocumentsContract.getDocumentId(published) ==
+                DocumentsContract.getDocumentId(renamed)
+            check(sameDocument && querySize(published) == writtenSize) {
                 "Encrypted Vault object changed during publication."
             }
             return VaultObjectStorage.ObjectInfo(name, writtenSize)
         } catch (failure: Exception) {
-            runCatching { DocumentsContract.deleteDocument(resolver, temporary) }
+            val cleanupTarget = publishedForCleanup ?: temporary
+            cleanupTarget?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
             throw failure
+        } finally {
+            runCatching { encryptedBytes.close() }
         }
     }
 
