@@ -38,23 +38,69 @@ class LocalVaultRecoveryArchiveTest {
         val archive = ByteArrayOutputStream()
         val exported = LocalVaultRecoveryArchive(sourceRoot, VaultKind.ORIGINAL)
             .export(archive, password.copyOf())
-        assertEquals(2, exported.fileCount)
+        assertEquals(3, exported.fileCount)
 
         val restored = LocalVaultRecoveryArchive(targetRoot, VaultKind.ORIGINAL)
             .restore(ByteArrayInputStream(archive.toByteArray()), password.copyOf())
-        assertEquals(2, restored.fileCount)
+        assertEquals(3, restored.fileCount)
 
+        assertFalse(restored.usedRecoveryCode)
         val recoveredCatalog = EncryptedVaultCatalogStore(File(targetRoot, "catalog.enc"))
-            .load(password.copyOf())
+            .load(restored.vaultPassphrase.copyOf())
         assertEquals(1, recoveredCatalog.files.size)
         val objectId = recoveredCatalog.files.single().localEncryptedObjectId!!
         val plaintext = ByteArrayOutputStream()
         VaultEncryptedStagedFileStore(File(targetRoot, "staged"))
             .openEncrypted(objectId).use { encrypted ->
-                VaultFileCrypto().decrypt(encrypted, plaintext, password.copyOf())
+                VaultFileCrypto().decrypt(encrypted, plaintext, restored.vaultPassphrase.copyOf())
             }
         assertArrayEquals(content, plaintext.toByteArray())
+        restored.vaultPassphrase.fill('\u0000')
         assertTrue(File(targetRoot, "catalog.enc").isFile)
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun recoveryCodeRestoresVaultAndRecoversTheOriginalPassword() {
+        val root = Files.createTempDirectory("vault-recovery-code-test").toFile()
+        val source = File(root, "source")
+        val target = File(root, "target")
+        val password = "original-vault-password".toCharArray()
+        val content = "recover me".toByteArray()
+        val stored = VaultEncryptedStagedFileStore(File(source, "staged"))
+            .store(ByteArrayInputStream(content), password.copyOf())
+        val catalog = VaultCatalog(
+            files = listOf(
+                VaultCatalogFile(
+                    encryptedName = "recovery.txt",
+                    encryptedFolder = "Files",
+                    encryptedMimeType = "text/plain",
+                    createdAtEpochMillis = 20L,
+                    originalSizeBytes = content.size.toLong(),
+                    encryptedObjectSizeBytes = stored.encryptedSizeBytes,
+                    localEncryptedObjectId = stored.objectId
+                )
+            )
+        )
+        EncryptedVaultCatalogStore(File(source, "catalog.enc")).save(catalog, password.copyOf())
+        val archive = ByteArrayOutputStream()
+        val exported = LocalVaultRecoveryArchive(source, VaultKind.ORIGINAL)
+            .export(archive, password.copyOf())
+
+        val restored = LocalVaultRecoveryArchive(target, VaultKind.ORIGINAL)
+            .restore(ByteArrayInputStream(archive.toByteArray()), exported.recoveryCode.toCharArray())
+        assertTrue(restored.usedRecoveryCode)
+        assertArrayEquals(password, restored.vaultPassphrase)
+        val reopened = EncryptedVaultCatalogStore(File(target, "catalog.enc"))
+            .load(restored.vaultPassphrase.copyOf())
+        assertEquals(1, reopened.files.size)
+        val recoveredContent = ByteArrayOutputStream()
+        VaultEncryptedStagedFileStore(File(target, "staged"))
+            .openEncrypted(reopened.files.single().localEncryptedObjectId!!).use { encrypted ->
+                VaultFileCrypto().decrypt(encrypted, recoveredContent, restored.vaultPassphrase.copyOf())
+            }
+        assertArrayEquals(content, recoveredContent.toByteArray())
+        restored.vaultPassphrase.fill('\u0000')
         root.deleteRecursively()
     }
 
