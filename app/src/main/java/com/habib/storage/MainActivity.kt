@@ -462,14 +462,14 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             }
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
-                when (page) {
-                    "Home" -> HomeScreen { navigateTo(it) }
-                    "Gallery" -> GalleryScreen(isAppLocked)
-                    "Folders" -> FoldersScreen(isAppLocked)
-                    "Backup" -> BackupScreen { navigateTo(it) }
-                    "Settings" -> SettingsScreen { navigateTo(it) }
-                    "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
-                    "Cloud Accounts" -> CloudAccountsScreen(onOpenTelegram = { accountId -> navigateTo("Telegram Account:$accountId") })
+                when {
+                    page == "Home" -> HomeScreen { navigateTo(it) }
+                    page == "Gallery" -> GalleryScreen(isAppLocked)
+                    page == "Folders" -> FoldersScreen(isAppLocked)
+                    page == "Backup" -> BackupScreen { navigateTo(it) }
+                    page == "Settings" -> SettingsScreen { navigateTo(it) }
+                    page == "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
+                    page == "Cloud Accounts" -> CloudAccountsScreen(onOpenTelegram = { accountId -> navigateTo("Telegram Account:$accountId") })
                     page.startsWith("Telegram Account:") -> TelegramAccountScreen(
                         accountId = page.substringAfter("Telegram Account:"),
                         onBack = {
@@ -479,9 +479,9 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                             } else navigateTo("Cloud Accounts")
                         }
                     )
-                    "Cloud Download Location" -> CloudDownloadLocationScreen()
-                    "Upload Manager" -> UploadScreen()
-                    "Private Vault" -> VaultScreen()
+                    page == "Cloud Download Location" -> CloudDownloadLocationScreen()
+                    page == "Upload Manager" -> UploadScreen()
+                    page == "Private Vault" -> VaultScreen()
                     else -> HomeScreen { navigateTo(it) }
                 }
             }
