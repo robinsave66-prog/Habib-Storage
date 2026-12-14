@@ -53,12 +53,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
         return VaultImportService(
             stage = { input, passphrase -> stagedStore.store(input, passphrase) },
             register = { entry, stagedObject, passphrase ->
-                val registered = registrar.registerStagedFile(entry, stagedObject, passphrase)
-                if (kind == VaultKind.ORIGINAL) {
-                    // Queue a local-only incremental snapshot after the encrypted catalogue commit.
-                    LocalVaultBackupScheduler.enqueue(appContext)
-                }
-                registered
+                // The caller batches imports and queues one snapshot after the batch commits.
+                registrar.registerStagedFile(entry, stagedObject, passphrase)
             }
         )
     }
