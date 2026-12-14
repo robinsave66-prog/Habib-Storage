@@ -21,6 +21,8 @@ internal class OriginalVaultPasswordManager(private val root: File) {
     private val catalogFile get() = File(root, CATALOG)
     private val stagedDir get() = File(root, STAGED)
 
+    fun recoverInterruptedMigration() = recoverInterrupted()
+
     fun change(current: CharArray, next: CharArray) {
         var tx: File? = null
         try {
