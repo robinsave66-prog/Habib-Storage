@@ -98,6 +98,9 @@ fun VaultScreen() {
     var folderAction by remember { mutableStateOf("Move") }
     var showDestinationDialog by remember { mutableStateOf(false) }
     var fileToDelete by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var showRecycleBin by remember { mutableStateOf(false) }
+    var fileToPurge by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var showEmptyRecycleBinConfirmation by remember { mutableStateOf(false) }
     var fileToRename by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var renamedFileName by remember { mutableStateOf("") }
     var folderToDelete by remember { mutableStateOf<String?>(null) }
@@ -345,6 +348,33 @@ fun VaultScreen() {
             result.onSuccess { catalog = updated; message = successMessage; afterSave?.invoke() }
                 .onFailure { error = it.message ?: "Unable to save Vault changes." }
             busy = false
+        }
+    }
+
+    fun purgeRecycleBinEntries(fileIds: Set<String>, successMessage: String) {
+        val current = catalog ?: return
+        val objectIds = try {
+            VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterRecycleBinRemoval(current, fileIds)
+        } catch (failure: Exception) {
+            error = failure.message ?: "Could not prepare Recycle Bin cleanup."
+            return
+        }
+        val updated = current.copy(recycleBin = current.recycleBin.filterNot { it.file.fileId in fileIds })
+        persistCatalog(updated, successMessage) {
+            scope.launch {
+                val cleanup = withContext(Dispatchers.IO) {
+                    objectIds.mapNotNull { objectId ->
+                        runCatching {
+                            factory.deleteLocalEncryptedObject(objectId, sessionVaultKind ?: VaultKind.ORIGINAL)
+                        }.exceptionOrNull()
+                    }
+                }
+                message = when {
+                    cleanup.isNotEmpty() -> "$successMessage Some unused encrypted storage could not be cleaned up; your remaining Vault files are safe."
+                    objectIds.isEmpty() -> "$successMessage No unshared local encrypted objects needed cleanup."
+                    else -> "$successMessage ${objectIds.size} unused encrypted object(s) permanently removed. Cloud copies were not changed."
+                }
+            }
         }
     }
 
@@ -631,10 +661,69 @@ fun VaultScreen() {
                     Text("${catalog!!.files.size} private file(s)", color = Color.White, fontWeight = FontWeight.Bold)
                     Text("Encrypted and stored privately", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
                 }
-                TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
+                TextButton(
+                    onClick = { showRecycleBin = !showRecycleBin; currentFolder = null },
+                    enabled = !busy
+                ) { Text(if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})", color = Color.White) }
+                if (!showRecycleBin) {
+                    TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
+                }
             }
             Spacer(Modifier.height(8.dp))
-            if (currentFolder == null) {
+            if (showRecycleBin) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Local Vault Recycle Bin", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Deleted items remain encrypted on this phone until permanently removed.", color = Color.White.copy(alpha = .72f), fontSize = 11.sp)
+                    }
+                    TextButton(
+                        onClick = { showEmptyRecycleBinConfirmation = true },
+                        enabled = !busy && catalog!!.recycleBin.isNotEmpty()
+                    ) { Text("Empty Bin", color = Color.White) }
+                }
+                if (catalog!!.recycleBin.isEmpty()) {
+                    Text("Recycle Bin is empty.", color = Color.White.copy(alpha = .8f), modifier = Modifier.fillMaxWidth().padding(20.dp), textAlign = TextAlign.Center)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 440.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(catalog!!.recycleBin.sortedByDescending { it.deletedAtEpochMillis }, key = { "recycle-${it.file.fileId}" }) { entry ->
+                            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                    Text(entry.file.encryptedName, color = VaultInk, fontWeight = FontWeight.SemiBold)
+                                    Text("Original folder: ${entry.originalFolder ?: "Vault root"}", color = VaultMuted, fontSize = 11.sp)
+                                    Text(
+                                        "Deleted: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.deletedAtEpochMillis))} • ${formatVaultSize(entry.file.originalSizeBytes)}",
+                                        color = VaultMuted,
+                                        fontSize = 10.sp
+                                    )
+                                    if (entry.file.destinations.isNotEmpty()) {
+                                        Text("Remote copies remain unchanged.", color = VaultMuted, fontSize = 10.sp)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                        TextButton(
+                                            enabled = !busy,
+                                            onClick = {
+                                                try {
+                                                    val updated = VaultCatalogMutations.restoreFromRecycleBin(catalog!!, entry.file.fileId)
+                                                    persistCatalog(updated, "File restored to its original folder.")
+                                                } catch (failure: Exception) {
+                                                    error = failure.message ?: "Could not restore this file."
+                                                }
+                                            }
+                                        ) { Text("Restore") }
+                                        TextButton(
+                                            enabled = !busy,
+                                            onClick = { fileToPurge = entry.file }
+                                        ) { Text("Delete permanently", color = MaterialTheme.colorScheme.error) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (currentFolder == null) {
                 Text("Connected drives", color = Color.White, fontWeight = FontWeight.SemiBold)
                 if (destinationSections.isEmpty()) {
                     Text(
@@ -838,6 +927,63 @@ fun VaultScreen() {
                     } catch (failure: Exception) { error = failure.message ?: "Could not move file to Recycle Bin." }
                 }) { Text("Move to Recycle Bin") } },
                 dismissButton = { TextButton(onClick = { fileToDelete = null }) { Text("Cancel") } }
+            )
+        }
+
+        fileToPurge?.let { selected ->
+            AlertDialog(
+                onDismissRequest = { if (!busy) fileToPurge = null },
+                title = { Text("Permanently delete this Vault item?") },
+                text = {
+                    Text(
+                        "This removes the item from the Local Vault Recycle Bin. Its local encrypted object is deleted only if no other active or recycled Vault entry references it. Cloud copies remain unchanged."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            val current = catalog
+                            if (current == null) {
+                                error = "Unlock the Vault before deleting items."
+                                fileToPurge = null
+                            } else {
+                                purgeRecycleBinEntries(setOf(selected.fileId), "Item permanently removed from Recycle Bin.")
+                                fileToPurge = null
+                            }
+                        }
+                    ) { Text("Delete permanently", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { fileToPurge = null }, enabled = !busy) { Text("Cancel") }
+                }
+            )
+        }
+
+        if (showEmptyRecycleBinConfirmation && catalog != null) {
+            AlertDialog(
+                onDismissRequest = { if (!busy) showEmptyRecycleBinConfirmation = false },
+                title = { Text("Empty Local Vault Recycle Bin?") },
+                text = {
+                    Text(
+                        "All ${catalog!!.recycleBin.size} recycled item(s) will be removed from this phone's Local Vault. Encrypted objects shared with active Vault files will be kept. Cloud copies are not deleted."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !busy && catalog!!.recycleBin.isNotEmpty(),
+                        onClick = {
+                            val ids = catalog!!.recycleBin.map { it.file.fileId }.toSet()
+                            if (ids.isNotEmpty()) {
+                                purgeRecycleBinEntries(ids, "Local Vault Recycle Bin emptied.")
+                            }
+                            showEmptyRecycleBinConfirmation = false
+                        }
+                    ) { Text("Empty Bin", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showEmptyRecycleBinConfirmation = false }, enabled = !busy) { Text("Cancel") }
+                }
             )
         }
 
