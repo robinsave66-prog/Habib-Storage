@@ -37,6 +37,9 @@ class TdLibTelegramPersonalAccountClient(
     @Volatile
     private var parametersSubmitted = false
 
+    @Volatile
+    private var termsOfServiceRequired = false
+
     override fun setAuthorizationStateListener(listener: (TelegramAuthorizationState) -> Unit) {
         stateListener = listener
     }
@@ -109,12 +112,16 @@ class TdLibTelegramPersonalAccountClient(
         sendRequest(TdApi.CheckAuthenticationEmailCode(TdApi.EmailAddressAuthenticationCode(normalized)))
     }
 
-    override suspend fun registerUser(firstName: String, lastName: String) {
+    override suspend fun registerUser(firstName: String, lastName: String, termsAccepted: Boolean) {
         val first = firstName.trim()
         val last = lastName.trim()
         require(first.isNotEmpty() && first.length <= 64) { "Enter a valid first name." }
         require(last.length <= 64) { "Last name is too long." }
+        require(!termsOfServiceRequired || termsAccepted) {
+            "Review and explicitly accept Telegram's terms of service before registration."
+        }
         sendRequest(TdApi.RegisterUser(first, last, false))
+        termsOfServiceRequired = false
     }
 
     override suspend fun requestQrCodeAuthentication() {
@@ -145,6 +152,9 @@ class TdLibTelegramPersonalAccountClient(
     }
 
     private fun handleAuthorizationUpdate(state: TdApi.AuthorizationState) {
+        if (state is TdApi.AuthorizationStateWaitRegistration) {
+            termsOfServiceRequired = state.termsOfService != null
+        }
         if (state is TdApi.AuthorizationStateWaitTdlibParameters) {
             submitTdlibParametersIfNeeded()
             return
@@ -156,6 +166,7 @@ class TdLibTelegramPersonalAccountClient(
                 apiCredentials = null
                 sessionLocation = null
                 parametersSubmitted = false
+                termsOfServiceRequired = false
             }
         }
     }
