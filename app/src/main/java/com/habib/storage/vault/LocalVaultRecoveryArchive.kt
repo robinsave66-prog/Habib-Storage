@@ -268,6 +268,7 @@ class LocalVaultRecoveryArchive(
                         markerOutput.write(catalogHash)
                         markerOutput.fd.sync()
                     }
+                    ownsPendingMarker = true
                 } finally {
                     catalogHash.fill(0)
                 }
