@@ -160,6 +160,19 @@ class EncryptedCloudMediaCache(
             } else {
                 CacheRecord(key, mimeType, totalSizeBytes, pinOffline, listOf(newSegment))
             }
+            if (pinOffline) {
+                val ordered = updatedRecord.segments.sortedBy { it.range.startInclusive }
+                var coveredUntil = 0L
+                ordered.forEach { segment ->
+                    require(segment.range.startInclusive == coveredUntil) {
+                        "Offline Save can be pinned only after every byte has been cached."
+                    }
+                    coveredUntil = segment.range.endExclusive
+                }
+                require(coveredUntil == totalSizeBytes) {
+                    "Offline Save can be pinned only after every byte has been cached."
+                }
+            }
             if (recordIndex >= 0) records[recordIndex] = updatedRecord else records += updatedRecord
 
             val evictedObjectIds = mutableListOf<String>()
@@ -276,6 +289,18 @@ class EncryptedCloudMediaCache(
         val index = loadIndex(vaultPassphrase)
         val record = index.records.firstOrNull { it.key == key }
             ?: throw IllegalArgumentException("Cloud media is not present in the smart cache.")
+        if (pinned) {
+            var coveredUntil = 0L
+            record.segments.sortedBy { it.range.startInclusive }.forEach { segment ->
+                require(segment.range.startInclusive == coveredUntil) {
+                    "Offline Save can be pinned only after every byte has been cached."
+                }
+                coveredUntil = segment.range.endExclusive
+            }
+            require(coveredUntil == record.totalSizeBytes) {
+                "Offline Save can be pinned only after every byte has been cached."
+            }
+        }
         saveIndex(
             index.copy(records = index.records.map {
                 if (it.key == key) record.copy(pinnedOffline = pinned) else it
@@ -357,6 +382,7 @@ class EncryptedCloudMediaCache(
     private fun saveIndex(index: CacheIndex, vaultPassphrase: CharArray) {
         ensurePrivateDirectory()
         val encoded = encodeIndex(index)
+        require(encoded.size.toLong() <= MAX_INDEX_BYTES) { "Cloud-cache index exceeds the size limit." }
         val temporary = File(privateDirectory, ".index-${UUID.randomUUID()}.tmp")
         try {
             FileOutputStream(temporary).use { output ->
