@@ -11,8 +11,12 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -28,12 +32,14 @@ class LocalVaultRecoveryArchive(
     private val kind: VaultKind,
     private val crypto: VaultFileCrypto = VaultFileCrypto()
 ) {
-    data class Result(val fileCount: Int, val encryptedBytes: Long)
+    data class ExportResult(val fileCount: Int, val encryptedBytes: Long, val recoveryCode: String)
+    data class RestoreResult(val fileCount: Int, val encryptedBytes: Long, val vaultPassphrase: CharArray, val usedRecoveryCode: Boolean)
     private data class Item(val path: String, val size: Long, val digest: ByteArray)
 
     fun export(output: OutputStream, passphrase: CharArray): Result {
         val snapshot = File(vaultRoot, ".backup-${UUID.randomUUID()}")
         val itemsToWipe = mutableListOf<Item>()
+        var recoveryCode: String? = null
         try {
             ensureSafeRoot()
             if (!snapshot.mkdirs()) throw IOException("Unable to prepare a consistent Vault backup snapshot.")
@@ -58,8 +64,12 @@ class LocalVaultRecoveryArchive(
                 throw IOException("Unable to prepare encrypted Vault backup files.")
             }
 
+            recoveryCode = createRecoveryCode()
+            val recoveryEnvelope = File(snapshot, "recovery.enc")
+            encryptPassphrase(passphrase, recoveryCode, recoveryEnvelope)
             val sources = mutableListOf<Pair<String, File>>()
             sources += "catalog.enc" to snapshotCatalog
+            sources += "recovery.enc" to recoveryEnvelope
             ids.sorted().forEach { id ->
                 val liveObject = safeObjectFile(liveStaged, id)
                 require(liveObject.isFile && !Files.isSymbolicLink(liveObject.toPath())) {
@@ -68,7 +78,7 @@ class LocalVaultRecoveryArchive(
                 val snapshotObject = safeObjectFile(snapshotStaged, id)
                 copyFile(liveObject, snapshotObject)
                 FileInputStream(snapshotObject).use { encrypted ->
-                    crypto.decrypt(encrypted, NullOutputStream(), passphrase.copyOf())
+                    crypto.decrypt(encrypted, NullOutputStream(), requireNotNull(resolvedPassphrase).copyOf())
                 }
                 sources += "objects/${id}.vault" to snapshotObject
             }
@@ -96,7 +106,7 @@ class LocalVaultRecoveryArchive(
             }
             zip.finish()
             zip.flush()
-            return Result(items.size, items.sumOf { it.size })
+            return ExportResult(items.size, items.sumOf { it.size }, requireNotNull(recoveryCode))
         } finally {
             itemsToWipe.forEach { it.digest.fill(0) }
             snapshot.deleteRecursively()
@@ -109,6 +119,8 @@ class LocalVaultRecoveryArchive(
         var publishedStage: File? = null
         var temporaryCatalog: File? = null
         var itemsToWipe: List<Item> = emptyList()
+        var resolvedPassphrase: CharArray? = null
+        var usedRecoveryCode = false
         try {
             ensureSafeRoot()
             require(!File(vaultRoot, catalogName()).exists()) {
@@ -139,13 +151,13 @@ class LocalVaultRecoveryArchive(
                 require(size >= 0L && digestLength == SHA256_LENGTH) { "Invalid recovery manifest entry." }
                 declaredTotalBytes = Math.addExact(declaredTotalBytes, size)
                 require(declaredTotalBytes <= MAX_ARCHIVE_TOTAL_BYTES) { "Recovery archive exceeds the supported size." }
-                require(path == "catalog.enc" || path.matches(Regex("objects/[0-9a-fA-F-]{36}\\.vault"))) {
+                require(path == "catalog.enc" || path == "recovery.enc" || path.matches(Regex("objects/[0-9a-fA-F-]{36}\\.vault"))) {
                     "Recovery archive contains an invalid path."
                 }
                 require(parsed.none { it.path == path }) { "Recovery archive contains duplicate entries." }
                 parsed += Item(path, size, ByteArray(digestLength).also { manifest.readFully(it) })
             }
-            require(parsed.firstOrNull()?.path == "catalog.enc") { "Recovery catalogue is missing." }
+            require(parsed.firstOrNull()?.path == "catalog.enc" && parsed.any { it.path == "recovery.enc" }) { "Recovery catalogue or password envelope is missing." }
             itemsToWipe = parsed
             zip.closeEntry()
 
@@ -182,8 +194,20 @@ class LocalVaultRecoveryArchive(
 
             val stagedWork = File(work, "objects")
             val catalogFile = File(work, "catalog.enc")
-            val catalog = EncryptedVaultCatalogStore(catalogFile, crypto, kind == VaultKind.ORIGINAL)
-                .load(passphrase.copyOf())
+            val directOpen = runCatching {
+                EncryptedVaultCatalogStore(catalogFile, crypto, kind == VaultKind.ORIGINAL)
+                    .load(passphrase.copyOf())
+            }
+            val catalog = if (directOpen.isSuccess) {
+                resolvedPassphrase = passphrase.copyOf()
+                directOpen.getOrThrow()
+            } else {
+                val recovered = decryptPassphrase(File(work, "recovery.enc"), passphrase.copyOf())
+                resolvedPassphrase = recovered
+                usedRecoveryCode = true
+                EncryptedVaultCatalogStore(catalogFile, crypto, kind == VaultKind.ORIGINAL)
+                    .load(recovered.copyOf())
+            }
             val referencedIds = (catalog.files.mapNotNull { it.localEncryptedObjectId } +
                 catalog.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSet()
             val archiveIds = parsed.mapNotNull { item ->
@@ -231,9 +255,12 @@ class LocalVaultRecoveryArchive(
             } catch (failure: Exception) {
                 throw IOException("Could not safely publish the recovered Vault catalogue.", failure)
             }
-            return Result(parsed.size, parsed.sumOf { it.size })
+            val returnedPassphrase = requireNotNull(resolvedPassphrase)
+            resolvedPassphrase = null
+            return RestoreResult(parsed.size, parsed.sumOf { it.size }, returnedPassphrase, usedRecoveryCode)
         } finally {
             itemsToWipe.forEach { it.digest.fill(0) }
+            resolvedPassphrase?.fill('\u0000')
             temporaryCatalog?.delete()
             if (publishedStage != null && !File(vaultRoot, catalogName()).isFile) {
                 publishedStage?.deleteRecursively()
@@ -261,6 +288,55 @@ class LocalVaultRecoveryArchive(
         val file = File(directory, "${canonical}.vault")
         require(file.canonicalFile.parentFile == directory.canonicalFile) { "Vault object path is unsafe." }
         return file
+    }
+
+    private fun createRecoveryCode(): String {
+        val bytes = ByteArray(16).also(SecureRandom()::nextBytes)
+        return try { bytes.joinToString("") { "%02x".format(it) } } finally { bytes.fill(0) }
+    }
+
+    private fun encryptPassphrase(passphrase: CharArray, recoveryCode: String, destination: File) {
+        val encoded = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(passphrase))
+        val bytes = ByteArray(encoded.remaining())
+        try {
+            encoded.get(bytes)
+            FileOutputStream(destination).use { output ->
+                crypto.encrypt(bytes.inputStream(), output, recoveryCode.toCharArray())
+                output.fd.sync()
+            }
+        } finally {
+            bytes.fill(0)
+            if (encoded.hasArray()) encoded.array().fill(0)
+        }
+    }
+
+    private fun decryptPassphrase(envelope: File, recoveryCode: CharArray): CharArray {
+        val output = WipingByteArrayOutputStream()
+        try {
+            FileInputStream(envelope).use { encrypted ->
+                crypto.decrypt(encrypted, output, recoveryCode)
+            }
+            val bytes = output.toByteArray()
+            try {
+                val decoded = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes))
+                val chars = CharArray(decoded.remaining())
+                decoded.get(chars)
+                require(chars.size in 6..128) { "Recovery password envelope is invalid." }
+                return chars
+            } finally {
+                bytes.fill(0)
+            }
+        } finally {
+            output.wipe()
+            recoveryCode.fill('\u0000')
+        }
+    }
+
+    private class WipingByteArrayOutputStream : java.io.ByteArrayOutputStream() {
+        fun wipe() {
+            buf.fill(0)
+            reset()
+        }
     }
 
     private fun copyFile(source: File, destination: File) {
