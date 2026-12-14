@@ -42,7 +42,7 @@ class SafVaultObjectStorage(
         require(relativeDirectory.isNotBlank()) { "Vault directory is required." }
         validateRelativePath(relativeDirectory)
         val grant = resolver.persistedUriPermissions.firstOrNull { it.uri == treeUri }
-        check(grant?.isReadPermission == true && grant.isWritePermission) {
+        check(grant != null && grant.isReadPermission && grant.isWritePermission) {
             "HabibStorage folder permission is missing. Select the folder again."
         }
     }
@@ -61,10 +61,14 @@ class SafVaultObjectStorage(
         ) ?: throw IOException("Could not create a temporary encrypted Vault object.")
 
         try {
-            resolver.openOutputStream(temporary, "w")?.use { output ->
-                encryptedBytes.use { input -> input.copyTo(output, BUFFER_SIZE) }
-                output.flush()
-            } ?: throw IOException("Could not write the encrypted Vault object.")
+            try {
+                resolver.openOutputStream(temporary, "w")?.use { output ->
+                    encryptedBytes.copyTo(output, BUFFER_SIZE)
+                    output.flush()
+                } ?: throw IOException("Could not write the encrypted Vault object.")
+            } finally {
+                encryptedBytes.close()
+            }
 
             val writtenSize = querySize(temporary)
             check(writtenSize != null && writtenSize > 0L) {
