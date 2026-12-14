@@ -20,6 +20,7 @@ internal class OriginalVaultPasswordManager(private val root: File) {
     private val crypto = VaultFileCrypto()
     private val catalogFile get() = File(root, CATALOG)
     private val stagedDir get() = File(root, STAGED)
+    private val fakeRecoveryFile get() = File(root, FAKE_RECOVERY)
 
     fun recoverInterruptedMigration() = recoverInterrupted()
 
@@ -59,7 +60,10 @@ internal class OriginalVaultPasswordManager(private val root: File) {
                 FileInputStream(file).use { crypto.decrypt(it, NullOutput, next.copyOf()) }
             }
 
-            publish(transaction, newStaged, newCatalog, next)
+            val newRecovery = if (fakeRecoveryFile.isFile) File(transaction, FAKE_RECOVERY).also {
+                rewrapRecovery(fakeRecoveryFile, it, current, next)
+            } else null
+            publish(transaction, newStaged, newCatalog, newRecovery, next)
             tx = null
         } finally {
             tx?.let(::deleteTree)
@@ -98,20 +102,27 @@ internal class OriginalVaultPasswordManager(private val root: File) {
         check(target.isFile && target.length() > 0L) { "Re-encrypted Vault object is incomplete." }
     }
 
-    private fun publish(tx: File, newStaged: File, newCatalog: File, next: CharArray) {
+    private fun publish(tx: File, newStaged: File, newCatalog: File, newRecovery: File?, next: CharArray) {
         val oldStaged = File(root, "$STAGED.old")
         val oldCatalog = File(root, "$CATALOG.old")
-        check(!oldStaged.exists() && !oldCatalog.exists()) { "An interrupted Vault migration needs recovery first." }
+        val oldRecovery = File(root, "$FAKE_RECOVERY.old")
+        check(!oldStaged.exists() && !oldCatalog.exists() && !oldRecovery.exists()) { "An interrupted Vault migration needs recovery first." }
         try {
             move(stagedDir, oldStaged)
             move(catalogFile, oldCatalog)
             move(newStaged, stagedDir)
             move(newCatalog, catalogFile)
+            if (newRecovery != null) {
+                move(fakeRecoveryFile, oldRecovery)
+                move(newRecovery, fakeRecoveryFile)
+                FileInputStream(fakeRecoveryFile).use { crypto.decrypt(it, NullOutput, next.copyOf()) }
+            }
             val probe = EncryptedVaultCatalogStore(catalogFile, crypto).load(next.copyOf())
             check(probe.uploadsAllowed) { "Original Vault policy verification failed." }
             FileOutputStream(File(tx, COMMITTED)).use { it.write(1); it.fd.sync() }
             deleteTree(oldStaged)
             oldCatalog.delete()
+            oldRecovery.delete()
             deleteTree(tx)
         } catch (failure: Exception) {
             if (oldStaged.exists()) {
@@ -122,6 +133,10 @@ internal class OriginalVaultPasswordManager(private val root: File) {
                 catalogFile.delete()
                 move(oldCatalog, catalogFile)
             }
+            if (oldRecovery.exists()) {
+                fakeRecoveryFile.delete()
+                move(oldRecovery, fakeRecoveryFile)
+            }
             throw failure
         }
     }
@@ -130,8 +145,9 @@ internal class OriginalVaultPasswordManager(private val root: File) {
         val txs = root.listFiles().orEmpty().filter { it.isDirectory && it.name.startsWith(".$PREFIX") }
         val oldStaged = File(root, "$STAGED.old")
         val oldCatalog = File(root, "$CATALOG.old")
+        val oldRecovery = File(root, "$FAKE_RECOVERY.old")
         if (txs.any { File(it, COMMITTED).isFile }) {
-            deleteTree(oldStaged); oldCatalog.delete(); txs.forEach(::deleteTree)
+            deleteTree(oldStaged); oldCatalog.delete(); oldRecovery.delete(); txs.forEach(::deleteTree)
             return
         }
         if (oldStaged.exists()) {
@@ -142,7 +158,42 @@ internal class OriginalVaultPasswordManager(private val root: File) {
             catalogFile.delete()
             move(oldCatalog, catalogFile)
         }
+        if (oldRecovery.exists()) {
+            fakeRecoveryFile.delete()
+            move(oldRecovery, fakeRecoveryFile)
+        }
         txs.forEach(::deleteTree)
+    }
+
+    /** Re-wraps the Fake Vault recovery envelope because it is encrypted by the Original password. */
+    private fun rewrapRecovery(source: File, target: File, old: CharArray, next: CharArray) {
+        val input = PipedInputStream(64 * 1024)
+        val output = PipedOutputStream(input)
+        val workerError = AtomicReference<Throwable?>(null)
+        val worker = Thread({
+            try { FileInputStream(source).use { crypto.decrypt(it, output, old.copyOf()) } }
+            catch (t: Throwable) { workerError.set(t) }
+            finally { runCatching { output.close() } }
+        }, "fake-vault-recovery-rewrap").apply { isDaemon = true; start() }
+        var mainError: Throwable? = null
+        try {
+            FileOutputStream(target).use {
+                crypto.encrypt(input, it, next.copyOf())
+                it.fd.sync()
+            }
+        } catch (t: Throwable) {
+            mainError = t
+            target.delete()
+        } finally {
+            runCatching { input.close() }
+            worker.join()
+        }
+        mainError?.let { throw IOException("Could not re-encrypt Fake Vault recovery data.", it) }
+        workerError.get()?.let {
+            target.delete()
+            throw IOException("Fake Vault recovery data failed authentication. Original Vault remains unchanged.", it)
+        }
+        FileInputStream(target).use { crypto.decrypt(it, NullOutput, next.copyOf()) }
     }
 
     private fun sameCatalog(a: VaultCatalog, b: VaultCatalog): Boolean =
@@ -172,6 +223,7 @@ internal class OriginalVaultPasswordManager(private val root: File) {
     companion object {
         private const val CATALOG = "catalog.enc"
         private const val STAGED = "staged"
+        private const val FAKE_RECOVERY = "decoy_recovery.enc"
         private const val SUFFIX = ".vault"
         private const val PREFIX = "original-vault-rotation-"
         private const val COMMITTED = "COMMITTED"
