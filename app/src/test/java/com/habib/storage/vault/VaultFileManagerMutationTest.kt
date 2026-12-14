@@ -79,6 +79,70 @@ class VaultFileManagerMutationTest {
     }
 
     @Test
+    fun renamingFolderUpdatesNestedPathsActiveFilesAndRecycleBinRestoreLocation() {
+        val root = VaultCatalogMutations.createFolder(VaultCatalog(), "Pictures", "Family")
+        val nested = VaultCatalogMutations.createFolder(root, "Pictures/Family", "2026")
+        val file = sampleCatalog().files.single().copy(encryptedFolder = "Pictures/Family/2026")
+        val recycled = VaultRecycleBinEntry(file.copy(fileId = "recycled-photo"), "Pictures/Family/2026", 50L)
+        val catalog = nested.copy(files = listOf(file), recycleBin = listOf(recycled))
+
+        val renamed = VaultCatalogMutations.renameFolder(catalog, "Pictures/Family", "Memories")
+
+        assertTrue("Pictures/Memories" in renamed.folders)
+        assertTrue("Pictures/Memories/2026" in renamed.folders)
+        assertTrue("Pictures/Family" !in renamed.folders)
+        assertEquals("Pictures/Memories/2026", renamed.files.single().encryptedFolder)
+        assertEquals("Pictures/Memories/2026", renamed.recycleBin.single().originalFolder)
+        assertEquals("Pictures/Memories/2026", renamed.recycleBin.single().file.encryptedFolder)
+        assertEquals("shared-encrypted-object", renamed.files.single().localEncryptedObjectId)
+    }
+
+    @Test
+    fun renamingFolderRejectsRequiredFoldersMissingFoldersAndSiblingDuplicates() {
+        val root = VaultCatalogMutations.createFolder(VaultCatalog(), "Pictures", "Family")
+        val withSibling = VaultCatalogMutations.createFolder(root, "Pictures", "Friends")
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.renameFolder(withSibling, "Pictures", "Photos")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.renameFolder(withSibling, "Pictures/Family", "friends")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.renameFolder(withSibling, "Pictures/Family", "../escape")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.renameFolder(withSibling, "Missing", "New")
+        }
+    }
+
+    @Test
+    fun deletingFolderTreeRemovesOnlyEmptyFoldersAndBlocksActiveOrRecycledFiles() {
+        val root = VaultCatalogMutations.createFolder(VaultCatalog(), "Pictures", "Family")
+        val nested = VaultCatalogMutations.createFolder(root, "Pictures/Family", "2026")
+        val emptyTree = VaultCatalogMutations.deleteFolder(nested, "Pictures/Family", true)
+        assertTrue("Pictures/Family" !in emptyTree.folders)
+        assertTrue("Pictures/Family/2026" !in emptyTree.folders)
+
+        val withActiveFile = nested.copy(files = listOf(
+            sampleCatalog().files.single().copy(encryptedFolder = "Pictures/Family/2026")
+        ))
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.deleteFolder(withActiveFile, "Pictures/Family", true)
+        }
+
+        val withRecycledFile = nested.copy(recycleBin = listOf(
+            VaultRecycleBinEntry(
+                sampleCatalog().files.single().copy(encryptedFolder = "Pictures/Family/2026"),
+                "Pictures/Family/2026",
+                100L
+            )
+        ))
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.deleteFolder(withRecycledFile, "Pictures/Family", true)
+        }
+    }
+
+    @Test
     fun renamingFileChangesOnlyItsEncryptedCatalogNameAndRejectsDuplicates() {
         val catalog = sampleCatalog()
         val renamed = VaultCatalogMutations.renameFile(catalog, "photo-original", "holiday.png")
