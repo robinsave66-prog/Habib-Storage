@@ -18,7 +18,7 @@ class FileEncryptedVaultCatalogStorageTest {
             val file = File(directory, "catalog.enc")
             val storage = FileEncryptedVaultCatalogStorage(file)
 
-            assertNull(storage.readCommitted(1024))
+            assertNull(storage.openCommitted(1024))
             assertFalse(file.exists())
             assertTrue(directory.listFiles().orEmpty().isEmpty())
         } finally {
@@ -27,7 +27,7 @@ class FileEncryptedVaultCatalogStorageTest {
     }
 
     @Test
-    fun writesAndReadsCiphertextAndReplacesOnlyAfterTemporaryWriteCompletes() {
+    fun streamsCiphertextAndAtomicallyReplacesPreviousGeneration() {
         val directory = Files.createTempDirectory("habib-catalog-storage-roundtrip").toFile()
         try {
             val file = File(directory, "catalog.enc")
@@ -35,11 +35,11 @@ class FileEncryptedVaultCatalogStorageTest {
             val first = byteArrayOf(1, 2, 3, 4, 5)
             val second = byteArrayOf(9, 8, 7, 6)
 
-            storage.writeAtomically(first)
-            assertArrayEquals(first, storage.readCommitted(64))
+            storage.writeAtomically { it.write(first) }
+            storage.openCommitted(64)!!.use { assertArrayEquals(first, it.readBytes()) }
 
-            storage.writeAtomically(second)
-            assertArrayEquals(second, storage.readCommitted(64))
+            storage.writeAtomically { it.write(second) }
+            storage.openCommitted(64)!!.use { assertArrayEquals(second, it.readBytes()) }
             assertFalse(File(directory, "catalog.enc.tmp").exists())
         } finally {
             directory.deleteRecursively()
@@ -54,16 +54,18 @@ class FileEncryptedVaultCatalogStorageTest {
             file.writeBytes(ByteArray(17) { it.toByte() })
             val storage = FileEncryptedVaultCatalogStorage(file)
 
-            assertThrows(IOException::class.java) { storage.readCommitted(16) }
-            assertThrows(IllegalArgumentException::class.java) { storage.readCommitted(0) }
-            assertThrows(IllegalArgumentException::class.java) { storage.readCommitted(-1) }
+            assertThrows(IOException::class.java) {
+                storage.openCommitted(16)!!.use { it.readBytes() }
+            }
+            assertThrows(IllegalArgumentException::class.java) { storage.openCommitted(0) }
+            assertThrows(IllegalArgumentException::class.java) { storage.openCommitted(-1) }
         } finally {
             directory.deleteRecursively()
         }
     }
 
     @Test
-    fun failedWriteToInvalidParentDoesNotReplaceExistingCatalogue() {
+    fun failedWriteToInvalidParentDoesNotPublishCatalogue() {
         val directory = Files.createTempDirectory("habib-catalog-storage-failure").toFile()
         try {
             val blockingParent = File(directory, "not-a-directory")
@@ -71,7 +73,7 @@ class FileEncryptedVaultCatalogStorageTest {
             val storage = FileEncryptedVaultCatalogStorage(File(blockingParent, "catalog.enc"))
 
             assertThrows(IOException::class.java) {
-                storage.writeAtomically(byteArrayOf(4, 5, 6))
+                storage.writeAtomically { it.write(byteArrayOf(4, 5, 6)) }
             }
             assertTrue(blockingParent.isFile)
             assertFalse(File(directory, "catalog.enc").exists())
@@ -87,10 +89,33 @@ class FileEncryptedVaultCatalogStorageTest {
             val file = File(directory, "catalog.enc")
             val storage = FileEncryptedVaultCatalogStorage(file)
 
-            assertThrows(IllegalArgumentException::class.java) {
-                storage.writeAtomically(byteArrayOf())
+            assertThrows(IOException::class.java) {
+                storage.writeAtomically { /* no ciphertext written */ }
             }
             assertFalse(file.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun interruptedWriteKeepsPreviouslyCommittedCatalogueAndCleansTemporaryFile() {
+        val directory = Files.createTempDirectory("habib-catalog-storage-interrupt").toFile()
+        try {
+            val file = File(directory, "catalog.enc")
+            val storage = FileEncryptedVaultCatalogStorage(file)
+            val committed = byteArrayOf(11, 12, 13)
+
+            storage.writeAtomically { it.write(committed) }
+            assertThrows(IllegalStateException::class.java) {
+                storage.writeAtomically {
+                    it.write(byteArrayOf(90, 91))
+                    throw IllegalStateException("simulated interrupted writer")
+                }
+            }
+
+            storage.openCommitted(64)!!.use { assertArrayEquals(committed, it.readBytes()) }
+            assertFalse(File(directory, "catalog.enc.tmp").exists())
         } finally {
             directory.deleteRecursively()
         }
