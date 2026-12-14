@@ -397,8 +397,7 @@ fun VaultScreen() {
                             }
                         }
                     }
-                    result.onSuccess { previewContentFile = it }
-                        .onFailure { previewError = it.message ?: "Unable to decrypt this file preview." }
+                    result.onSuccess { previewContentFile = it }                        .onFailure { previewError = it.message ?: "Unable to decrypt this file preview." }
                 } finally {
                     entered.fill('\u0000')
                     previewing = false
@@ -797,8 +796,7 @@ fun VaultScreen() {
                 text = { Column {
                     Text("Create inside ${currentFolder ?: "Vault root"}.")
                     OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Folder name") }, singleLine = true)
-                } },
-                confirmButton = { TextButton(enabled = newFolderName.isNotBlank() && !busy, onClick = {
+                } },                confirmButton = { TextButton(enabled = newFolderName.isNotBlank() && !busy, onClick = {
                     try {
                         val updated = VaultCatalogMutations.createFolder(catalog!!, currentFolder, newFolderName)
                         persistCatalog(updated, "Folder created.")
@@ -975,8 +973,6 @@ fun VaultScreen() {
 
 
 @Composable
-
-@Composable
 private fun VaultDestinationSectionCard(section: VaultDestinationSection) {
     var expanded by remember(section.account.id) { mutableStateOf(false) }
     val providerLabel = when (section.account.provider) {
@@ -1043,6 +1039,7 @@ private fun VaultDestinationSectionCard(section: VaultDestinationSection) {
     }
 }
 
+@Composable
 private fun VaultFileRow(
     file: VaultCatalogFile,
     factory: AndroidVaultImportServiceFactory,
