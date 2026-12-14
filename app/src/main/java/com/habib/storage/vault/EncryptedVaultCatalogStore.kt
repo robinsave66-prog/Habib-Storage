@@ -253,7 +253,7 @@ object VaultCatalogMutations {
             "Folder name must be 1–80 characters."
         }
         require(cleanName != "." && cleanName != "..") { "Invalid folder name." }
-        require(cleanName.none { it == '/' || it == '\\\\' || it == '\\u0000' }) {
+        require(cleanName.none { it == '/' || it == '\\' || it == '\u0000' }) {
             "Folder name cannot contain path separators."
         }
 
