@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -96,6 +97,7 @@ fun VaultScreen() {
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var showVaultGalleryPicker by remember { mutableStateOf(false) }
     var pendingSourceDeleteUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pendingSourceDeleteImportedCount by remember { mutableIntStateOf(0) }
     var pendingSourceDeleteUnsupportedCount by remember { mutableIntStateOf(0) }
@@ -280,6 +282,7 @@ fun VaultScreen() {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         (context as? MainActivity)?.finishExternalPicker()
+        showVaultGalleryPicker = false
         if (uris.isNotEmpty()) {
             pendingUris = uris
             val activePassphrase = sessionPassphrase
@@ -294,8 +297,14 @@ fun VaultScreen() {
         }
     }
 
+    fun launchVaultGallery(folder: String) {
+        importTargetFolder = folder
+        showVaultGalleryPicker = true
+    }
+
     fun launchVaultPicker(folder: String) {
         importTargetFolder = folder
+        showVaultGalleryPicker = false
         (context as? MainActivity)?.beginExternalPicker()
         val root = folder.substringBefore('/')
         val mime = when (root) {
@@ -609,7 +618,7 @@ fun VaultScreen() {
                                     Text(folder, color = VaultInk, fontWeight = FontWeight.SemiBold)
                                     Text("$count item(s)", color = VaultMuted, fontSize = 11.sp)
                                 }
-                                TextButton(onClick = { launchVaultPicker(folder) }, enabled = !busy) {
+                                TextButton(onClick = { launchVaultGallery(folder) }, enabled = !busy) {
                                     Icon(Icons.Default.Add, null); Text("Add")
                                 }
                                 if (folder !in VaultCatalog.DEFAULT_FOLDERS) {
@@ -639,7 +648,7 @@ fun VaultScreen() {
                     TextButton(onClick = { currentFolder = parentFolder }) { Text("‹ Back", color = Color.White) }
                     Text(activeFolder, color = Color.White, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { launchVaultPicker(activeFolder) }, enabled = !busy) {
+                    TextButton(onClick = { launchVaultGallery(activeFolder) }, enabled = !busy) {
                         Icon(Icons.Default.Add, null, tint = Color.White); Text("Add", color = Color.White)
                     }
                 }
@@ -788,6 +797,31 @@ fun VaultScreen() {
         error?.let {
             Spacer(Modifier.height(10.dp))
             Text(it, color = Color(0xFFFFB4AB), fontSize = 12.sp)
+        }
+    }
+
+    if (showVaultGalleryPicker) {
+        Dialog(
+            onDismissRequest = { showVaultGalleryPicker = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.White)) {
+                DeviceGalleryScreen(
+                    vaultImportTargetFolder = importTargetFolder,
+                    onBrowseStorage = { launchVaultPicker(importTargetFolder) },
+                    onVaultImportSelected = { uris, targetFolder ->
+                        pendingUris = uris
+                        showVaultGalleryPicker = false
+                        val activePassphrase = sessionPassphrase
+                        if (activePassphrase != null) {
+                            openVaultAndImport(activePassphrase.copyOf(), uris, targetFolder)
+                        } else {
+                            showPasswordDialog = true
+                        }
+                    },
+                    onCancelVaultImport = { showVaultGalleryPicker = false }
+                )
+            }
         }
     }
 }
