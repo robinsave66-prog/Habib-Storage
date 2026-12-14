@@ -258,7 +258,7 @@ class EncryptedCloudMediaCache(
                 crypto.decrypt(encrypted, digestOutput, vaultPassphrase.copyOf())
             }
             if (digestOutput.count != range.length ||
-                digestOutput.digest().toHex() != segment.plaintextSha256
+                digestOutput.digestHex() != segment.plaintextSha256
             ) {
                 throw SecurityException("Cloud-cache segment integrity verification failed.")
             }
