@@ -354,7 +354,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         }.forEach { it.delete() }
         objectFolder.listFiles().filter {
             it.isFile && it.name?.endsWith(".vault") == true &&
-                it.name.removeSuffix(".vault") !in keepObjectIds
+                it.name.orEmpty().removeSuffix(".vault") !in keepObjectIds
         }.forEach { it.delete() }
 
         parsed.forEach { (_, manifest) ->
