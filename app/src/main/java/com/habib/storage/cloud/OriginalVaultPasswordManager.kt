@@ -3,6 +3,7 @@ package com.habib.storage.cloud
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultFileCrypto
+import com.habib.storage.vault.VaultRemoteCopyStatus
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -33,6 +34,11 @@ internal class OriginalVaultPasswordManager(private val root: File) {
             check(catalogFile.isFile) { "Original Vault was not found." }
             val oldCatalog = EncryptedVaultCatalogStore(catalogFile, crypto).load(current.copyOf())
             check(oldCatalog.uploadsAllowed) { "Original Vault security policy is invalid." }
+            check(oldCatalog.files.none { file ->
+                file.destinations.any { it.status != VaultRemoteCopyStatus.DELETED }
+            }) {
+                "Password change is paused because this Vault has cloud replicas or pending uploads. Re-encrypting local files alone would make remote backups unreadable. Keep the current password until cloud-replica migration is supported."
+            }
             val referenced = oldCatalog.files.mapNotNull { it.localEncryptedObjectId }.toSet()
             check(referenced.all { id ->
                 val f = File(stagedDir, "$id.vault")
