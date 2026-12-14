@@ -36,7 +36,7 @@ class LocalVaultRecoveryArchive(
     data class RestoreResult(val fileCount: Int, val encryptedBytes: Long, val vaultPassphrase: CharArray, val usedRecoveryCode: Boolean)
     private data class Item(val path: String, val size: Long, val digest: ByteArray)
 
-    fun export(output: OutputStream, passphrase: CharArray): Result {
+    fun export(output: OutputStream, passphrase: CharArray): ExportResult {
         val snapshot = File(vaultRoot, ".backup-${UUID.randomUUID()}")
         val itemsToWipe = mutableListOf<Item>()
         var recoveryCode: String? = null
@@ -66,7 +66,7 @@ class LocalVaultRecoveryArchive(
 
             recoveryCode = createRecoveryCode()
             val recoveryEnvelope = File(snapshot, "recovery.enc")
-            encryptPassphrase(passphrase, recoveryCode, recoveryEnvelope)
+            encryptPassphrase(passphrase, requireNotNull(recoveryCode), recoveryEnvelope)
             val sources = mutableListOf<Pair<String, File>>()
             sources += "catalog.enc" to snapshotCatalog
             sources += "recovery.enc" to recoveryEnvelope
@@ -78,7 +78,7 @@ class LocalVaultRecoveryArchive(
                 val snapshotObject = safeObjectFile(snapshotStaged, id)
                 copyFile(liveObject, snapshotObject)
                 FileInputStream(snapshotObject).use { encrypted ->
-                    crypto.decrypt(encrypted, NullOutputStream(), requireNotNull(resolvedPassphrase).copyOf())
+                    crypto.decrypt(encrypted, NullOutputStream(), passphrase.copyOf())
                 }
                 sources += "objects/${id}.vault" to snapshotObject
             }
@@ -114,7 +114,7 @@ class LocalVaultRecoveryArchive(
         }
     }
 
-    fun restore(input: InputStream, passphrase: CharArray): Result {
+    fun restore(input: InputStream, passphrase: CharArray): RestoreResult {
         val work = File(vaultRoot, ".recovery-${UUID.randomUUID()}")
         var publishedStage: File? = null
         var temporaryCatalog: File? = null
@@ -219,7 +219,7 @@ class LocalVaultRecoveryArchive(
             }
             referencedIds.forEach { id ->
                 FileInputStream(safeObjectFile(stagedWork, id)).use { encrypted ->
-                    crypto.decrypt(encrypted, NullOutputStream(), passphrase.copyOf())
+                    crypto.decrypt(encrypted, NullOutputStream(), requireNotNull(resolvedPassphrase).copyOf())
                 }
             }
 
