@@ -321,7 +321,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
         output: java.io.OutputStream,
         passphrase: CharArray,
         kind: VaultKind = VaultKind.ORIGINAL
-    ): LocalVaultRecoveryArchive.Result =
+    ): LocalVaultRecoveryArchive.ExportResult =
         LocalVaultRecoveryArchive(privateRoot(), kind).export(output, passphrase)
 
     /** Restores only into an empty namespace after authenticating the catalogue and every object. */
@@ -329,7 +329,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
         input: InputStream,
         passphrase: CharArray,
         kind: VaultKind = VaultKind.ORIGINAL
-    ): LocalVaultRecoveryArchive.Result =
+    ): LocalVaultRecoveryArchive.RestoreResult =
         LocalVaultRecoveryArchive(privateRoot(), kind).restore(input, passphrase)
 
     fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile
