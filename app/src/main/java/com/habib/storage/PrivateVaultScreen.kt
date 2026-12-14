@@ -506,6 +506,10 @@ fun VaultScreen() {
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 sessionVaultKind = opened.kind
+                if (opened.kind == VaultKind.ORIGINAL && LocalVaultBackupConfiguration(context).isConfigured()) {
+                    // Reconcile any catalogue commit that may have happened immediately before process death.
+                    LocalVaultBackupScheduler.enqueue(context)
+                }
                 pendingUris = emptyList()
                 message = if (count > 0) "$count file(s) encrypted and added to Private Vault."
                     else if (opened.catalog.files.isEmpty()) "Private Vault is ready. Choose files to add."
