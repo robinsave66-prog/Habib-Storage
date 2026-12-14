@@ -848,13 +848,13 @@ fun VaultScreen() {
                 Column {
                     Text("Keep this code somewhere separate from your phone and backup archive. It can recover your previous Vault password if you forget it. If you lose both the code and password, the encrypted backup cannot be opened.", color = VaultMuted, fontSize = 12.sp)
                     Spacer(Modifier.height(12.dp))
-                    Text(backupRecoveryCode!!, color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(backupRecoveryCode!!.chunked(8).joinToString("\\n"), color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     context.getSystemService(android.content.ClipboardManager::class.java)
-                        ?.setPrimaryClip(android.content.ClipData.newPlainText("Vault recovery code", backupRecoveryCode))
+                        ?.setPrimaryClip(android.content.ClipData.newPlainText("Vault recovery code", backupRecoveryCode.orEmpty()))
                     message = "Recovery code copied. Store it safely and separately from the backup."
                 }) { Text("Copy Code") }
             },
@@ -878,7 +878,7 @@ fun VaultScreen() {
             confirmButton = {
                 TextButton(onClick = {
                     context.getSystemService(android.content.ClipboardManager::class.java)
-                        ?.setPrimaryClip(android.content.ClipData.newPlainText("Recovered Vault password", recoveredVaultPassword))
+                        ?.setPrimaryClip(android.content.ClipData.newPlainText("Recovered Vault password", recoveredVaultPassword.orEmpty()))
                     message = "Recovered Vault password copied. Store it safely."
                 }) { Text("Copy Password") }
             },
@@ -898,7 +898,7 @@ fun VaultScreen() {
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = recoveryPassword,
-                        onValueChange = { recoveryPassword = it },
+                        onValueChange = { recoveryPassword = it.take(128) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         label = { Text("Vault password or recovery code") },
@@ -1038,7 +1038,7 @@ fun VaultScreen() {
                     if (!factory.hasVault()) {
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
-                            onClick = { recoveryRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                            onClick = { recoveryRestoreLauncher.launch(arrayOf("*/*")) },
                             enabled = !busy
                         ) { Text("Restore from recovery backup") }
                     }
