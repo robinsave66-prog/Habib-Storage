@@ -32,6 +32,9 @@ class DeviceGalleryRenameValidationTest {
             normalizeGalleryRename("photo.jpg", "../photo")
         }
         assertThrows(IllegalArgumentException::class.java) {
+            normalizeGalleryRename("photo.jpg", "photo.")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
             normalizeGalleryRename("photo.jpg", "folder\\photo.jpg")
         }
     }
