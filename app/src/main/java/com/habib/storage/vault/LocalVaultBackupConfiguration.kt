@@ -34,6 +34,19 @@ internal class LocalVaultBackupConfiguration(context: Context) {
             "Choose a folder in this phone's local Internal storage or SD card. Cloud providers are not supported."
         }
         require(vaultPassphrase.size in 6..128) { "Vault password is invalid." }
+        if (isConfigured() && treeUri() == treeUri) {
+            val existing = credentials()
+                ?: throw IllegalStateException("Existing local backup credentials are unavailable. Choose a new phone-local folder.")
+            val samePassword = existing.vaultPassphrase.contentEquals(vaultPassphrase)
+            val existingCode = existing.recoveryCode.concatToString()
+            existing.vaultPassphrase.fill('\\u0000')
+            existing.recoveryCode.fill('\\u0000')
+            vaultPassphrase.fill('\\u0000')
+            require(samePassword) {
+                "This folder already contains a backup set for a different Vault password. Choose a new phone-local folder."
+            }
+            return existingCode
+        }
         val recoveryCode = createRecoveryCode()
         val encodedPassword = StandardCharsets.UTF_8.encode(CharBuffer.wrap(vaultPassphrase))
         val passBytes = ByteArray(encodedPassword.remaining()).also { encodedPassword.get(it) }
