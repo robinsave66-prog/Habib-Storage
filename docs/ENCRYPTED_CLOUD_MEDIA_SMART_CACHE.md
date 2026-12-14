@@ -9,6 +9,7 @@
 - Video segments are capped at 4 MiB each. This provides bounded authenticated units for a future range-capable provider adapter.
 - The default cache limit is 512 MiB. Least-recently-used unpinned ranges are evicted first. A new range is rejected if the limit cannot be met without evicting pinned content.
 - Offline pinning is accepted only after cached ranges cover the complete object. Partial cached video is not labelled as a complete offline copy.
+- Original and Decoy Vault caches use separate app-private namespaces and separate encrypted indexes.
 - Cache clearing removes encrypted app-private cache data only. It never deletes or changes the remote provider object.
 - Cache files survive app lock and provider disconnection because they are encrypted at rest and are not tied to a live provider session. The caller must unlock the Vault to read them.
 
