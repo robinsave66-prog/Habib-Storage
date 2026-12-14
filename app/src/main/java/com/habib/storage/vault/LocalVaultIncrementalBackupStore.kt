@@ -6,6 +6,11 @@ import androidx.documentfile.provider.DocumentFile
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.io.DataInputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -16,6 +21,8 @@ import java.nio.CharBuffer
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Incremental, phone-local backup set.
@@ -29,6 +36,14 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
     data class Result(val fileCount: Int, val copiedObjects: Int, val copiedBytes: Long, val generation: Long)
 
     private data class ObjectRecord(val id: String, val size: Long, val digest: ByteArray)
+    private data class BackupManifest(
+        val generation: Long,
+        val catalogName: String,
+        val catalogSize: Long,
+        val catalogDigest: ByteArray,
+        val recoveryDigest: ByteArray,
+        val objects: List<ObjectRecord>
+    )
 
     fun backup(treeUri: Uri, passphrase: CharArray, recoveryCode: CharArray): Result {
         require(treeUri.scheme == "content" &&
@@ -132,6 +147,193 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             code.fill('\u0000')
             snapshotDir.deleteRecursively()
         }
+    }
+
+    /**
+     * Restores the newest complete committed generation directly from the local
+     * folder. A ZIP stream is synthesized through a bounded pipe so the complete
+     * backup is not duplicated into a second temporary archive on the phone.
+     */
+    fun restore(treeUri: Uri, passwordOrRecoveryCode: CharArray): LocalVaultRecoveryArchive.RestoreResult {
+        require(treeUri.scheme == "content" &&
+            treeUri.authority == "com.android.externalstorage.documents" &&
+            treeUri.path?.contains("/tree/") == true) {
+            "Choose the phone-local backup folder. Cloud locations are not supported."
+        }
+        val tree = DocumentFile.fromTreeUri(context, treeUri)
+            ?: throw IOException("The selected local backup folder is unavailable.")
+        val appFolder = tree.findFile("Habib Storage")
+            ?: throw IOException("Habib Storage backup folder was not found.")
+        val backupFolder = appFolder.findFile("Local Vault Recovery")
+            ?: throw IOException("Local Vault Recovery folder was not found.")
+        val manifest = newestCompleteManifest(backupFolder)
+        val items = mutableListOf<Pair<String, DocumentFile>>()
+        val catalog = backupFolder.findFile(manifest.catalogName)
+            ?: throw IOException("The committed encrypted catalogue is missing.")
+        items += "catalog.enc" to catalog
+        items += "recovery.enc" to (backupFolder.findFile("recovery.enc")
+            ?: throw IOException("Recovery-code envelope is missing."))
+        items += "recovery-auth.enc" to (backupFolder.findFile("recovery-auth.enc")
+            ?: throw IOException("Recovery-code authentication file is missing."))
+        val objectFolder = backupFolder.findFile("objects")
+            ?: throw IOException("Encrypted backup objects are missing.")
+        manifest.objects.forEach { item ->
+            val doc = objectFolder.findFile("${item.id}.vault")
+                ?: throw IOException("An encrypted Vault object is missing from the backup.")
+            items += "objects/${item.id}.vault" to doc
+        }
+
+        val zipManifest = ByteArrayOutputStream()
+        DataOutputStream(zipManifest).use { out ->
+            out.write("HABIBVAULTRECOVERY".toByteArray(Charsets.US_ASCII))
+            out.writeInt(1)
+            out.writeInt(VaultKind.ORIGINAL.ordinal)
+            out.writeInt(items.size)
+            items.forEach { (name, doc) ->
+                out.writeUTF(name)
+                out.writeLong(doc.length())
+                val digest = sha256Document(doc)
+                try {
+                    out.writeInt(digest.size)
+                    out.write(digest)
+                } finally { digest.fill(0) }
+            }
+        }
+        val manifestBytes = zipManifest.toByteArray()
+        val pipeIn = PipedInputStream(128 * 1024)
+        val pipeOut = PipedOutputStream(pipeIn)
+        val writerFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val writer = Thread({
+            try {
+                ZipOutputStream(BufferedOutputStream(pipeOut)).use { zip ->
+                    zip.putNextEntry(ZipEntry("manifest.bin"))
+                    zip.write(manifestBytes)
+                    zip.closeEntry()
+                    items.forEach { (name, doc) ->
+                        zip.putNextEntry(ZipEntry(name))
+                        context.contentResolver.openInputStream(doc.uri)?.use { it.copyTo(zip) }
+                            ?: throw IOException("Could not read a local backup item.")
+                        zip.closeEntry()
+                    }
+                    zip.finish()
+                }
+            } catch (failure: Throwable) {
+                writerFailure.set(failure)
+                runCatching { pipeOut.close() }
+            } finally {
+                manifestBytes.fill(0)
+            }
+        }, "local-vault-incremental-restore").apply { isDaemon = true; start() }
+
+        var restoreFailure: Throwable? = null
+        try {
+            return LocalVaultRecoveryArchive(
+                File(context.noBackupFilesDir, "private_vault"),
+                VaultKind.ORIGINAL
+            ).restore(BufferedInputStream(pipeIn), passwordOrRecoveryCode)
+        } catch (failure: Throwable) {
+            restoreFailure = failure
+            throw failure
+        } finally {
+            runCatching { pipeIn.close() }
+            writer.join()
+            manifestBytes.fill(0)
+            val writeFailure = writerFailure.get()
+            if (restoreFailure == null && writeFailure != null) {
+                throw IOException("Could not read the complete local incremental backup.", writeFailure)
+            }
+        }
+    }
+
+    private fun newestCompleteManifest(folder: DocumentFile): BackupManifest {
+        val candidates = folder.listFiles()
+            .filter { it.isFile && it.name?.startsWith("manifest-") == true && it.name.endsWith(".bin") }
+            .sortedByDescending { it.name.orEmpty() }
+        var lastFailure: Throwable? = null
+        candidates.forEach { doc ->
+            try {
+                val bytes = context.contentResolver.openInputStream(doc.uri)?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (out.size().toLong() + count > MAX_MANIFEST_BYTES) {
+                            throw IOException("Local backup manifest is too large.")
+                        }
+                        out.write(buffer, 0, count)
+                    }
+                    buffer.fill(0)
+                    out.toByteArray()
+                } ?: throw IOException("Could not read a local backup manifest.")
+                val parsed = try { decodeManifest(bytes) } finally { bytes.fill(0) }
+                val catalog = folder.findFile(parsed.catalogName)
+                    ?: throw IOException("A committed catalogue snapshot is missing.")
+                require(catalog.length() == parsed.catalogSize) { "Committed catalogue size does not match." }
+                val catalogHash = sha256Document(catalog)
+                try { require(catalogHash.contentEquals(parsed.catalogDigest)) { "Committed catalogue integrity check failed." } }
+                finally { catalogHash.fill(0) }
+                val recovery = folder.findFile("recovery.enc")
+                    ?: throw IOException("Recovery envelope is missing.")
+                val recoveryHash = sha256Document(recovery)
+                try { require(recoveryHash.contentEquals(parsed.recoveryDigest)) { "Recovery envelope integrity check failed." } }
+                finally { recoveryHash.fill(0) }
+                val objects = folder.findFile("objects")
+                    ?: throw IOException("Encrypted backup object folder is missing.")
+                parsed.objects.forEach { item ->
+                    val objectDoc = objects.findFile("${item.id}.vault")
+                        ?: throw IOException("A committed encrypted object is missing.")
+                    require(objectDoc.length() == item.size) { "Committed object size does not match." }
+                    val hash = sha256Document(objectDoc)
+                    try { require(hash.contentEquals(item.digest)) { "Committed object integrity check failed." } }
+                    finally { hash.fill(0) }
+                }
+                return parsed
+            } catch (failure: Exception) {
+                lastFailure = failure
+            }
+        }
+        throw IOException(
+            "No complete, verified local Vault backup generation was found.",
+            lastFailure
+        )
+    }
+
+    private fun decodeManifest(bytes: ByteArray): BackupManifest {
+        DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+            val magic = ByteArray(MAGIC.size)
+            input.readFully(magic)
+            require(magic.contentEquals(MAGIC)) { "Unsupported local Vault backup manifest." }
+            require(input.readInt() == VERSION) { "Unsupported local Vault backup version." }
+            val generation = input.readLong()
+            require(generation > 0L)
+            val catalogName = input.readUTF()
+            require(catalogName.matches(Regex("catalog-[0-9]+-[0-9a-fA-F-]{36}\\.enc"))) {
+                "Invalid local Vault catalogue path."
+            }
+            val catalogSize = input.readLong()
+            require(catalogSize > 0L)
+            val catalogDigest = readDigest(input)
+            val recoveryDigest = readDigest(input)
+            val count = input.readInt()
+            require(count in 0..MAX_OBJECTS)
+            val seen = mutableSetOf<String>()
+            val objects = List(count) {
+                val id = input.readUTF()
+                require(runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false))
+                require(seen.add(id)) { "Duplicate encrypted object in local backup manifest." }
+                val size = input.readLong()
+                require(size > 0L)
+                ObjectRecord(id, size, readDigest(input))
+            }
+            require(input.available() == 0) { "Unexpected data in local backup manifest." }
+            return BackupManifest(generation, catalogName, catalogSize, catalogDigest, recoveryDigest, objects)
+        }
+    }
+
+    private fun readDigest(input: DataInputStream): ByteArray {
+        require(input.readInt() == 32) { "Invalid local backup digest." }
+        return ByteArray(32).also(input::readFully)
     }
 
     private fun ensureRecoveryEnvelope(
