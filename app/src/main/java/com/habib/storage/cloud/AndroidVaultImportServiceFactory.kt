@@ -15,6 +15,7 @@ import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultGalleryExportPolicy
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
+import com.habib.storage.vault.LocalVaultRecoveryArchive
 import com.habib.storage.vault.VaultKind
 import com.habib.storage.vault.PendingVaultImportStore
 import java.io.InputStream
@@ -314,6 +315,22 @@ class AndroidVaultImportServiceFactory(context: Context) {
             vaultPassphrase.fill('\u0000')
         }
     }
+
+    /** Writes a passphrase-recoverable encrypted archive without changing local Vault data. */
+    fun exportLocalRecovery(
+        output: java.io.OutputStream,
+        passphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
+    ): LocalVaultRecoveryArchive.Result =
+        LocalVaultRecoveryArchive(privateRoot(), kind).export(output, passphrase)
+
+    /** Restores only into an empty namespace after authenticating the catalogue and every object. */
+    fun restoreLocalRecovery(
+        input: InputStream,
+        passphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
+    ): LocalVaultRecoveryArchive.Result =
+        LocalVaultRecoveryArchive(privateRoot(), kind).restore(input, passphrase)
 
     fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile
 
