@@ -90,6 +90,8 @@ fun VaultScreen() {
     var folderAction by remember { mutableStateOf("Move") }
     var showDestinationDialog by remember { mutableStateOf(false) }
     var fileToDelete by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var fileToRename by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var renamedFileName by remember { mutableStateOf("") }
     var folderToDelete by remember { mutableStateOf<String?>(null) }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
@@ -724,7 +726,8 @@ fun VaultScreen() {
                             onPreview = { previewFile = file; previewError = null; previewContentFile = null },
                             onMove = { selectedFileForAction = file; folderAction = "Move"; showDestinationDialog = true },
                             onCopy = { selectedFileForAction = file; folderAction = "Copy"; showDestinationDialog = true },
-                            onDelete = { fileToDelete = file }
+                            onDelete = { fileToDelete = file },
+                            onRename = { fileToRename = file; renamedFileName = file.encryptedName }
                         )
                     }
                 }
@@ -789,27 +792,47 @@ fun VaultScreen() {
         fileToDelete?.let { selected ->
             AlertDialog(
                 onDismissRequest = { fileToDelete = null },
-                title = { Text("Delete from Vault?") },
+                title = { Text("Move to Recycle Bin?") },
                 text = { Text(if (selected.destinations.isNotEmpty())
-                    "This item has cloud copies. Remove those copies first; the local Vault entry will be kept."
-                    else "Delete ${selected.encryptedName} from this Vault?") },
-                confirmButton = { TextButton(enabled = !busy && selected.destinations.isEmpty(), onClick = {
+                    "This item also has cloud copies. Only its Local Vault entry will move to Recycle Bin; cloud copies remain unchanged."
+                    else "Move ${selected.encryptedName} to the Local Vault Recycle Bin? You can restore it later.") },
+                confirmButton = { TextButton(enabled = !busy, onClick = {
                     try {
-                        val updated = VaultCatalogMutations.removeLocalEntry(catalog!!, selected.fileId)
-                        val objectId = selected.localEncryptedObjectId
-                        persistCatalog(updated, "File removed from Vault.") {
+                        val updated = VaultCatalogMutations.moveToRecycleBin(
+                            catalog!!, selected.fileId, System.currentTimeMillis()
+                        )
+                        persistCatalog(updated, "File moved to Recycle Bin.") {
                             thumbnailCache.remove(selected.fileId)?.let(factory::releasePreviewFile)
-                            if (objectId != null && updated.files.none { it.localEncryptedObjectId == objectId }) {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { runCatching { factory.deleteLocalEncryptedObject(objectId, sessionVaultKind ?: VaultKind.ORIGINAL) } }
-                                        .onFailure { error = "Vault entry removed; encrypted storage cleanup failed: ${it.message}" }
-                                }
-                            }
                         }
                         fileToDelete = null
-                    } catch (failure: Exception) { error = failure.message ?: "Could not delete file." }
-                }) { Text("Delete") } },
+                    } catch (failure: Exception) { error = failure.message ?: "Could not move file to Recycle Bin." }
+                }) { Text("Move to Recycle Bin") } },
                 dismissButton = { TextButton(onClick = { fileToDelete = null }) { Text("Cancel") } }
+            )
+        }
+
+        fileToRename?.let { selected ->
+            AlertDialog(
+                onDismissRequest = { fileToRename = null; renamedFileName = "" },
+                title = { Text("Rename file") },
+                text = {
+                    OutlinedTextField(
+                        value = renamedFileName,
+                        onValueChange = { renamedFileName = it },
+                        label = { Text("File name") },
+                        singleLine = true,
+                        enabled = !busy
+                    )
+                },
+                confirmButton = { TextButton(enabled = !busy && renamedFileName.trim().isNotEmpty(), onClick = {
+                    try {
+                        val updated = VaultCatalogMutations.renameFile(catalog!!, selected.fileId, renamedFileName)
+                        persistCatalog(updated, "File renamed.")
+                        fileToRename = null
+                        renamedFileName = ""
+                    } catch (failure: Exception) { error = failure.message ?: "Could not rename file." }
+                }) { Text("Save") } },
+                dismissButton = { TextButton(onClick = { fileToRename = null; renamedFileName = "" }) { Text("Cancel") } }
             )
         }
 
@@ -882,7 +905,8 @@ private fun VaultFileRow(
     onPreview: () -> Unit,
     onMove: () -> Unit,
     onCopy: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onRename: () -> Unit
 ) {
     var thumbnailFile by remember(file.fileId) { mutableStateOf(cachedThumbnail) }
     LaunchedEffect(file.fileId, sessionPassphrase, cachedThumbnail) {
@@ -954,6 +978,9 @@ private fun VaultFileRow(
                     }
                     TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
                         Text("Copy", fontSize = 10.sp)
+                    }
+                    TextButton(onClick = onRename, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                        Text("Rename", fontSize = 10.sp)
                     }
                     TextButton(onClick = onDelete, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
                         Text("Delete", fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
