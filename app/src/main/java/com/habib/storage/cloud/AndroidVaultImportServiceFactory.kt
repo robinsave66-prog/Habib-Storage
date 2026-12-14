@@ -177,7 +177,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 failure
             )
         } finally {
-            backupPassword.fill('\\u0000')
+            backupPassword.fill('\u0000')
         }
     }
 
