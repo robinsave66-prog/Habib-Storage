@@ -65,8 +65,7 @@ class AppLockRepository(context: Context) {
             if (!verifySecret(current, KEY_SALT, KEY_VERIFIER, APP_LOCK_CONTEXT)) {
                 throw SecurityException("Current App Lock password is incorrect.")
             }
-            val existingRecovery = generateRecoveryCode()
-            persistCredentials(next, existingRecovery)
+            persistPasswordVerifier(next)
         } finally {
             current.fill('\u0000')
             next.fill('\u0000')
@@ -132,6 +131,21 @@ class AppLockRepository(context: Context) {
             recoveryCode.fill('\u0000')
             newPassword.fill('\u0000')
             confirmation.fill('\u0000')
+        }
+    }
+
+    private fun persistPasswordVerifier(password: CharArray) {
+        val salt = randomSalt()
+        val verifier = deriveVerifier(password, salt, APP_LOCK_CONTEXT)
+        try {
+            val saved = preferences.edit()
+                .putString(KEY_SALT, encode(salt))
+                .putString(KEY_VERIFIER, encode(verifier))
+                .commit()
+            check(saved) { "Unable to securely save the new App Lock password." }
+        } finally {
+            salt.fill(0)
+            verifier.fill(0)
         }
     }
 
