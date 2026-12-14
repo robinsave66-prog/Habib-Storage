@@ -64,8 +64,8 @@ class VaultDestinationProjectionTest {
                 file("queued", VaultDestinationCopy("tg-1", null, VaultRemoteCopyStatus.QUEUED)),
                 file("failed", VaultDestinationCopy("tg-1", null, VaultRemoteCopyStatus.FAILED)),
                 file("not-verified", VaultDestinationCopy(
-                    "tg-1", "remote", VaultRemoteCopyStatus.VERIFIED,
-                    actualRemoteSizeBytes = null, lastVerifiedAtEpochMillis = null
+                    "tg-1", "remote", VaultRemoteCopyStatus.UPLOADING,
+                    uploadedBytes = 40L
                 ))
             )
         )
