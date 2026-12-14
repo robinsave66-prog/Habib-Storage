@@ -83,6 +83,8 @@ class LocalVaultRecoveryArchive(
                 sources += "objects/${id}.vault" to snapshotObject
             }
             val items = sources.map { (path, file) -> Item(path, file.length(), sha256(file)) }
+            val totalEncryptedBytes = items.sumOf { it.size }
+            require(totalEncryptedBytes <= MAX_ARCHIVE_TOTAL_BYTES) { "Vault backup exceeds the supported size." }
             itemsToWipe += items
             val zip = ZipOutputStream(BufferedOutputStream(output))
             zip.putNextEntry(ZipEntry(MANIFEST))
@@ -106,7 +108,7 @@ class LocalVaultRecoveryArchive(
             }
             zip.finish()
             zip.flush()
-            return ExportResult(items.size, items.sumOf { it.size }, requireNotNull(recoveryCode))
+            return ExportResult(items.size, totalEncryptedBytes, requireNotNull(recoveryCode))
         } finally {
             itemsToWipe.forEach { it.digest.fill(0) }
             snapshot.deleteRecursively()
@@ -292,7 +294,7 @@ class LocalVaultRecoveryArchive(
 
     private fun createRecoveryCode(): String {
         val bytes = ByteArray(16).also(SecureRandom()::nextBytes)
-        return try { bytes.joinToString("") { "%02x".format(it) } } finally { bytes.fill(0) }
+        return try { bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) } } finally { bytes.fill(0) }
     }
 
     private fun encryptPassphrase(passphrase: CharArray, recoveryCode: String, destination: File) {
