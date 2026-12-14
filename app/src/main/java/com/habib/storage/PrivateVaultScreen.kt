@@ -883,7 +883,7 @@ fun VaultScreen() {
                 }) { Text("Copy Password") }
             },
             dismissButton = {
-                TextButton(onClick = { recoveredVaultPassword = null }) { Text("Close") }
+                TextButton(onClick = { recoveredVaultPassword = null }) { Text("I Saved It") }
             }
         )
     }
