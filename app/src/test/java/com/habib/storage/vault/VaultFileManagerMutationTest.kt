@@ -79,7 +79,6 @@ class VaultFileManagerMutationTest {
     }
 
     @Test
-    @Test
     fun renamingFileChangesOnlyItsEncryptedCatalogNameAndRejectsDuplicates() {
         val catalog = sampleCatalog()
         val renamed = VaultCatalogMutations.renameFile(catalog, "photo-original", "holiday.png")
@@ -125,6 +124,7 @@ class VaultFileManagerMutationTest {
         assertEquals("remote-1", deleted.recycleBin.single().file.destinations.single().remoteObjectId)
     }
 
+    @Test
     fun encryptedCatalogRoundTripsUserCreatedFolderPaths() {
         val directory = Files.createTempDirectory("vault-folder-schema").toFile()
         try {
