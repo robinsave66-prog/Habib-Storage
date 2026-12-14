@@ -1167,6 +1167,17 @@ fun VaultScreen() {
                     color = Color.White.copy(alpha = .82f),
                     fontSize = 11.sp
                 )
+                if (localBackupState != LocalVaultBackupStatus.STATE_UP_TO_DATE) {
+                    Text(
+                        if (localBackupState == LocalVaultBackupStatus.STATE_ERROR) {
+                            "Backup needs attention. Do not clear app storage until the issue is fixed and backup is up to date."
+                        } else {
+                            "Do not clear app storage until backup shows Up to date. Pending changes are still only on this phone."
+                        },
+                        color = Color(0xFFFFD18A),
+                        fontSize = 10.sp
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             if (showRecycleBin) {
