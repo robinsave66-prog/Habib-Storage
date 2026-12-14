@@ -32,29 +32,45 @@ class LocalVaultRecoveryArchive(
     private data class Item(val path: String, val size: Long, val digest: ByteArray)
 
     fun export(output: OutputStream, passphrase: CharArray): Result {
+        val snapshot = File(vaultRoot, ".backup-${UUID.randomUUID()}")
         val itemsToWipe = mutableListOf<Item>()
         try {
             ensureSafeRoot()
-            val catalogFile = File(vaultRoot, catalogName())
-            require(catalogFile.isFile && !Files.isSymbolicLink(catalogFile.toPath())) { "This Vault has not been created safely on this phone." }
-            val catalog = EncryptedVaultCatalogStore(catalogFile, crypto, kind == VaultKind.ORIGINAL)
+            if (!snapshot.mkdirs()) throw IOException("Unable to prepare a consistent Vault backup snapshot.")
+            val liveCatalog = File(vaultRoot, catalogName())
+            require(liveCatalog.isFile && !Files.isSymbolicLink(liveCatalog.toPath())) {
+                "This Vault has not been created safely on this phone."
+            }
+            val snapshotCatalog = File(snapshot, "catalog.enc")
+            copyFile(liveCatalog, snapshotCatalog)
+            // Read the snapshot, not the live catalogue, so concurrent background updates
+            // cannot produce a mixed catalogue/object archive.
+            val catalog = EncryptedVaultCatalogStore(snapshotCatalog, crypto, kind == VaultKind.ORIGINAL)
                 .load(passphrase.copyOf())
             val ids = (catalog.files.mapNotNull { it.localEncryptedObjectId } +
                 catalog.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSet()
-            val staged = File(vaultRoot, stagedName())
-            require(ids.isEmpty() || (staged.isDirectory && !Files.isSymbolicLink(staged.toPath()))) { "Vault encrypted storage is incomplete." }
+            val liveStaged = File(vaultRoot, stagedName())
+            require(ids.isEmpty() || (liveStaged.isDirectory && !Files.isSymbolicLink(liveStaged.toPath()))) {
+                "Vault encrypted storage is incomplete."
+            }
+            val snapshotStaged = File(snapshot, "objects")
+            if (ids.isNotEmpty() && !snapshotStaged.mkdirs()) {
+                throw IOException("Unable to prepare encrypted Vault backup files.")
+            }
 
             val sources = mutableListOf<Pair<String, File>>()
-            sources += "catalog.enc" to catalogFile
+            sources += "catalog.enc" to snapshotCatalog
             ids.sorted().forEach { id ->
-                val objectFile = safeObjectFile(staged, id)
-                require(objectFile.isFile && !Files.isSymbolicLink(objectFile.toPath())) {
+                val liveObject = safeObjectFile(liveStaged, id)
+                require(liveObject.isFile && !Files.isSymbolicLink(liveObject.toPath())) {
                     "A local encrypted Vault file is missing. Backup was cancelled; nothing was changed."
                 }
-                FileInputStream(objectFile).use { encrypted ->
+                val snapshotObject = safeObjectFile(snapshotStaged, id)
+                copyFile(liveObject, snapshotObject)
+                FileInputStream(snapshotObject).use { encrypted ->
                     crypto.decrypt(encrypted, NullOutputStream(), passphrase.copyOf())
                 }
-                sources += "objects/${id}.vault" to objectFile
+                sources += "objects/${id}.vault" to snapshotObject
             }
             val items = sources.map { (path, file) -> Item(path, file.length(), sha256(file)) }
             itemsToWipe += items
@@ -83,6 +99,7 @@ class LocalVaultRecoveryArchive(
             return Result(items.size, items.sumOf { it.size })
         } finally {
             itemsToWipe.forEach { it.digest.fill(0) }
+            snapshot.deleteRecursively()
             passphrase.fill('\u0000')
         }
     }
@@ -244,6 +261,18 @@ class LocalVaultRecoveryArchive(
         val file = File(directory, "${canonical}.vault")
         require(file.canonicalFile.parentFile == directory.canonicalFile) { "Vault object path is unsafe." }
         return file
+    }
+
+    private fun copyFile(source: File, destination: File) {
+        val parent = destination.parentFile
+            ?: throw IOException("Backup snapshot directory is unavailable.")
+        if (!parent.isDirectory && !parent.mkdirs()) throw IOException("Unable to create backup snapshot directory.")
+        FileInputStream(source).use { input ->
+            FileOutputStream(destination).use { output ->
+                input.copyTo(output)
+                output.fd.sync()
+            }
+        }
     }
 
     private fun sha256(file: File): ByteArray {
