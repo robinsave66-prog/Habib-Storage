@@ -363,7 +363,7 @@ internal fun DeviceGalleryScreen(
                     }
                 }.onFailure {
                     refreshKey++
-                    galleryActionMessage = "Could not verify or complete the rename: \${it.message ?: "Unknown error"}. The Gallery has been refreshed."
+                    galleryActionMessage = "Could not verify or complete the rename: ${it.message ?: "Unknown error"}. The Gallery has been refreshed."
                 }
             }
         } else if (pending != null) {
@@ -907,7 +907,7 @@ internal fun DeviceGalleryScreen(
                                     pendingRenameItem = null
                                 }.onFailure {
                                     pendingRenameAuthorization = null
-                                    renameError = "Could not request rename permission: \${it.message ?: "Unknown error"}"
+                                    renameError = "Could not request rename permission: ${it.message ?: "Unknown error"}"
                                 }
                             }
                         }
