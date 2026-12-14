@@ -382,7 +382,7 @@ internal fun DeviceGalleryScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (vaultImportMode) {
-                TextButton(onClick = onCancelVaultImport) { Text("Cancel", color = Color(0xFF0866E8)) }
+                TextButton(onClick = { onCancelVaultImport?.invoke() }) { Text("Cancel", color = Color(0xFF0866E8)) }
             }
             Text(if (vaultImportMode) "Add from Gallery" else if (startInAlbums) "Folders" else "Gallery",
                 modifier = Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
