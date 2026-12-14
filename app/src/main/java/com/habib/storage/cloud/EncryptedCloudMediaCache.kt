@@ -165,8 +165,9 @@ class EncryptedCloudMediaCache(
             val evictedObjectIds = mutableListOf<String>()
             var encryptedBytes = records.sumOf { record -> record.segments.sumOf { it.encryptedSizeBytes } }
             val candidates = records.asSequence()
-                .filterNot { it.pinnedOffline || it.key == key }
+                .filterNot { it.pinnedOffline }
                 .flatMap { record -> record.segments.map { record.key to it } }
+                .filterNot { it.second.objectId == objectId }
                 .sortedBy { it.second.lastAccessEpochMillis }
                 .toList()
             for ((candidateKey, candidate) in candidates) {
@@ -186,7 +187,7 @@ class EncryptedCloudMediaCache(
             }
 
             saveIndex(CacheIndex(compacted), vaultPassphrase)
-            evictedObjectIds.forEach(::deleteObject)
+            evictedObjectIds.forEach { id -> runCatching { deleteObject(id) } }
             return CloudMediaCachedRange(range, newSegment.encryptedSizeBytes, newSegment.lastAccessEpochMillis)
         } catch (error: Exception) {
             temporary.delete()
@@ -323,7 +324,6 @@ class EncryptedCloudMediaCache(
         expectedDigest: String,
         vaultPassphrase: CharArray
     ) {
-        val digest = MessageDigest.getInstance("SHA-256")
         val output = DigestCountingOutputStream(DiscardingOutputStream, expectedLength)
         try {
             FileInputStream(file).use { encrypted ->
@@ -334,7 +334,6 @@ class EncryptedCloudMediaCache(
             }
         } finally {
             output.clear()
-            digest.reset()
         }
     }
 
@@ -520,6 +519,7 @@ class EncryptedCloudMediaCache(
         }
 
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
             if (count == expectedLength) return -1
             val allowed = minOf(length.toLong(), expectedLength - count).toInt()
             val read = super.read(buffer, offset, allowed)
