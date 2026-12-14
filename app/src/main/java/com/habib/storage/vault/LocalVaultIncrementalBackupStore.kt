@@ -193,7 +193,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         try {
             return restoreInternal(treeUri, passwordOrRecoveryCode)
         } finally {
-            passwordOrRecoveryCode.fill('\\u0000')
+            passwordOrRecoveryCode.fill('\u0000')
         }
     }
 
