@@ -3,14 +3,11 @@ package com.habib.storage.vault
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
-import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** Runs phone-local Vault backup without requiring the Vault screen to remain open. */
@@ -26,6 +23,7 @@ internal class LocalVaultIncrementalBackupWorker(
         val credentials = configuration.credentials() ?: return Result.failure(
             workDataOf(KEY_ERROR to "Local backup credentials are unavailable. Unlock the Vault and configure backup again.")
         )
+        LocalVaultBackupStatus(applicationContext).markRunning()
         return try {
             val result = LocalVaultIncrementalBackupStore(applicationContext).backup(
                 uri,
