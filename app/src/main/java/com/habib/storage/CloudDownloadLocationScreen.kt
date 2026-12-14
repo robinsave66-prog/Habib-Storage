@@ -5,6 +5,7 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -61,7 +62,7 @@ internal fun CloudDownloadLocationScreen() {
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader("Cloud Download Location", "Choose where explicit cloud downloads are saved")
+        DownloadPageHeader()
         Column(Modifier.padding(18.dp)) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -69,17 +70,17 @@ internal fun CloudDownloadLocationScreen() {
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("Default download folder", color = Ink, fontWeight = FontWeight.Bold)
+                    Text("Default download folder", color = DownloadInk, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Folder, null, tint = Blue, modifier = Modifier.size(28.dp))
+                        Icon(Icons.Default.Folder, null, tint = DownloadBlue, modifier = Modifier.size(28.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(location?.displayName ?: "Not selected", color = Ink, fontWeight = FontWeight.SemiBold)
                             Text(
                                 if (location == null) "Choose a folder on your phone or an accessible document provider."
                                 else "Folder access is saved for future explicit downloads.",
-                                color = Muted,
+                                color = DownloadMuted,
                                 fontSize = 11.sp
                             )
                         }
@@ -122,7 +123,7 @@ internal fun CloudDownloadLocationScreen() {
                     Spacer(Modifier.width(10.dp))
                     Text(
                         "This folder is the default destination for future user-requested cloud downloads. It does not move or delete cloud originals. Provider download and preview connections are not active yet, so selecting a folder does not start a download.",
-                        color = DeepBlue,
+                        color = DownloadDeepBlue,
                         fontSize = 12.sp
                     )
                 }
@@ -132,5 +133,19 @@ internal fun CloudDownloadLocationScreen() {
                 Text(it, color = Color(0xFFB42318), fontSize = 12.sp)
             }
         }
+    }
+}
+
+
+private val DownloadInk = Color(0xFF17243A)
+private val DownloadMuted = Color(0xFF718096)
+private val DownloadBlue = Color(0xFF0866E8)
+private val DownloadDeepBlue = Color(0xFF0645B5)
+
+@Composable
+private fun DownloadPageHeader() {
+    Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 18.dp)) {
+        Text("Cloud Download Location", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = DownloadInk)
+        Text("Choose where explicit cloud downloads are saved", color = DownloadMuted, fontSize = 12.sp)
     }
 }
