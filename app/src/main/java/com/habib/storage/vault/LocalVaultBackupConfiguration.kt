@@ -1,0 +1,154 @@
+package com.habib.storage.vault
+
+import android.content.Context
+import android.net.Uri
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.nio.charset.StandardCharsets
+import java.security.KeyStore
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Device-local setup for the Original Vault incremental backup.
+ *
+ * The selected SAF tree and the encrypted worker credential live in app-private
+ * preferences. The recovery code is generated once per backup set and is also
+ * protected by Android Keystore on this device; the backup itself contains the
+ * independently encrypted recovery envelope needed after Data Clear.
+ */
+internal class LocalVaultBackupConfiguration(context: Context) {
+    data class Credentials(val vaultPassphrase: CharArray, val recoveryCode: CharArray)
+
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+
+    @Synchronized
+    fun configure(treeUri: Uri, vaultPassphrase: CharArray): String {
+        require(isPhoneLocalTree(treeUri)) {
+            "Choose a folder in this phone's local Internal storage or SD card. Cloud providers are not supported."
+        }
+        require(vaultPassphrase.size in 6..128) { "Vault password is invalid." }
+        val recoveryCode = createRecoveryCode()
+        val passBytes = String(vaultPassphrase).toByteArray(StandardCharsets.UTF_8)
+        val codeBytes = recoveryCode.toByteArray(StandardCharsets.US_ASCII)
+        try {
+            val encryptedPass = encrypt(passBytes)
+            val encryptedCode = encrypt(codeBytes)
+            check(prefs.edit()
+                .putString(KEY_TREE, treeUri.toString())
+                .putString(KEY_PASSWORD, encryptedPass)
+                .putString(KEY_RECOVERY, encryptedCode)
+                .putBoolean(KEY_ENABLED, true)
+                .commit()) { "Could not save local backup settings." }
+            return recoveryCode
+        } finally {
+            passBytes.fill(0)
+            codeBytes.fill(0)
+            vaultPassphrase.fill('\u0000')
+        }
+    }
+
+    @Synchronized
+    fun credentials(): Credentials? {
+        if (!prefs.getBoolean(KEY_ENABLED, false)) return null
+        val pass = prefs.getString(KEY_PASSWORD, null) ?: return null
+        val recovery = prefs.getString(KEY_RECOVERY, null) ?: return null
+        val passBytes = decrypt(pass)
+        val recoveryBytes = decrypt(recovery)
+        try {
+            val passChars = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(passBytes))
+            val password = CharArray(passChars.remaining()).also(passChars::get)
+            val code = String(recoveryBytes, StandardCharsets.US_ASCII).toCharArray()
+            require(password.size in 6..128 && code.size == 32) {
+                "Local backup credentials are invalid."
+            }
+            return Credentials(password, code)
+        } finally {
+            passBytes.fill(0)
+            recoveryBytes.fill(0)
+        }
+    }
+
+    fun treeUri(): Uri? = prefs.getString(KEY_TREE, null)?.let(Uri::parse)
+
+    fun isConfigured(): Boolean =
+        prefs.getBoolean(KEY_ENABLED, false) && treeUri() != null
+
+    @Synchronized
+    fun clear() {
+        check(prefs.edit().clear().commit()) { "Could not clear local backup settings." }
+    }
+
+    private fun encrypt(plain: ByteArray): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val encrypted = cipher.doFinal(plain)
+        val combined = cipher.iv + encrypted
+        return try { Base64.encodeToString(combined, Base64.NO_WRAP) }
+        finally { combined.fill(0); encrypted.fill(0) }
+    }
+
+    private fun decrypt(encoded: String): ByteArray {
+        val combined = Base64.decode(encoded, Base64.NO_WRAP)
+        try {
+            require(combined.size > IV_BYTES + 16) { "Local backup credential is corrupted." }
+            val iv = combined.copyOfRange(0, IV_BYTES)
+            val encrypted = combined.copyOfRange(IV_BYTES, combined.size)
+            try {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+                return cipher.doFinal(encrypted)
+            } finally {
+                iv.fill(0)
+                encrypted.fill(0)
+            }
+        } finally {
+            combined.fill(0)
+        }
+    }
+
+    private fun getOrCreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun createRecoveryCode(): String {
+        val bytes = ByteArray(16).also(SecureRandom()::nextBytes)
+        return try { bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) } }
+        finally { bytes.fill(0) }
+    }
+
+    private fun isPhoneLocalTree(uri: Uri): Boolean =
+        uri.scheme == "content" &&
+            uri.authority == EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY &&
+            uri.path?.contains("/tree/") == true
+
+    private companion object {
+        const val PREFERENCES = "local_vault_incremental_backup_v1"
+        const val KEY_TREE = "tree_uri"
+        const val KEY_PASSWORD = "encrypted_vault_password"
+        const val KEY_RECOVERY = "encrypted_recovery_code"
+        const val KEY_ENABLED = "enabled"
+        const val KEY_ALIAS = "habib_storage_local_vault_backup_key_v1"
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val IV_BYTES = 12
+        const val EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY = "com.android.externalstorage.documents"
+    }
+}
