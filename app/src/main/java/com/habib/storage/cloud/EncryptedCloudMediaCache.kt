@@ -131,10 +131,11 @@ class EncryptedCloudMediaCache(
                 output.flush()
                 output.fd.sync()
             }
-            if (countedInput.count != range.length) {
+            if (countedInput.count != range.length || countedInput.hasUnexpectedTrailingByte()) {
                 throw IOException("Cloud response length did not match the requested byte range.")
             }
-            val expectedDigest = sourceDigest.digest().toHex()
+            val digestBytes = sourceDigest.digest()
+            val expectedDigest = try { digestBytes.toHex() } finally { digestBytes.fill(0) }
             verifyEncryptedObject(temporary, range.length, expectedDigest, vaultPassphrase)
 
             try {
@@ -358,7 +359,7 @@ class EncryptedCloudMediaCache(
             FileInputStream(file).use { encrypted ->
                 crypto.decrypt(encrypted, output, vaultPassphrase.copyOf())
             }
-            if (output.count != expectedLength || output.digest().toHex() != expectedDigest) {
+            if (output.count != expectedLength || output.digestHex() != expectedDigest) {
                 throw SecurityException("Encrypted cloud-cache segment failed read-back verification.")
             }
         } finally {
@@ -560,6 +561,7 @@ class EncryptedCloudMediaCache(
             return read
         }
 
+        fun hasUnexpectedTrailingByte(): Boolean = super.read() != -1
         fun clearDigestState() { digest.reset() }
     }
 
@@ -585,7 +587,10 @@ class EncryptedCloudMediaCache(
             count += length
         }
 
-        fun digest(): ByteArray = digest.digest()
+        fun digestHex(): String {
+            val bytes = digest.digest()
+            return try { bytes.toHex() } finally { bytes.fill(0) }
+        }
         fun clear() { digest.reset() }
         private fun ensureCapacity(length: Int) {
             require(length >= 0 && count <= expectedLength - length) {
