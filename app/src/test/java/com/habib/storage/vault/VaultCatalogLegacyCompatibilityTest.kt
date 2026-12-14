@@ -66,7 +66,7 @@ class VaultCatalogLegacyCompatibilityTest {
             if (version >= 3) output.writeBoolean(false) // no local encrypted object ID
             if (version >= 4) {
                 output.writeInt(VaultCatalog.DEFAULT_FOLDERS.size)
-                VaultCatalog.DEFAULT_FOLDERS.forEach(output::writeString)
+                VaultCatalog.DEFAULT_FOLDERS.forEach { folder -> output.writeString(folder) }
             }
             if (version >= 5) output.writeBoolean(true)
         }
