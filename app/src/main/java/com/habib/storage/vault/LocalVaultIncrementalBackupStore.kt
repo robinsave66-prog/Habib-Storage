@@ -138,12 +138,21 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 require(manifestDoc.length() == manifestBytes.size.toLong()) {
                     "Local backup manifest could not be verified."
                 }
+                val publishedManifest = context.contentResolver.openInputStream(manifestDoc.uri)?.use { it.readBytes() }
+                    ?: throw IOException("Could not verify the committed local backup manifest.")
+                try {
+                    require(publishedManifest.contentEquals(manifestBytes)) {
+                        "Local backup manifest integrity verification failed."
+                    }
+                } finally { publishedManifest.fill(0) }
             } finally {
                 recoveryDigest.fill(0)
                 catalogDigest.fill(0)
                 manifestBytes.fill(0)
                 records.forEach { it.digest.fill(0) }
             }
+            // Keep the newest two committed generations for rollback while pruning stale copies.
+            runCatching { cleanupCommittedGenerations(backupFolder, objectFolder) }
             return Result(ids.size, copiedObjects, copiedBytes, catalogGeneration)
         } finally {
             pass.fill('\u0000')
@@ -300,6 +309,59 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             "No complete, verified local Vault backup generation was found.",
             lastFailure
         )
+    }
+
+    private fun cleanupCommittedGenerations(folder: DocumentFile, objectFolder: DocumentFile) {
+        val parsed = folder.listFiles()
+            .filter { it.isFile && it.name?.startsWith("manifest-") == true && it.name.endsWith(".bin") }
+            .mapNotNull { document ->
+                try {
+                    val bytes = context.contentResolver.openInputStream(document.uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (out.size().toLong() + count > MAX_MANIFEST_BYTES) {
+                                throw IOException("Manifest is too large.")
+                            }
+                            out.write(buffer, 0, count)
+                        }
+                        buffer.fill(0)
+                        out.toByteArray()
+                    } ?: throw IOException("Manifest is unavailable.")
+                    val manifest = try { decodeManifest(bytes) } finally { bytes.fill(0) }
+                    document to manifest
+                } catch (_: Exception) {
+                    document.delete()
+                    null
+                }
+            }
+            .sortedByDescending { it.second.generation }
+        val keep = parsed.take(2)
+        val keepManifestNames = keep.mapNotNull { it.first.name }.toSet()
+        val keepCatalogNames = keep.map { it.second.catalogName }.toSet()
+        val keepObjectIds = keep.flatMap { it.second.objects }.map { it.id }.toSet()
+
+        parsed.drop(2).forEach { it.first.delete() }
+        folder.listFiles().filter {
+            it.isFile && it.name?.startsWith("manifest-") == true &&
+                it.name.endsWith(".bin") && it.name !in keepManifestNames
+        }.forEach { it.delete() }
+        folder.listFiles().filter {
+            it.isFile && it.name?.startsWith("catalog-") == true &&
+                it.name.endsWith(".enc") && it.name !in keepCatalogNames
+        }.forEach { it.delete() }
+        objectFolder.listFiles().filter {
+            it.isFile && it.name?.endsWith(".vault") == true &&
+                it.name.removeSuffix(".vault") !in keepObjectIds
+        }.forEach { it.delete() }
+
+        parsed.forEach { (_, manifest) ->
+            manifest.catalogDigest.fill(0)
+            manifest.recoveryDigest.fill(0)
+            manifest.objects.forEach { it.digest.fill(0) }
+        }
     }
 
     private fun decodeManifest(bytes: ByteArray): BackupManifest {
