@@ -51,12 +51,23 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             "Automatic Vault backup supports phone-local storage only. Cloud locations are blocked."
         }
         val root = File(context.noBackupFilesDir, "private_vault")
+        require(root.isDirectory && !java.nio.file.Files.isSymbolicLink(root.toPath())) {
+            "Original Vault storage is unavailable or unsafe."
+        }
         val liveCatalog = File(root, "catalog.enc")
         val staged = File(root, "staged")
-        require(liveCatalog.isFile) { "Original Vault catalogue was not found." }
+        require(liveCatalog.isFile && !java.nio.file.Files.isSymbolicLink(liveCatalog.toPath())) {
+            "Original Vault catalogue was not found or is unsafe."
+        }
+        require(staged.isDirectory && !java.nio.file.Files.isSymbolicLink(staged.toPath()) || !staged.exists()) {
+            "Original Vault encrypted storage is unsafe."
+        }
 
         val snapshotDir = File(context.cacheDir, "local-vault-backup-${UUID.randomUUID()}")
-        if (!snapshotDir.mkdirs()) throw IOException("Could not prepare a safe backup snapshot.")
+        if (!snapshotDir.mkdirs() || !snapshotDir.isDirectory ||
+            java.nio.file.Files.isSymbolicLink(snapshotDir.toPath())) {
+            throw IOException("Could not prepare a safe backup snapshot.")
+        }
         val pass = passphrase
         val code = recoveryCode
         try {
