@@ -8,16 +8,25 @@
 - Android build recipe: upstream `example/android`
 - JNI interface: Java (TDLib's generated `org.drinkless.tdlib` API)
 - Minimum Android API: 26 (matches this app's minSdk)
-- Target ABIs: `arm64-v8a`, `armeabi-v7a`, and `x86_64` (physical Android devices plus emulator coverage)
+- Target ABIs: `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`
 
 The upstream Android example builds OpenSSL and TDLib native libraries and generates the Java binding together. Do not mix Java API sources from one TDLib revision with `.so` files built from another revision.
+
+## CI package integration
+
+The native build is a reusable GitHub Actions workflow. Android CI invokes it as a prerequisite, restores a cache keyed by the exact upstream TDLib commit, and receives the generated artifact in the same workflow run. The build job then stages:
+
+- `tdlib/java` into `app/src/main/java`
+- `tdlib/libs` into `app/src/main/jniLibs`
+
+The generated bindings and native libraries are CI build inputs, not committed generated binaries. This keeps the repository free of large generated files while ensuring the Android APK is built against one pinned, verified TDLib revision. All four ABI folders are checked before Gradle runs.
 
 ## Integration rules
 
 1. Build from the exact upstream commit above; do not use an unpinned `master` checkout.
 2. Prefer the official `example/android/build-openssl.sh` and `build-tdlib.sh` scripts (or the official Dockerfile with its commit argument).
 3. Keep generated Java binding sources and native libraries from the same build output.
-4. Verify each packaged ABI contains `libtdjni.so`; verify any OpenSSL shared libraries required by that build are packaged too.
+4. Verify each packaged ABI contains `libtdjni.so`.
 5. Add INTERNET permission only when the real adapter is introduced.
 6. Keep one TDLib client/database/files directory per Telegram cloud account UUID. Never reuse a session directory across accounts.
 7. Do not mark an account connected until TDLib reports authorization state `authorizationStateReady`.
@@ -38,4 +47,4 @@ The upstream Android example builds OpenSSL and TDLib native libraries and gener
 
 ## Current implementation status
 
-The app currently contains the account-isolated session contract and QR/phone authorization states. It does not yet contain TDLib JNI binaries, generated Java bindings, a concrete TDLib adapter, a login screen, or live Telegram authentication. The Android CI run for the contract change passed, but that does not validate a live Telegram login.
+The pinned TDLib 1.8.72 native package has been built and verified for all four ABIs. This change wires the generated Java bindings and JNI libraries into Android CI so the app build compiles and packages them. The app still does not contain a concrete TDLib adapter, a login screen, or live Telegram authentication; those are the next isolated implementation stages.
