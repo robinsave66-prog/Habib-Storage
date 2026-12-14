@@ -18,6 +18,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
     private val appContext = context.applicationContext
     private val pendingImports = PendingVaultImportStore(appContext)
     private val fakePasswordManager by lazy { FakeVaultPasswordManager(privateRoot()) }
+    private val originalPasswordManager by lazy { OriginalVaultPasswordManager(privateRoot()) }
 
     fun create(kind: VaultKind = VaultKind.ORIGINAL): VaultImportService {
         val root = privateRoot()
@@ -112,6 +113,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
     /** Password routing: either credential opens only its matching encrypted catalogue. */
     fun openByPassword(vaultPassphrase: CharArray): OpenedPrivateVault {
         try {
+            originalPasswordManager.recoverInterruptedMigration()
             val originalFile = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL))
             if (!originalFile.isFile) {
                 return OpenedPrivateVault(
