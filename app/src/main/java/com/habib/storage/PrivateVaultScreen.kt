@@ -72,6 +72,7 @@ import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultCatalogMutations
 import com.habib.storage.vault.VaultKind
 import com.habib.storage.vault.LocalVaultBackupConfiguration
+import com.habib.storage.vault.LocalVaultBackupLocationPolicy
 import com.habib.storage.vault.LocalVaultBackupScheduler
 import com.habib.storage.vault.LocalVaultBackupStatus
 import com.habib.storage.vault.LocalVaultIncrementalBackupStore
@@ -608,6 +609,9 @@ fun VaultScreen() {
                     require(sessionVaultKind == VaultKind.ORIGINAL) {
                         "Automatic local backup is available only for the Original Vault."
                     }
+                    require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(treeUri)) {
+                        "Choose phone Internal storage or an SD card. Cloud providers are not supported."
+                    }
                     context.contentResolver.takePersistableUriPermission(
                         treeUri,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -645,6 +649,9 @@ fun VaultScreen() {
     ) { uri ->
         if (uri != null) {
             try {
+                require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(uri)) {
+                    "Choose the phone-local backup folder. Cloud providers are not supported."
+                }
                 context.contentResolver.takePersistableUriPermission(
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
