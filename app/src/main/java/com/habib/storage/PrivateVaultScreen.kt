@@ -863,6 +863,9 @@ fun VaultScreen() {
                 catalog = null
                 connectedCloudAccounts = emptyList()
                 currentFolder = null
+                showRecycleBin = false
+                fileToPurge = null
+                showEmptyRecycleBinConfirmation = false
                 message = null
                 error = null
             }) { Text("Lock Vault", color = Color.White) }
