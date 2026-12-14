@@ -334,6 +334,7 @@ fun VaultScreen() {
                 }
                 message = "Encrypted Vault recovery backup created and verified (${result.fileCount} item(s)). Keep the archive and your Vault password in a safe place."
             } catch (failure: Exception) {
+                runCatching { context.contentResolver.delete(uri, null, null) }
                 error = failure.message ?: "Could not create the Vault recovery backup."
             } finally {
                 busy = false
@@ -996,7 +997,9 @@ fun VaultScreen() {
                 ) { Text(if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})", color = Color.White) }
                 if (!showRecycleBin) {
                     TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
-                    TextButton(onClick = { recoveryBackupLauncher.launch(null) }, enabled = !busy) { Text("Backup", color = Color.White) }
+                    if (sessionVaultKind == VaultKind.ORIGINAL) {
+                        TextButton(onClick = { recoveryBackupLauncher.launch(null) }, enabled = !busy) { Text("Backup", color = Color.White) }
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
