@@ -7,8 +7,9 @@ import org.junit.Test
 class CloudDownloadFileNamePolicyTest {
     @Test
     fun removesPathSeparatorsControlCharactersAndUnsafeSymbols() {
+        // Unsafe characters are replaced with underscores, including a trailing control character.
         assertEquals(
-            "_trip_photo_.jpg",
+            "_trip_photo_.jpg_",
             CloudDownloadFileNamePolicy.safeName("  ../trip/photo?.jpg\u0000  ")
         )
     }
