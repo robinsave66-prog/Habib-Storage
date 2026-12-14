@@ -1,0 +1,136 @@
+package com.habib.storage
+
+import android.content.Intent
+import android.provider.DocumentsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.habib.storage.cloud.CloudDownloadLocationRepository
+
+@Composable
+internal fun CloudDownloadLocationScreen() {
+    val context = LocalContext.current
+    val repository = remember(context) { CloudDownloadLocationRepository(context) }
+    var location by remember(context) { mutableStateOf(repository.getLocation()) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(uri, flags)
+                val documentUri = DocumentsContract.buildDocumentUriUsingTree(
+                    uri,
+                    DocumentsContract.getTreeDocumentId(uri)
+                )
+                val folderName = context.contentResolver.query(
+                    documentUri,
+                    arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    val column = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    if (cursor.moveToFirst() && column >= 0) cursor.getString(column) else null
+                }?.takeIf(String::isNotBlank) ?: "Selected folder"
+                repository.saveLocation(uri, folderName)
+                location = repository.getLocation()
+                error = null
+            } catch (failure: Exception) {
+                error = failure.message ?: "Could not save access to this folder. Please choose it again."
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PageHeader("Cloud Download Location", "Choose where explicit cloud downloads are saved")
+        Column(Modifier.padding(18.dp)) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("Default download folder", color = Ink, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Folder, null, tint = Blue, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(location?.displayName ?: "Not selected", color = Ink, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (location == null) "Choose a folder on your phone or an accessible document provider."
+                                else "Folder access is saved for future explicit downloads.",
+                                color = Muted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Button(
+                        onClick = { folderPicker.launch(location?.treeUri) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (location == null) "Choose Download Folder" else "Change Folder")
+                    }
+                    if (location != null) {
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    context.contentResolver.releasePersistableUriPermission(
+                                        location!!.treeUri,
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                    )
+                                }
+                                repository.clearLocation()
+                                location = null
+                                error = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Clear Saved Location", color = Color(0xFFB42318)) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F1FF)),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                    Icon(Icons.Default.Info, null, tint = Blue)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "This folder is the default destination for future user-requested cloud downloads. It does not move or delete cloud originals. Provider download and preview connections are not active yet, so selecting a folder does not start a download.",
+                        color = DeepBlue,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+            error?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, color = Color(0xFFB42318), fontSize = 12.sp)
+            }
+        }
+    }
+}
