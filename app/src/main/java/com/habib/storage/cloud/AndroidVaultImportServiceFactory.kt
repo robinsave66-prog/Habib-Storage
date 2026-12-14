@@ -138,6 +138,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
         }
     }
 
+    /** Change the Original Vault password after re-encrypting its catalogue and local objects. */
+    fun changeOriginalVaultPassword(currentPassphrase: CharArray, newPassphrase: CharArray) =
+        OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
+
     /** Creates the separate decoy catalogue only after the Original password is verified. */
     fun createFakeVault(originalPassphrase: CharArray, fakePassphrase: CharArray) =
         fakePasswordManager.create(originalPassphrase, fakePassphrase)
