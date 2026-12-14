@@ -66,6 +66,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 .load(pass.copyOf())
             val ids = (catalog.files.mapNotNull { it.localEncryptedObjectId } +
                 catalog.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSortedSet()
+            require(ids.size <= MAX_OBJECTS) { "This Vault contains too many local objects for a supported recovery backup." }
 
             val tree = DocumentFile.fromTreeUri(context, treeUri)
                 ?: throw IOException("The selected phone folder is no longer available.")
@@ -594,7 +595,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
 
     private companion object {
         const val VERSION = 1
-        const val MAX_OBJECTS = 100_000
+        const val MAX_OBJECTS = 99_997
         const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
         val MAGIC = "HABIBLOCALVAULT".toByteArray(Charsets.US_ASCII)
     }
