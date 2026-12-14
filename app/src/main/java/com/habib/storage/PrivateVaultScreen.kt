@@ -488,10 +488,66 @@ fun VaultScreen() {
         }
     }
 
+    fun createRecoveryArchiveDocument(treeUri: Uri): Uri {
+        val resolver = context.contentResolver
+        val treeId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeId)
+        fun childDocuments(parent: Uri): List<Triple<String, String, String>> {
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                treeUri, DocumentsContract.getDocumentId(parent)
+            )
+            return resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
+                null, null, null
+            )?.use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        add(Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2)))
+                    }
+                }
+            }.orEmpty()
+        }
+        val appFolder = childDocuments(rootUri).firstOrNull {
+            it.second == "Habib Storage" &&
+                it.third == DocumentsContract.Document.MIME_TYPE_DIR
+        }?.let { DocumentsContract.buildDocumentUriUsingTree(treeUri, it.first) }
+            ?: DocumentsContract.createDocument(
+                resolver, rootUri, DocumentsContract.Document.MIME_TYPE_DIR, "Habib Storage"
+            )
+            ?: throw IllegalStateException("Could not create the Habib Storage backup folder.")
+        val existingNames = childDocuments(appFolder).map { it.second }.toSet()
+        val baseName = "Habib-Storage-Vault-Recovery"
+        var suffix = 1
+        var fileName = "$baseName.zip"
+        while (fileName in existingNames) {
+            suffix++
+            fileName = "$baseName-$suffix.zip"
+            check(suffix < 10_000) { "Could not create a unique recovery archive name." }
+        }
+        return DocumentsContract.createDocument(resolver, appFolder, "application/zip", fileName)
+            ?: throw IllegalStateException("Could not create the Vault recovery archive.")
+    }
+
     val recoveryBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip")
-    ) { uri ->
-        if (uri != null) exportLocalVault(uri)
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            scope.launch {
+                try {
+                    val archiveUri = withContext(Dispatchers.IO) {
+                        createRecoveryArchiveDocument(treeUri)
+                    }
+                    exportLocalVault(archiveUri)
+                } catch (failure: Exception) {
+                    error = failure.message ?: "Could not create the Habib Storage backup folder."
+                }
+            }
+        }
     }
 
     val recoveryRestoreLauncher = rememberLauncherForActivityResult(
@@ -940,7 +996,7 @@ fun VaultScreen() {
                 ) { Text(if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})", color = Color.White) }
                 if (!showRecycleBin) {
                     TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
-                    TextButton(onClick = { recoveryBackupLauncher.launch("Habib-Storage-Vault-Recovery.zip") }, enabled = !busy) { Text("Backup", color = Color.White) }
+                    TextButton(onClick = { recoveryBackupLauncher.launch(null) }, enabled = !busy) { Text("Backup", color = Color.White) }
                 }
             }
             Spacer(Modifier.height(8.dp))
