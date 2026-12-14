@@ -106,14 +106,14 @@ internal class LocalVaultBackupConfiguration(context: Context) {
     @Synchronized
     fun updateVaultPasswordAfterRotation(newPassphrase: CharArray) {
         if (!isConfigured()) {
-            newPassphrase.fill('\\u0000')
+            newPassphrase.fill('\u0000')
             return
         }
         require(newPassphrase.size in 6..128) { "Vault password is invalid." }
         val existing = credentials()
             ?: throw IllegalStateException("Local backup credentials are unavailable after password rotation.")
         val code = existing.recoveryCode
-        existing.vaultPassphrase.fill('\\u0000')
+        existing.vaultPassphrase.fill('\u0000')
         val encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(newPassphrase))
         val passBytes = ByteArray(encoded.remaining()).also { encoded.get(it) }
         try {
@@ -124,8 +124,8 @@ internal class LocalVaultBackupConfiguration(context: Context) {
         } finally {
             passBytes.fill(0)
             if (encoded.hasArray()) encoded.array().fill(0)
-            newPassphrase.fill('\\u0000')
-            code.fill('\\u0000')
+            newPassphrase.fill('\u0000')
+            code.fill('\u0000')
         }
     }
 
