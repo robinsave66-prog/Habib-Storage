@@ -81,12 +81,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
 
             val tree = DocumentFile.fromTreeUri(context, treeUri)
                 ?: throw IOException("The selected phone folder is no longer available.")
-            val appFolder = tree.findFile("Habib Storage")?.takeIf { it.isDirectory }
-                ?: tree.createDirectory("Habib Storage")
-                ?: throw IOException("Could not create the Habib Storage folder.")
-            val backupFolder = appFolder.findFile("Local Vault Recovery")?.takeIf { it.isDirectory }
-                ?: appFolder.createDirectory("Local Vault Recovery")
-                ?: throw IOException("Could not create the Local Vault Recovery folder.")
+            val backupFolder = resolveBackupFolder(tree, create = true)
             val objectFolder = backupFolder.findFile("objects")?.takeIf { it.isDirectory }
                 ?: backupFolder.createDirectory("objects")
                 ?: throw IOException("Could not create the encrypted object folder.")
@@ -202,10 +197,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         }
         val tree = DocumentFile.fromTreeUri(context, treeUri)
             ?: throw IOException("The selected local backup folder is unavailable.")
-        val appFolder = tree.findFile("Habib Storage")
-            ?: throw IOException("Habib Storage backup folder was not found.")
-        val backupFolder = appFolder.findFile("Local Vault Recovery")
-            ?: throw IOException("Local Vault Recovery folder was not found.")
+        val backupFolder = resolveBackupFolder(tree, create = false)
         val manifest = newestCompleteManifest(backupFolder)
         val items = mutableListOf<Pair<String, DocumentFile>>()
         val catalog = backupFolder.findFile(manifest.catalogName)
@@ -427,6 +419,20 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
     private fun readDigest(input: DataInputStream): ByteArray {
         require(input.readInt() == 32) { "Invalid local backup digest." }
         return ByteArray(32).also(input::readFully)
+    }
+
+    private fun resolveBackupFolder(tree: DocumentFile, create: Boolean): DocumentFile {
+        if (tree.name == "Local Vault Recovery" && tree.isDirectory) return tree
+        val appFolder = if (tree.name == "Habib Storage" && tree.isDirectory) {
+            tree
+        } else {
+            tree.findFile("Habib Storage")?.takeIf { it.isDirectory }
+                ?: if (create) tree.createDirectory("Habib Storage")
+                ?: throw IOException("Habib Storage backup folder was not found.")
+        }
+        return appFolder.findFile("Local Vault Recovery")?.takeIf { it.isDirectory }
+            ?: if (create) appFolder.createDirectory("Local Vault Recovery")
+            ?: throw IOException("Local Vault Recovery folder was not found.")
     }
 
     private fun ensureRecoveryEnvelope(
