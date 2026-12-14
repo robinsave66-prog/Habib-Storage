@@ -16,7 +16,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
-import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -433,8 +432,6 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         } catch (failure: Exception) {
             pending.delete()
             throw failure
-        } finally {
-            if (expectedDigest !== ByteArray(0)) { /* digest ownership remains with caller when supplied */ }
         }
     }
 
@@ -479,7 +476,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
 
     private fun encodeChars(chars: CharArray): ByteArray {
         val encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars))
-        return ByteArray(encoded.remaining()).also(encoded::get)
+        return ByteArray(encoded.remaining()).also { encoded.get(it) }.also { if (encoded.hasArray()) encoded.array().fill(0) }
     }
 
     private fun sha256(file: File): ByteArray {
@@ -517,6 +514,8 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
 
     private companion object {
         const val VERSION = 1
+        const val MAX_OBJECTS = 100_000
+        const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
         val MAGIC = "HABIBLOCALVAULT".toByteArray(Charsets.US_ASCII)
     }
 }
