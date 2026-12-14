@@ -179,6 +179,23 @@ object VaultCatalogMutations {
         })
     }
 
+    /** Renames encrypted catalogue metadata only; the opaque encrypted object is never rewritten. */
+    fun renameFile(catalog: VaultCatalog, fileId: String, newName: String): VaultCatalog {
+        val cleanName = newName.trim()
+        require(cleanName.isNotEmpty() && cleanName.length <= 255) { "File name must be 1–255 characters." }
+        require(cleanName != "." && cleanName != "..") { "Invalid file name." }
+        require(cleanName.none { it == '/' || it == '\\' || it == '\u0000' }) { "File name cannot contain path separators." }
+        val file = catalog.files.firstOrNull { it.fileId == fileId }
+            ?: throw IllegalArgumentException("Vault file does not exist.")
+        require(catalog.files.none {
+            it.fileId != fileId && it.encryptedFolder == file.encryptedFolder &&
+                it.encryptedName.equals(cleanName, ignoreCase = true)
+        }) { "A file with this name already exists in this folder." }
+        return catalog.copy(files = catalog.files.map {
+            if (it.fileId == fileId) it.copy(encryptedName = cleanName) else it
+        })
+    }
+
     /** Creates a second catalogue entry sharing the same immutable encrypted object. */
     fun copyFile(catalog: VaultCatalog, fileId: String, destinationPath: String): VaultCatalog {
         require(destinationPath in catalog.folders) { "Destination folder does not exist." }
