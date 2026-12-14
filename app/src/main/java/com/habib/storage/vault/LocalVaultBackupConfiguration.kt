@@ -98,6 +98,37 @@ internal class LocalVaultBackupConfiguration(context: Context) {
         }
     }
 
+    /**
+     * Refreshes the device-protected worker password after a successful Original Vault
+     * password rotation, without changing the selected local folder or Recovery Code.
+     * The caller must invoke this only after the Vault migration has committed.
+     */
+    @Synchronized
+    fun updateVaultPasswordAfterRotation(newPassphrase: CharArray) {
+        if (!isConfigured()) {
+            newPassphrase.fill('\\u0000')
+            return
+        }
+        require(newPassphrase.size in 6..128) { "Vault password is invalid." }
+        val existing = credentials()
+            ?: throw IllegalStateException("Local backup credentials are unavailable after password rotation.")
+        val code = existing.recoveryCode
+        existing.vaultPassphrase.fill('\\u0000')
+        val encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(newPassphrase))
+        val passBytes = ByteArray(encoded.remaining()).also { encoded.get(it) }
+        try {
+            val encryptedPass = encrypt(passBytes)
+            check(prefs.edit().putString(KEY_PASSWORD, encryptedPass).commit()) {
+                "Vault password changed, but the local backup credential could not be refreshed. Reconfigure local backup before relying on it."
+            }
+        } finally {
+            passBytes.fill(0)
+            if (encoded.hasArray()) encoded.array().fill(0)
+            newPassphrase.fill('\\u0000')
+            code.fill('\\u0000')
+        }
+    }
+
     @Synchronized
     fun credentials(): Credentials? {
         if (!prefs.getBoolean(KEY_ENABLED, false)) return null
