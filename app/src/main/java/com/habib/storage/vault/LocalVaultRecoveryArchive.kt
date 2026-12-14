@@ -44,6 +44,7 @@ class LocalVaultRecoveryArchive(
         var zipStream: ZipOutputStream? = null
         try {
             ensureSafeRoot()
+            cleanupTemporaryFiles(".backup-")
             if (!snapshot.mkdirs()) throw IOException("Unable to prepare a consistent Vault backup snapshot.")
             val liveCatalog = File(vaultRoot, catalogName())
             require(liveCatalog.isFile && !Files.isSymbolicLink(liveCatalog.toPath())) {
@@ -141,6 +142,7 @@ class LocalVaultRecoveryArchive(
         try {
             ensureSafeRoot()
             recoverInterruptedRestore()
+            cleanupTemporaryFiles(".recovery-", ".${catalogName()}.restore-")
             require(!File(vaultRoot, catalogName()).exists()) {
                 "A Vault already exists in this namespace. Recovery will not overwrite it."
             }
@@ -363,6 +365,14 @@ class LocalVaultRecoveryArchive(
             }
         } finally {
             expectedHash.fill(0)
+        }
+    }
+
+    private fun cleanupTemporaryFiles(vararg prefixes: String) {
+        vaultRoot.listFiles()?.forEach { file ->
+            if (prefixes.any(file.name::startsWith) && !Files.isSymbolicLink(file.toPath())) {
+                file.deleteRecursively()
+            }
         }
     }
 
