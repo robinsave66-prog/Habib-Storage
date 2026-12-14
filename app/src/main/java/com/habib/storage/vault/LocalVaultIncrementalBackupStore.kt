@@ -43,8 +43,8 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
 
         val snapshotDir = File(context.cacheDir, "local-vault-backup-${UUID.randomUUID()}")
         if (!snapshotDir.mkdirs()) throw IOException("Could not prepare a safe backup snapshot.")
-        var pass = passphrase
-        var code = recoveryCode
+        val pass = passphrase
+        val code = recoveryCode
         try {
             val snapshotCatalog = File(snapshotDir, "catalog.enc")
             copyFile(liveCatalog, snapshotCatalog)
@@ -144,21 +144,38 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         val envelope = folder.findFile("recovery.enc")
         val auth = folder.findFile("recovery-auth.enc")
         if (envelope != null || auth != null) {
-            require(envelope?.isFile == true && auth?.isFile == true) {
-                "The existing recovery-code envelope is incomplete. Existing backup data was preserved."
-            }
-            val authBytes = ByteArrayOutputStream()
-            context.contentResolver.openInputStream(auth.uri)?.use {
-                crypto.decrypt(it, authBytes, passphrase.copyOf())
-            } ?: throw IOException("Could not verify the recovery-code envelope.")
-            val expected = authBytes.toByteArray()
-            val actual = sha256Document(envelope)
             try {
-                require(expected.contentEquals(actual)) {
-                    "The existing recovery-code envelope failed authentication. Existing backup data was preserved."
+                require(envelope?.isFile == true && auth?.isFile == true) {
+                    "The existing recovery-code envelope is incomplete. Existing backup data was preserved."
                 }
-            } finally { expected.fill(0); actual.fill(0) }
-            return envelope
+                val authBytes = ByteArrayOutputStream()
+                context.contentResolver.openInputStream(auth.uri)?.use {
+                    crypto.decrypt(it, authBytes, passphrase.copyOf())
+                } ?: throw IOException("Could not verify the recovery-code envelope.")
+                val expected = authBytes.toByteArray()
+                val actual = sha256Document(envelope)
+                try {
+                    require(expected.contentEquals(actual)) {
+                        "The existing recovery-code envelope failed authentication. Existing backup data was preserved."
+                    }
+                } finally { expected.fill(0); actual.fill(0) }
+
+                val recoveredPassword = ByteArrayOutputStream()
+                context.contentResolver.openInputStream(envelope.uri)?.use {
+                    crypto.decrypt(it, recoveredPassword, recoveryCode.copyOf())
+                } ?: throw IOException("Could not open the existing recovery-code envelope.")
+                val expectedPassword = encodeChars(passphrase)
+                val actualPassword = recoveredPassword.toByteArray()
+                try {
+                    require(actualPassword.contentEquals(expectedPassword)) {
+                        "The recovery code does not match this Vault backup set. Existing backup data was preserved."
+                    }
+                } finally { expectedPassword.fill(0); actualPassword.fill(0) }
+                return envelope
+            } finally {
+                passphrase.fill('\\u0000')
+                recoveryCode.fill('\\u0000')
+            }
         }
 
         val passwordBytes = encodeChars(passphrase)
