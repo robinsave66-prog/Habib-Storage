@@ -1,6 +1,7 @@
 package com.habib.storage.vault
 
 import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -67,9 +68,17 @@ class LocalVaultRecoveryArchive(
             recoveryCode = createRecoveryCode()
             val recoveryEnvelope = File(snapshot, "recovery.enc")
             encryptPassphrase(passphrase, requireNotNull(recoveryCode), recoveryEnvelope)
+            val recoveryAuth = File(snapshot, "recovery-auth.enc")
+            val recoveryEnvelopeHash = sha256(recoveryEnvelope)
+            try {
+                encryptBytes(recoveryEnvelopeHash, passphrase.copyOf(), recoveryAuth)
+            } finally {
+                recoveryEnvelopeHash.fill(0)
+            }
             val sources = mutableListOf<Pair<String, File>>()
             sources += "catalog.enc" to snapshotCatalog
             sources += "recovery.enc" to recoveryEnvelope
+            sources += "recovery-auth.enc" to recoveryAuth
             ids.sorted().forEach { id ->
                 val liveObject = safeObjectFile(liveStaged, id)
                 require(liveObject.isFile && !Files.isSymbolicLink(liveObject.toPath())) {
@@ -153,13 +162,13 @@ class LocalVaultRecoveryArchive(
                 require(size >= 0L && digestLength == SHA256_LENGTH) { "Invalid recovery manifest entry." }
                 declaredTotalBytes = Math.addExact(declaredTotalBytes, size)
                 require(declaredTotalBytes <= MAX_ARCHIVE_TOTAL_BYTES) { "Recovery archive exceeds the supported size." }
-                require(path == "catalog.enc" || path == "recovery.enc" || path.matches(Regex("objects/[0-9a-fA-F-]{36}\\.vault"))) {
+                require(path == "catalog.enc" || path == "recovery.enc" || path == "recovery-auth.enc" || path.matches(Regex("objects/[0-9a-fA-F-]{36}\\.vault"))) {
                     "Recovery archive contains an invalid path."
                 }
                 require(parsed.none { it.path == path }) { "Recovery archive contains duplicate entries." }
                 parsed += Item(path, size, ByteArray(digestLength).also { manifest.readFully(it) })
             }
-            require(parsed.firstOrNull()?.path == "catalog.enc" && parsed.any { it.path == "recovery.enc" }) { "Recovery catalogue or password envelope is missing." }
+            require(parsed.firstOrNull()?.path == "catalog.enc" && parsed.any { it.path == "recovery.enc" } && parsed.any { it.path == "recovery-auth.enc" }) { "Recovery catalogue or password envelope is missing." }
             itemsToWipe = parsed
             zip.closeEntry()
 
@@ -209,6 +218,24 @@ class LocalVaultRecoveryArchive(
                 usedRecoveryCode = true
                 EncryptedVaultCatalogStore(catalogFile, crypto, kind == VaultKind.ORIGINAL)
                     .load(recovered.copyOf())
+            }
+            val authOutput = WipingByteArrayOutputStream()
+            val expectedRecoveryHash = try {
+                FileInputStream(File(work, "recovery-auth.enc")).use { encrypted ->
+                    crypto.decrypt(encrypted, authOutput, requireNotNull(resolvedPassphrase).copyOf())
+                }
+                authOutput.toByteArray()
+            } finally {
+                authOutput.wipe()
+            }
+            val actualRecoveryHash = sha256(File(work, "recovery.enc"))
+            try {
+                require(expectedRecoveryHash.contentEquals(actualRecoveryHash)) {
+                    "Recovery code envelope authentication failed."
+                }
+            } finally {
+                expectedRecoveryHash.fill(0)
+                actualRecoveryHash.fill(0)
             }
             val referencedIds = (catalog.files.mapNotNull { it.localEncryptedObjectId } +
                 catalog.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSet()
@@ -309,6 +336,17 @@ class LocalVaultRecoveryArchive(
         } finally {
             bytes.fill(0)
             if (encoded.hasArray()) encoded.array().fill(0)
+        }
+    }
+
+    private fun encryptBytes(bytes: ByteArray, passphrase: CharArray, destination: File) {
+        try {
+            FileOutputStream(destination).use { output ->
+                crypto.encrypt(ByteArrayInputStream(bytes), output, passphrase)
+                output.fd.sync()
+            }
+        } finally {
+            passphrase.fill(Char.MIN_VALUE)
         }
     }
 
