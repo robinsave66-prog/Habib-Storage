@@ -39,9 +39,9 @@ internal class LocalVaultBackupConfiguration(context: Context) {
                 ?: throw IllegalStateException("Existing local backup credentials are unavailable. Choose a new phone-local folder.")
             val samePassword = existing.vaultPassphrase.contentEquals(vaultPassphrase)
             val existingCode = existing.recoveryCode.concatToString()
-            existing.vaultPassphrase.fill('\\u0000')
-            existing.recoveryCode.fill('\\u0000')
-            vaultPassphrase.fill('\\u0000')
+            existing.vaultPassphrase.fill('\u0000')
+            existing.recoveryCode.fill('\u0000')
+            vaultPassphrase.fill('\u0000')
             require(samePassword) {
                 "This folder already contains a backup set for a different Vault password. Choose a new phone-local folder."
             }
@@ -92,8 +92,8 @@ internal class LocalVaultBackupConfiguration(context: Context) {
             passBytes.fill(0)
             if (encodedPassword.hasArray()) encodedPassword.array().fill(0)
             codeBytes.fill(0)
-            vaultPassphrase.fill('\\u0000')
-            recoveryCode.fill('\\u0000')
+            vaultPassphrase.fill('\u0000')
+            recoveryCode.fill('\u0000')
         }
     }
 
@@ -107,7 +107,7 @@ internal class LocalVaultBackupConfiguration(context: Context) {
         try {
             val passChars = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(passBytes))
             val password = CharArray(passChars.remaining()).also { passChars.get(it) }
-            if (passChars.hasArray()) passChars.array().fill('\\u0000')
+            if (passChars.hasArray()) passChars.array().fill('\u0000')
             val code = CharArray(recoveryBytes.size) { recoveryBytes[it].toInt().toChar() }
             require(password.size in 6..128 && code.size == 32) {
                 "Local backup credentials are invalid."
