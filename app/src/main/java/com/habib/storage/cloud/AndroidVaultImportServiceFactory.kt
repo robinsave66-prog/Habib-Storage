@@ -17,6 +17,7 @@ import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
 import com.habib.storage.vault.LocalVaultRecoveryArchive
 import com.habib.storage.vault.LocalVaultBackupScheduler
+import com.habib.storage.vault.LocalVaultBackupConfiguration
 import com.habib.storage.vault.VaultKind
 import com.habib.storage.vault.PendingVaultImportStore
 import java.io.InputStream
@@ -161,8 +162,24 @@ class AndroidVaultImportServiceFactory(context: Context) {
     }
 
     /** Change the Original Vault password after re-encrypting its catalogue and local objects. */
-    fun changeOriginalVaultPassword(currentPassphrase: CharArray, newPassphrase: CharArray) =
-        OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
+    fun changeOriginalVaultPassword(currentPassphrase: CharArray, newPassphrase: CharArray) {
+        // Keep a short-lived copy because the migration manager consumes both arguments.
+        // The Keystore credential is refreshed only after the on-device Vault migration commits.
+        val backupPassword = newPassphrase.copyOf()
+        try {
+            OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
+            LocalVaultBackupConfiguration(appContext)
+                .updateVaultPasswordAfterRotation(backupPassword.copyOf())
+            LocalVaultBackupScheduler.enqueue(appContext)
+        } catch (failure: Exception) {
+            throw IllegalStateException(
+                "Vault password migration completed or failed, but the local backup credential/refresh step needs attention: ${failure.message ?: "unknown error"}",
+                failure
+            )
+        } finally {
+            backupPassword.fill('\\u0000')
+        }
+    }
 
     /** Creates the separate decoy catalogue only after the Original password is verified. */
     fun createFakeVault(originalPassphrase: CharArray, fakePassphrase: CharArray) =
