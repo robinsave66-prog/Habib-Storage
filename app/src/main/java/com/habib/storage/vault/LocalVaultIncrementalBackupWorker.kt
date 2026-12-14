@@ -137,6 +137,7 @@ internal class LocalVaultBackupStatus(context: Context) {
 
 /** Coalesces rapid Vault changes while ensuring changes made during a running backup are queued. */
 internal object LocalVaultBackupScheduler {
+    @Synchronized
     fun enqueue(context: Context) {
         val app = context.applicationContext
         if (!LocalVaultBackupConfiguration(app).isConfigured()) return
