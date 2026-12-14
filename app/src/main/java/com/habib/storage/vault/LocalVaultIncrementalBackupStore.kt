@@ -100,6 +100,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 try {
                     val sameObjectSet = latest.objects.map { it.id }.toSet() == ids
                     if (sameObjectSet && latest.catalogDigest.contentEquals(currentCatalogDigest)) {
+                        runCatching { cleanupCommittedGenerations(backupFolder, objectFolder) }
                         return Result(ids.size, 0, 0L, latest.generation)
                     }
                 } finally {
