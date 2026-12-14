@@ -842,7 +842,7 @@ fun VaultScreen() {
 
     if (backupRecoveryCode != null) {
         AlertDialog(
-            onDismissRequest = { backupRecoveryCode = null },
+            onDismissRequest = { },
             title = { Text("Save Your Vault Recovery Code") },
             text = {
                 Column {
@@ -866,7 +866,7 @@ fun VaultScreen() {
 
     if (recoveredVaultPassword != null) {
         AlertDialog(
-            onDismissRequest = { recoveredVaultPassword = null },
+            onDismissRequest = { },
             title = { Text("Previous Vault Password Recovered") },
             text = {
                 Column {
