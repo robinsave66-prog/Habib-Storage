@@ -24,6 +24,18 @@ class CloudDownloadExportService(context: Context) {
         displayName: String,
         mimeType: String?,
         expectedSizeBytes: Long
+    ): Uri = try {
+        exportInternal(treeUri, source, displayName, mimeType, expectedSizeBytes)
+    } finally {
+        runCatching { source.close() }
+    }
+
+    private fun exportInternal(
+        treeUri: Uri,
+        source: InputStream,
+        displayName: String,
+        mimeType: String?,
+        expectedSizeBytes: Long
     ): Uri {
         require(expectedSizeBytes >= 0L) { "The expected file size is invalid." }
         require(DocumentsTree.isTreeUri(treeUri)) { "Choose a valid download folder first." }
