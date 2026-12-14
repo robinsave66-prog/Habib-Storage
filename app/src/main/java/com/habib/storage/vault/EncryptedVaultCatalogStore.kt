@@ -240,7 +240,7 @@ class EncryptedVaultCatalogStore(
                     crypto.decrypt(ByteArrayInputStream(encrypted), plaintext, passphrase)
                     val decodedBytes = plaintext.copyBytes()
                     try {
-                        decode(decodedBytes)
+                        VaultCatalogCodec.decode(decodedBytes)
                     } finally {
                         decodedBytes.fill(0)
                     }
@@ -279,7 +279,7 @@ class EncryptedVaultCatalogStore(
                             decryptPassphrase
                         )
                         decoded = output.copyBytes()
-                        decode(requireNotNull(decoded))
+                        VaultCatalogCodec.decode(requireNotNull(decoded))
                     } finally {
                         // VaultFileCrypto consumes and wipes the supplied buffer.
                         // Keep the original buffer intact for encrypting the updated catalogue.
@@ -291,7 +291,7 @@ class EncryptedVaultCatalogStore(
                 }
                 val updated = VaultCatalogMutations.putFile(existing, file)
                 val parent = requireNotNull(catalogFile.absoluteFile.parentFile)
-                plaintext = encode(updated)
+                plaintext = VaultCatalogCodec.encode(updated)
                 val tempFile = File(parent, catalogFile.name + ".tmp")
                 temp = tempFile
                 FileOutputStream(tempFile).use { output ->
@@ -326,7 +326,7 @@ class EncryptedVaultCatalogStore(
         try {
             withCatalogLock(createParent = true) {
                 val parent = requireNotNull(catalogFile.absoluteFile.parentFile)
-                plaintext = encode(catalog)
+                plaintext = VaultCatalogCodec.encode(catalog)
                 val tempFile = File(parent, catalogFile.name + ".tmp")
                 temp = tempFile
                 FileOutputStream(tempFile).use { output ->
@@ -380,172 +380,6 @@ class EncryptedVaultCatalogStore(
         }
     }
 
-    private fun encode(catalog: VaultCatalog): ByteArray {
-        val bytes = WipingByteArrayOutputStream()
-        try {
-            DataOutputStream(bytes).use { out ->
-                out.writeInt(MAGIC)
-                out.writeInt(FORMAT_VERSION)
-                out.writeInt(catalog.files.size)
-                catalog.files.forEach { file ->
-                    out.writeString(file.fileId)
-                    out.writeString(file.encryptedName)
-                    out.writeNullableString(file.encryptedFolder)
-                    out.writeNullableString(file.encryptedMimeType)
-                    out.writeLong(file.createdAtEpochMillis)
-                    out.writeLong(file.originalSizeBytes)
-                    out.writeLong(file.encryptedObjectSizeBytes)
-                    out.writeNullableBytes(file.contentFingerprintHmac)
-                    out.writeInt(file.destinations.size)
-                    file.destinations.forEach { copy ->
-                        out.writeString(copy.accountId)
-                        out.writeNullableString(copy.remoteObjectId)
-                        out.writeInt(copy.status.ordinal)
-                        out.writeLong(copy.uploadedBytes)
-                        out.writeNullableLong(copy.actualRemoteSizeBytes)
-                        out.writeNullableLong(copy.lastVerifiedAtEpochMillis)
-                        out.writeNullableString(copy.lastErrorCode)
-                    }
-                    out.writeNullableLong(file.automaticEnrollmentGenerationAtAdd)
-                    out.writeNullableString(file.localEncryptedObjectId)
-                }
-                out.writeInt(catalog.folders.size)
-                catalog.folders.forEach { folder -> out.writeString(folder) }
-                out.writeBoolean(catalog.uploadsAllowed)
-            }
-            return bytes.copyBytes()
-        } finally {
-            bytes.wipe()
-        }
-    }
-
-    private fun decode(bytes: ByteArray): VaultCatalog {
-        try {
-            DataInputStream(ByteArrayInputStream(bytes)).use { input ->
-            if (input.readInt() != MAGIC) throw IOException("Invalid encrypted Vault catalogue.")
-            val version = input.readInt()
-            if (version !in MIN_SUPPORTED_FORMAT_VERSION..FORMAT_VERSION) {
-                throw IOException("Unsupported Vault catalogue version: $version")
-            }
-            val fileCount = input.readBoundedCount(MAX_FILES, "file")
-            val files = ArrayList<VaultCatalogFile>(fileCount)
-            repeat(fileCount) {
-                val fileId = input.readString()
-                val name = input.readString()
-                val folder = input.readNullableString()
-                val mime = input.readNullableString()
-                val created = input.readLong()
-                val originalSize = input.readLong()
-                val encryptedSize = input.readLong()
-                val fingerprint = input.readNullableBytes(32)
-                if (fingerprint != null && fingerprint.size != 32) throw IOException("Invalid content fingerprint.")
-                val copyCount = input.readBoundedCount(MAX_DESTINATIONS_PER_FILE, "destination")
-                val copies = ArrayList<VaultDestinationCopy>(copyCount)
-                repeat(copyCount) {
-                    val accountId = input.readString()
-                    val remoteId = input.readNullableString()
-                    val ordinal = input.readInt()
-                    val status = VaultRemoteCopyStatus.values().getOrNull(ordinal)
-                        ?: throw IOException("Invalid remote-copy status.")
-                    val uploaded = input.readLong()
-                    val remoteSize = input.readNullableLong()
-                    val verifiedAt = input.readNullableLong()
-                    val error = input.readNullableString()
-                    copies += VaultDestinationCopy(
-                        accountId, remoteId, status, uploaded, remoteSize, verifiedAt, error
-                    )
-                }
-                val automaticGeneration = if (version >= 2) input.readNullableLong() else null
-                val localEncryptedObjectId = if (version >= 3) input.readNullableString() else null
-                files += VaultCatalogFile(
-                    fileId, name, folder, mime, created, originalSize,
-                    encryptedSize, fingerprint, copies, automaticGeneration, localEncryptedObjectId
-                )
-            }
-            val folders = if (version >= 4) {
-                val folderCount = input.readBoundedCount(MAX_FOLDERS, "folder")
-                buildList(folderCount) { repeat(folderCount) { add(input.readString()) } }
-            } else {
-                VaultCatalog.DEFAULT_FOLDERS
-            }
-            val uploadsAllowed = if (version >= 5) input.readBoolean() else true
-            if (input.read() != -1) throw IOException("Unexpected trailing catalogue data.")
-            return VaultCatalog(files, folders, uploadsAllowed)
-            }
-        } catch (error: EOFException) {
-            throw IOException("Vault catalogue is truncated.", error)
-        } finally {
-            bytes.fill(0)
-        }
-    }
-
-    private fun DataOutputStream.writeString(value: String) {
-        val encoded = value.toByteArray(Charsets.UTF_8)
-        try {
-            require(encoded.size <= MAX_STRING_BYTES) { "Catalogue field is too large." }
-            writeInt(encoded.size)
-            write(encoded)
-        } finally {
-            encoded.fill(0)
-        }
-    }
-
-    private fun DataInputStream.readString(): String {
-        val size = readInt()
-        if (size !in 1..MAX_STRING_BYTES) throw IOException("Invalid catalogue string length.")
-        val encoded = ByteArray(size)
-        return try {
-            readFully(encoded)
-            Charsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(encoded))
-                .toString()
-        } catch (error: java.nio.charset.CharacterCodingException) {
-            throw IOException("Invalid UTF-8 in Vault catalogue.", error)
-        } finally {
-            encoded.fill(0)
-        }
-    }
-
-    private fun DataOutputStream.writeNullableString(value: String?) {
-        writeBoolean(value != null)
-        if (value != null) writeString(value)
-    }
-
-    private fun DataInputStream.readNullableString(): String? =
-        if (readBoolean()) readString() else null
-
-    private fun DataOutputStream.writeNullableLong(value: Long?) {
-        writeBoolean(value != null)
-        if (value != null) writeLong(value)
-    }
-
-    private fun DataInputStream.readNullableLong(): Long? =
-        if (readBoolean()) readLong() else null
-
-    private fun DataOutputStream.writeNullableBytes(value: ByteArray?) {
-        writeBoolean(value != null)
-        if (value != null) {
-            require(value.size <= MAX_STRING_BYTES)
-            writeInt(value.size)
-            write(value)
-        }
-    }
-
-    private fun DataInputStream.readNullableBytes(maxSize: Int): ByteArray? {
-        if (!readBoolean()) return null
-        val size = readInt()
-        if (size !in 1..maxSize) throw IOException("Invalid catalogue binary field length.")
-        return ByteArray(size).also(::readFully)
-    }
-
-    private fun DataInputStream.readBoundedCount(max: Int, label: String): Int {
-        val count = readInt()
-        if (count !in 0..max) throw IOException("Invalid catalogue $label count.")
-        return count
-    }
-
     companion object {
         private const val MAGIC = 0x48424331 // HBC1
         private const val MIN_SUPPORTED_FORMAT_VERSION = 1
@@ -556,14 +390,5 @@ class EncryptedVaultCatalogStore(
         private const val MAX_STRING_BYTES = 1_048_576
         private const val MAX_CATALOG_FILE_BYTES = 128 * 1024 * 1024
         private val PROCESS_LOCKS = ConcurrentHashMap<String, ReentrantLock>()
-    }
-
-    private class WipingByteArrayOutputStream : ByteArrayOutputStream() {
-        fun copyBytes(): ByteArray = toByteArray()
-
-        fun wipe() {
-            buf.fill(0)
-            reset()
-        }
     }
 }
