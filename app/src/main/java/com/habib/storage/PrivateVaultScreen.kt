@@ -988,7 +988,7 @@ fun VaultScreen() {
             text = {
                 Column {
                     Text(
-                        "Enter your Vault password or the 32-character Recovery Code saved for this backup. Recovery verifies the encrypted catalogue and every file before installing anything.",
+                        "Enter the latest Vault password you used before reinstalling or clearing app storage. You can also use the 32-character Recovery Code saved for this backup. Recovery verifies the encrypted catalogue and every file before installing anything.",
                         color = VaultMuted,
                         fontSize = 12.sp
                     )
@@ -998,7 +998,7 @@ fun VaultScreen() {
                         onValueChange = { recoveryPassword = it.take(128) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Vault password or Recovery Code") },
+                        label = { Text("Previous Vault password or Recovery Code") },
                         visualTransformation = PasswordVisualTransformation(),
                         enabled = !busy
                     )
