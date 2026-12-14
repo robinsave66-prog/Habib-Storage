@@ -44,41 +44,44 @@ class TdLibTelegramPersonalAccountClient(
         stateListener = listener
     }
 
-    @Synchronized
     override suspend fun start(
         credentials: TelegramApiCredentials,
         location: TelegramSessionLocation
     ) {
-        check(tdClient == null) { "This Telegram client already owns an active TDLib session." }
-        require(location.accountId.isNotBlank())
-        apiCredentials = credentials
-        sessionLocation = location
-        parametersSubmitted = false
-        termsOfServiceRequired = false
+        // Keep the critical section synchronous; Kotlin does not allow @Synchronized
+        // on suspend functions. No suspension occurs while the session is initialized.
+        synchronized(this) {
+            check(tdClient == null) { "This Telegram client already owns an active TDLib session." }
+            require(location.accountId.isNotBlank())
+            apiCredentials = credentials
+            sessionLocation = location
+            parametersSubmitted = false
+            termsOfServiceRequired = false
 
-        val root = appContext.filesDir.canonicalFile
-        val databaseDirectory = safeSessionDirectory(root, location.databaseDirectoryName)
-        val filesDirectory = safeSessionDirectory(root, location.filesDirectoryName)
-        check(databaseDirectory.mkdirs() || databaseDirectory.isDirectory) {
-            "Could not create the Telegram database directory."
-        }
-        check(filesDirectory.mkdirs() || filesDirectory.isDirectory) {
-            "Could not create the Telegram files directory."
-        }
-
-        tdClient = Client.create(
-            Client.ResultHandler { result ->
-                if (result is TdApi.UpdateAuthorizationState) {
-                    handleAuthorizationUpdate(result.authorizationState)
-                }
-            },
-            Client.ExceptionHandler { error ->
-                publishFailure("TDLib callback failed: ${error.javaClass.simpleName}")
-            },
-            Client.ExceptionHandler { error ->
-                publishFailure("TDLib request callback failed: ${error.javaClass.simpleName}")
+            val root = appContext.filesDir.canonicalFile
+            val databaseDirectory = safeSessionDirectory(root, location.databaseDirectoryName)
+            val filesDirectory = safeSessionDirectory(root, location.filesDirectoryName)
+            check(databaseDirectory.mkdirs() || databaseDirectory.isDirectory) {
+                "Could not create the Telegram database directory."
             }
-        )
+            check(filesDirectory.mkdirs() || filesDirectory.isDirectory) {
+                "Could not create the Telegram files directory."
+            }
+
+            tdClient = Client.create(
+                Client.ResultHandler { result ->
+                    if (result is TdApi.UpdateAuthorizationState) {
+                        handleAuthorizationUpdate(result.authorizationState)
+                    }
+                },
+                Client.ExceptionHandler { error ->
+                    publishFailure("TDLib callback failed: ${error.javaClass.simpleName}")
+                },
+                Client.ExceptionHandler { error ->
+                    publishFailure("TDLib request callback failed: ${error.javaClass.simpleName}")
+                }
+            )
+        }
     }
 
     override suspend fun submitPhoneNumber(phoneNumber: String) {
