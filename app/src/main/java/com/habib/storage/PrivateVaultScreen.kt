@@ -803,7 +803,7 @@ fun VaultScreen() {
     if (showVaultGalleryPicker) {
         Dialog(
             onDismissRequest = { showVaultGalleryPicker = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(Modifier.fillMaxSize().background(Color.White)) {
                 DeviceGalleryScreen(
