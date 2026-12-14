@@ -1099,9 +1099,14 @@ fun VaultScreen() {
                     if (!factory.hasVault()) {
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
+                            onClick = { localRecoveryFolderLauncher.launch(null) },
+                            enabled = !busy
+                        ) { Text("Restore from phone-local backup folder") }
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(
                             onClick = { recoveryRestoreLauncher.launch(arrayOf("*/*")) },
                             enabled = !busy
-                        ) { Text("Restore from recovery backup") }
+                        ) { Text("Restore from older recovery ZIP") }
                     }
                 }
             }
