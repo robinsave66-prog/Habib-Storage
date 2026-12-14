@@ -24,7 +24,11 @@ internal object TelegramAuthorizationStateMapper {
         is TdApi.AuthorizationStateWaitPassword ->
             TelegramAuthorizationState.WaitingForPassword
         is TdApi.AuthorizationStateWaitRegistration ->
-            TelegramAuthorizationState.WaitingForRegistration
+            TelegramAuthorizationState.WaitingForRegistration(
+                termsOfServiceText = state.termsOfService?.text?.text,
+                minimumAge = state.termsOfService?.minUserAge ?: 0,
+                showPopup = state.termsOfService?.showPopup ?: false
+            )
         is TdApi.AuthorizationStateReady ->
             TelegramAuthorizationState.Ready
         is TdApi.AuthorizationStateLoggingOut ->
