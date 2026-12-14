@@ -1,0 +1,138 @@
+package com.habib.storage.vault
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Runs phone-local Vault backup without requiring the Vault screen to remain open. */
+internal class LocalVaultIncrementalBackupWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result {
+        val configuration = LocalVaultBackupConfiguration(applicationContext)
+        val uri = configuration.treeUri() ?: return Result.failure(
+            workDataOf(KEY_ERROR to "Local backup folder has not been configured.")
+        )
+        val credentials = configuration.credentials() ?: return Result.failure(
+            workDataOf(KEY_ERROR to "Local backup credentials are unavailable. Unlock the Vault and configure backup again.")
+        )
+        return try {
+            val result = LocalVaultIncrementalBackupStore(applicationContext).backup(
+                uri,
+                credentials.vaultPassphrase,
+                credentials.recoveryCode
+            )
+            LocalVaultBackupStatus(applicationContext).markSuccess(
+                result.generation,
+                result.fileCount,
+                result.copiedObjects,
+                result.copiedBytes
+            )
+            Result.success(
+                workDataOf(
+                    KEY_GENERATION to result.generation,
+                    KEY_FILES to result.fileCount,
+                    KEY_COPIED_OBJECTS to result.copiedObjects,
+                    KEY_COPIED_BYTES to result.copiedBytes
+                )
+            )
+        } catch (failure: Exception) {
+            LocalVaultBackupStatus(applicationContext).markFailure(
+                failure.message ?: "Local backup failed."
+            )
+            if (runAttemptCount < MAX_RETRIES && failure !is SecurityException) {
+                Result.retry()
+            } else {
+                Result.failure(workDataOf(KEY_ERROR to (failure.message ?: "Local backup failed.")))
+            }
+        } finally {
+            credentials.vaultPassphrase.fill('\u0000')
+            credentials.recoveryCode.fill('\u0000')
+        }
+    }
+
+    companion object {
+        const val UNIQUE_WORK_NAME = "habib_storage_original_vault_local_incremental_backup"
+        const val KEY_ERROR = "error"
+        const val KEY_GENERATION = "generation"
+        const val KEY_FILES = "files"
+        const val KEY_COPIED_OBJECTS = "copied_objects"
+        const val KEY_COPIED_BYTES = "copied_bytes"
+        private const val MAX_RETRIES = 8
+    }
+}
+
+/** Durable, user-readable state; it contains no Vault names, credentials, or file content. */
+internal class LocalVaultBackupStatus(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("local_vault_backup_status", Context.MODE_PRIVATE)
+
+    fun markPending() {
+        prefs.edit().putString(KEY_STATE, STATE_PENDING).putLong(KEY_UPDATED, System.currentTimeMillis()).apply()
+    }
+
+    fun markRunning() {
+        prefs.edit().putString(KEY_STATE, STATE_RUNNING).putLong(KEY_UPDATED, System.currentTimeMillis()).apply()
+    }
+
+    fun markSuccess(generation: Long, files: Int, copiedObjects: Int, copiedBytes: Long) {
+        prefs.edit()
+            .putString(KEY_STATE, STATE_UP_TO_DATE)
+            .putLong(KEY_GENERATION, generation)
+            .putInt(KEY_FILES, files)
+            .putInt(KEY_COPIED_OBJECTS, copiedObjects)
+            .putLong(KEY_COPIED_BYTES, copiedBytes)
+            .putString(KEY_ERROR, null)
+            .putLong(KEY_UPDATED, System.currentTimeMillis())
+            .commit()
+    }
+
+    fun markFailure(message: String) {
+        prefs.edit().putString(KEY_STATE, STATE_ERROR).putString(KEY_ERROR, message.take(240))
+            .putLong(KEY_UPDATED, System.currentTimeMillis()).apply()
+    }
+
+    fun state(): String = prefs.getString(KEY_STATE, STATE_NOT_CONFIGURED) ?: STATE_NOT_CONFIGURED
+    fun error(): String? = prefs.getString(KEY_ERROR, null)
+
+    companion object {
+        const val STATE_NOT_CONFIGURED = "NOT_CONFIGURED"
+        const val STATE_PENDING = "PENDING"
+        const val STATE_RUNNING = "RUNNING"
+        const val STATE_UP_TO_DATE = "UP_TO_DATE"
+        const val STATE_ERROR = "ERROR"
+        private const val KEY_STATE = "state"
+        private const val KEY_ERROR = "error"
+        private const val KEY_GENERATION = "generation"
+        private const val KEY_FILES = "files"
+        private const val KEY_COPIED_OBJECTS = "copied_objects"
+        private const val KEY_COPIED_BYTES = "copied_bytes"
+        private const val KEY_UPDATED = "updated_at"
+    }
+}
+
+/** Coalesces rapid Vault changes while ensuring changes made during a running backup are queued. */
+internal object LocalVaultBackupScheduler {
+    fun enqueue(context: Context) {
+        val app = context.applicationContext
+        if (!LocalVaultBackupConfiguration(app).isConfigured()) return
+        LocalVaultBackupStatus(app).markPending()
+        val request = OneTimeWorkRequestBuilder<LocalVaultIncrementalBackupWorker>()
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(app).enqueueUniqueWork(
+            LocalVaultIncrementalBackupWorker.UNIQUE_WORK_NAME,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            request
+        )
+    }
+}
