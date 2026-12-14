@@ -7,11 +7,8 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.channels.FileChannel
-import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
@@ -226,18 +223,17 @@ class EncryptedVaultCatalogStore(
     /** Policy applied when this namespace has not been initialized yet. */
     private val uploadsAllowedIfNew: Boolean = true
 ) {
+    private val storage: EncryptedVaultCatalogStorage = FileEncryptedVaultCatalogStorage(catalogFile)
     fun load(passphrase: CharArray): VaultCatalog {
         try {
             return withCatalogLock(createParent = false) {
-                if (!catalogFile.isFile) return@withCatalogLock VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
-                val encrypted = catalogFile.readBytes()
-                if (encrypted.size > MAX_CATALOG_FILE_BYTES) {
-                    encrypted.fill(0)
-                    throw IOException("Vault catalogue exceeds the supported size.")
-                }
+                val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
+                    ?: return@withCatalogLock VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 val plaintext = WipingByteArrayOutputStream()
                 try {
-                    crypto.decrypt(ByteArrayInputStream(encrypted), plaintext, passphrase)
+                    encryptedInput.use { input ->
+                        crypto.decrypt(input, plaintext, passphrase)
+                    }
                     val decodedBytes = plaintext.copyBytes()
                     try {
                         decode(decodedBytes)
@@ -245,7 +241,6 @@ class EncryptedVaultCatalogStore(
                         decodedBytes.fill(0)
                     }
                 } finally {
-                    encrypted.fill(0)
                     plaintext.wipe()
                 }
             }
@@ -259,30 +254,22 @@ class EncryptedVaultCatalogStore(
      * the catalogue lock for the complete read-modify-write transaction.
      */
     fun putFile(file: VaultCatalogFile, passphrase: CharArray) {
-        var encrypted: ByteArray? = null
         var decoded: ByteArray? = null
         var plaintext: ByteArray? = null
-        var temp: File? = null
         try {
             withCatalogLock(createParent = true) {
-                val existing = if (catalogFile.isFile) {
-                    encrypted = catalogFile.readBytes()
-                    if (requireNotNull(encrypted).size > MAX_CATALOG_FILE_BYTES) {
-                        throw IOException("Vault catalogue exceeds the supported size.")
-                    }
+                val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
+                val existing = if (encryptedInput != null) {
                     val output = WipingByteArrayOutputStream()
                     val decryptPassphrase = passphrase.copyOf()
                     try {
-                        crypto.decrypt(
-                            ByteArrayInputStream(requireNotNull(encrypted)),
-                            output,
-                            decryptPassphrase
-                        )
+                        encryptedInput.use { input ->
+                            crypto.decrypt(input, output, decryptPassphrase)
+                        }
                         decoded = output.copyBytes()
                         decode(requireNotNull(decoded))
                     } finally {
                         // VaultFileCrypto consumes and wipes the supplied buffer.
-                        // Keep the original buffer intact for encrypting the updated catalogue.
                         decryptPassphrase.fill(0.toChar())
                         output.wipe()
                     }
@@ -290,65 +277,29 @@ class EncryptedVaultCatalogStore(
                     VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 }
                 val updated = VaultCatalogMutations.putFile(existing, file)
-                val parent = requireNotNull(catalogFile.absoluteFile.parentFile)
                 plaintext = encode(updated)
-                val tempFile = File(parent, catalogFile.name + ".tmp")
-                temp = tempFile
-                FileOutputStream(tempFile).use { output ->
+                storage.writeAtomically { output ->
                     crypto.encrypt(ByteArrayInputStream(requireNotNull(plaintext)), output, passphrase)
-                    output.fd.sync()
                 }
-                try {
-                    Files.move(
-                        tempFile.toPath(), catalogFile.toPath(),
-                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
-                    )
-                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                    Files.move(
-                        tempFile.toPath(), catalogFile.toPath(),
-                        StandardCopyOption.REPLACE_EXISTING
-                    )
-                }
-                temp = null
             }
         } finally {
-            encrypted?.fill(0)
             decoded?.fill(0)
             plaintext?.fill(0)
-            temp?.delete()
             passphrase.fill(0.toChar())
         }
     }
 
     fun save(catalog: VaultCatalog, passphrase: CharArray) {
         var plaintext: ByteArray? = null
-        var temp: File? = null
         try {
             withCatalogLock(createParent = true) {
-                val parent = requireNotNull(catalogFile.absoluteFile.parentFile)
                 plaintext = encode(catalog)
-                val tempFile = File(parent, catalogFile.name + ".tmp")
-                temp = tempFile
-                FileOutputStream(tempFile).use { output ->
+                storage.writeAtomically { output ->
                     crypto.encrypt(ByteArrayInputStream(requireNotNull(plaintext)), output, passphrase)
-                    output.fd.sync()
                 }
-                try {
-                    Files.move(
-                        tempFile.toPath(), catalogFile.toPath(),
-                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
-                    )
-                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                    Files.move(
-                        tempFile.toPath(), catalogFile.toPath(),
-                        StandardCopyOption.REPLACE_EXISTING
-                    )
-                }
-                temp = null
             }
         } finally {
             plaintext?.fill(0)
-            temp?.delete()
             passphrase.fill(0.toChar())
         }
     }
