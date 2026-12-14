@@ -17,19 +17,18 @@ internal class LocalVaultIncrementalBackupWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val configuration = LocalVaultBackupConfiguration(applicationContext)
-        val uri = configuration.treeUri() ?: return Result.failure(
-            workDataOf(KEY_ERROR to "Local backup folder has not been configured.")
-        )
-        val credentials = try {
-            configuration.credentials()
+        val setup = try {
+            configuration.setup()
         } catch (failure: Exception) {
             LocalVaultBackupStatus(applicationContext).markFailure(
                 failure.message ?: "Local backup credentials could not be opened."
             )
             return Result.failure(workDataOf(KEY_ERROR to (failure.message ?: "Local backup credentials are invalid.")))
         } ?: return Result.failure(
-            workDataOf(KEY_ERROR to "Local backup credentials are unavailable. Unlock the Vault and configure backup again.")
+            workDataOf(KEY_ERROR to "Local backup folder and credentials are unavailable. Unlock the Vault and configure backup again.")
         )
+        val uri = setup.treeUri
+        val credentials = setup.credentials
         LocalVaultBackupStatus(applicationContext).markRunning()
         return try {
             val result = LocalVaultIncrementalBackupStore(applicationContext).backup(
