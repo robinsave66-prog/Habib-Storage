@@ -2,6 +2,7 @@ package com.habib.storage.cloud
 
 import android.content.Context
 import com.habib.storage.vault.VaultFileCrypto
+import com.habib.storage.vault.VaultKind
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -316,6 +317,8 @@ class EncryptedCloudMediaCache(
         if (!record.pinnedOffline || record.segments.isEmpty()) return false
         var cursor = 0L
         for (segment in record.segments.sortedBy { it.range.startInclusive }) {
+            val file = runCatching { objectFile(segment.objectId) }.getOrNull() ?: return false
+            if (!file.isFile || Files.isSymbolicLink(file.toPath())) return false
             if (segment.range.startInclusive != cursor) return false
             cursor = segment.range.endExclusive
         }
@@ -670,6 +673,15 @@ class EncryptedCloudMediaCache(
 class AndroidCloudMediaCacheFactory(context: Context) {
     private val root = File(context.applicationContext.noBackupFilesDir, "cloud-media-cache")
 
-    fun create(maxCacheBytes: Long = EncryptedCloudMediaCache.DEFAULT_MAX_CACHE_BYTES): EncryptedCloudMediaCache =
-        EncryptedCloudMediaCache(root, maxCacheBytes)
+    /** Original and Decoy Vault cache indexes and encrypted objects never share a directory. */
+    fun create(
+        kind: VaultKind = VaultKind.ORIGINAL,
+        maxCacheBytes: Long = EncryptedCloudMediaCache.DEFAULT_MAX_CACHE_BYTES
+    ): EncryptedCloudMediaCache {
+        val namespace = when (kind) {
+            VaultKind.ORIGINAL -> "original"
+            VaultKind.FAKE -> "decoy"
+        }
+        return EncryptedCloudMediaCache(File(root, namespace), maxCacheBytes)
+    }
 }
