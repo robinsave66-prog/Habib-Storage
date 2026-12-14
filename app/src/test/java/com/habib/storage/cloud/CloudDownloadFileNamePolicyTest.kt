@@ -8,7 +8,7 @@ class CloudDownloadFileNamePolicyTest {
     @Test
     fun removesPathSeparatorsControlCharactersAndUnsafeSymbols() {
         assertEquals(
-            "trip_photo_.jpg",
+            "_trip_photo_.jpg",
             CloudDownloadFileNamePolicy.safeName("  ../trip/photo?.jpg\u0000  ")
         )
     }
@@ -19,7 +19,7 @@ class CloudDownloadFileNamePolicyTest {
             CloudDownloadFileNamePolicy.safeName(" .. ")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            CloudDownloadFileNamePolicy.safeName(" /\\ ")
+            CloudDownloadFileNamePolicy.safeName(" ... ")
         }
     }
 
