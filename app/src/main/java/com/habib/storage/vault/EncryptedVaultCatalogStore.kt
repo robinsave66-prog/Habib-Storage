@@ -41,7 +41,10 @@ data class VaultCatalog(
         require(recycleBin.map { it.file.fileId }.distinct().size == recycleBin.size) {
             "Vault recycle bin contains duplicate file IDs."
         }
-        require(files.none { file -> recycleBin.any { it.file.fileId == file.fileId } }) {
+        require(
+            files.map { it.fileId }.toSet()
+                .intersect(recycleBin.map { it.file.fileId }.toSet()).isEmpty()
+        ) {
             "A Vault file cannot be active and in the recycle bin at the same time."
         }
     }
