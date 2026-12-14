@@ -470,7 +470,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     "Settings" -> SettingsScreen { navigateTo(it) }
                     "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
                     "Cloud Accounts" -> CloudAccountsScreen(onOpenTelegram = { accountId -> navigateTo("Telegram Account:$accountId") })
-                    page.startsWith("Telegram Account:") -> TelegramAccountScreen(
+                    else -> if (page.startsWith("Telegram Account:")) TelegramAccountScreen(
                         accountId = page.substringAfter("Telegram Account:"),
                         onBack = {
                             if (backStack.size > 1) {
