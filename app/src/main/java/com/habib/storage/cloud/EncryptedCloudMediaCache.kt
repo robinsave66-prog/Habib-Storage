@@ -659,8 +659,6 @@ class EncryptedCloudMediaCache(
     private fun overlaps(first: CloudMediaByteRange, second: CloudMediaByteRange): Boolean =
         first.startInclusive < second.endExclusive && second.startInclusive < first.endExclusive
 
-    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
-
     companion object {
         const val MAX_RANGE_BYTES = 4L * 1024L * 1024L
         const val DEFAULT_MAX_CACHE_BYTES = 512L * 1024L * 1024L
@@ -674,6 +672,8 @@ class EncryptedCloudMediaCache(
         private const val MAX_MIME_LENGTH = 256
     }
 }
+
+private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 
 /** Android factory pins cache files under no-backup app-private storage. */
 class AndroidCloudMediaCacheFactory(context: Context) {
