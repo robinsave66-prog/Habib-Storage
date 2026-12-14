@@ -1,6 +1,8 @@
 package com.habib.storage
 
+import android.Manifest
 import android.net.Uri
+import android.content.pm.PackageManager
 import android.app.Activity
 import android.content.ContentUris
 import android.os.Build
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -123,6 +126,7 @@ fun VaultScreen() {
     var previewing by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewContentFile by remember { mutableStateOf<java.io.File?>(null) }
+    var pendingGalleryCopyFile by remember { mutableStateOf<VaultCatalogFile?>(null) }
     // The Vault credential exists only in memory for the current unlocked session.
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
@@ -141,6 +145,55 @@ fun VaultScreen() {
 
     DisposableEffect(Unit) {
         onDispose { clearVaultThumbnails() }
+    }
+
+    fun runGalleryCopy(file: VaultCatalogFile) {
+        val credential = sessionPassphrase?.copyOf()
+        if (credential == null) {
+            error = "Unlock the Vault before copying media to Gallery."
+            pendingGalleryCopyFile = null
+            return
+        }
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val exportedUri = withContext(Dispatchers.IO) {
+                    factory.copyToGallery(file, credential, sessionVaultKind ?: VaultKind.ORIGINAL)
+                }
+                message = "Copied ${file.encryptedName} to your phone's ${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "Gallery" else "media folder"}. The encrypted Vault original is unchanged."
+                pendingGalleryCopyFile = null
+            } catch (failure: Exception) {
+                error = failure.message ?: "Could not copy this Vault file to Gallery."
+                pendingGalleryCopyFile = null
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val galleryWritePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val selected = pendingGalleryCopyFile
+        if (granted && selected != null) {
+            runGalleryCopy(selected)
+        } else {
+            pendingGalleryCopyFile = null
+            error = "Storage permission was not approved. The Vault original remains unchanged."
+        }
+    }
+
+    fun requestGalleryCopy(file: VaultCatalogFile) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingGalleryCopyFile = file
+            galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            runGalleryCopy(file)
+        }
     }
 
     val sourceDeleteLauncher = rememberLauncherForActivityResult(
@@ -488,6 +541,9 @@ fun VaultScreen() {
                 previewFile = null
                 previewError = null
                 if (selected != null) fileToDelete = selected
+            },
+            onCopyToGallery = {
+                previewFile?.let(::requestGalleryCopy)
             }
         )
     }
