@@ -20,7 +20,14 @@ internal class LocalVaultIncrementalBackupWorker(
         val uri = configuration.treeUri() ?: return Result.failure(
             workDataOf(KEY_ERROR to "Local backup folder has not been configured.")
         )
-        val credentials = configuration.credentials() ?: return Result.failure(
+        val credentials = try {
+            configuration.credentials()
+        } catch (failure: Exception) {
+            LocalVaultBackupStatus(applicationContext).markFailure(
+                failure.message ?: "Local backup credentials could not be opened."
+            )
+            return Result.failure(workDataOf(KEY_ERROR to (failure.message ?: "Local backup credentials are invalid.")))
+        } ?: return Result.failure(
             workDataOf(KEY_ERROR to "Local backup credentials are unavailable. Unlock the Vault and configure backup again.")
         )
         LocalVaultBackupStatus(applicationContext).markRunning()
