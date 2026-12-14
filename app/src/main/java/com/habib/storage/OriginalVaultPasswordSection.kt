@@ -49,7 +49,7 @@ internal fun OriginalVaultPasswordSection(
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text("Original Vault Password", fontWeight = FontWeight.Bold)
-            Text("Change the password protecting the Original Vault. Its encrypted catalogue and local files will be re-encrypted and verified.", fontSize = 11.sp)
+            Text("Change the password protecting the Original Vault. Its encrypted catalogue and local files will be re-encrypted and verified. For safety, rotation is blocked while cloud replicas or uploads remain, because those remote encrypted copies also need migration.", fontSize = 11.sp)
             TextButton(onClick = { showDialog = true }, enabled = enabled && currentPassphrase != null) {
                 Text("Change Vault Password")
             }
@@ -65,7 +65,7 @@ internal fun OriginalVaultPasswordSection(
                     Text("The current unlocked Vault password will be verified automatically. Do not close the app while encrypted files are being migrated.")
                     OutlinedTextField(value = next, onValueChange = { next = it }, label = { Text("New Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                     OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    Text("At least 6 characters. Fake Vault password is not changed.", fontSize = 11.sp)
+                    Text("At least 6 characters. Fake Vault data stays separate; its Original-password recovery envelope is re-wrapped. Password change is refused if cloud replicas or pending uploads exist.", fontSize = 11.sp)
                 }
             },
             confirmButton = {
