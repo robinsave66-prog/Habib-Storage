@@ -36,13 +36,13 @@ class LocalVaultRecoveryArchive(
         try {
             ensureSafeRoot()
             val catalogFile = File(vaultRoot, catalogName())
-            require(catalogFile.isFile) { "This Vault has not been created on this phone." }
+            require(catalogFile.isFile && !Files.isSymbolicLink(catalogFile.toPath())) { "This Vault has not been created safely on this phone." }
             val catalog = EncryptedVaultCatalogStore(catalogFile, crypto, kind == VaultKind.ORIGINAL)
                 .load(passphrase.copyOf())
             val ids = (catalog.files.mapNotNull { it.localEncryptedObjectId } +
                 catalog.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSet()
             val staged = File(vaultRoot, stagedName())
-            require(ids.isEmpty() || staged.isDirectory) { "Vault encrypted storage is incomplete." }
+            require(ids.isEmpty() || (staged.isDirectory && !Files.isSymbolicLink(staged.toPath()))) { "Vault encrypted storage is incomplete." }
 
             val sources = mutableListOf<Pair<String, File>>()
             sources += "catalog.enc" to catalogFile
@@ -113,11 +113,14 @@ class LocalVaultRecoveryArchive(
             val count = manifest.readInt()
             require(count in 1..MAX_ITEMS) { "Invalid recovery archive item count." }
             val parsed = ArrayList<Item>(count)
+            var declaredTotalBytes = 0L
             repeat(count) {
                 val path = manifest.readUTF()
                 val size = manifest.readLong()
                 val digestLength = manifest.readInt()
                 require(size >= 0L && digestLength == SHA256_LENGTH) { "Invalid recovery manifest entry." }
+                declaredTotalBytes = Math.addExact(declaredTotalBytes, size)
+                require(declaredTotalBytes <= MAX_ARCHIVE_TOTAL_BYTES) { "Recovery archive exceeds the supported size." }
                 require(path == "catalog.enc" || path.matches(Regex("objects/[0-9a-fA-F-]{36}\\.vault"))) {
                     "Recovery archive contains an invalid path."
                 }
@@ -261,6 +264,7 @@ class LocalVaultRecoveryArchive(
         const val MANIFEST = "manifest.bin"
         const val VERSION = 1
         const val MAX_ITEMS = 100_000
+        const val MAX_ARCHIVE_TOTAL_BYTES = 100L * 1024 * 1024 * 1024
         const val SHA256_LENGTH = 32
         val MAGIC = "HABIBVAULTRECOVERY".toByteArray(Charsets.US_ASCII)
     }
