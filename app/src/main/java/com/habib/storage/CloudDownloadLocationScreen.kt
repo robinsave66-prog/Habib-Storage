@@ -76,7 +76,7 @@ internal fun CloudDownloadLocationScreen() {
                         Icon(Icons.Default.Folder, null, tint = DownloadBlue, modifier = Modifier.size(28.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(location?.displayName ?: "Not selected", color = Ink, fontWeight = FontWeight.SemiBold)
+                            Text(location?.displayName ?: "Not selected", color = DownloadInk, fontWeight = FontWeight.SemiBold)
                             Text(
                                 if (location == null) "Choose a folder on your phone or an accessible document provider."
                                 else "Folder access is saved for future explicit downloads.",
@@ -119,7 +119,7 @@ internal fun CloudDownloadLocationScreen() {
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
-                    Icon(Icons.Default.Info, null, tint = Blue)
+                    Icon(Icons.Default.Info, null, tint = DownloadBlue)
                     Spacer(Modifier.width(10.dp))
                     Text(
                         "This folder is the default destination for future user-requested cloud downloads. It does not move or delete cloud originals. Provider download and preview connections are not active yet, so selecting a folder does not start a download.",
