@@ -1,7 +1,6 @@
 package com.habib.storage.cloud
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,12 +40,12 @@ class CloudTrashCoordinatorTest {
         override fun moveToTrash(account: CloudAccount, remoteObjectId: String): CloudTrashItem {
             movedAccount = account.id
             movedObject = remoteObjectId
-            return returnedItem ?: item(account, "trash-$remoteObjectId", remoteObjectId)
+            return returnedItem ?: trashItemForTest(account, "trash-$remoteObjectId", remoteObjectId)
         }
         override fun restore(account: CloudAccount, trashItemId: String): CloudTrashItem {
             restoredAccount = account.id
             restoredItem = trashItemId
-            return returnedItem ?: item(account, trashItemId, "restored-$trashItemId")
+            return returnedItem ?: trashItemForTest(account, trashItemId, "restored-$trashItemId")
         }
         override fun permanentlyDelete(account: CloudAccount, trashItemId: String) {
             deletedAccount = account.id
@@ -65,19 +64,7 @@ class CloudTrashCoordinatorTest {
         connectionState = state
     )
 
-    private fun item(
-        account: CloudAccount,
-        trashId: String,
-        originalId: String
-    ) = CloudTrashItem(
-        accountId = account.id,
-        provider = account.provider,
-        trashItemId = trashId,
-        originalRemoteObjectId = originalId,
-        displayName = "provider-confirmed item.jpg",
-        sizeBytes = 1024L,
-        deletedAtEpochMillis = 100L
-    )
+
 
     @Test
     fun capabilitiesAreReportedPerConnectedAccountAndProvider() {
@@ -137,7 +124,7 @@ class CloudTrashCoordinatorTest {
         val drive = account()
         val other = account(id = "another-account")
         val adapter = FakeAdapter(CloudProvider.GOOGLE_DRIVE)
-        adapter.listed += item(other, "foreign-trash", "foreign-object")
+        adapter.listed += trashItemForTest(other, "foreign-trash", "foreign-object")
         val coordinator = CloudTrashCoordinator(InMemoryAccounts(drive, other), listOf(adapter))
 
         assertThrows(CloudTrashOperationException::class.java) {
@@ -149,8 +136,8 @@ class CloudTrashCoordinatorTest {
     fun listRejectsDuplicateProviderTrashIds() {
         val drive = account()
         val adapter = FakeAdapter(CloudProvider.GOOGLE_DRIVE)
-        adapter.listed += item(drive, "duplicate", "remote-1")
-        adapter.listed += item(drive, "duplicate", "remote-2")
+        adapter.listed += trashItemForTest(drive, "duplicate", "remote-1")
+        adapter.listed += trashItemForTest(drive, "duplicate", "remote-2")
         val coordinator = CloudTrashCoordinator(InMemoryAccounts(drive), listOf(adapter))
 
         assertThrows(IllegalArgumentException::class.java) {
@@ -185,7 +172,7 @@ class CloudTrashCoordinatorTest {
         val other = account(id = "other-drive")
         val adapter = FakeAdapter(CloudProvider.GOOGLE_DRIVE)
         val coordinator = CloudTrashCoordinator(InMemoryAccounts(drive, other), listOf(adapter))
-        adapter.returnedItem = item(other, "foreign-trash", "foreign-object")
+        adapter.returnedItem = trashItemForTest(other, "foreign-trash", "foreign-object")
 
         assertThrows(CloudTrashOperationException::class.java) {
             coordinator.moveToTrash(drive.id, "remote-object")
