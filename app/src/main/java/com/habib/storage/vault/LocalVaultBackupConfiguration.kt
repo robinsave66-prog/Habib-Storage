@@ -72,7 +72,7 @@ internal class LocalVaultBackupConfiguration(context: Context) {
 
     @Synchronized
     fun configureWithRecoveryCode(treeUri: Uri, vaultPassphrase: CharArray, recoveryCode: CharArray) {
-        require(isPhoneLocalTree(treeUri)) {
+        require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(treeUri)) {
             "Choose a folder in this phone's local Internal storage or SD card. Cloud providers are not supported."
         }
         require(vaultPassphrase.size in 6..128 && recoveryCode.size == 32 &&
@@ -80,7 +80,7 @@ internal class LocalVaultBackupConfiguration(context: Context) {
             "Vault recovery credentials are invalid."
         }
         val encodedPassword = StandardCharsets.UTF_8.encode(CharBuffer.wrap(vaultPassphrase))
-        val passBytes = ByteArray(encodedPassword.remaining()).also(encodedPassword::get)
+        val passBytes = ByteArray(encodedPassword.remaining()).also { encodedPassword.get(it) }
         val codeBytes = ByteArray(recoveryCode.size) { recoveryCode[it].code.toByte() }
         try {
             check(prefs.edit()
