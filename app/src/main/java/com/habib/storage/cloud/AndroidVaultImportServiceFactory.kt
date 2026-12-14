@@ -124,6 +124,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
     /** Password routing: either credential opens only its matching encrypted catalogue. */
     fun openByPassword(vaultPassphrase: CharArray): OpenedPrivateVault {
         try {
+            LocalVaultRecoveryArchive(privateRoot(), VaultKind.ORIGINAL).recoverInterruptedRestore()
             originalPasswordManager.recoverInterruptedMigration()
             val originalFile = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL))
             if (!originalFile.isFile) {
