@@ -38,8 +38,8 @@ object VaultGalleryExportPolicy {
 
     /** Keep a display filename only; never allow path separators or control characters. */
     fun safeDisplayName(displayName: String): String {
-        val leaf = displayName.substringAfterLast('/').substringAfterLast('\\\\')
-        val safe = leaf.filterNot { it == '\\u0000' || it.isISOControl() }.trim()
+        val leaf = displayName.substringAfterLast('/').substringAfterLast('\\')
+        val safe = leaf.filterNot { it == '\u0000' || it.isISOControl() }.trim()
         return safe.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "Vault media"
     }
 }
