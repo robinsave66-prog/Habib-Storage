@@ -526,31 +526,48 @@ internal fun DeviceGalleryScreen(
                 }
             }
             if (selectionMode && (selectedTab != "Albums" || selectedAlbum != null)) {
+                val selectedImportUris = media
+                    .filter { it.mediaKey in selectedMediaKeys }
+                    .map { it.uri }
+                    .distinct()
+                val selectedCount = if (vaultImportMode) selectedImportUris.size else selectedMediaKeys.size
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    Text("${selectedMediaKeys.size} selected", color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (selectedCount == 0 && vaultImportMode) "Tap one or more items to select" else "$selectedCount selected",
+                        color = Color(0xFF17243A),
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = {
-                            val keys = selectionCandidates.map { it.mediaKey }.toSet()
-                            selectedMediaKeys = if (keys.all { it in selectedMediaKeys }) selectedMediaKeys - keys else selectedMediaKeys + keys
-                        }) { Text("Select all", color = Color(0xFF0866E8), maxLines = 1) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = {
+                                val keys = selectionCandidates.map { it.mediaKey }.toSet()
+                                selectedMediaKeys = if (keys.isNotEmpty() && keys.all { it in selectedMediaKeys }) {
+                                    selectedMediaKeys - keys
+                                } else {
+                                    selectedMediaKeys + keys
+                                }
+                            }) { Text("Select all", color = Color(0xFF0866E8), maxLines = 1) }
+                            if (vaultImportMode) {
+                                TextButton(
+                                    onClick = { selectedMediaKeys = emptySet() },
+                                    enabled = selectedMediaKeys.isNotEmpty()
+                                ) { Text("Clear", color = Color(0xFF667085), maxLines = 1) }
+                            }
+                        }
                         if (vaultImportMode) {
                             Button(
                                 onClick = {
-                                    val selectedUris = media
-                                        .filter { it.mediaKey in selectedMediaKeys }
-                                        .map { it.uri }
-                                        .distinct()
-                                    if (selectedUris.isNotEmpty()) {
-                                        onVaultImportSelected?.invoke(selectedUris, vaultImportTargetFolder!!)
+                                    if (selectedImportUris.isNotEmpty()) {
+                                        onVaultImportSelected?.invoke(selectedImportUris, vaultImportTargetFolder!!)
                                     }
                                 },
-                                enabled = selectedMediaKeys.isNotEmpty(),
+                                enabled = selectedImportUris.isNotEmpty(),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                            ) { Text("Add to Vault (${selectedMediaKeys.size})", maxLines = 1, softWrap = false, fontSize = 12.sp) }
+                            ) { Text("Add to Vault ($selectedCount)", maxLines = 1, softWrap = false, fontSize = 12.sp) }
                         } else if (selectedAlbum == "__recycle_bin__") {
                             TextButton(onClick = {
                                 requestRestore(trashMedia.filter { it.mediaKey in selectedMediaKeys })
