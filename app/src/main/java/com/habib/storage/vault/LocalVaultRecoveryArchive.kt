@@ -41,6 +41,7 @@ class LocalVaultRecoveryArchive(
         val snapshot = File(vaultRoot, ".backup-${UUID.randomUUID()}")
         val itemsToWipe = mutableListOf<Item>()
         var recoveryCode: String? = null
+        var zipStream: ZipOutputStream? = null
         try {
             ensureSafeRoot()
             if (!snapshot.mkdirs()) throw IOException("Unable to prepare a consistent Vault backup snapshot.")
@@ -96,6 +97,7 @@ class LocalVaultRecoveryArchive(
             require(totalEncryptedBytes <= MAX_ARCHIVE_TOTAL_BYTES) { "Vault backup exceeds the supported size." }
             itemsToWipe += items
             val zip = ZipOutputStream(BufferedOutputStream(output))
+            zipStream = zip
             zip.putNextEntry(ZipEntry(MANIFEST))
             val manifest = DataOutputStream(zip)
             manifest.write(MAGIC)
@@ -119,6 +121,7 @@ class LocalVaultRecoveryArchive(
             zip.flush()
             return ExportResult(items.size, totalEncryptedBytes, requireNotNull(recoveryCode))
         } finally {
+            runCatching { zipStream?.close() }
             itemsToWipe.forEach { it.digest.fill(0) }
             snapshot.deleteRecursively()
             passphrase.fill('\u0000')
@@ -132,8 +135,11 @@ class LocalVaultRecoveryArchive(
         var itemsToWipe: List<Item> = emptyList()
         var resolvedPassphrase: CharArray? = null
         var usedRecoveryCode = false
+        var zipStream: ZipInputStream? = null
+        val pendingMarker = File(vaultRoot, ".${catalogName()}.restore-pending")
         try {
             ensureSafeRoot()
+            recoverInterruptedRestore()
             require(!File(vaultRoot, catalogName()).exists()) {
                 "A Vault already exists in this namespace. Recovery will not overwrite it."
             }
@@ -143,6 +149,7 @@ class LocalVaultRecoveryArchive(
             if (!work.mkdirs()) throw IOException("Unable to create temporary recovery storage.")
 
             val zip = ZipInputStream(BufferedInputStream(input))
+            zipStream = zip
             val first = zip.nextEntry ?: throw IOException("Recovery archive is empty.")
             require(first.name == MANIFEST) { "Recovery archive manifest is missing." }
             val manifest = DataInputStream(zip)
@@ -254,20 +261,21 @@ class LocalVaultRecoveryArchive(
 
             val finalStage = File(vaultRoot, stagedName())
             if (referencedIds.isNotEmpty()) {
-                val tempStage = File(vaultRoot, ".${stagedName()}.restore-${UUID.randomUUID()}")
-                if (!tempStage.mkdirs()) throw IOException("Unable to prepare restored Vault storage.")
+                val catalogHash = sha256(catalogFile)
                 try {
-                    referencedIds.forEach { id ->
-                        val source = safeObjectFile(stagedWork, id)
-                        val target = safeObjectFile(tempStage, id)
-                        FileInputStream(source).use { src ->
-                            FileOutputStream(target).use { dst -> src.copyTo(dst); dst.fd.sync() }
-                        }
+                    FileOutputStream(pendingMarker).use { markerOutput ->
+                        markerOutput.write(catalogHash)
+                        markerOutput.fd.sync()
                     }
-                    Files.move(tempStage.toPath(), finalStage.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                } finally {
+                    catalogHash.fill(0)
+                }
+                try {
+                    // work and vaultRoot share the same private filesystem, so this is an
+                    // atomic directory move and does not require a second copy of large videos.
+                    Files.move(stagedWork.toPath(), finalStage.toPath(), StandardCopyOption.ATOMIC_MOVE)
                     publishedStage = finalStage
                 } catch (failure: Exception) {
-                    tempStage.deleteRecursively()
                     throw IOException("Could not safely publish restored Vault files.", failure)
                 }
             }
@@ -281,6 +289,7 @@ class LocalVaultRecoveryArchive(
             try {
                 Files.move(tempCatalog.toPath(), targetCatalog.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 temporaryCatalog = null
+                runCatching { pendingMarker.delete() }
             } catch (failure: Exception) {
                 throw IOException("Could not safely publish the recovered Vault catalogue.", failure)
             }
@@ -288,14 +297,60 @@ class LocalVaultRecoveryArchive(
             resolvedPassphrase = null
             return RestoreResult(parsed.size, parsed.sumOf { it.size }, returnedPassphrase, usedRecoveryCode)
         } finally {
+            runCatching { zipStream?.close() }
             itemsToWipe.forEach { it.digest.fill(0) }
             resolvedPassphrase?.fill('\u0000')
             temporaryCatalog?.delete()
-            if (publishedStage != null && !File(vaultRoot, catalogName()).isFile) {
+            if (!File(vaultRoot, catalogName()).isFile) {
                 publishedStage?.deleteRecursively()
+                pendingMarker.delete()
             }
             work.deleteRecursively()
             passphrase.fill('\u0000')
+        }
+    }
+
+    /**
+     * Resolves an interrupted two-part publish. The marker contains the expected
+     * encrypted catalogue hash, so only an uncommitted stage from this recovery
+     * transaction is cleaned up; unrelated or mismatched data is preserved.
+     */
+    fun recoverInterruptedRestore() {
+        ensureSafeRoot()
+        val marker = File(vaultRoot, ".${catalogName()}.restore-pending")
+        if (!marker.exists()) return
+        require(marker.isFile && !Files.isSymbolicLink(marker.toPath()) && marker.length() == SHA256_LENGTH.toLong()) {
+            "An interrupted Vault recovery marker is invalid. Existing data was preserved."
+        }
+        val expectedHash = marker.readBytes()
+        try {
+            val catalog = File(vaultRoot, catalogName())
+            if (catalog.exists()) {
+                require(catalog.isFile && !Files.isSymbolicLink(catalog.toPath())) {
+                    "An interrupted Vault recovery found an unsafe catalogue. Existing data was preserved."
+                }
+                val actualHash = sha256(catalog)
+                try {
+                    require(actualHash.contentEquals(expectedHash)) {
+                        "An interrupted Vault recovery found inconsistent data. Existing files were preserved."
+                    }
+                } finally {
+                    actualHash.fill(0)
+                }
+            } else {
+                val staged = File(vaultRoot, stagedName())
+                if (staged.exists()) {
+                    require(staged.isDirectory && !Files.isSymbolicLink(staged.toPath())) {
+                        "An interrupted Vault recovery found unsafe staged storage. Existing data was preserved."
+                    }
+                    staged.deleteRecursively()
+                }
+            }
+            if (marker.exists() && !marker.delete()) {
+                throw IOException("Could not clear the interrupted Vault recovery marker.")
+            }
+        } finally {
+            expectedHash.fill(0)
         }
     }
 
