@@ -136,6 +136,9 @@ fun VaultScreen() {
     var fakePassword by remember { mutableStateOf("") }
     var fakePasswordConfirmation by remember { mutableStateOf("") }
     var showFakePassword by remember { mutableStateOf(false) }
+    var pendingRecoveryUri by remember { mutableStateOf<Uri?>(null) }
+    var showRecoveryPasswordDialog by remember { mutableStateOf(false) }
+    var recoveryPassword by remember { mutableStateOf("") }
     // Keep decrypted thumbnail files for the whole unlocked Vault screen session.
     // LazyColumn may dispose off-screen rows; this cache prevents decrypting them again on return.
     val thumbnailCache = remember { mutableStateMapOf<String, java.io.File>() }
@@ -317,6 +320,60 @@ fun VaultScreen() {
         }
     }
 
+    fun exportLocalVault(uri: Uri) {
+        val credential = sessionPassphrase?.copyOf()
+        if (credential == null) { error = "Unlock the Vault before creating a recovery backup."; return }
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri, "w")
+                        ?: throw IllegalStateException("Could not open the selected backup location.")
+                    output.use { factory.exportLocalRecovery(it, credential, sessionVaultKind ?: VaultKind.ORIGINAL) }
+                }
+                message = "Encrypted Vault recovery backup created and verified (${result.fileCount} item(s)). Keep the archive and your Vault password in a safe place."
+            } catch (failure: Exception) {
+                error = failure.message ?: "Could not create the Vault recovery backup."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun restoreLocalVault(uri: Uri, passphrase: CharArray) {
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val opened = withContext(Dispatchers.IO) {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Could not open the selected recovery archive.")
+                    input.use { factory.restoreLocalRecovery(it, passphrase.copyOf(), VaultKind.ORIGINAL) }
+                    factory.openByPassword(passphrase.copyOf())
+                }
+                catalog = opened.catalog
+                sessionPassphrase?.fill('\\u0000')
+                sessionPassphrase = passphrase.copyOf()
+                sessionVaultKind = opened.kind
+                currentFolder = null
+                showRecycleBin = false
+                connectedCloudAccounts = runCatching {
+                    SharedPreferencesCloudAccountRepository(context).getAccounts()
+                }.getOrDefault(emptyList())
+                message = "Vault recovery completed. The encrypted catalogue and all local files passed authentication checks."
+                pendingRecoveryUri = null
+                recoveryPassword = ""
+                showRecoveryPasswordDialog = false
+            } catch (failure: Exception) {
+                error = failure.message ?: "Vault recovery failed. Existing Vault data was not overwritten."
+            } finally {
+                passphrase.fill('\\u0000')
+                busy = false
+            }
+        }
+    }
+
     fun openVaultAndImport(passphrase: CharArray, imports: List<Uri>, targetFolder: String = "Files") {
         busy = true
         error = null
@@ -428,6 +485,22 @@ fun VaultScreen() {
                 passphrase.fill('\u0000')
                 busy = false
             }
+        }
+    }
+
+    val recoveryBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) exportLocalVault(uri)
+    }
+
+    val recoveryRestoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            pendingRecoveryUri = uri
+            recoveryPassword = ""
+            showRecoveryPasswordDialog = true
         }
     }
 
@@ -698,6 +771,46 @@ fun VaultScreen() {
         )
     }
 
+    if (showRecoveryPasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) { showRecoveryPasswordDialog = false; pendingRecoveryUri = null; recoveryPassword = "" } },
+            title = { Text("Restore Private Vault") },
+            text = {
+                Column {
+                    Text("Enter the same Vault password used when this backup was created. Recovery verifies the encrypted catalogue and every file before installing anything.", color = VaultMuted, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = recoveryPassword,
+                        onValueChange = { recoveryPassword = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Vault password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !busy
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy && recoveryPassword.length >= 6 && pendingRecoveryUri != null,
+                    onClick = {
+                        val uri = pendingRecoveryUri ?: return@TextButton
+                        val credential = recoveryPassword.toCharArray()
+                        recoveryPassword = ""
+                        restoreLocalVault(uri, credential)
+                    }
+                ) { Text(if (busy) "Restoring…" else "Restore") }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = {
+                    showRecoveryPasswordDialog = false
+                    pendingRecoveryUri = null
+                    recoveryPassword = ""
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showFakeVaultSetup) {
         AlertDialog(
             onDismissRequest = { if (!busy) { showFakeVaultSetup = false; fakePassword = ""; fakePasswordConfirmation = "" } },
@@ -805,6 +918,13 @@ fun VaultScreen() {
                     Button(onClick = { pendingUris = emptyList(); showPasswordDialog = true }, enabled = !busy) {
                         Text(if (factory.hasVault()) "Unlock Vault" else "Create Vault")
                     }
+                    if (!factory.hasVault()) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { recoveryRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                            enabled = !busy
+                        ) { Text("Restore from recovery backup") }
+                    }
                 }
             }
 
@@ -820,6 +940,7 @@ fun VaultScreen() {
                 ) { Text(if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})", color = Color.White) }
                 if (!showRecycleBin) {
                     TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
+                    TextButton(onClick = { recoveryBackupLauncher.launch("Habib-Storage-Vault-Recovery.zip") }, enabled = !busy) { Text("Backup", color = Color.White) }
                 }
             }
             Spacer(Modifier.height(8.dp))
