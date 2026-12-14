@@ -63,6 +63,27 @@ class VaultFileManagerMutationTest {
     }
 
     @Test
+    fun movingActiveEntryDeletesObjectOnlyWhenNoActiveOrRecycleBinReferenceRemains() {
+        val original = sampleCatalog()
+        assertEquals(setOf("shared-encrypted-object"),
+            VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterActiveRemoval(original, "photo-original"))
+        val activeShared = original.copy(files = original.files + original.files.single().copy(fileId = "second-active"))
+        assertTrue(VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterActiveRemoval(activeShared, "photo-original").isEmpty())
+        val recycledShared = original.copy(recycleBin = listOf(
+            VaultRecycleBinEntry(original.files.single().copy(fileId = "recycled-photo"), "Pictures", 40L)))
+        assertTrue(VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterActiveRemoval(recycledShared, "photo-original").isEmpty())
+    }
+
+    @Test
+    fun movingActiveEntryWithoutLocalObjectDoesNotDeleteAndMissingEntryFails() {
+        val withoutLocalObject = sampleCatalog().copy(files = listOf(sampleCatalog().files.single().copy(localEncryptedObjectId = null)))
+        assertTrue(VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterActiveRemoval(withoutLocalObject, "photo-original").isEmpty())
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterActiveRemoval(withoutLocalObject, "missing")
+        }
+    }
+
+    @Test
     fun requiredFoldersCannotBeDeletedAndNonEmptyFoldersNeedExplicitCleanup() {
         val withFamily = VaultCatalogMutations.createFolder(sampleCatalog(), "Pictures", "Family")
         val catalog = VaultCatalogMutations.moveFile(withFamily, "photo-original", "Pictures/Family")
