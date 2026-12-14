@@ -127,6 +127,8 @@ fun VaultScreen() {
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewContentFile by remember { mutableStateOf<java.io.File?>(null) }
     var pendingGalleryCopyFile by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var pendingGalleryMoveFile by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var fileToMoveToGallery by remember { mutableStateOf<VaultCatalogFile?>(null) }
     // The Vault credential exists only in memory for the current unlocked session.
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
@@ -193,6 +195,82 @@ fun VaultScreen() {
             galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else {
             runGalleryCopy(file)
+        }
+    }
+
+    fun runGalleryMove(file: VaultCatalogFile) {
+        val exportCredential = sessionPassphrase?.copyOf()
+        val catalogCredential = sessionPassphrase?.copyOf()
+        val currentCatalog = catalog
+        val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
+        if (exportCredential == null || catalogCredential == null || currentCatalog == null) {
+            exportCredential?.fill('\u0000')
+            catalogCredential?.fill('\u0000')
+            error = "Unlock the Vault before moving media to Gallery."
+            pendingGalleryMoveFile = null
+            fileToMoveToGallery = null
+            return
+        }
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        factory.copyToGallery(file, exportCredential, activeKind)
+                        val updated = VaultCatalogMutations.removeLocalEntry(currentCatalog, file.fileId)
+                        val orphanedObjects = VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterActiveRemoval(currentCatalog, file.fileId)
+                        factory.saveCatalog(updated, catalogCredential, activeKind)
+                        val cleanupFailed = orphanedObjects.any { objectId ->
+                            runCatching { factory.deleteLocalEncryptedObject(objectId, activeKind) }.isFailure
+                        }
+                        Pair(updated, cleanupFailed)
+                    } finally {
+                        exportCredential.fill('\u0000')
+                        catalogCredential.fill('\u0000')
+                    }
+                }
+                catalog = result.first
+                thumbnailCache.remove(file.fileId)?.let(factory::releasePreviewFile)
+                message = if (result.second) {
+                    "Gallery copy verified and Vault entry removed. Some unused encrypted storage could not be cleaned up; remaining Vault files are safe."
+                } else {
+                    "Moved ${file.encryptedName} to Gallery. The verified Gallery copy is available; the Vault entry was removed. Cloud copies were left unchanged."
+                }
+                pendingGalleryMoveFile = null
+                fileToMoveToGallery = null
+            } catch (failure: Exception) {
+                error = "Move failed. The Vault original was retained. ${failure.message ?: "Could not complete the Gallery export or encrypted catalogue update."}"
+                pendingGalleryMoveFile = null
+                fileToMoveToGallery = null
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val galleryMovePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val selected = pendingGalleryMoveFile
+        if (granted && selected != null) {
+            runGalleryMove(selected)
+        } else {
+            pendingGalleryMoveFile = null
+            fileToMoveToGallery = null
+            error = "Storage permission was not approved. The Vault original remains unchanged."
+        }
+    }
+
+    fun requestGalleryMove(file: VaultCatalogFile) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingGalleryMoveFile = file
+            galleryMovePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            runGalleryMove(file)
         }
     }
 
@@ -901,6 +979,7 @@ fun VaultScreen() {
                             onPreview = { previewFile = file; previewError = null; previewContentFile = null },
                             onMove = { selectedFileForAction = file; folderAction = "Move"; showDestinationDialog = true },
                             onCopy = { selectedFileForAction = file; folderAction = "Copy"; showDestinationDialog = true },
+                            onMoveToGallery = { fileToMoveToGallery = file },
                             onDelete = { fileToDelete = file },
                             onRename = { fileToRename = file; renamedFileName = file.encryptedName }
                         )
@@ -964,6 +1043,16 @@ fun VaultScreen() {
                     }
                 } },
                 confirmButton = { TextButton(onClick = { showDestinationDialog = false; selectedFileForAction = null }) { Text("Cancel") } }
+            )
+        }
+
+        fileToMoveToGallery?.let { selected ->
+            AlertDialog(
+                onDismissRequest = { if (!busy) fileToMoveToGallery = null },
+                title = { Text("Move to Phone Gallery?") },
+                text = { Text("An authenticated copy will be exported and its size verified in Phone Gallery first. Only after the encrypted Vault catalogue is safely updated will the local Vault entry be removed. If export or saving fails, the Vault original stays. Cloud copies remain unchanged.") },
+                confirmButton = { TextButton(enabled = !busy, onClick = { requestGalleryMove(selected) }) { Text("Move to Gallery") } },
+                dismissButton = { TextButton(enabled = !busy, onClick = { fileToMoveToGallery = null }) { Text("Cancel") } }
             )
         }
 
@@ -1245,6 +1334,7 @@ private fun VaultFileRow(
     onPreview: () -> Unit,
     onMove: () -> Unit,
     onCopy: () -> Unit,
+    onMoveToGallery: () -> Unit,
     onDelete: () -> Unit,
     onRename: () -> Unit
 ) {
@@ -1318,6 +1408,9 @@ private fun VaultFileRow(
                     }
                     TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
                         Text("Copy", fontSize = 10.sp)
+                    }
+                    TextButton(onClick = onMoveToGallery, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                        Text("To Gallery", fontSize = 10.sp)
                     }
                     TextButton(onClick = onRename, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
                         Text("Rename", fontSize = 10.sp)
