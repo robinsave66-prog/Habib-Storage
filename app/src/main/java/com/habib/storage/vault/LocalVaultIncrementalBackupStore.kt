@@ -78,6 +78,10 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             val objectFolder = backupFolder.findFile("objects")?.takeIf { it.isDirectory }
                 ?: backupFolder.createDirectory("objects")
                 ?: throw IOException("Could not create the encrypted object folder.")
+            // Remove only uncommitted temporary documents left by a stopped worker.
+            (backupFolder.listFiles() + objectFolder.listFiles()).filter {
+                it.isFile && it.name?.contains(".pending-") == true
+            }.forEach { it.delete() }
 
             val crypto = VaultFileCrypto()
             val recoveryEnvelope = ensureRecoveryEnvelope(
@@ -342,8 +346,22 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         recoveryCode: CharArray,
         crypto: VaultFileCrypto
     ): DocumentFile {
-        val envelope = folder.findFile("recovery.enc")
-        val auth = folder.findFile("recovery-auth.enc")
+        var envelope = folder.findFile("recovery.enc")
+        var auth = folder.findFile("recovery-auth.enc")
+        if ((envelope == null) != (auth == null)) {
+            val hasCommittedGeneration = folder.listFiles().any {
+                it.isFile && it.name?.startsWith("manifest-") == true
+            }
+            require(!hasCommittedGeneration) {
+                "The committed recovery-code envelope is incomplete. Existing backup generations were preserved."
+            }
+            // A first-run interruption may occur between publishing the two envelope files.
+            // No generation can be restored yet, so discard only this uncommitted pair and retry.
+            envelope?.delete()
+            auth?.delete()
+            envelope = null
+            auth = null
+        }
         if (envelope != null || auth != null) {
             try {
                 require(envelope?.isFile == true && auth?.isFile == true) {
