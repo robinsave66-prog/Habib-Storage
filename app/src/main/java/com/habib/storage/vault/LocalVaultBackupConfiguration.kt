@@ -109,13 +109,15 @@ internal class LocalVaultBackupConfiguration(context: Context) {
         try {
             recoveryBytes = decrypt(recovery)
             val passChars = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(passBytes))
-            password = CharArray(passChars.remaining()).also { passChars.get(it) }
+            val decodedPassword = CharArray(passChars.remaining()).also { passChars.get(it) }
+            password = decodedPassword
             if (passChars.hasArray()) passChars.array().fill('\u0000')
-            code = CharArray(recoveryBytes.size) { recoveryBytes[it].toInt().toChar() }
-            require(password.size in 6..128 && code.size == 32) {
+            val decodedCode = CharArray(recoveryBytes.size) { recoveryBytes[it].toInt().toChar() }
+            code = decodedCode
+            require(decodedPassword.size in 6..128 && decodedCode.size == 32) {
                 "Local backup credentials are invalid."
             }
-            val credentials = Credentials(password, code)
+            val credentials = Credentials(decodedPassword, decodedCode)
             password = null
             code = null
             return credentials
