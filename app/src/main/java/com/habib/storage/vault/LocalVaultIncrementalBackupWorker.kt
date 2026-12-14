@@ -124,6 +124,8 @@ internal class LocalVaultBackupStatus(context: Context) {
 
     fun state(): String = prefs.getString(KEY_STATE, STATE_NOT_CONFIGURED) ?: STATE_NOT_CONFIGURED
     fun error(): String? = prefs.getString(KEY_ERROR, null)
+    fun isStale(): Boolean =
+        System.currentTimeMillis() - prefs.getLong(KEY_UPDATED, 0L) > MAX_ACTIVE_AGE_MS
 
     companion object {
         const val STATE_NOT_CONFIGURED = "NOT_CONFIGURED"
@@ -139,6 +141,7 @@ internal class LocalVaultBackupStatus(context: Context) {
         private const val KEY_COPIED_OBJECTS = "copied_objects"
         private const val KEY_COPIED_BYTES = "copied_bytes"
         private const val KEY_UPDATED = "updated_at"
+        private const val MAX_ACTIVE_AGE_MS = 30L * 60L * 1000L
     }
 }
 
@@ -149,8 +152,8 @@ internal object LocalVaultBackupScheduler {
         val app = context.applicationContext
         if (!LocalVaultBackupConfiguration(app).isConfigured()) return
         val status = LocalVaultBackupStatus(app)
-        if (status.state() == LocalVaultBackupStatus.STATE_PENDING ||
-            status.state() == LocalVaultBackupStatus.STATE_RUNNING) {
+        if ((status.state() == LocalVaultBackupStatus.STATE_PENDING ||
+                status.state() == LocalVaultBackupStatus.STATE_RUNNING) && !status.isStale()) {
             status.markDirty()
             return
         }
