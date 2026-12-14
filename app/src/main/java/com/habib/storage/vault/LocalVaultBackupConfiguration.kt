@@ -24,6 +24,7 @@ import javax.crypto.spec.GCMParameterSpec
  */
 internal class LocalVaultBackupConfiguration(context: Context) {
     data class Credentials(val vaultPassphrase: CharArray, val recoveryCode: CharArray)
+    data class Setup(val treeUri: Uri, val credentials: Credentials)
 
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -128,6 +129,13 @@ internal class LocalVaultBackupConfiguration(context: Context) {
             password?.fill('\u0000')
             code?.fill('\u0000')
         }
+    }
+
+    @Synchronized
+    fun setup(): Setup? {
+        val uri = treeUri() ?: return null
+        val storedCredentials = credentials() ?: return null
+        return Setup(uri, storedCredentials)
     }
 
     fun treeUri(): Uri? = prefs.getString(KEY_TREE, null)?.let(Uri::parse)
