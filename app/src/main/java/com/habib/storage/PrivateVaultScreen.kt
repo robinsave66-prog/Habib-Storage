@@ -1123,27 +1123,48 @@ fun VaultScreen() {
                 Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.Lock, null, tint = VaultBlue, modifier = Modifier.size(44.dp))
                     Spacer(Modifier.height(10.dp))
-                    Text(if (factory.hasVault()) "Vault Locked" else "Create Your Private Vault", color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Text(
-                        if (factory.hasVault()) "Unlock with your existing Vault password to see your private files."
-                        else "Your files will be encrypted before being saved inside app-private storage.",
+                        if (factory.hasVault()) "Vault Locked" else "Welcome Back to Private Vault",
+                        color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp
+                    )
+                    Text(
+                        if (factory.hasVault()) {
+                            "Unlock with your existing Vault password to see your private files."
+                        } else {
+                            "If you reinstalled Habib Storage or cleared its storage, restore your previous Vault before creating a new one. Choose the phone-local backup folder and enter the latest Vault password you used before reinstalling. A Recovery Code is also supported."
+                        },
                         color = VaultMuted, textAlign = TextAlign.Center, fontSize = 12.sp
                     )
-                    Spacer(Modifier.height(14.dp))
-                    Button(onClick = { pendingUris = emptyList(); showPasswordDialog = true }, enabled = !busy) {
-                        Text(if (factory.hasVault()) "Unlock Vault" else "Create Vault")
-                    }
+                    Spacer(Modifier.height(16.dp))
                     if (!factory.hasVault()) {
+                        Button(
+                            onClick = { localRecoveryFolderLauncher.launch(null) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Restore Previous Vault") }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Use your previous Vault password or the backup's Recovery Code.",
+                            color = VaultMuted, textAlign = TextAlign.Center, fontSize = 11.sp
+                        )
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
-                            onClick = { localRecoveryFolderLauncher.launch(null) },
-                            enabled = !busy
-                        ) { Text("Restore from phone-local backup folder") }
-                        Spacer(Modifier.height(6.dp))
-                        TextButton(
                             onClick = { recoveryRestoreLauncher.launch(arrayOf("*/*")) },
-                            enabled = !busy
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
                         ) { Text("Restore from older recovery ZIP") }
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(color = Color(0xFFE5EAF1))
+                        Spacer(Modifier.height(12.dp))
+                        Text("Or start fresh", color = VaultMuted, fontSize = 12.sp)
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    Button(
+                        onClick = { pendingUris = emptyList(); showPasswordDialog = true },
+                        enabled = !busy,
+                        modifier = if (!factory.hasVault()) Modifier.fillMaxWidth() else Modifier
+                    ) {
+                        Text(if (factory.hasVault()) "Unlock Vault" else "Create New Vault")
                     }
                 }
             }
