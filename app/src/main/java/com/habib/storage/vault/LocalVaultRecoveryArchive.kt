@@ -370,7 +370,7 @@ class LocalVaultRecoveryArchive(
 
     private fun cleanupTemporaryFiles(vararg prefixes: String) {
         vaultRoot.listFiles()?.forEach { file ->
-            if (prefixes.any(file.name::startsWith) && !Files.isSymbolicLink(file.toPath())) {
+            if (prefixes.any { prefix -> file.name.startsWith(prefix) } && !Files.isSymbolicLink(file.toPath())) {
                 file.deleteRecursively()
             }
         }
