@@ -240,6 +240,35 @@ object VaultCatalogMutations {
         )
     }
 
+    /** Removes one recycle-bin metadata entry; the caller decides whether its shared object is still referenced. */
+    fun removeFromRecycleBin(catalog: VaultCatalog, fileId: String): VaultCatalog {
+        require(catalog.recycleBin.any { it.file.fileId == fileId }) {
+            "Recycle-bin entry does not exist."
+        }
+        return catalog.copy(recycleBin = catalog.recycleBin.filterNot { it.file.fileId == fileId })
+    }
+
+    /**
+     * Returns encrypted object IDs that become unreferenced after removing the selected
+     * recycle-bin entries. Active files and remaining recycle-bin entries keep shared
+     * objects alive; remote copies are independent and are never modified here.
+     */
+    fun orphanedLocalEncryptedObjectIdsAfterRecycleBinRemoval(
+        catalog: VaultCatalog,
+        fileIds: Set<String>
+    ): Set<String> {
+        require(fileIds.isNotEmpty()) { "Select at least one recycle-bin entry." }
+        val removedEntries = catalog.recycleBin.filter { it.file.fileId in fileIds }
+        require(removedEntries.size == fileIds.size) { "A recycle-bin entry does not exist." }
+        val candidates = removedEntries.mapNotNull { it.file.localEncryptedObjectId }.toSet()
+        val retained = (
+            catalog.files.mapNotNull { it.localEncryptedObjectId } +
+                catalog.recycleBin.filterNot { it.file.fileId in fileIds }
+                    .mapNotNull { it.file.localEncryptedObjectId }
+            ).toSet()
+        return candidates - retained
+    }
+
     /** Removes the local Vault entry; callers must separately retain shared objects and complete remote deletions first. */
     fun removeLocalEntry(catalog: VaultCatalog, fileId: String): VaultCatalog =
         catalog.copy(files = catalog.files.filterNot { it.fileId == fileId })
