@@ -170,6 +170,7 @@ class AppLockRepository(context: Context) {
                 .putString(KEY_VERIFIER, encode(passwordVerifier))
                 .putString(KEY_RECOVERY_SALT, encode(recoverySalt))
                 .putString(KEY_RECOVERY_VERIFIER, encode(recoveryVerifier))
+                .putBoolean(KEY_DISABLED_BY_USER, false)
                 .commit()
             check(saved) { "Unable to securely save App Lock credentials." }
         } finally {
