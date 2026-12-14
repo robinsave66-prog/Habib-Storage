@@ -62,6 +62,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     }
     val scope = rememberCoroutineScope()
     var authState by remember(accountId) { mutableStateOf<TelegramAuthorizationState?>(null) }
+    var lastInteractiveState by remember(accountId) { mutableStateOf<TelegramAuthorizationState?>(null) }
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -93,6 +94,9 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     }
 
     LaunchedEffect(authState) {
+        if (authState != null && authState !is TelegramAuthorizationState.Failed && authState != TelegramAuthorizationState.Closed) {
+            lastInteractiveState = authState
+        }
         when (authState) {
             TelegramAuthorizationState.Ready -> {
                 val latest = repository.getAccounts().firstOrNull { it.id == accountId }
@@ -122,7 +126,8 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
         }
     }
 
-    val stateTitle = when (authState) {
+    val displayedState = if (authState is TelegramAuthorizationState.Failed) lastInteractiveState ?: authState else authState
+    val stateTitle = when (displayedState) {
         TelegramAuthorizationState.WaitingForPhoneNumber -> "Enter your phone number"
         TelegramAuthorizationState.WaitingForCode -> "Enter Telegram login code"
         is TelegramAuthorizationState.WaitingForEmailAddress -> "Email verification required"
@@ -158,7 +163,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                 }
             }
 
-            when (val state = authState) {
+            when (val state = displayedState) {
                 null -> CircularProgressIndicator()
                 TelegramAuthorizationState.WaitingForPhoneNumber -> {
                     OutlinedTextField(phone, { phone = it }, Modifier.fillMaxWidth(), label = { Text("Phone number (+country code)") }, singleLine = true)
@@ -227,6 +232,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
 
             if (busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
             error?.let { Text(it, color = Color(0xFFB3261E), fontSize = 12.sp) }
+            (authState as? TelegramAuthorizationState.Failed)?.let { Text(it.reason, color = Color(0xFFB3261E), fontSize = 12.sp) }
             Spacer(Modifier.height(18.dp))
             Text("Security: OTP and 2-Step Verification passwords are sent directly to TDLib and are not saved in account preferences. Never share login codes or passwords in chat.", color = Color.Gray, fontSize = 11.sp)
         }
