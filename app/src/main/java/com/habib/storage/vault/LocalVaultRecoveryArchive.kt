@@ -1,0 +1,267 @@
+package com.habib.storage.vault
+
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/**
+ * Portable recovery archive for one Vault namespace.
+ * The archive contains only existing ciphertext; no plaintext names, file data,
+ * passwords, or Android Keystore material are exported.
+ */
+class LocalVaultRecoveryArchive(
+    private val vaultRoot: File,
+    private val kind: VaultKind,
+    private val crypto: VaultFileCrypto = VaultFileCrypto()
+) {
+    data class Result(val fileCount: Int, val encryptedBytes: Long)
+    private data class Item(val path: String, val size: Long, val digest: ByteArray)
+
+    fun export(output: OutputStream, passphrase: CharArray): Result {
+        val itemsToWipe = mutableListOf<Item>()
+        try {
+            ensureSafeRoot()
+            val catalogFile = File(vaultRoot, catalogName())
+            require(catalogFile.isFile) { "This Vault has not been created on this phone." }
+            val catalog = EncryptedVaultCatalogStore(catalogFile, crypto, kind == VaultKind.ORIGINAL)
+                .load(passphrase.copyOf())
+            val ids = (catalog.files.mapNotNull { it.localEncryptedObjectId } +
+                catalog.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSet()
+            val staged = File(vaultRoot, stagedName())
+            require(ids.isEmpty() || staged.isDirectory) { "Vault encrypted storage is incomplete." }
+
+            val sources = mutableListOf<Pair<String, File>>()
+            sources += "catalog.enc" to catalogFile
+            ids.sorted().forEach { id ->
+                val objectFile = safeObjectFile(staged, id)
+                require(objectFile.isFile && !Files.isSymbolicLink(objectFile.toPath())) {
+                    "A local encrypted Vault file is missing. Backup was cancelled; nothing was changed."
+                }
+                FileInputStream(objectFile).use { encrypted ->
+                    crypto.decrypt(encrypted, NullOutputStream(), passphrase.copyOf())
+                }
+                sources += "objects/${id}.vault" to objectFile
+            }
+            val items = sources.map { (path, file) -> Item(path, file.length(), sha256(file)) }
+            itemsToWipe += items
+            val zip = ZipOutputStream(BufferedOutputStream(output))
+            zip.putNextEntry(ZipEntry(MANIFEST))
+            val manifest = DataOutputStream(zip)
+            manifest.write(MAGIC)
+            manifest.writeInt(VERSION)
+            manifest.writeInt(kind.ordinal)
+            manifest.writeInt(items.size)
+            items.forEach { item ->
+                manifest.writeUTF(item.path)
+                manifest.writeLong(item.size)
+                manifest.writeInt(item.digest.size)
+                manifest.write(item.digest)
+            }
+            manifest.flush()
+            zip.closeEntry()
+            sources.forEach { (path, file) ->
+                zip.putNextEntry(ZipEntry(path))
+                FileInputStream(file).use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+            zip.finish()
+            zip.flush()
+            return Result(items.size, items.sumOf { it.size })
+        } finally {
+            itemsToWipe.forEach { it.digest.fill(0) }
+            passphrase.fill('\u0000')
+        }
+    }
+
+    fun restore(input: InputStream, passphrase: CharArray): Result {
+        val work = File(vaultRoot, ".recovery-${UUID.randomUUID()}")
+        var publishedStage: File? = null
+        var itemsToWipe: List<Item> = emptyList()
+        try {
+            ensureSafeRoot()
+            require(!File(vaultRoot, catalogName()).exists()) {
+                "A Vault already exists in this namespace. Recovery will not overwrite it."
+            }
+            require(!File(vaultRoot, stagedName()).exists()) {
+                "Vault storage already exists in this namespace. Recovery will not overwrite it."
+            }
+            if (!work.mkdirs()) throw IOException("Unable to create temporary recovery storage.")
+
+            val zip = ZipInputStream(BufferedInputStream(input))
+            val first = zip.nextEntry ?: throw IOException("Recovery archive is empty.")
+            require(first.name == MANIFEST) { "Recovery archive manifest is missing." }
+            val manifest = DataInputStream(zip)
+            val magic = ByteArray(MAGIC.size)
+            manifest.readFully(magic)
+            require(magic.contentEquals(MAGIC)) { "Unsupported recovery archive." }
+            require(manifest.readInt() == VERSION) { "Unsupported recovery archive version." }
+            require(manifest.readInt() == kind.ordinal) { "This recovery archive belongs to a different Vault." }
+            val count = manifest.readInt()
+            require(count in 1..MAX_ITEMS) { "Invalid recovery archive item count." }
+            val parsed = ArrayList<Item>(count)
+            repeat(count) {
+                val path = manifest.readUTF()
+                val size = manifest.readLong()
+                val digestLength = manifest.readInt()
+                require(size >= 0L && digestLength == SHA256_LENGTH) { "Invalid recovery manifest entry." }
+                require(path == "catalog.enc" || path.matches(Regex("objects/[0-9a-fA-F-]{36}\\.vault"))) {
+                    "Recovery archive contains an invalid path."
+                }
+                require(parsed.none { it.path == path }) { "Recovery archive contains duplicate entries." }
+                parsed += Item(path, size, ByteArray(digestLength).also { manifest.readFully(it) })
+            }
+            require(parsed.firstOrNull()?.path == "catalog.enc") { "Recovery catalogue is missing." }
+            itemsToWipe = parsed
+            zip.closeEntry()
+
+            val expected = parsed.associateBy { it.path }
+            val seen = mutableSetOf<String>()
+            var entry = zip.nextEntry
+            while (entry != null) {
+                val item = expected[entry.name] ?: throw IOException("Unexpected recovery archive entry.")
+                require(seen.add(entry.name)) { "Recovery archive contains duplicate files." }
+                val destination = File(work, entry.name)
+                val parent = destination.parentFile!!
+                if (!parent.exists() && !parent.mkdirs()) throw IOException("Unable to stage recovery file.")
+                var bytes = 0L
+                val digest = MessageDigest.getInstance("SHA-256")
+                FileOutputStream(destination).use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = zip.read(buffer)
+                        if (read < 0) break
+                        bytes = Math.addExact(bytes, read.toLong())
+                        require(bytes <= item.size) { "Recovery archive entry is larger than declared." }
+                        digest.update(buffer, 0, read)
+                        out.write(buffer, 0, read)
+                    }
+                    out.fd.sync()
+                }
+                require(bytes == item.size && digest.digest().contentEquals(item.digest)) {
+                    "Recovery archive integrity check failed."
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+            require(seen == expected.keys) { "Recovery archive is incomplete." }
+
+            val stagedWork = File(work, "objects")
+            val catalogFile = File(work, "catalog.enc")
+            val catalog = EncryptedVaultCatalogStore(catalogFile, crypto, kind == VaultKind.ORIGINAL)
+                .load(passphrase.copyOf())
+            val referencedIds = (catalog.files.mapNotNull { it.localEncryptedObjectId } +
+                catalog.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSet()
+            val archiveIds = parsed.mapNotNull { item ->
+                item.path.takeIf { it.startsWith("objects/") }
+                    ?.removePrefix("objects/")?.removeSuffix(".vault")
+            }.toSet()
+            require(referencedIds == archiveIds) {
+                "Recovery archive does not match the Vault catalogue. Original Vault data remains untouched."
+            }
+            referencedIds.forEach { id ->
+                FileInputStream(safeObjectFile(stagedWork, id)).use { encrypted ->
+                    crypto.decrypt(encrypted, NullOutputStream(), passphrase.copyOf())
+                }
+            }
+
+            val finalStage = File(vaultRoot, stagedName())
+            if (referencedIds.isNotEmpty()) {
+                val tempStage = File(vaultRoot, ".${stagedName()}.restore-${UUID.randomUUID()}")
+                if (!tempStage.mkdirs()) throw IOException("Unable to prepare restored Vault storage.")
+                try {
+                    referencedIds.forEach { id ->
+                        val source = safeObjectFile(stagedWork, id)
+                        val target = safeObjectFile(tempStage, id)
+                        FileInputStream(source).use { src ->
+                            FileOutputStream(target).use { dst -> src.copyTo(dst); dst.fd.sync() }
+                        }
+                    }
+                    Files.move(tempStage.toPath(), finalStage.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                    publishedStage = finalStage
+                } catch (failure: Exception) {
+                    tempStage.deleteRecursively()
+                    throw IOException("Could not safely publish restored Vault files.", failure)
+                }
+            }
+
+            val targetCatalog = File(vaultRoot, catalogName())
+            val tempCatalog = File(vaultRoot, ".${catalogName()}.restore-${UUID.randomUUID()}")
+            FileInputStream(catalogFile).use { src ->
+                FileOutputStream(tempCatalog).use { dst -> src.copyTo(dst); dst.fd.sync() }
+            }
+            try {
+                Files.move(tempCatalog.toPath(), targetCatalog.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (failure: Exception) {
+                tempCatalog.delete()
+                publishedStage?.deleteRecursively()
+                publishedStage = null
+                throw IOException("Could not safely publish the recovered Vault catalogue.", failure)
+            }
+            return Result(parsed.size, parsed.sumOf { it.size })
+        } finally {
+            itemsToWipe.forEach { it.digest.fill(0) }
+            work.deleteRecursively()
+            passphrase.fill('\u0000')
+        }
+    }
+
+    private fun ensureSafeRoot() {
+        if (!vaultRoot.exists() && !vaultRoot.mkdirs()) throw IOException("Unable to create Vault storage.")
+        require(vaultRoot.isDirectory && !Files.isSymbolicLink(vaultRoot.toPath())) {
+            "Vault storage location is not a safe directory."
+        }
+    }
+
+    private fun catalogName() = if (kind == VaultKind.ORIGINAL) "catalog.enc" else "decoy_catalog.enc"
+    private fun stagedName() = if (kind == VaultKind.ORIGINAL) "staged" else "decoy_staged"
+
+    private fun safeObjectFile(directory: File, id: String): File {
+        val canonical = try { UUID.fromString(id).toString() } catch (e: Exception) {
+            throw IllegalArgumentException("Invalid encrypted Vault object ID.", e)
+        }
+        require(canonical == id.lowercase()) { "Invalid encrypted Vault object ID." }
+        val file = File(directory, "${canonical}.vault")
+        require(file.canonicalFile.parentFile == directory.canonicalFile) { "Vault object path is unsafe." }
+        return file
+    }
+
+    private fun sha256(file: File): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest()
+    }
+
+    private class NullOutputStream : OutputStream() {
+        override fun write(value: Int) = Unit
+        override fun write(buffer: ByteArray, offset: Int, length: Int) = Unit
+    }
+
+    private companion object {
+        const val MANIFEST = "manifest.bin"
+        const val VERSION = 1
+        const val MAX_ITEMS = 100_000
+        const val SHA256_LENGTH = 32
+        val MAGIC = "HABIBVAULTRECOVERY".toByteArray(Charsets.US_ASCII)
+    }
+}
