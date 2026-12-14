@@ -223,7 +223,17 @@ class EncryptedVaultCatalogStore(
     /** Policy applied when this namespace has not been initialized yet. */
     private val uploadsAllowedIfNew: Boolean = true
 ) {
-    private val storage: EncryptedVaultCatalogStorage = FileEncryptedVaultCatalogStorage(catalogFile)
+    private var storage: EncryptedVaultCatalogStorage = FileEncryptedVaultCatalogStorage(catalogFile)
+
+    /** Internal injection seam for storage implementations and isolated transaction tests. */
+    internal constructor(
+        catalogFile: File,
+        crypto: VaultFileCrypto,
+        uploadsAllowedIfNew: Boolean,
+        storage: EncryptedVaultCatalogStorage
+    ) : this(catalogFile, crypto, uploadsAllowedIfNew) {
+        this.storage = storage
+    }
     fun load(passphrase: CharArray): VaultCatalog {
         try {
             return withCatalogLock(createParent = false) {
