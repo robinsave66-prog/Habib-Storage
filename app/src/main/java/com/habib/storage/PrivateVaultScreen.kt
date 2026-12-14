@@ -350,12 +350,14 @@ fun VaultScreen() {
         busy = true
         error = null
         scope.launch {
+            var restoredPassphrase: CharArray? = null
             try {
                 val restored = withContext(Dispatchers.IO) {
                     val input = context.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("Could not open the selected recovery archive.")
                     input.use { factory.restoreLocalRecovery(it, passphrase.copyOf(), VaultKind.ORIGINAL) }
                 }
+                restoredPassphrase = restored.vaultPassphrase
                 val opened = withContext(Dispatchers.IO) {
                     factory.openByPassword(restored.vaultPassphrase.copyOf())
                 }
@@ -365,7 +367,6 @@ fun VaultScreen() {
                 if (restored.usedRecoveryCode) {
                     recoveredVaultPassword = restored.vaultPassphrase.concatToString()
                 }
-                restored.vaultPassphrase.fill('\u0000')
                 sessionVaultKind = opened.kind
                 currentFolder = null
                 showRecycleBin = false
@@ -379,6 +380,7 @@ fun VaultScreen() {
             } catch (failure: Exception) {
                 error = failure.message ?: "Vault recovery failed. Existing Vault data was not overwritten."
             } finally {
+                restoredPassphrase?.fill('\u0000')
                 passphrase.fill('\u0000')
                 busy = false
             }
