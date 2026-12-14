@@ -7,11 +7,8 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.channels.FileChannel
-import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
@@ -30,7 +27,9 @@ data class VaultCatalog(
     val files: List<VaultCatalogFile> = emptyList(),
     val folders: List<String> = DEFAULT_FOLDERS,
     /** False for a decoy Vault; blocks both manual and automatic upload paths. */
-    val uploadsAllowed: Boolean = true
+    val uploadsAllowed: Boolean = true,
+    /** Deleted entries remain encrypted and isolated until explicitly restored or purged. */
+    val recycleBin: List<VaultRecycleBinEntry> = emptyList()
 ) {
     init {
         require(files.map { it.fileId }.distinct().size == files.size) {
@@ -39,10 +38,30 @@ data class VaultCatalog(
         require(folders.distinct().size == folders.size) { "Vault catalogue contains duplicate folders." }
         require(folders.all(::isValidVaultFolderPath)) { "Vault catalogue contains an invalid folder path." }
         require(DEFAULT_FOLDERS.all { it in folders }) { "Required Vault folders are missing." }
+        require(recycleBin.map { it.file.fileId }.distinct().size == recycleBin.size) {
+            "Vault recycle bin contains duplicate file IDs."
+        }
+        require(
+            files.map { it.fileId }.toSet()
+                .intersect(recycleBin.map { it.file.fileId }.toSet()).isEmpty()
+        ) {
+            "A Vault file cannot be active and in the recycle bin at the same time."
+        }
     }
 
     companion object {
         val DEFAULT_FOLDERS = listOf("Pictures", "Videos", "Audio", "Files", "Apps")
+    }
+}
+
+data class VaultRecycleBinEntry(
+    val file: VaultCatalogFile,
+    val originalFolder: String?,
+    val deletedAtEpochMillis: Long
+) {
+    init {
+        require(deletedAtEpochMillis >= 0)
+        require(originalFolder == null || isValidVaultFolderPath(originalFolder))
     }
 }
 
@@ -160,6 +179,23 @@ object VaultCatalogMutations {
         })
     }
 
+    /** Renames encrypted catalogue metadata only; the opaque encrypted object is never rewritten. */
+    fun renameFile(catalog: VaultCatalog, fileId: String, newName: String): VaultCatalog {
+        val cleanName = newName.trim()
+        require(cleanName.isNotEmpty() && cleanName.length <= 255) { "File name must be 1–255 characters." }
+        require(cleanName != "." && cleanName != "..") { "Invalid file name." }
+        require(cleanName.none { it == '/' || it == '\\' || it == '\u0000' }) { "File name cannot contain path separators." }
+        val file = catalog.files.firstOrNull { it.fileId == fileId }
+            ?: throw IllegalArgumentException("Vault file does not exist.")
+        require(catalog.files.none {
+            it.fileId != fileId && it.encryptedFolder == file.encryptedFolder &&
+                it.encryptedName.equals(cleanName, ignoreCase = true)
+        }) { "A file with this name already exists in this folder." }
+        return catalog.copy(files = catalog.files.map {
+            if (it.fileId == fileId) it.copy(encryptedName = cleanName) else it
+        })
+    }
+
     /** Creates a second catalogue entry sharing the same immutable encrypted object. */
     fun copyFile(catalog: VaultCatalog, fileId: String, destinationPath: String): VaultCatalog {
         require(destinationPath in catalog.folders) { "Destination folder does not exist." }
@@ -173,6 +209,35 @@ object VaultCatalogMutations {
             encryptedName = copiedName(source.encryptedName, catalog.files.filter { it.encryptedFolder == destinationPath }.map { it.encryptedName }.toSet())
         )
         return catalog.copy(files = catalog.files + copy)
+    }
+
+    /** Moves a catalogue record into the encrypted recycle-bin metadata without deleting its object. */
+    fun moveToRecycleBin(catalog: VaultCatalog, fileId: String, deletedAtEpochMillis: Long): VaultCatalog {
+        require(deletedAtEpochMillis >= 0)
+        val file = catalog.files.firstOrNull { it.fileId == fileId }
+            ?: throw IllegalArgumentException("Vault file does not exist.")
+        require(catalog.recycleBin.none { it.file.fileId == fileId }) {
+            "Vault file is already in the recycle bin."
+        }
+        return catalog.copy(
+            files = catalog.files.filterNot { it.fileId == fileId },
+            recycleBin = catalog.recycleBin + VaultRecycleBinEntry(
+                file = file,
+                originalFolder = file.encryptedFolder,
+                deletedAtEpochMillis = deletedAtEpochMillis
+            )
+        )
+    }
+
+    /** Restores the original record; if its former folder no longer exists, uses the required Files folder. */
+    fun restoreFromRecycleBin(catalog: VaultCatalog, fileId: String): VaultCatalog {
+        val entry = catalog.recycleBin.firstOrNull { it.file.fileId == fileId }
+            ?: throw IllegalArgumentException("Recycle-bin entry does not exist.")
+        val destination = entry.originalFolder?.takeIf { it in catalog.folders } ?: "Files"
+        return catalog.copy(
+            files = catalog.files + entry.file.copy(encryptedFolder = destination),
+            recycleBin = catalog.recycleBin.filterNot { it.file.fileId == fileId }
+        )
     }
 
     /** Removes the local Vault entry; callers must separately retain shared objects and complete remote deletions first. */
@@ -226,18 +291,27 @@ class EncryptedVaultCatalogStore(
     /** Policy applied when this namespace has not been initialized yet. */
     private val uploadsAllowedIfNew: Boolean = true
 ) {
+    private var storage: EncryptedVaultCatalogStorage = FileEncryptedVaultCatalogStorage(catalogFile)
+
+    /** Internal injection seam for storage implementations and isolated transaction tests. */
+    internal constructor(
+        catalogFile: File,
+        crypto: VaultFileCrypto,
+        uploadsAllowedIfNew: Boolean,
+        storage: EncryptedVaultCatalogStorage
+    ) : this(catalogFile, crypto, uploadsAllowedIfNew) {
+        this.storage = storage
+    }
     fun load(passphrase: CharArray): VaultCatalog {
         try {
             return withCatalogLock(createParent = false) {
-                if (!catalogFile.isFile) return@withCatalogLock VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
-                val encrypted = catalogFile.readBytes()
-                if (encrypted.size > MAX_CATALOG_FILE_BYTES) {
-                    encrypted.fill(0)
-                    throw IOException("Vault catalogue exceeds the supported size.")
-                }
+                val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
+                    ?: return@withCatalogLock VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 val plaintext = WipingByteArrayOutputStream()
                 try {
-                    crypto.decrypt(ByteArrayInputStream(encrypted), plaintext, passphrase)
+                    encryptedInput.use { input ->
+                        crypto.decrypt(input, plaintext, passphrase)
+                    }
                     val decodedBytes = plaintext.copyBytes()
                     try {
                         decode(decodedBytes)
@@ -245,7 +319,6 @@ class EncryptedVaultCatalogStore(
                         decodedBytes.fill(0)
                     }
                 } finally {
-                    encrypted.fill(0)
                     plaintext.wipe()
                 }
             }
@@ -259,30 +332,22 @@ class EncryptedVaultCatalogStore(
      * the catalogue lock for the complete read-modify-write transaction.
      */
     fun putFile(file: VaultCatalogFile, passphrase: CharArray) {
-        var encrypted: ByteArray? = null
         var decoded: ByteArray? = null
         var plaintext: ByteArray? = null
-        var temp: File? = null
         try {
             withCatalogLock(createParent = true) {
-                val existing = if (catalogFile.isFile) {
-                    encrypted = catalogFile.readBytes()
-                    if (requireNotNull(encrypted).size > MAX_CATALOG_FILE_BYTES) {
-                        throw IOException("Vault catalogue exceeds the supported size.")
-                    }
+                val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
+                val existing = if (encryptedInput != null) {
                     val output = WipingByteArrayOutputStream()
                     val decryptPassphrase = passphrase.copyOf()
                     try {
-                        crypto.decrypt(
-                            ByteArrayInputStream(requireNotNull(encrypted)),
-                            output,
-                            decryptPassphrase
-                        )
+                        encryptedInput.use { input ->
+                            crypto.decrypt(input, output, decryptPassphrase)
+                        }
                         decoded = output.copyBytes()
                         decode(requireNotNull(decoded))
                     } finally {
                         // VaultFileCrypto consumes and wipes the supplied buffer.
-                        // Keep the original buffer intact for encrypting the updated catalogue.
                         decryptPassphrase.fill(0.toChar())
                         output.wipe()
                     }
@@ -290,65 +355,29 @@ class EncryptedVaultCatalogStore(
                     VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 }
                 val updated = VaultCatalogMutations.putFile(existing, file)
-                val parent = requireNotNull(catalogFile.absoluteFile.parentFile)
                 plaintext = encode(updated)
-                val tempFile = File(parent, catalogFile.name + ".tmp")
-                temp = tempFile
-                FileOutputStream(tempFile).use { output ->
+                storage.writeAtomically { output ->
                     crypto.encrypt(ByteArrayInputStream(requireNotNull(plaintext)), output, passphrase)
-                    output.fd.sync()
                 }
-                try {
-                    Files.move(
-                        tempFile.toPath(), catalogFile.toPath(),
-                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
-                    )
-                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                    Files.move(
-                        tempFile.toPath(), catalogFile.toPath(),
-                        StandardCopyOption.REPLACE_EXISTING
-                    )
-                }
-                temp = null
             }
         } finally {
-            encrypted?.fill(0)
             decoded?.fill(0)
             plaintext?.fill(0)
-            temp?.delete()
             passphrase.fill(0.toChar())
         }
     }
 
     fun save(catalog: VaultCatalog, passphrase: CharArray) {
         var plaintext: ByteArray? = null
-        var temp: File? = null
         try {
             withCatalogLock(createParent = true) {
-                val parent = requireNotNull(catalogFile.absoluteFile.parentFile)
                 plaintext = encode(catalog)
-                val tempFile = File(parent, catalogFile.name + ".tmp")
-                temp = tempFile
-                FileOutputStream(tempFile).use { output ->
+                storage.writeAtomically { output ->
                     crypto.encrypt(ByteArrayInputStream(requireNotNull(plaintext)), output, passphrase)
-                    output.fd.sync()
                 }
-                try {
-                    Files.move(
-                        tempFile.toPath(), catalogFile.toPath(),
-                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
-                    )
-                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                    Files.move(
-                        tempFile.toPath(), catalogFile.toPath(),
-                        StandardCopyOption.REPLACE_EXISTING
-                    )
-                }
-                temp = null
             }
         } finally {
             plaintext?.fill(0)
-            temp?.delete()
             passphrase.fill(0.toChar())
         }
     }
@@ -412,6 +441,32 @@ class EncryptedVaultCatalogStore(
                 out.writeInt(catalog.folders.size)
                 catalog.folders.forEach { folder -> out.writeString(folder) }
                 out.writeBoolean(catalog.uploadsAllowed)
+                out.writeInt(catalog.recycleBin.size)
+                catalog.recycleBin.forEach { entry ->
+                    val file = entry.file
+                    out.writeString(file.fileId)
+                    out.writeString(file.encryptedName)
+                    out.writeNullableString(file.encryptedFolder)
+                    out.writeNullableString(file.encryptedMimeType)
+                    out.writeLong(file.createdAtEpochMillis)
+                    out.writeLong(file.originalSizeBytes)
+                    out.writeLong(file.encryptedObjectSizeBytes)
+                    out.writeNullableBytes(file.contentFingerprintHmac)
+                    out.writeInt(file.destinations.size)
+                    file.destinations.forEach { copy ->
+                        out.writeString(copy.accountId)
+                        out.writeNullableString(copy.remoteObjectId)
+                        out.writeInt(copy.status.ordinal)
+                        out.writeLong(copy.uploadedBytes)
+                        out.writeNullableLong(copy.actualRemoteSizeBytes)
+                        out.writeNullableLong(copy.lastVerifiedAtEpochMillis)
+                        out.writeNullableString(copy.lastErrorCode)
+                    }
+                    out.writeNullableLong(file.automaticEnrollmentGenerationAtAdd)
+                    out.writeNullableString(file.localEncryptedObjectId)
+                    out.writeNullableString(entry.originalFolder)
+                    out.writeLong(entry.deletedAtEpochMillis)
+                }
             }
             return bytes.copyBytes()
         } finally {
@@ -469,8 +524,49 @@ class EncryptedVaultCatalogStore(
                 VaultCatalog.DEFAULT_FOLDERS
             }
             val uploadsAllowed = if (version >= 5) input.readBoolean() else true
+            val recycleBin = if (version >= 6) {
+                val count = input.readBoundedCount(MAX_FILES, "recycle-bin entry")
+                buildList(count) {
+                    repeat(count) {
+                        val fileId = input.readString()
+                        val name = input.readString()
+                        val folder = input.readNullableString()
+                        val mime = input.readNullableString()
+                        val created = input.readLong()
+                        val originalSize = input.readLong()
+                        val encryptedSize = input.readLong()
+                        val fingerprint = input.readNullableBytes(32)
+                        if (fingerprint != null && fingerprint.size != 32) {
+                            throw IOException("Invalid recycle-bin content fingerprint.")
+                        }
+                        val copyCount = input.readBoundedCount(MAX_DESTINATIONS_PER_FILE, "recycle-bin destination")
+                        val copies = buildList(copyCount) {
+                            repeat(copyCount) {
+                                val accountId = input.readString()
+                                val remoteId = input.readNullableString()
+                                val ordinal = input.readInt()
+                                val status = VaultRemoteCopyStatus.values().getOrNull(ordinal)
+                                    ?: throw IOException("Invalid recycle-bin remote-copy status.")
+                                add(VaultDestinationCopy(
+                                    accountId, remoteId, status, input.readLong(),
+                                    input.readNullableLong(), input.readNullableLong(), input.readNullableString()
+                                ))
+                            }
+                        }
+                        val automaticGeneration = input.readNullableLong()
+                        val localObjectId = input.readNullableString()
+                        val originalFolder = input.readNullableString()
+                        val deletedAt = input.readLong()
+                        val file = VaultCatalogFile(
+                            fileId, name, folder, mime, created, originalSize, encryptedSize,
+                            fingerprint, copies, automaticGeneration, localObjectId
+                        )
+                        add(VaultRecycleBinEntry(file, originalFolder, deletedAt))
+                    }
+                }
+            } else emptyList()
             if (input.read() != -1) throw IOException("Unexpected trailing catalogue data.")
-            return VaultCatalog(files, folders, uploadsAllowed)
+            return VaultCatalog(files, folders, uploadsAllowed, recycleBin)
             }
         } catch (error: EOFException) {
             throw IOException("Vault catalogue is truncated.", error)
@@ -549,7 +645,7 @@ class EncryptedVaultCatalogStore(
     companion object {
         private const val MAGIC = 0x48424331 // HBC1
         private const val MIN_SUPPORTED_FORMAT_VERSION = 1
-        private const val FORMAT_VERSION = 5
+        private const val FORMAT_VERSION = 6
         private const val MAX_FILES = 100_000
         private const val MAX_FOLDERS = 20_000
         private const val MAX_DESTINATIONS_PER_FILE = 128

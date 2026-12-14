@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.foundation.shape.CircleShape
@@ -91,12 +92,14 @@ fun SharedMediaPreviewDialog(
     onCopy: (() -> Unit)? = null,
     onMove: (() -> Unit)? = null,
     onHide: (() -> Unit)? = null,
-    onWallpaper: (() -> Unit)? = null
+    onWallpaper: (() -> Unit)? = null,
+    onRecycleBin: (() -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var controlsVisible by remember(source) { mutableStateOf(true) }
     var moreExpanded by remember(source) { mutableStateOf(false) }
     var confirmVaultTransfer by remember(source) { mutableStateOf(false) }
+    var showFileInfo by remember(source) { mutableStateOf(false) }
     val extension = if (source is PreviewMediaSource.FileSource) source.file.extension.lowercase()
         else displayName.substringAfterLast('.', "").lowercase()
     val mimeType = remember(source) {
@@ -662,6 +665,16 @@ fun SharedMediaPreviewDialog(
                                     Text("More", color = Color.White, fontSize = 9.sp)
                                 }
                                 DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("File information") },
+                                        leadingIcon = { Icon(Icons.Default.Info, null) },
+                                        onClick = { moreExpanded = false; showFileInfo = true }
+                                    )
+                                    if (onRecycleBin != null) DropdownMenuItem(
+                                        text = { Text("Move to Recycle Bin") },
+                                        leadingIcon = { Icon(Icons.Default.Delete, null) },
+                                        onClick = { moreExpanded = false; onRecycleBin() }
+                                    )
                                     if (onCopy != null) DropdownMenuItem(
                                         text = { Text("Copy") },
                                         leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
@@ -687,6 +700,25 @@ fun SharedMediaPreviewDialog(
                         }
                     }
                 }
+            }
+            if (showFileInfo) {
+                val fileSize = (source as? PreviewMediaSource.FileSource)?.file?.length()
+                val typeLabel = mimeType ?: extension.takeIf { it.isNotBlank() }?.let { ".$it" } ?: "Unknown"
+                AlertDialog(
+                    onDismissRequest = { showFileInfo = false },
+                    title = { Text("File information") },
+                    text = {
+                        Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                            Text("Name: $displayName")
+                            Text("Type: $typeLabel")
+                            if (fileSize != null) Text("Size: ${android.text.format.Formatter.formatShortFileSize(context, fileSize)}")
+                            else Text("Size: Not available")
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showFileInfo = false }) { Text("Close") }
+                    }
+                )
             }
             if (confirmVaultTransfer) {
                 AlertDialog(
