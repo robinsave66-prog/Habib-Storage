@@ -52,8 +52,17 @@ class TelegramAuthorizationStateMapperTest {
             TelegramAuthorizationStateMapper.map(TdApi.AuthorizationStateWaitPassword())
         )
         assertEquals(
-            TelegramAuthorizationState.WaitingForRegistration,
+            TelegramAuthorizationState.WaitingForRegistration(null, 0, false),
             TelegramAuthorizationStateMapper.map(TdApi.AuthorizationStateWaitRegistration())
+        )
+    }
+
+    @Test
+    fun registrationStateCarriesTermsAndMinimumAge() {
+        val terms = TdApi.TermsOfService(TdApi.FormattedText("Terms text", emptyArray()), 18, true)
+        assertEquals(
+            TelegramAuthorizationState.WaitingForRegistration("Terms text", 18, true),
+            TelegramAuthorizationStateMapper.map(TdApi.AuthorizationStateWaitRegistration(terms))
         )
     }
 
