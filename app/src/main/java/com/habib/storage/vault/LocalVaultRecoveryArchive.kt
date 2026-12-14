@@ -25,7 +25,7 @@ import java.util.zip.ZipOutputStream
 /**
  * Portable recovery archive for one Vault namespace.
  * The archive contains only existing ciphertext; no plaintext names, file data,
- * passwords, or Android Keystore material are exported.
+ * plaintext passwords, or Android Keystore material are exported.
  */
 class LocalVaultRecoveryArchive(
     private val vaultRoot: File,
@@ -323,6 +323,7 @@ class LocalVaultRecoveryArchive(
                 val decoded = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes))
                 val chars = CharArray(decoded.remaining())
                 decoded.get(chars)
+                if (decoded.hasArray()) decoded.array().fill('\u0000')
                 require(chars.size in 6..128) { "Recovery password envelope is invalid." }
                 return chars
             } finally {
