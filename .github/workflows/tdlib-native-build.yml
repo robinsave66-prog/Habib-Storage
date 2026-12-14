@@ -48,6 +48,10 @@ jobs:
         working-directory: tdlib-source/example/android
         shell: bash
         run: |
+          # TDLib upstream Dockerfile has an ADD of GitHub API metadata for cache invalidation.
+          # GitHub may return 403 to anonymous Docker remote-ADD requests; the exact source commit is
+          # already checked out and verified above, so remove only that non-build metadata line.
+          sed -i '/^ADD "https:\/\/api.github.com\/repos\/tdlib\/td\/git\/refs\/heads\/master" version.json$/d' Dockerfile
           docker buildx build \
             --platform linux/amd64 \
             --build-arg COMMIT_HASH=${{ steps.pins.outputs.tdlib_commit }} \
