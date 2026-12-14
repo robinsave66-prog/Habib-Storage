@@ -90,6 +90,7 @@ class LocalVaultRecoveryArchive(
     fun restore(input: InputStream, passphrase: CharArray): Result {
         val work = File(vaultRoot, ".recovery-${UUID.randomUUID()}")
         var publishedStage: File? = null
+        var temporaryCatalog: File? = null
         var itemsToWipe: List<Item> = emptyList()
         try {
             ensureSafeRoot()
@@ -203,20 +204,23 @@ class LocalVaultRecoveryArchive(
 
             val targetCatalog = File(vaultRoot, catalogName())
             val tempCatalog = File(vaultRoot, ".${catalogName()}.restore-${UUID.randomUUID()}")
+            temporaryCatalog = tempCatalog
             FileInputStream(catalogFile).use { src ->
                 FileOutputStream(tempCatalog).use { dst -> src.copyTo(dst); dst.fd.sync() }
             }
             try {
                 Files.move(tempCatalog.toPath(), targetCatalog.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                temporaryCatalog = null
             } catch (failure: Exception) {
-                tempCatalog.delete()
-                publishedStage?.deleteRecursively()
-                publishedStage = null
                 throw IOException("Could not safely publish the recovered Vault catalogue.", failure)
             }
             return Result(parsed.size, parsed.sumOf { it.size })
         } finally {
             itemsToWipe.forEach { it.digest.fill(0) }
+            temporaryCatalog?.delete()
+            if (publishedStage != null && !File(vaultRoot, catalogName()).isFile) {
+                publishedStage?.deleteRecursively()
+            }
             work.deleteRecursively()
             passphrase.fill('\u0000')
         }
