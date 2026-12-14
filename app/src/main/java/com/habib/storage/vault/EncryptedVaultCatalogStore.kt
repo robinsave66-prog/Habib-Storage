@@ -245,6 +245,7 @@ object VaultCatalogMutations {
         catalog.copy(files = catalog.files.filterNot { it.fileId == fileId })
 
     /** Renames a folder and every descendant path in encrypted catalogue metadata only. */
+    // File payloads and opaque encrypted-object identifiers are intentionally untouched.
     fun renameFolder(catalog: VaultCatalog, path: String, newName: String): VaultCatalog {
         require(path in catalog.folders) { "Vault folder does not exist." }
         require(path !in VaultCatalog.DEFAULT_FOLDERS) { "Required Vault folders cannot be renamed." }
