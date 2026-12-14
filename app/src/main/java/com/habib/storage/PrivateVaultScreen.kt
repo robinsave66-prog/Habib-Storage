@@ -639,6 +639,23 @@ fun VaultScreen() {
                             )
                         }
                     }
+                    if (sessionVaultKind == VaultKind.ORIGINAL) {
+                        item(key = "original-vault-password-settings") {
+                            OriginalVaultPasswordSection(
+                                factory = factory,
+                                currentPassphrase = sessionPassphrase,
+                                enabled = !busy,
+                                onBusyChange = { busy = it },
+                                onPasswordChanged = { updated ->
+                                    sessionPassphrase?.fill('\u0000')
+                                    sessionPassphrase = updated.copyOf()
+                                    updated.fill('\u0000')
+                                },
+                                onMessage = { message = it },
+                                onError = { error = it }
+                            )
+                        }
+                    }
                 }
                 Text("Open a folder to browse, organize, or add files.", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
             } else {
