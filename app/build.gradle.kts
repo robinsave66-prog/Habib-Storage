@@ -61,6 +61,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("org.apache.poi:poi:5.5.1")
     implementation("org.apache.poi:poi-scratchpad:5.5.1")
     // RFC 9106 Argon2id implementation (pure Java LTS distribution).
