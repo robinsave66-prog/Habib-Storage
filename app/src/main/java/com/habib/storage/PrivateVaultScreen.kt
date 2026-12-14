@@ -425,7 +425,34 @@ fun VaultScreen() {
                 previewFile = null
                 previewPassword = ""
             },
-            footerText = "Temporary decrypted preview — stored only in app-private cache."
+            footerText = "Temporary decrypted preview — stored only in app-private cache.",
+            onRecycleBin = {
+                val selected = previewFile
+                val current = catalog
+                if (busy) {
+                    error = "Please wait for the current Vault operation to finish."
+                } else if (selected == null || current == null) {
+                    error = "The selected Vault file is no longer available."
+                } else {
+                    val updated = runCatching {
+                        VaultCatalogMutations.moveToRecycleBin(
+                            current,
+                            selected.fileId,
+                            System.currentTimeMillis()
+                        )
+                    }.getOrElse {
+                        error = it.message ?: "Unable to move this file to Recycle Bin."
+                        null
+                    }
+                    if (updated != null) {
+                        persistCatalog(updated, "Moved to Local Vault Recycle Bin.") {
+                            previewContentFile = null
+                            previewFile = null
+                            previewError = null
+                        }
+                    }
+                }
+            }
         )
     }
 
