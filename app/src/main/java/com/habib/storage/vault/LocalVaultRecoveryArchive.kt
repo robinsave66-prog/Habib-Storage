@@ -136,6 +136,7 @@ class LocalVaultRecoveryArchive(
         var resolvedPassphrase: CharArray? = null
         var usedRecoveryCode = false
         var zipStream: ZipInputStream? = null
+        var ownsPendingMarker = false
         val pendingMarker = File(vaultRoot, ".${catalogName()}.restore-pending")
         try {
             ensureSafeRoot()
@@ -303,7 +304,7 @@ class LocalVaultRecoveryArchive(
             temporaryCatalog?.delete()
             if (!File(vaultRoot, catalogName()).isFile) {
                 publishedStage?.deleteRecursively()
-                pendingMarker.delete()
+                if (ownsPendingMarker) pendingMarker.delete()
             }
             work.deleteRecursively()
             passphrase.fill('\u0000')
@@ -319,15 +320,26 @@ class LocalVaultRecoveryArchive(
         ensureSafeRoot()
         val marker = File(vaultRoot, ".${catalogName()}.restore-pending")
         if (!marker.exists()) return
-        require(marker.isFile && !Files.isSymbolicLink(marker.toPath()) && marker.length() == SHA256_LENGTH.toLong()) {
-            "An interrupted Vault recovery marker is invalid. Existing data was preserved."
+        require(marker.isFile && !Files.isSymbolicLink(marker.toPath())) {
+            "An interrupted Vault recovery marker is unsafe. Existing data was preserved."
+        }
+        val catalog = File(vaultRoot, catalogName())
+        val staged = File(vaultRoot, stagedName())
+        if (marker.length() != SHA256_LENGTH.toLong()) {
+            if (!catalog.exists() && !staged.exists()) {
+                marker.delete()
+                return
+            }
+            throw IOException("An interrupted Vault recovery marker is invalid. Existing data was preserved.")
         }
         val expectedHash = marker.readBytes()
         try {
-            val catalog = File(vaultRoot, catalogName())
             if (catalog.exists()) {
                 require(catalog.isFile && !Files.isSymbolicLink(catalog.toPath())) {
                     "An interrupted Vault recovery found an unsafe catalogue. Existing data was preserved."
+                }
+                require(staged.isDirectory && !Files.isSymbolicLink(staged.toPath())) {
+                    "An interrupted Vault recovery is missing staged files. Existing data was preserved."
                 }
                 val actualHash = sha256(catalog)
                 try {
@@ -338,7 +350,6 @@ class LocalVaultRecoveryArchive(
                     actualHash.fill(0)
                 }
             } else {
-                val staged = File(vaultRoot, stagedName())
                 if (staged.exists()) {
                     require(staged.isDirectory && !Files.isSymbolicLink(staged.toPath())) {
                         "An interrupted Vault recovery found unsafe staged storage. Existing data was preserved."
