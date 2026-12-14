@@ -114,7 +114,8 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                     latest.objects.forEach { it.digest.fill(0) }
                 }
             }
-            val catalogGeneration = System.currentTimeMillis().coerceAtLeast(1L)
+            val nextGeneration = latest?.let { Math.addExact(it.generation, 1L) } ?: 1L
+            val catalogGeneration = maxOf(System.currentTimeMillis().coerceAtLeast(1L), nextGeneration)
             val catalogName = "catalog-$catalogGeneration-${UUID.randomUUID()}.enc"
             val catalogDoc = copyVerifiedDocument(snapshotCatalog, backupFolder, catalogName)
             val records = mutableListOf<ObjectRecord>()
