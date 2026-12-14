@@ -9,6 +9,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import java.security.MessageDigest
 
 class LocalVaultRecoveryArchiveTest {
     @Test
@@ -124,6 +125,66 @@ class LocalVaultRecoveryArchiveTest {
         assertTrue(failed)
         assertFalse(File(target, "catalog.enc").exists())
         assertFalse(File(target, "staged").exists())
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun interruptedRestoreWithoutCommittedCatalogueRemovesOnlyItsStagedDirectory() {
+        val root = Files.createTempDirectory("vault-recovery-interrupted-test").toFile()
+        val staged = File(root, "staged")
+        assertTrue(staged.mkdirs())
+        File(staged, "orphan.vault").writeText("encrypted")
+        val marker = File(root, ".catalog.enc.restore-pending")
+        marker.writeBytes(ByteArray(32) { 7 })
+
+        LocalVaultRecoveryArchive(root, VaultKind.ORIGINAL).recoverInterruptedRestore()
+
+        assertFalse(staged.exists())
+        assertFalse(marker.exists())
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun interruptedRestoreWithMatchingCatalogueHashPreservesCommittedFiles() {
+        val root = Files.createTempDirectory("vault-recovery-committed-test").toFile()
+        val password = "safe-vault-password".toCharArray()
+        val catalogFile = File(root, "catalog.enc")
+        EncryptedVaultCatalogStore(catalogFile).save(VaultCatalog(), password.copyOf())
+        val staged = File(root, "staged")
+        assertTrue(staged.mkdirs())
+        File(staged, "committed.vault").writeText("encrypted")
+        val marker = File(root, ".catalog.enc.restore-pending")
+        marker.writeBytes(MessageDigest.getInstance("SHA-256").digest(catalogFile.readBytes()))
+
+        LocalVaultRecoveryArchive(root, VaultKind.ORIGINAL).recoverInterruptedRestore()
+
+        assertTrue(staged.isDirectory)
+        assertTrue(File(staged, "committed.vault").isFile)
+        assertFalse(marker.exists())
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun mismatchedInterruptedRestoreMarkerPreservesExistingFiles() {
+        val root = Files.createTempDirectory("vault-recovery-marker-mismatch-test").toFile()
+        val password = "safe-vault-password".toCharArray()
+        EncryptedVaultCatalogStore(File(root, "catalog.enc")).save(VaultCatalog(), password.copyOf())
+        val staged = File(root, "staged")
+        assertTrue(staged.mkdirs())
+        File(staged, "keep.vault").writeText("encrypted")
+        val marker = File(root, ".catalog.enc.restore-pending")
+        marker.writeBytes(ByteArray(32) { 3 })
+
+        var failed = false
+        try {
+            LocalVaultRecoveryArchive(root, VaultKind.ORIGINAL).recoverInterruptedRestore()
+        } catch (_: Exception) {
+            failed = true
+        }
+
+        assertTrue(failed)
+        assertTrue(File(staged, "keep.vault").isFile)
+        assertTrue(marker.isFile)
         root.deleteRecursively()
     }
 
