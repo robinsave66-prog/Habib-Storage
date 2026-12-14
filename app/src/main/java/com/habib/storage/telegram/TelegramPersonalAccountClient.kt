@@ -68,7 +68,11 @@ sealed interface TelegramAuthorizationState {
     data class Failed(val reason: String) : TelegramAuthorizationState
 }
 
-/** Supplies a per-account database key from a secure store; never persist it in preferences. */
+/**
+ * Supplies a fresh caller-owned copy of a per-account database key from a secure store.
+ * The adapter wipes the returned byte array after passing a separate copy to TDLib.
+ * Implement with Android Keystore-backed encryption; never persist plaintext keys in preferences.
+ */
 fun interface TelegramDatabaseKeyProvider {
     fun getOrCreateKey(accountId: String): ByteArray
 }
