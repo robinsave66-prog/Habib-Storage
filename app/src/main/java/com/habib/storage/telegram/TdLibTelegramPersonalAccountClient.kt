@@ -127,26 +127,21 @@ class TdLibTelegramPersonalAccountClient(
             // TDLib's API requires String. The caller-owned mutable buffer is wiped immediately afterward.
             sendRequest(TdApi.CheckAuthenticationPassword(String(password)))
         } finally {
-            password.fill('\\u0000')
+            password.fill('\u0000')
         }
     }
 
     override suspend fun logOut() {
+        // TDLib transitions this client back to an unauthenticated state; keep it alive
+        // so the UI can observe that transition and start a fresh login if desired.
         sendRequest(TdApi.LogOut())
-        tdClient = null
-        apiCredentials = null
-        sessionLocation = null
-        parametersSubmitted = false
     }
 
     override fun close() {
         val active = tdClient ?: return
-        // TDLib Close preserves the account's local database for session recovery.
+        // Keep the reference until TDLib emits AuthorizationStateClosed. This prevents
+        // a second session from racing the first session's asynchronous shutdown.
         active.send(TdApi.Close(), null)
-        tdClient = null
-        apiCredentials = null
-        sessionLocation = null
-        parametersSubmitted = false
     }
 
     private fun handleAuthorizationUpdate(state: TdApi.AuthorizationState) {
@@ -154,7 +149,15 @@ class TdLibTelegramPersonalAccountClient(
             submitTdlibParametersIfNeeded()
             return
         }
-        TelegramAuthorizationStateMapper.map(state)?.let { publish(it) }
+        TelegramAuthorizationStateMapper.map(state)?.let { mapped ->
+            publish(mapped)
+            if (mapped == TelegramAuthorizationState.Closed) {
+                tdClient = null
+                apiCredentials = null
+                sessionLocation = null
+                parametersSubmitted = false
+            }
+        }
     }
 
     @Synchronized
