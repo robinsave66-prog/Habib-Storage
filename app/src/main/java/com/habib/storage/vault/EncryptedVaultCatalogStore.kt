@@ -244,15 +244,65 @@ object VaultCatalogMutations {
     fun removeLocalEntry(catalog: VaultCatalog, fileId: String): VaultCatalog =
         catalog.copy(files = catalog.files.filterNot { it.fileId == fileId })
 
+    /** Renames a folder and every descendant path in encrypted catalogue metadata only. */
+    // File payloads and opaque encrypted-object identifiers are intentionally untouched.
+    fun renameFolder(catalog: VaultCatalog, path: String, newName: String): VaultCatalog {
+        require(path in catalog.folders) { "Vault folder does not exist." }
+        require(path !in VaultCatalog.DEFAULT_FOLDERS) { "Required Vault folders cannot be renamed." }
+        val cleanName = newName.trim()
+        require(cleanName.isNotEmpty() && cleanName.length <= 80) {
+            "Folder name must be 1–80 characters."
+        }
+        require(cleanName != "." && cleanName != "..") { "Invalid folder name." }
+        require(cleanName.none { it == '/' || it == '\\' || it == '\u0000' }) {
+            "Folder name cannot contain path separators."
+        }
+
+        val parent = path.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+        val renamedPath = listOfNotNull(parent, cleanName).joinToString("/")
+        if (renamedPath == path) return catalog
+        require(catalog.folders.none { candidate ->
+            candidate != path && candidate.substringBeforeLast('/', "") == (parent ?: "") &&
+                candidate.substringAfterLast('/').equals(cleanName, ignoreCase = true)
+        }) { "A folder with this name already exists." }
+
+        fun replacePrefix(value: String): String =
+            if (value == path) renamedPath else value.replaceFirst("$path/", "$renamedPath/")
+
+        return catalog.copy(
+            folders = catalog.folders.map(::replacePrefix),
+            files = catalog.files.map { file ->
+                file.copy(encryptedFolder = file.encryptedFolder?.let(::replacePrefix))
+            },
+            recycleBin = catalog.recycleBin.map { entry ->
+                entry.copy(
+                    file = entry.file.copy(
+                        encryptedFolder = entry.file.encryptedFolder?.let(::replacePrefix)
+                    ),
+                    originalFolder = entry.originalFolder?.let(::replacePrefix)
+                )
+            }
+        )
+    }
+
+    /**
+     * Deletes an empty folder tree only. Active files or recycle-bin entries anywhere
+     * below it block deletion so a folder operation can never orphan Vault content.
+     */
     fun deleteFolder(catalog: VaultCatalog, path: String, recursive: Boolean): VaultCatalog {
         require(path in catalog.folders && path !in VaultCatalog.DEFAULT_FOLDERS) {
             "Required Vault folders cannot be deleted."
         }
         val descendants = catalog.folders.filter { it == path || it.startsWith("$path/") }
-        require(recursive || descendants.size == 1) { "Folder is not empty." }
-        require(catalog.files.none { file -> file.encryptedFolder in descendants }) {
-            "Move or delete the folder's files first."
-        }
+        require(recursive || descendants.size == 1) { "Folder has subfolders." }
+        require(catalog.files.none { file ->
+            file.encryptedFolder?.let { folder -> descendants.any { folder == it || folder.startsWith("$it/") } } == true
+        }) { "Move or delete the folder's files first." }
+        require(catalog.recycleBin.none { entry ->
+            listOfNotNull(entry.originalFolder, entry.file.encryptedFolder).any { folder ->
+                descendants.any { folder == it || folder.startsWith("$it/") }
+            }
+        }) { "Restore or permanently remove recycle-bin items from this folder first." }
         return catalog.copy(folders = catalog.folders - descendants.toSet())
     }
 
