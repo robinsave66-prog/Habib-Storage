@@ -11,7 +11,13 @@ permissions:
   contents: read
 
 jobs:
+  tdlib:
+    uses: ./.github/workflows/tdlib-native-build.yml
+    permissions:
+      contents: read
+
   build:
+    needs: tdlib
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -25,6 +31,24 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+      - name: Download verified TDLib package
+        uses: actions/download-artifact@v4
+        with:
+          name: Habib-Storage-TDLib-1.8.72-Android
+          path: tdlib-artifact
+      - name: Integrate generated Java bindings and JNI libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/tdlib-package app/src/main/java app/src/main/jniLibs
+          unzip -q tdlib-artifact/tdlib.zip -d /tmp/tdlib-package
+          test -s /tmp/tdlib-package/tdlib/java/org/drinkless/tdlib/Client.java
+          test -s /tmp/tdlib-package/tdlib/java/org/drinkless/tdlib/TdApi.java
+          cp -R /tmp/tdlib-package/tdlib/java/. app/src/main/java/
+          cp -R /tmp/tdlib-package/tdlib/libs/. app/src/main/jniLibs/
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            test -s "app/src/main/jniLibs/$abi/libtdjni.so"
+          done
       - name: Run unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Build debug APK
