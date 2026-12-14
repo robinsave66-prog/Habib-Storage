@@ -848,7 +848,7 @@ fun VaultScreen() {
                 Column {
                     Text("Keep this code somewhere separate from your phone and backup archive. It can recover your previous Vault password if you forget it. If you lose both the code and password, the encrypted backup cannot be opened.", color = VaultMuted, fontSize = 12.sp)
                     Spacer(Modifier.height(12.dp))
-                    Text(backupRecoveryCode!!.chunked(8).joinToString("\\n"), color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(backupRecoveryCode!!.chunked(8).joinToString("\n"), color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
             },
             confirmButton = {
