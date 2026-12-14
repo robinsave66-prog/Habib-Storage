@@ -113,8 +113,10 @@ class EncryptedCloudMediaCacheTest {
 
         cache.putRange(firstKey, firstRange, 6, "video/mp4",
             ByteArrayInputStream(firstBytes.copyOfRange(0, 3)), password.copyOf())
-        cache.setOfflinePinned(firstKey, true, password.copyOf())
         assertFalse(cache.isCompleteOfflineCopy(firstKey, password.copyOf()))
+        assertThrows(IllegalArgumentException::class.java) {
+            cache.setOfflinePinned(firstKey, true, password.copyOf())
+        }
 
         cache.putRange(firstKey, secondRange, 6, "video/mp4",
             ByteArrayInputStream(firstBytes.copyOfRange(3, 6)), password.copyOf(), pinOffline = true)
