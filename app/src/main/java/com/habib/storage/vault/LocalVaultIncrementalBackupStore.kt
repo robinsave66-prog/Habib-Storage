@@ -423,16 +423,24 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
 
     private fun resolveBackupFolder(tree: DocumentFile, create: Boolean): DocumentFile {
         if (tree.name == "Local Vault Recovery" && tree.isDirectory) return tree
-        val appFolder = if (tree.name == "Habib Storage" && tree.isDirectory) {
+        val existingAppFolder = if (tree.name == "Habib Storage" && tree.isDirectory) {
             tree
         } else {
             tree.findFile("Habib Storage")?.takeIf { it.isDirectory }
-                ?: if (create) tree.createDirectory("Habib Storage")
-                ?: throw IOException("Habib Storage backup folder was not found.")
         }
-        return appFolder.findFile("Local Vault Recovery")?.takeIf { it.isDirectory }
-            ?: if (create) appFolder.createDirectory("Local Vault Recovery")
-            ?: throw IOException("Local Vault Recovery folder was not found.")
+        val appFolder = existingAppFolder ?: if (create) {
+            tree.createDirectory("Habib Storage")
+                ?: throw IOException("Could not create the Habib Storage folder.")
+        } else {
+            throw IOException("Habib Storage backup folder was not found.")
+        }
+        val existingBackupFolder = appFolder.findFile("Local Vault Recovery")?.takeIf { it.isDirectory }
+        return existingBackupFolder ?: if (create) {
+            appFolder.createDirectory("Local Vault Recovery")
+                ?: throw IOException("Could not create the Local Vault Recovery folder.")
+        } else {
+            throw IOException("Local Vault Recovery folder was not found.")
+        }
     }
 
     private fun ensureRecoveryEnvelope(
