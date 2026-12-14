@@ -353,7 +353,7 @@ fun VaultScreen() {
                     factory.openByPassword(passphrase.copyOf())
                 }
                 catalog = opened.catalog
-                sessionPassphrase?.fill('\\u0000')
+                sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 sessionVaultKind = opened.kind
                 currentFolder = null
@@ -368,7 +368,7 @@ fun VaultScreen() {
             } catch (failure: Exception) {
                 error = failure.message ?: "Vault recovery failed. Existing Vault data was not overwritten."
             } finally {
-                passphrase.fill('\\u0000')
+                passphrase.fill('\u0000')
                 busy = false
             }
         }
