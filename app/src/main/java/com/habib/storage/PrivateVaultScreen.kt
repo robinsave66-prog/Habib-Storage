@@ -312,7 +312,7 @@ fun VaultScreen() {
                 if (unsupportedCount > 0) {
                     warnings += "$unsupportedCount selected source file(s) came from providers that do not support safe MediaStore removal; those originals remain unchanged."
                 }
-                if (warnings.isNotEmpty()) error = warnings.joinToString("\\n")
+                if (warnings.isNotEmpty()) error = warnings.joinToString("\n")
             }
         } else if (importedCount > 0) {
             message = "$importedCount file(s) encrypted in Vault. Original media files remain in Gallery because deletion permission was not approved."
