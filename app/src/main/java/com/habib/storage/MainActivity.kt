@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Bundle
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -80,7 +79,6 @@ import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.BackupDestinationRepository
 import com.habib.storage.cloud.BackupSettings
 import com.habib.storage.cloud.BackupSettingsRepository
-import com.habib.storage.cloud.CloudDownloadLocationRepository
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
