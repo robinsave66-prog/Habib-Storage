@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,6 +80,7 @@ import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.BackupDestinationRepository
 import com.habib.storage.cloud.BackupSettings
 import com.habib.storage.cloud.BackupSettingsRepository
+import com.habib.storage.cloud.CloudDownloadLocationRepository
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -469,6 +471,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     "Settings" -> SettingsScreen { navigateTo(it) }
                     "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
                     "Cloud Accounts" -> CloudAccountsScreen()
+                    "Cloud Download Location" -> CloudDownloadLocationScreen()
                     "Upload Manager" -> UploadScreen()
                     "Private Vault" -> VaultScreen()
                     else -> HomeScreen { navigateTo(it) }
@@ -1539,6 +1542,7 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
             Spacer(Modifier.height(12.dp))
             val rows = listOf(
                 "Storage Management" to Icons.Default.Storage,
+                "Cloud Download Location" to Icons.Default.FolderOpen,
                 "Backup & Sync" to Icons.Default.CloudUpload,
                 "Cloud Accounts" to Icons.Default.Cloud,
                 "Security & Privacy" to Icons.Default.Security,
@@ -1548,7 +1552,13 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
             )
             rows.forEach { item ->
                 Card(Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
-                    navigate(when (item.first) { "Cloud Accounts" -> "Cloud Accounts"; "Private Vault" -> "Private Vault"; "Security & Privacy" -> "Security & Privacy"; else -> "Backup" })
+                    navigate(when (item.first) {
+                        "Cloud Accounts" -> "Cloud Accounts"
+                        "Cloud Download Location" -> "Cloud Download Location"
+                        "Private Vault" -> "Private Vault"
+                        "Security & Privacy" -> "Security & Privacy"
+                        else -> "Backup"
+                    })
                 }, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
                     Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(item.second, null, tint = Blue); Spacer(Modifier.width(12.dp))
