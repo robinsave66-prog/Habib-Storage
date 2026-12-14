@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - feature/telegram-tdlib-foundation
+      - feature/telegram-tdlib-native-package
     paths:
       - ".github/workflows/tdlib-native-build.yml"
       - "docs/TELEGRAM_TDLIB_ANDROID.md"
