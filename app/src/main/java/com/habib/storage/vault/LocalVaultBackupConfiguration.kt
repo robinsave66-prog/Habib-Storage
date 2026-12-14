@@ -30,7 +30,7 @@ internal class LocalVaultBackupConfiguration(context: Context) {
 
     @Synchronized
     fun configure(treeUri: Uri, vaultPassphrase: CharArray): String {
-        require(isPhoneLocalTree(treeUri)) {
+        require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(treeUri)) {
             "Choose a folder in this phone's local Internal storage or SD card. Cloud providers are not supported."
         }
         require(vaultPassphrase.size in 6..128) { "Vault password is invalid." }
@@ -180,11 +180,6 @@ internal class LocalVaultBackupConfiguration(context: Context) {
         finally { bytes.fill(0) }
     }
 
-    private fun isPhoneLocalTree(uri: Uri): Boolean =
-        uri.scheme == "content" &&
-            uri.authority == EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY &&
-            uri.path?.contains("/tree/") == true
-
     private companion object {
         const val PREFERENCES = "local_vault_incremental_backup_v1"
         const val KEY_TREE = "tree_uri"
@@ -196,4 +191,13 @@ internal class LocalVaultBackupConfiguration(context: Context) {
         const val IV_BYTES = 12
         const val EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY = "com.android.externalstorage.documents"
     }
+}
+
+
+/** Strict allow-list for phone-local SAF tree URIs; cloud document providers are rejected. */
+internal object LocalVaultBackupLocationPolicy {
+    fun isPhoneLocalTree(uri: Uri): Boolean =
+        uri.scheme == "content" &&
+            uri.authority == "com.android.externalstorage.documents" &&
+            uri.path?.contains("/tree/") == true
 }
