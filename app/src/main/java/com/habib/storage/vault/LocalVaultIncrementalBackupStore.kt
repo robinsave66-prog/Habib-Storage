@@ -260,7 +260,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
 
     private fun newestCompleteManifest(folder: DocumentFile): BackupManifest {
         val candidates = folder.listFiles()
-            .filter { it.isFile && it.name?.startsWith("manifest-") == true && it.name.endsWith(".bin") }
+            .filter { it.isFile && it.name?.startsWith("manifest-") == true && it.name?.endsWith(".bin") == true }
             .sortedByDescending { it.name.orEmpty() }
         var lastFailure: Throwable? = null
         candidates.forEach { doc ->
@@ -314,7 +314,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
 
     private fun cleanupCommittedGenerations(folder: DocumentFile, objectFolder: DocumentFile) {
         val parsed = folder.listFiles()
-            .filter { it.isFile && it.name?.startsWith("manifest-") == true && it.name.endsWith(".bin") }
+            .filter { it.isFile && it.name?.startsWith("manifest-") == true && it.name?.endsWith(".bin") == true }
             .mapNotNull { document ->
                 try {
                     val bytes = context.contentResolver.openInputStream(document.uri)?.use { input ->
@@ -347,7 +347,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         parsed.drop(2).forEach { it.first.delete() }
         folder.listFiles().filter {
             it.isFile && it.name?.startsWith("manifest-") == true &&
-                it.name.endsWith(".bin") && it.name !in keepManifestNames
+                it.name?.endsWith(".bin") == true && it.name !in keepManifestNames
         }.forEach { it.delete() }
         folder.listFiles().filter {
             it.isFile && it.name?.startsWith("catalog-") == true &&
