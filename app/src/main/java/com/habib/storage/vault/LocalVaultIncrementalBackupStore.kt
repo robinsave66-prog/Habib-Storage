@@ -455,8 +455,8 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 } finally { expectedPassword.fill(0); actualPassword.fill(0) }
                 return envelope
             } finally {
-                passphrase.fill('\\u0000')
-                recoveryCode.fill('\\u0000')
+                passphrase.fill('\u0000')
+                recoveryCode.fill('\u0000')
             }
         }
 
