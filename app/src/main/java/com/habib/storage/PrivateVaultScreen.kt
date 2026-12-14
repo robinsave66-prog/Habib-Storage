@@ -56,6 +56,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
+import com.habib.storage.cloud.CloudAccount
+import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
+import com.habib.storage.cloud.VaultDestinationSection
+import com.habib.storage.cloud.buildVaultDestinationSections
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultCatalogMutations
@@ -77,6 +81,10 @@ fun VaultScreen() {
     val factory = remember(context) { AndroidVaultImportServiceFactory(context) }
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
+    var connectedCloudAccounts by remember { mutableStateOf<List<CloudAccount>>(emptyList()) }
+    val destinationSections = remember(catalog, connectedCloudAccounts) {
+        catalog?.let { buildVaultDestinationSections(connectedCloudAccounts, it.files) }.orEmpty()
+    }
     var currentFolder by remember { mutableStateOf<String?>(null) }
     // System Back inside a Vault folder navigates to its parent instead of
     // triggering the app-level BackHandler and leaving the unlocked Vault.
@@ -238,6 +246,11 @@ fun VaultScreen() {
                 val failures = batch.failures
                 if (sessionPassphrase == null) clearVaultThumbnails()
                 catalog = opened.catalog
+                connectedCloudAccounts = runCatching {
+                    SharedPreferencesCloudAccountRepository(context).getAccounts()
+                }.onFailure {
+                    error = "Vault opened, but connected-drive metadata could not be read: ${it.message ?: "Unknown error"}"
+                }.getOrDefault(emptyList())
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 sessionVaultKind = opened.kind
@@ -633,6 +646,24 @@ fun VaultScreen() {
             }
             Spacer(Modifier.height(8.dp))
             if (currentFolder == null) {
+                Text("Connected drives", color = Color.White, fontWeight = FontWeight.SemiBold)
+                if (destinationSections.isEmpty()) {
+                    Text(
+                        "No connected cloud drives yet. Connect a destination account to see its verified Vault copies here.",
+                        color = Color.White.copy(alpha = .72f),
+                        fontSize = 11.sp
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 260.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(destinationSections, key = { "destination-${it.account.id}" }) { section ->
+                            VaultDestinationSectionCard(section)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 Text("Vault folders", color = Color.White, fontWeight = FontWeight.SemiBold)
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(catalog!!.folders.filter { !it.contains('/') }.sorted(), key = { it }) { folder ->
@@ -752,6 +783,7 @@ fun VaultScreen() {
                 sessionPassphrase = null
                 sessionVaultKind = null
                 catalog = null
+                connectedCloudAccounts = emptyList()
                 currentFolder = null
                 message = null
                 error = null
@@ -943,6 +975,74 @@ fun VaultScreen() {
 
 
 @Composable
+
+@Composable
+private fun VaultDestinationSectionCard(section: VaultDestinationSection) {
+    var expanded by remember(section.account.id) { mutableStateOf(false) }
+    val providerLabel = when (section.account.provider) {
+        com.habib.storage.cloud.CloudProvider.TELEGRAM -> "Telegram"
+        com.habib.storage.cloud.CloudProvider.GOOGLE_DRIVE -> "Google Drive"
+        com.habib.storage.cloud.CloudProvider.DROPBOX -> "Dropbox"
+        com.habib.storage.cloud.CloudProvider.ONE_DRIVE -> "OneDrive"
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.FolderOpen, null, tint = VaultBlue, modifier = Modifier.size(26.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(providerLabel, color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(section.account.displayName, color = VaultMuted, fontSize = 11.sp)
+                    Text(
+                        "${section.verifiedFileCount} verified file(s) • ${formatVaultSize(section.storedBytes)} stored",
+                        color = VaultBlue,
+                        fontSize = 11.sp
+                    )
+                }
+                Text(if (expanded) "Hide" else "View", color = VaultBlue, fontSize = 11.sp)
+            }
+            if (expanded) {
+                Spacer(Modifier.height(8.dp))
+                if (section.files.isEmpty()) {
+                    Text(
+                        "No verified files stored in this destination yet.",
+                        color = VaultMuted,
+                        fontSize = 11.sp
+                    )
+                } else {
+                    section.files.forEach { file ->
+                        val remoteSize = file.destinations.firstOrNull {
+                            it.accountId == section.account.id &&
+                                it.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED
+                        }?.actualRemoteSizeBytes ?: 0L
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Photo, null, tint = VaultMuted, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                file.encryptedName,
+                                color = VaultInk,
+                                fontSize = 11.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(formatVaultSize(remoteSize), color = VaultMuted, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun VaultFileRow(
     file: VaultCatalogFile,
     factory: AndroidVaultImportServiceFactory,
