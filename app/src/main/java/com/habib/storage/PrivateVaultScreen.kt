@@ -337,6 +337,7 @@ fun VaultScreen() {
                 runCatching { context.contentResolver.delete(uri, null, null) }
                 error = failure.message ?: "Could not create the Vault recovery backup."
             } finally {
+                credential.fill('\u0000')
                 busy = false
             }
         }
