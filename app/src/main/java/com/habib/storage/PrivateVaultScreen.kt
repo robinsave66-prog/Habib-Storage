@@ -511,17 +511,13 @@ fun VaultScreen() {
 
     fun navigateVaultPreview(step: Int) {
         val selected = previewFile ?: return
-        val activeFolder = currentFolder ?: selected.encryptedFolder
-        val candidates = catalog?.files.orEmpty().filter { file ->
-            (file.encryptedFolder == activeFolder ||
-                (activeFolder == "Pictures" && file.encryptedFolder == "Photos")) &&
-                (file.encryptedMimeType?.startsWith("image/") == true ||
-                    file.encryptedMimeType?.startsWith("video/") == true ||
-                    file.encryptedMimeType?.equals("application/pdf", ignoreCase = true) == true)
-        }
-        val currentIndex = candidates.indexOfFirst { it.fileId == selected.fileId }
-        if (currentIndex < 0) return
-        candidates.getOrNull(currentIndex + step)?.let { adjacent ->
+        val activeFolder = currentFolder ?: selected.encryptedFolder ?: return
+        VaultPreviewNavigation.adjacent(
+            files = catalog?.files.orEmpty(),
+            currentFileId = selected.fileId,
+            folder = activeFolder,
+            direction = step
+        )?.let { adjacent ->
             // Releasing the old decrypted preview is handled by DisposableEffect(previewContentFile).
             // The selected encrypted Vault object is decrypted afresh before the next preview appears.
             previewError = null
