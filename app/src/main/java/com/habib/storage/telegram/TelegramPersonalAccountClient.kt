@@ -1,5 +1,7 @@
 package com.habib.storage.telegram
 
+import com.habib.storage.BuildConfig
+
 /**
  * Public Telegram application credentials issued by my.telegram.org.
  * These identify the app; they are not a user's login credentials.
@@ -13,6 +15,12 @@ data class TelegramApiCredentials(
         require(apiHash.matches(Regex("^[0-9a-fA-F]{32}$"))) {
             "Telegram API hash must contain exactly 32 hexadecimal characters."
         }
+    }
+
+    companion object {
+        /** Reads app-level developer credentials injected from CI environment secrets. */
+        fun fromBuildConfig(): TelegramApiCredentials =
+            TelegramApiCredentials(BuildConfig.TELEGRAM_API_ID, BuildConfig.TELEGRAM_API_HASH)
     }
 }
 
