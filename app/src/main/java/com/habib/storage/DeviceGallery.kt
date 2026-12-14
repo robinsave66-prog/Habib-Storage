@@ -1376,6 +1376,7 @@ internal fun normalizeGalleryRename(originalName: String, requestedName: String)
     require(cleanName.isNotEmpty()) { "File name cannot be empty." }
     require(cleanName.length <= 255) { "File name must be 255 characters or fewer." }
     require(cleanName != "." && cleanName != "..") { "This file name is not allowed." }
+    require(!cleanName.endsWith('.')) { "File name cannot end with a dot." }
     require(cleanName.none { it == '/' || it == '\\' || it == '\u0000' || it.isISOControl() }) {
         "File name cannot contain path separators or control characters."
     }
