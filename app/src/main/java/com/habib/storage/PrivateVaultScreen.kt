@@ -793,7 +793,7 @@ fun VaultScreen() {
                 Column {
                     Text(
                         if (factory.hasVault()) "Enter your existing Vault password to import selected files."
-                        else "Create a Vault password. You will need this same password to recover your Vault on another phone.",
+                        else "Create a Vault password. A separate recovery code will be generated when you create a backup.",
                         fontSize = 13.sp, color = VaultMuted
                     )
                     Spacer(Modifier.height(12.dp))
@@ -802,7 +802,7 @@ fun VaultScreen() {
                         onValueChange = { password = it },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Vault password or recovery code") },
+                        label = { Text("Vault password") },
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             IconButton(onClick = { showPassword = !showPassword }) {
@@ -899,7 +899,7 @@ fun VaultScreen() {
                         onValueChange = { recoveryPassword = it },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Vault password") },
+                        label = { Text("Vault password or recovery code") },
                         visualTransformation = PasswordVisualTransformation(),
                         enabled = !busy
                     )
