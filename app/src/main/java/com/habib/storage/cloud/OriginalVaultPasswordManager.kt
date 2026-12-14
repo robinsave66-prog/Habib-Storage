@@ -204,7 +204,12 @@ internal class OriginalVaultPasswordManager(private val root: File) {
                 x.createdAtEpochMillis == y.createdAtEpochMillis &&
                 x.originalSizeBytes == y.originalSizeBytes &&
                 x.encryptedObjectSizeBytes == y.encryptedObjectSizeBytes &&
-                x.destinations == y.destinations && x.localEncryptedObjectId == y.localEncryptedObjectId
+                ((x.contentFingerprintHmac == null && y.contentFingerprintHmac == null) ||
+                    (x.contentFingerprintHmac != null && y.contentFingerprintHmac != null &&
+                        x.contentFingerprintHmac.contentEquals(y.contentFingerprintHmac))) &&
+                x.destinations == y.destinations &&
+                x.automaticEnrollmentGenerationAtAdd == y.automaticEnrollmentGenerationAtAdd &&
+                x.localEncryptedObjectId == y.localEncryptedObjectId
             }
 
     private fun move(from: File, to: File) {
