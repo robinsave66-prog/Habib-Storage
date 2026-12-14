@@ -277,6 +277,7 @@ class EncryptedCloudMediaCache(
             throw error
         } finally {
             digestOutput.clear()
+            output.wipe()
         }
     }
 
