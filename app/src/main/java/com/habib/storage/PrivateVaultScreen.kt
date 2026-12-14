@@ -139,6 +139,8 @@ fun VaultScreen() {
     var pendingRecoveryUri by remember { mutableStateOf<Uri?>(null) }
     var showRecoveryPasswordDialog by remember { mutableStateOf(false) }
     var recoveryPassword by remember { mutableStateOf("") }
+    var backupRecoveryCode by remember { mutableStateOf<String?>(null) }
+    var recoveredVaultPassword by remember { mutableStateOf<String?>(null) }
     // Keep decrypted thumbnail files for the whole unlocked Vault screen session.
     // LazyColumn may dispose off-screen rows; this cache prevents decrypting them again on return.
     val thumbnailCache = remember { mutableStateMapOf<String, java.io.File>() }
@@ -332,7 +334,8 @@ fun VaultScreen() {
                         ?: throw IllegalStateException("Could not open the selected backup location.")
                     output.use { factory.exportLocalRecovery(it, credential, sessionVaultKind ?: VaultKind.ORIGINAL) }
                 }
-                message = "Encrypted Vault recovery backup created and verified (${result.fileCount} item(s)). Keep the archive and your Vault password in a safe place."
+                backupRecoveryCode = result.recoveryCode
+                message = "Encrypted Vault recovery backup created and verified (${result.fileCount} item(s)). Save the recovery code shown on screen separately."
             } catch (failure: Exception) {
                 runCatching { context.contentResolver.delete(uri, null, null) }
                 error = failure.message ?: "Could not create the Vault recovery backup."
@@ -348,15 +351,21 @@ fun VaultScreen() {
         error = null
         scope.launch {
             try {
-                val opened = withContext(Dispatchers.IO) {
+                val restored = withContext(Dispatchers.IO) {
                     val input = context.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("Could not open the selected recovery archive.")
                     input.use { factory.restoreLocalRecovery(it, passphrase.copyOf(), VaultKind.ORIGINAL) }
-                    factory.openByPassword(passphrase.copyOf())
+                }
+                val opened = withContext(Dispatchers.IO) {
+                    factory.openByPassword(restored.vaultPassphrase.copyOf())
                 }
                 catalog = opened.catalog
                 sessionPassphrase?.fill('\u0000')
-                sessionPassphrase = passphrase.copyOf()
+                sessionPassphrase = restored.vaultPassphrase.copyOf()
+                if (restored.usedRecoveryCode) {
+                    recoveredVaultPassword = restored.vaultPassphrase.concatToString()
+                }
+                restored.vaultPassphrase.fill('\u0000')
                 sessionVaultKind = opened.kind
                 currentFolder = null
                 showRecycleBin = false
@@ -793,7 +802,7 @@ fun VaultScreen() {
                         onValueChange = { password = it },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Vault password") },
+                        label = { Text("Vault password or recovery code") },
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             IconButton(onClick = { showPassword = !showPassword }) {
@@ -829,13 +838,61 @@ fun VaultScreen() {
         )
     }
 
+    if (backupRecoveryCode != null) {
+        AlertDialog(
+            onDismissRequest = { backupRecoveryCode = null },
+            title = { Text("Save Your Vault Recovery Code") },
+            text = {
+                Column {
+                    Text("Keep this code somewhere separate from your phone and backup archive. It can recover your previous Vault password if you forget it. If you lose both the code and password, the encrypted backup cannot be opened.", color = VaultMuted, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(backupRecoveryCode!!, color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    context.getSystemService(android.content.ClipboardManager::class.java)
+                        ?.setPrimaryClip(android.content.ClipData.newPlainText("Vault recovery code", backupRecoveryCode))
+                    message = "Recovery code copied. Store it safely and separately from the backup."
+                }) { Text("Copy Code") }
+            },
+            dismissButton = {
+                TextButton(onClick = { backupRecoveryCode = null }) { Text("I Saved It") }
+            }
+        )
+    }
+
+    if (recoveredVaultPassword != null) {
+        AlertDialog(
+            onDismissRequest = { recoveredVaultPassword = null },
+            title = { Text("Previous Vault Password Recovered") },
+            text = {
+                Column {
+                    Text("Your previous Vault password was recovered using the recovery code. Save it securely; it is still the password used to unlock this Vault.", color = VaultMuted, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(recoveredVaultPassword!!, color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    context.getSystemService(android.content.ClipboardManager::class.java)
+                        ?.setPrimaryClip(android.content.ClipData.newPlainText("Recovered Vault password", recoveredVaultPassword))
+                    message = "Recovered Vault password copied. Store it safely."
+                }) { Text("Copy Password") }
+            },
+            dismissButton = {
+                TextButton(onClick = { recoveredVaultPassword = null }) { Text("Close") }
+            }
+        )
+    }
+
     if (showRecoveryPasswordDialog) {
         AlertDialog(
             onDismissRequest = { if (!busy) { showRecoveryPasswordDialog = false; pendingRecoveryUri = null; recoveryPassword = "" } },
             title = { Text("Restore Private Vault") },
             text = {
                 Column {
-                    Text("Enter the same Vault password used when this backup was created. Recovery verifies the encrypted catalogue and every file before installing anything.", color = VaultMuted, fontSize = 12.sp)
+                    Text("Enter your Vault password or the 32-character recovery code saved when you created the backup. Recovery verifies the encrypted catalogue and every file before installing anything.", color = VaultMuted, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = recoveryPassword,
