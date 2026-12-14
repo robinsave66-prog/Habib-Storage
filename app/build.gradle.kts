@@ -4,6 +4,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val telegramApiId = System.getenv("TELEGRAM_API_ID")?.toIntOrNull() ?: 0
+val telegramApiHash = System.getenv("TELEGRAM_API_HASH")
+    ?.trim()
+    ?.takeIf { it.matches(Regex("^[0-9a-fA-F]{32}$")) }
+    .orEmpty()
+
 android {
     namespace = "com.habib.storage"
     compileSdk = 35
@@ -14,6 +20,8 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "1.0.1"
+        buildConfigField("int", "TELEGRAM_API_ID", telegramApiId.toString())
+        buildConfigField("String", "TELEGRAM_API_HASH", "\"$telegramApiHash\"")
     }
 
     signingConfigs {
@@ -34,7 +42,7 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
