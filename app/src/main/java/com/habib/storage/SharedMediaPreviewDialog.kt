@@ -80,6 +80,7 @@ fun SharedMediaPreviewDialog(
     nextSource: PreviewMediaSource? = null,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    onRename: (() -> Unit)? = null,
     isInRecycleBin: Boolean = false,
     onRestore: (() -> Unit)? = null,
     onSwipeNext: (() -> Unit)? = null,
@@ -665,6 +666,11 @@ fun SharedMediaPreviewDialog(
                                     Text("More", color = Color.White, fontSize = 9.sp)
                                 }
                                 DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
+                                    if (onRename != null && !isInRecycleBin) DropdownMenuItem(
+                                        text = { Text("Rename") },
+                                        leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                        onClick = { moreExpanded = false; onRename() }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text("File information") },
                                         leadingIcon = { Icon(Icons.Default.Info, null) },
