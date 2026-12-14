@@ -425,7 +425,13 @@ internal fun DeviceGalleryScreen(
         if (!startInAlbums) {
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly) {
-                listOf("Photos", "Videos", "Audio", "Albums").forEach { tab ->
+                val availableTabs = when (vaultImportTargetFolder?.substringBefore('/')) {
+                    "Pictures" -> listOf("Photos", "Albums")
+                    "Videos" -> listOf("Videos", "Albums")
+                    "Audio" -> listOf("Audio", "Albums")
+                    else -> listOf("Photos", "Videos", "Audio", "Albums")
+                }
+                availableTabs.forEach { tab ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         TextButton(onClick = { selectedTab = tab; selectedAlbum = null }) {
                             Text(tab, fontSize = 14.sp,
@@ -511,6 +517,13 @@ internal fun DeviceGalleryScreen(
                 selectedTab == "Albums" && selectedAlbum == "__favorites__" -> favoriteMedia
                 selectedTab == "Albums" && selectedAlbum != null -> filteredMedia.filter { it.album == selectedAlbum }
                 else -> sortedVisibleMedia
+            }.filter { item ->
+                when (vaultImportTargetFolder?.substringBefore('/')) {
+                    "Pictures" -> !item.isVideo && !item.isAudio
+                    "Videos" -> item.isVideo
+                    "Audio" -> item.isAudio
+                    else -> true
+                }
             }
             if (selectionMode && (selectedTab != "Albums" || selectedAlbum != null)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
