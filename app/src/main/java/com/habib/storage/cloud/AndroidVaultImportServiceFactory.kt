@@ -16,6 +16,7 @@ import com.habib.storage.vault.VaultGalleryExportPolicy
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
 import com.habib.storage.vault.LocalVaultRecoveryArchive
+import com.habib.storage.vault.LocalVaultBackupScheduler
 import com.habib.storage.vault.VaultKind
 import com.habib.storage.vault.PendingVaultImportStore
 import java.io.InputStream
@@ -52,7 +53,12 @@ class AndroidVaultImportServiceFactory(context: Context) {
         return VaultImportService(
             stage = { input, passphrase -> stagedStore.store(input, passphrase) },
             register = { entry, stagedObject, passphrase ->
-                registrar.registerStagedFile(entry, stagedObject, passphrase)
+                val registered = registrar.registerStagedFile(entry, stagedObject, passphrase)
+                if (kind == VaultKind.ORIGINAL) {
+                    // Queue a local-only incremental snapshot after the encrypted catalogue commit.
+                    LocalVaultBackupScheduler.enqueue(appContext)
+                }
+                registered
             }
         )
     }
@@ -192,6 +198,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
             uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
         )
             .save(catalog, vaultPassphrase)
+        if (kind == VaultKind.ORIGINAL) {
+            // Includes rename, move, recycle-bin and folder metadata changes.
+            LocalVaultBackupScheduler.enqueue(appContext)
+        }
     }
 
     fun deleteLocalEncryptedObject(objectId: String, kind: VaultKind = VaultKind.ORIGINAL) {
