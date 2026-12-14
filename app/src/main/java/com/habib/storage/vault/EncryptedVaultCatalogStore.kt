@@ -1,10 +1,6 @@
 package com.habib.storage.vault
 
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.DataInputStream
-import java.io.DataOutputStream
-import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -12,8 +8,6 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.channels.FileChannel
 import java.io.FileOutputStream
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
@@ -381,13 +375,6 @@ class EncryptedVaultCatalogStore(
     }
 
     companion object {
-        private const val MAGIC = 0x48424331 // HBC1
-        private const val MIN_SUPPORTED_FORMAT_VERSION = 1
-        private const val FORMAT_VERSION = 5
-        private const val MAX_FILES = 100_000
-        private const val MAX_FOLDERS = 20_000
-        private const val MAX_DESTINATIONS_PER_FILE = 128
-        private const val MAX_STRING_BYTES = 1_048_576
         private const val MAX_CATALOG_FILE_BYTES = 128 * 1024 * 1024
         private val PROCESS_LOCKS = ConcurrentHashMap<String, ReentrantLock>()
     }
