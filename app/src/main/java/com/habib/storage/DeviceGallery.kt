@@ -63,6 +63,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -151,6 +153,11 @@ internal fun DeviceGalleryScreen(
     var showDeleteUnavailable by remember { mutableStateOf(false) }
     var pendingDeleteConfirmationTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     var pendingDeleteConfirmationAction by remember { mutableStateOf<String?>(null) }
+    var pendingRenameItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
+    var renameInput by remember { mutableStateOf("") }
+    var renameError by remember { mutableStateOf<String?>(null) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var pendingRenameAuthorization by remember { mutableStateOf<Pair<DeviceMediaItem, String>?>(null) }
     var pendingFolderItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var pendingFolderAction by remember { mutableStateOf<String?>(null) }
     var galleryActionMessage by remember { mutableStateOf<String?>(null) }
@@ -331,6 +338,48 @@ internal fun DeviceGalleryScreen(
                     "Could not request permanent deletion: ${it.message ?: "Unknown error"}"
                 }
             }
+        }
+    }
+
+    val renamePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingRenameAuthorization
+        pendingRenameAuthorization = null
+        if (pending != null && result.resultCode == Activity.RESULT_OK) {
+            val (item, newName) = pending
+            scope.launch {
+                val renamed = withContext(Dispatchers.IO) {
+                    runCatching { renameGalleryMediaItem(context, item, newName) }
+                }
+                renamed.onSuccess { actualName ->
+                    refreshKey++
+                    previewItems = previewItems.map { if (it.uri == item.uri) it.copy(name = actualName) else it }
+                    previewItem = previewItem?.let { if (it.uri == item.uri) it.copy(name = actualName) else it }
+                    galleryActionMessage = if (actualName == newName) {
+                        "Renamed successfully to $actualName."
+                    } else {
+                        "The storage provider saved the file as $actualName."
+                    }
+                }.onFailure {
+                    refreshKey++
+                    galleryActionMessage = "Could not verify or complete the rename: ${it.message ?: "Unknown error"}. The Gallery has been refreshed."
+                }
+            }
+        } else if (pending != null) {
+            galleryActionMessage = "Rename was not approved. The original file name is unchanged."
+        }
+    }
+    val requestRename: (DeviceMediaItem) -> Unit = { item ->
+        if (item.isTrashed) {
+            galleryActionMessage = "Restore this item before renaming it."
+        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            galleryActionMessage = "Renaming media requires Android 11 or newer on this device. No changes were made."
+        } else {
+            pendingRenameItem = item
+            renameInput = item.name
+            renameError = null
+            showRenameDialog = true
         }
     }
 
@@ -616,7 +665,11 @@ internal fun DeviceGalleryScreen(
                                 val key = item.mediaKey
                                 selectionMode = true
                                 selectedMediaKeys = selectedMediaKeys + key
-                            }
+                            },
+                            onRename = requestRename,
+                            onDelete = { item -> requestTrash(listOf(item)) },
+                            onRestore = { item -> requestRestore(listOf(item)) },
+                            onPermanentDelete = { item -> requestPermanentDelete(listOf(item)) }
                         )
                     }
                 }
@@ -686,7 +739,11 @@ internal fun DeviceGalleryScreen(
                                         val key = item.mediaKey
                                         selectionMode = true
                                         selectedMediaKeys = selectedMediaKeys + key
-                                    }
+                                    },
+                                    onRename = requestRename,
+                                    onDelete = { item -> requestTrash(listOf(item)) },
+                                    onRestore = { item -> requestRestore(listOf(item)) },
+                                    onPermanentDelete = { item -> requestPermanentDelete(listOf(item)) }
                                 )
                             }
                         }
@@ -807,6 +864,65 @@ internal fun DeviceGalleryScreen(
             confirmButton = { TextButton(onClick = { galleryActionMessage = null }) { Text("OK") } }
         )
     }
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showRenameDialog = false
+                pendingRenameItem = null
+                renameError = null
+            },
+            title = { Text("Rename file") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = renameInput,
+                        onValueChange = { renameInput = it; renameError = null },
+                        singleLine = true,
+                        label = { Text("File name") },
+                        supportingText = { Text("The original file extension will be preserved.") }
+                    )
+                    renameError?.let { Text(it, color = Color(0xFFB42318), fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val item = pendingRenameItem
+                    if (item != null) {
+                        val normalized = runCatching { normalizeGalleryRename(item.name, renameInput) }
+                        normalized.onFailure { renameError = it.message ?: "Invalid file name." }
+                        normalized.onSuccess { newName ->
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                                renameError = "Renaming media requires Android 11 or newer."
+                            } else {
+                                runCatching {
+                                    pendingRenameAuthorization = item to newName
+                                    val request = MediaStore.createWriteRequest(
+                                        context.contentResolver,
+                                        listOf(item.uri)
+                                    )
+                                    renamePermissionLauncher.launch(
+                                        IntentSenderRequest.Builder(request.intentSender).build()
+                                    )
+                                    showRenameDialog = false
+                                    pendingRenameItem = null
+                                }.onFailure {
+                                    pendingRenameAuthorization = null
+                                    renameError = "Could not request rename permission: ${it.message ?: "Unknown error"}"
+                                }
+                            }
+                        }
+                    }
+                }) { Text("Continue") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showRenameDialog = false
+                    pendingRenameItem = null
+                    renameError = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
     if (pendingDeleteConfirmationAction != null) {
         val isPermanent = pendingDeleteConfirmationAction == "permanent"
         AlertDialog(
@@ -864,6 +980,7 @@ internal fun DeviceGalleryScreen(
                 ?.let { PreviewMediaSource.UriSource(it.uri) },
             onDismiss = { previewItem = null },
             isInRecycleBin = item.isTrashed,
+            onRename = if (item.isTrashed) null else ({ requestRename(item) }),
             onDelete = {
                 if (item.isTrashed) requestPermanentDelete(listOf(item))
                 else requestTrash(listOf(item))
@@ -987,7 +1104,11 @@ private fun DeviceMediaGrid(
     selectionMode: Boolean,
     selectedKeys: Set<String>,
     onItemClick: (DeviceMediaItem) -> Unit,
-    onItemLongClick: (DeviceMediaItem) -> Unit
+    onItemLongClick: (DeviceMediaItem) -> Unit,
+    onRename: (DeviceMediaItem) -> Unit,
+    onDelete: (DeviceMediaItem) -> Unit,
+    onRestore: (DeviceMediaItem) -> Unit,
+    onPermanentDelete: (DeviceMediaItem) -> Unit
 ) {
     val context = LocalContext.current
     LazyVerticalGrid(
@@ -1011,6 +1132,7 @@ private fun DeviceMediaGrid(
             gridItems(monthItems, key = { it.mediaKey }) { item ->
                 val key = item.mediaKey
                 val selected = key in selectedKeys
+                var actionsExpanded by remember(item.uri) { mutableStateOf(false) }
                 Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp))
                     .background(Color(0xFFE8EEF7)).combinedClickable(
                         onClick = { onItemClick(item) },
@@ -1038,6 +1160,39 @@ private fun DeviceMediaGrid(
                         .clip(CircleShape).background(if (selected) Color(0xFF0866E8) else Color(0x99000000)),
                         contentAlignment = Alignment.Center) {
                         Text(if (selected) "✓" else "○", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    } else {
+                        Box(Modifier.align(Alignment.TopEnd).padding(3.dp)) {
+                            IconButton(
+                                onClick = { actionsExpanded = true },
+                                modifier = Modifier.size(30.dp).background(Color(0x99000000), CircleShape)
+                            ) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "File actions", tint = Color.White)
+                            }
+                            DropdownMenu(
+                                expanded = actionsExpanded,
+                                onDismissRequest = { actionsExpanded = false }
+                            ) {
+                                if (item.isTrashed) {
+                                    DropdownMenuItem(
+                                        text = { Text("Restore") },
+                                        onClick = { actionsExpanded = false; onRestore(item) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete permanently") },
+                                        onClick = { actionsExpanded = false; onPermanentDelete(item) }
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = { Text("Rename") },
+                                        onClick = { actionsExpanded = false; onRename(item) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete") },
+                                        onClick = { actionsExpanded = false; onDelete(item) }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1209,4 +1364,54 @@ private fun copyGalleryItemToFolder(
         runCatching { DocumentsContract.deleteDocument(resolver, target) }
         throw failure
     }
+}
+
+
+/**
+ * Validates a user-entered MediaStore display name without changing the file's type.
+ * Android MediaStore rename is only requested after explicit system write approval.
+ */
+internal fun normalizeGalleryRename(originalName: String, requestedName: String): String {
+    val cleanName = requestedName.trim()
+    require(cleanName.isNotEmpty()) { "File name cannot be empty." }
+    require(cleanName.length <= 255) { "File name must be 255 characters or fewer." }
+    require(cleanName != "." && cleanName != "..") { "This file name is not allowed." }
+    require(!cleanName.endsWith('.')) { "File name cannot end with a dot." }
+    require(cleanName.none { it == '/' || it == '\\' || it == '\u0000' || it.isISOControl() }) {
+        "File name cannot contain path separators or control characters."
+    }
+
+    val originalExtension = originalName.substringAfterLast('.', "")
+        .takeIf { originalName.contains('.') && it.isNotEmpty() }
+    if (originalExtension != null) {
+        val requestedExtension = cleanName.substringAfterLast('.', "")
+            .takeIf { cleanName.contains('.') && it.isNotEmpty() }
+        if (requestedExtension == null) return "$cleanName.$originalExtension"
+        require(requestedExtension.equals(originalExtension, ignoreCase = true)) {
+            "The original file extension .$originalExtension must be preserved."
+        }
+    }
+    return cleanName
+}
+
+private fun renameGalleryMediaItem(context: Context, item: DeviceMediaItem, newName: String): String {
+    check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        "MediaStore rename requires Android 11 or newer."
+    }
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, newName)
+    }
+    val updatedRows = resolver.update(item.uri, values, null, null)
+    check(updatedRows == 1) { "The media provider did not update the selected file." }
+    val actualName = resolver.query(
+        item.uri,
+        arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+        null,
+        null,
+        null
+    )?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    }
+    return actualName ?: throw IllegalStateException("The renamed file could not be verified.")
 }
