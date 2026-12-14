@@ -23,6 +23,8 @@ class AppLockRepository(context: Context) {
     fun isConfigured(): Boolean =
         preferences.contains(KEY_SALT) && preferences.contains(KEY_VERIFIER)
 
+    fun isDisabledByUser(): Boolean = preferences.getBoolean(KEY_DISABLED_BY_USER, false)
+
     /**
      * Creates App Lock and returns a high-entropy recovery code.
      * The caller must show this code once and ask the user to save it securely.
@@ -85,6 +87,7 @@ class AppLockRepository(context: Context) {
                 .remove(KEY_RECOVERY_SALT)
                 .remove(KEY_RECOVERY_VERIFIER)
                 .putBoolean(KEY_BIOMETRIC_ENABLED, false)
+                .putBoolean(KEY_DISABLED_BY_USER, true)
                 .commit()
             check(saved) { "Unable to disable App Lock securely." }
         } finally {
@@ -141,6 +144,7 @@ class AppLockRepository(context: Context) {
             val saved = preferences.edit()
                 .putString(KEY_SALT, encode(salt))
                 .putString(KEY_VERIFIER, encode(verifier))
+                .putBoolean(KEY_DISABLED_BY_USER, false)
                 .commit()
             check(saved) { "Unable to securely save the new App Lock password." }
         } finally {
@@ -240,6 +244,7 @@ class AppLockRepository(context: Context) {
         private const val KEY_RECOVERY_SALT = "recovery_salt_v1"
         private const val KEY_RECOVERY_VERIFIER = "recovery_verifier_v1"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled_v1"
+        private const val KEY_DISABLED_BY_USER = "disabled_by_user_v1"
         private const val APP_LOCK_CONTEXT = "HabibStorage/AppEntryLock/v1"
         private const val RECOVERY_CONTEXT = "HabibStorage/AppEntryLockRecovery/v1"
     }
