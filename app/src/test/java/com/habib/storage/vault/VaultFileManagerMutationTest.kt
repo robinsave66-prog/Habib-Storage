@@ -79,6 +79,52 @@ class VaultFileManagerMutationTest {
     }
 
     @Test
+    @Test
+    fun renamingFileChangesOnlyItsEncryptedCatalogNameAndRejectsDuplicates() {
+        val catalog = sampleCatalog()
+        val renamed = VaultCatalogMutations.renameFile(catalog, "photo-original", "holiday.png")
+        val file = renamed.files.single()
+        assertEquals("holiday.png", file.encryptedName)
+        assertEquals("Pictures", file.encryptedFolder)
+        assertEquals("shared-encrypted-object", file.localEncryptedObjectId)
+        assertEquals("photo-original", file.fileId)
+    }
+
+    @Test
+    fun renamingFileRejectsBlankPathLikeAndDuplicateNames() {
+        val sample = sampleCatalog()
+        val catalog = sample.copy(files = sample.files + sample.files.single().copy(
+            fileId = "other-file", encryptedName = "other.jpg"
+        ))
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.renameFile(catalog, "photo-original", " ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.renameFile(catalog, "photo-original", "../outside.jpg")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.renameFile(catalog, "photo-original", "OTHER.JPG")
+        }
+    }
+
+    @Test
+    fun recycleBinDeleteRetainsEncryptedObjectAndCloudCopyMetadata() {
+        val file = sampleCatalog().files.single().copy(
+            destinations = listOf(VaultDestinationCopy(
+                accountId = "cloud-1",
+                remoteObjectId = "remote-1",
+                status = VaultRemoteCopyStatus.VERIFIED,
+                actualRemoteSizeBytes = 100L,
+                lastVerifiedAtEpochMillis = 20L
+            ))
+        )
+        val deleted = VaultCatalogMutations.moveToRecycleBin(VaultCatalog(files = listOf(file)), file.fileId, 30L)
+        assertTrue(deleted.files.isEmpty())
+        assertEquals(file, deleted.recycleBin.single().file)
+        assertEquals("shared-encrypted-object", deleted.recycleBin.single().file.localEncryptedObjectId)
+        assertEquals("remote-1", deleted.recycleBin.single().file.destinations.single().remoteObjectId)
+    }
+
     fun encryptedCatalogRoundTripsUserCreatedFolderPaths() {
         val directory = Files.createTempDirectory("vault-folder-schema").toFile()
         try {
