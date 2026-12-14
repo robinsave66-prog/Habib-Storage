@@ -1,8 +1,18 @@
 package com.habib.storage.cloud
 
+import android.Manifest
+import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultCatalog
+import com.habib.storage.vault.VaultCatalogFile
+import com.habib.storage.vault.VaultGalleryExportPolicy
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
 import com.habib.storage.vault.VaultKind
@@ -182,6 +192,127 @@ class AndroidVaultImportServiceFactory(context: Context) {
     fun deleteLocalEncryptedObject(objectId: String, kind: VaultKind = VaultKind.ORIGINAL) {
         VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
             .deleteObject(objectId)
+    }
+
+    /**
+     * Copies one authenticated Vault media object into the matching public media collection.
+     * The Vault catalogue and encrypted source object are never changed by this operation.
+     */
+    fun copyToGallery(
+        file: VaultCatalogFile,
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
+    ): Uri {
+        try {
+            val objectId = file.localEncryptedObjectId
+                ?: throw IllegalStateException("This file has no local encrypted copy to export.")
+            val mimeType = VaultGalleryExportPolicy.resolveMimeType(file.encryptedMimeType, file.encryptedName)
+                ?: throw IllegalArgumentException("Only image, video, and audio files can be copied to Gallery.")
+            val mediaKind = VaultGalleryExportPolicy.mediaKind(mimeType)
+                ?: throw IllegalArgumentException("Only image, video, and audio files can be copied to Gallery.")
+            val displayName = VaultGalleryExportPolicy.safeDisplayName(file.encryptedName)
+            val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val collection = when (mediaKind) {
+                    com.habib.storage.vault.VaultGalleryMediaKind.IMAGE ->
+                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    com.habib.storage.vault.VaultGalleryMediaKind.VIDEO ->
+                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    com.habib.storage.vault.VaultGalleryMediaKind.AUDIO ->
+                        MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                    put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        "${mediaKind.publicDirectory}/Habib Storage"
+                    )
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = appContext.contentResolver.insert(collection, values)
+                    ?: throw IllegalStateException("Android could not create the Gallery copy.")
+                try {
+                    val output = appContext.contentResolver.openOutputStream(uri, "w")
+                        ?: throw IllegalStateException("Android could not open the Gallery copy for writing.")
+                    output.use { destination ->
+                        staged.openEncrypted(objectId).use { encrypted ->
+                            VaultFileCrypto().decrypt(encrypted, destination, vaultPassphrase.copyOf())
+                        }
+                    }
+                    val actualSize = appContext.contentResolver.query(
+                        uri,
+                        arrayOf(MediaStore.MediaColumns.SIZE),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getLong(0) else -1L
+                    } ?: -1L
+                    if (actualSize != file.originalSizeBytes) {
+                        throw IllegalStateException("The Gallery copy size could not be verified; the Vault original was kept.")
+                    }
+                    val published = ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    }
+                    if (appContext.contentResolver.update(uri, published, null, null) <= 0) {
+                        throw IllegalStateException("The Gallery copy could not be published.")
+                    }
+                    return uri
+                } catch (failure: Exception) {
+                    runCatching { appContext.contentResolver.delete(uri, null, null) }
+                    throw failure
+                }
+            }
+
+            if (appContext.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                throw SecurityException("Allow storage access to copy media to Gallery on Android 8 or 9.")
+            }
+            val publicRoot = Environment.getExternalStoragePublicDirectory(mediaKind.publicDirectory)
+            val directory = File(publicRoot, "Habib Storage")
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw IllegalStateException("Unable to create the public media folder.")
+            }
+            check(directory.isDirectory && directory.canonicalFile.parentFile == publicRoot.canonicalFile) {
+                "The public media folder is not a safe directory."
+            }
+            val dot = displayName.lastIndexOf('.')
+            val base = if (dot > 0) displayName.substring(0, dot) else displayName
+            val extension = if (dot > 0) displayName.substring(dot) else ""
+            var destination = File(directory, displayName)
+            var suffix = 2
+            while (destination.exists()) {
+                destination = File(directory, "$base ($suffix)$extension")
+                suffix++
+                check(suffix < 10_000) { "Unable to choose a unique Gallery filename." }
+            }
+            try {
+                FileOutputStream(destination).use { output ->
+                    staged.openEncrypted(objectId).use { encrypted ->
+                        VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                    }
+                    output.fd.sync()
+                }
+                if (destination.length() != file.originalSizeBytes) {
+                    throw IllegalStateException("The Gallery copy size could not be verified; the Vault original was kept.")
+                }
+                MediaScannerConnection.scanFile(
+                    appContext,
+                    arrayOf(destination.absolutePath),
+                    arrayOf(mimeType),
+                    null
+                )
+                return Uri.fromFile(destination)
+            } catch (failure: Exception) {
+                destination.delete()
+                throw failure
+            }
+        } finally {
+            vaultPassphrase.fill('\u0000')
+        }
     }
 
     fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile

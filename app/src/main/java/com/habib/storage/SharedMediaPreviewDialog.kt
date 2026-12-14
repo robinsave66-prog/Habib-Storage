@@ -91,6 +91,7 @@ fun SharedMediaPreviewDialog(
     isFavorite: Boolean = false,
     onEdit: (() -> Unit)? = null,
     onCopy: (() -> Unit)? = null,
+    onCopyToGallery: (() -> Unit)? = null,
     onMove: (() -> Unit)? = null,
     onHide: (() -> Unit)? = null,
     onWallpaper: (() -> Unit)? = null,
@@ -685,6 +686,11 @@ fun SharedMediaPreviewDialog(
                                         text = { Text("Copy") },
                                         leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
                                         onClick = { moreExpanded = false; onCopy() }
+                                    )
+                                    if (onCopyToGallery != null && (isImage || isVideo || isAudio)) DropdownMenuItem(
+                                        text = { Text("Copy to Gallery") },
+                                        leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                                        onClick = { moreExpanded = false; onCopyToGallery() }
                                     )
                                     if (onMove != null) DropdownMenuItem(
                                         text = { Text("Move") },
