@@ -269,6 +269,21 @@ object VaultCatalogMutations {
         return candidates - retained
     }
 
+    /**
+     * Returns the encrypted object ID that becomes unreferenced after removing one active entry.
+     * Remaining active files and all Recycle Bin entries keep shared objects alive.
+     */
+    fun orphanedLocalEncryptedObjectIdsAfterActiveRemoval(catalog: VaultCatalog, fileId: String): Set<String> {
+        val removed = catalog.files.singleOrNull { it.fileId == fileId }
+            ?: throw IllegalArgumentException("Vault file does not exist.")
+        val candidate = removed.localEncryptedObjectId ?: return emptySet()
+        val retained = (
+            catalog.files.filterNot { it.fileId == fileId }.mapNotNull { it.localEncryptedObjectId } +
+                catalog.recycleBin.mapNotNull { it.file.localEncryptedObjectId }
+            ).toSet()
+        return if (candidate in retained) emptySet() else setOf(candidate)
+    }
+
     /** Removes the local Vault entry; callers must separately retain shared objects and complete remote deletions first. */
     fun removeLocalEntry(catalog: VaultCatalog, fileId: String): VaultCatalog =
         catalog.copy(files = catalog.files.filterNot { it.fileId == fileId })
