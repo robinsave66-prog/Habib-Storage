@@ -157,10 +157,10 @@ class VaultRecycleBinCatalogTest {
 
         val remaining = VaultCatalogMutations.removeFromRecycleBin(catalog, "deleted-unique")
         assertEquals(listOf("deleted-copy"), remaining.recycleBin.map { it.file.fileId })
-        assertEquals(setOf("shared-object"), VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterRecycleBinRemoval(
+        assertTrue(VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterRecycleBinRemoval(
             catalog.copy(recycleBin = listOf(VaultRecycleBinEntry(deletedShared, null, 2L))),
             setOf("deleted-copy")
-        ))
+        ).isEmpty())
     }
 
     @Test
