@@ -2,6 +2,7 @@ package com.habib.storage
 
 import android.Manifest
 import android.net.Uri
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.app.Activity
 import android.content.ContentUris
@@ -67,6 +68,10 @@ import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultCatalogMutations
 import com.habib.storage.vault.VaultKind
+import com.habib.storage.vault.LocalVaultBackupConfiguration
+import com.habib.storage.vault.LocalVaultBackupScheduler
+import com.habib.storage.vault.LocalVaultBackupStatus
+import com.habib.storage.vault.LocalVaultIncrementalBackupStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -137,6 +142,8 @@ fun VaultScreen() {
     var fakePasswordConfirmation by remember { mutableStateOf("") }
     var showFakePassword by remember { mutableStateOf(false) }
     var pendingRecoveryUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingRecoveryIsLocalFolder by remember { mutableStateOf(false) }
+    var localBackupState by remember { mutableStateOf(LocalVaultBackupStatus(context).state()) }
     var showRecoveryPasswordDialog by remember { mutableStateOf(false) }
     var recoveryPassword by remember { mutableStateOf("") }
     var backupRecoveryCode by remember { mutableStateOf<String?>(null) }
@@ -349,13 +356,19 @@ fun VaultScreen() {
     fun restoreLocalVault(uri: Uri, passphrase: CharArray) {
         busy = true
         error = null
+        val enteredCredential = passphrase.copyOf()
         scope.launch {
             var restoredPassphrase: CharArray? = null
             try {
+                val restoreFromLocalFolder = pendingRecoveryIsLocalFolder
                 val restored = withContext(Dispatchers.IO) {
-                    val input = context.contentResolver.openInputStream(uri)
-                        ?: throw IllegalStateException("Could not open the selected recovery archive.")
-                    input.use { factory.restoreLocalRecovery(it, passphrase.copyOf(), VaultKind.ORIGINAL) }
+                    if (restoreFromLocalFolder) {
+                        LocalVaultIncrementalBackupStore(context).restore(uri, passphrase.copyOf())
+                    } else {
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: throw IllegalStateException("Could not open the selected recovery archive.")
+                        input.use { factory.restoreLocalRecovery(it, passphrase.copyOf(), VaultKind.ORIGINAL) }
+                    }
                 }
                 restoredPassphrase = restored.vaultPassphrase
                 val opened = withContext(Dispatchers.IO) {
@@ -367,20 +380,33 @@ fun VaultScreen() {
                 if (restored.usedRecoveryCode) {
                     recoveredVaultPassword = restored.vaultPassphrase.concatToString()
                 }
+                if (restoreFromLocalFolder && restored.usedRecoveryCode) {
+                    LocalVaultBackupConfiguration(context).configureWithRecoveryCode(
+                        uri, restored.vaultPassphrase.copyOf(), enteredCredential.copyOf()
+                    )
+                    LocalVaultBackupScheduler.enqueue(context)
+                    localBackupState = LocalVaultBackupStatus(context).state()
+                }
                 sessionVaultKind = opened.kind
                 currentFolder = null
                 showRecycleBin = false
                 connectedCloudAccounts = runCatching {
                     SharedPreferencesCloudAccountRepository(context).getAccounts()
                 }.getOrDefault(emptyList())
-                message = "Vault recovery completed. The encrypted catalogue and all local files passed authentication checks."
+                message = if (restoreFromLocalFolder && restored.usedRecoveryCode) {
+                    "Local Vault recovery completed. Automatic incremental backup has been reconnected to this phone folder."
+                } else {
+                    "Vault recovery completed. All local files passed authentication checks. Select a new local backup folder to resume automatic backup."
+                }
                 pendingRecoveryUri = null
+                pendingRecoveryIsLocalFolder = false
                 recoveryPassword = ""
                 showRecoveryPasswordDialog = false
             } catch (failure: Exception) {
                 error = failure.message ?: "Vault recovery failed. Existing Vault data was not overwritten."
             } finally {
                 restoredPassphrase?.fill('\u0000')
+                enteredCredential.fill('\u0000')
                 passphrase.fill('\u0000')
                 busy = false
             }
@@ -551,13 +577,28 @@ fun VaultScreen() {
     ) { treeUri ->
         if (treeUri != null) {
             scope.launch {
+                val credential = sessionPassphrase?.copyOf()
                 try {
-                    val archiveUri = withContext(Dispatchers.IO) {
-                        createRecoveryArchiveDocument(treeUri)
+                    require(sessionVaultKind == VaultKind.ORIGINAL) {
+                        "Automatic local backup is available only for the Original Vault."
                     }
-                    exportLocalVault(archiveUri)
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                    val recoveryCode = withContext(Dispatchers.IO) {
+                        LocalVaultBackupConfiguration(context).configure(
+                            treeUri,
+                            credential ?: throw IllegalStateException("Unlock the Original Vault first.")
+                        )
+                    }
+                    backupRecoveryCode = recoveryCode
+                    LocalVaultBackupScheduler.enqueue(context)
+                    localBackupState = LocalVaultBackupStatus(context).state()
+                    message = "Automatic phone-local incremental backup is set up. Save this Recovery Code separately."
                 } catch (failure: Exception) {
-                    error = failure.message ?: "Could not create the Habib Storage backup folder."
+                    credential?.fill('\u0000')
+                    error = failure.message ?: "Could not configure automatic phone-local backup."
                 }
             }
         }
@@ -568,8 +609,27 @@ fun VaultScreen() {
     ) { uri ->
         if (uri != null) {
             pendingRecoveryUri = uri
+            pendingRecoveryIsLocalFolder = false
             recoveryPassword = ""
             showRecoveryPasswordDialog = true
+        }
+    }
+    val localRecoveryFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+                pendingRecoveryUri = uri
+                pendingRecoveryIsLocalFolder = true
+                recoveryPassword = ""
+                showRecoveryPasswordDialog = true
+            } catch (failure: Exception) {
+                error = failure.message ?: "Could not access the selected phone-local backup folder."
+            }
         }
     }
 
@@ -890,7 +950,7 @@ fun VaultScreen() {
 
     if (showRecoveryPasswordDialog) {
         AlertDialog(
-            onDismissRequest = { if (!busy) { showRecoveryPasswordDialog = false; pendingRecoveryUri = null; recoveryPassword = "" } },
+            onDismissRequest = { if (!busy) { showRecoveryPasswordDialog = false; pendingRecoveryUri = null; pendingRecoveryIsLocalFolder = false; recoveryPassword = "" } },
             title = { Text("Restore Private Vault") },
             text = {
                 Column {
@@ -922,6 +982,7 @@ fun VaultScreen() {
                 TextButton(enabled = !busy, onClick = {
                     showRecoveryPasswordDialog = false
                     pendingRecoveryUri = null
+                    pendingRecoveryIsLocalFolder = false
                     recoveryPassword = ""
                 }) { Text("Cancel") }
             }
@@ -1058,9 +1119,27 @@ fun VaultScreen() {
                 if (!showRecycleBin) {
                     TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
                     if (sessionVaultKind == VaultKind.ORIGINAL) {
-                        TextButton(onClick = { recoveryBackupLauncher.launch(null) }, enabled = !busy) { Text("Backup", color = Color.White) }
+                        TextButton(onClick = { recoveryBackupLauncher.launch(null) }, enabled = !busy) {
+                            Text(
+                                if (LocalVaultBackupConfiguration(context).isConfigured()) "Change Auto Backup Folder" else "Set Up Auto Backup",
+                                color = Color.White
+                            )
+                        }
                     }
                 }
+            }
+            if (sessionVaultKind == VaultKind.ORIGINAL) {
+                Text(
+                    "Phone-local automatic backup: " + when (localBackupState) {
+                        LocalVaultBackupStatus.STATE_PENDING -> "Pending"
+                        LocalVaultBackupStatus.STATE_RUNNING -> "Backing up"
+                        LocalVaultBackupStatus.STATE_UP_TO_DATE -> "Up to date"
+                        LocalVaultBackupStatus.STATE_ERROR -> "Backup error"
+                        else -> "Not configured"
+                    },
+                    color = Color.White.copy(alpha = .82f),
+                    fontSize = 11.sp
+                )
             }
             Spacer(Modifier.height(8.dp))
             if (showRecycleBin) {
