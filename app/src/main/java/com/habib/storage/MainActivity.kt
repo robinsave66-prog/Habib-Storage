@@ -80,6 +80,7 @@ import com.habib.storage.cloud.BackupDestinationRepository
 import com.habib.storage.cloud.BackupSettings
 import com.habib.storage.cloud.BackupSettingsRepository
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
+import com.habib.storage.telegram.TelegramAccountScreen
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
@@ -461,17 +462,26 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             }
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
-                when (page) {
-                    "Home" -> HomeScreen { navigateTo(it) }
-                    "Gallery" -> GalleryScreen(isAppLocked)
-                    "Folders" -> FoldersScreen(isAppLocked)
-                    "Backup" -> BackupScreen { navigateTo(it) }
-                    "Settings" -> SettingsScreen { navigateTo(it) }
-                    "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
-                    "Cloud Accounts" -> CloudAccountsScreen()
-                    "Cloud Download Location" -> CloudDownloadLocationScreen()
-                    "Upload Manager" -> UploadScreen()
-                    "Private Vault" -> VaultScreen()
+                when {
+                    page == "Home" -> HomeScreen { navigateTo(it) }
+                    page == "Gallery" -> GalleryScreen(isAppLocked)
+                    page == "Folders" -> FoldersScreen(isAppLocked)
+                    page == "Backup" -> BackupScreen { navigateTo(it) }
+                    page == "Settings" -> SettingsScreen { navigateTo(it) }
+                    page == "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
+                    page == "Cloud Accounts" -> CloudAccountsScreen(onOpenTelegram = { accountId -> navigateTo("Telegram Account:$accountId") })
+                    page.startsWith("Telegram Account:") -> TelegramAccountScreen(
+                        accountId = page.substringAfter("Telegram Account:"),
+                        onBack = {
+                            if (backStack.size > 1) {
+                                backStack.removeAt(backStack.lastIndex)
+                                page = backStack.last()
+                            } else navigateTo("Cloud Accounts")
+                        }
+                    )
+                    page == "Cloud Download Location" -> CloudDownloadLocationScreen()
+                    page == "Upload Manager" -> UploadScreen()
+                    page == "Private Vault" -> VaultScreen()
                     else -> HomeScreen { navigateTo(it) }
                 }
             }
@@ -1108,7 +1118,7 @@ private fun BrandIcon(brand: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun CloudAccountsScreen() {
+private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
     val context = LocalContext.current
     val repository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     var accounts by remember { mutableStateOf(repository.getAccounts()) }
@@ -1208,6 +1218,11 @@ private fun CloudAccountsScreen() {
                                 }
                                 Text(status, color = if (account.connectionState == CloudConnectionState.CONNECTED) Green else Muted, fontSize = 11.sp)
                                 Text(if (account.enabled) "Destination enabled" else "Destination disabled", color = Muted, fontSize = 10.sp)
+                            }
+                            if (account.provider == CloudProvider.TELEGRAM) {
+                                TextButton(onClick = { onOpenTelegram(account.id) }) {
+                                    Text(if (account.connectionState == CloudConnectionState.CONNECTED) "Manage" else "Sign in")
+                                }
                             }
                             Switch(
                                 checked = account.enabled,
