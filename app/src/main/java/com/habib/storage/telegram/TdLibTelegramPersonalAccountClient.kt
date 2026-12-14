@@ -54,6 +54,7 @@ class TdLibTelegramPersonalAccountClient(
         apiCredentials = credentials
         sessionLocation = location
         parametersSubmitted = false
+        termsOfServiceRequired = false
 
         val root = appContext.filesDir.canonicalFile
         val databaseDirectory = safeSessionDirectory(root, location.databaseDirectoryName)
@@ -142,6 +143,7 @@ class TdLibTelegramPersonalAccountClient(
         // TDLib transitions this client back to an unauthenticated state; keep it alive
         // so the UI can observe that transition and start a fresh login if desired.
         sendRequest(TdApi.LogOut())
+        termsOfServiceRequired = false
     }
 
     override fun close() {
