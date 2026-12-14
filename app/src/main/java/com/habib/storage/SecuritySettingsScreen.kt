@@ -47,6 +47,8 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
     var biometricEnabled by remember { mutableStateOf(repository.isBiometricEnabled()) }
     var showChangeDialog by remember { mutableStateOf(false) }
     var showDisableDialog by remember { mutableStateOf(false) }
+    var showEnableDialog by remember { mutableStateOf(false) }
+    var recoveryCode by remember { mutableStateOf<String?>(null) }
     var current by remember { mutableStateOf("") }
     var next by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
@@ -109,7 +111,8 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                         })
                     }
                 } else {
-                    Text("Set up App Lock again from the app's first screen to protect access.", fontSize = 11.sp)
+                    Text("App Lock is off. You can enable it again with a new password.", fontSize = 11.sp)
+                    TextButton(enabled = !busy, onClick = { showEnableDialog = true }) { Text("Enable App Lock") }
                 }
             }
         }
@@ -147,6 +150,51 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                 }) { Text("Change Password") }
             },
             dismissButton = { TextButton(enabled = !busy, onClick = { showChangeDialog = false; current = ""; next = ""; confirmation = "" }) { Text("Cancel") } }
+        )
+    }
+
+    if (showEnableDialog) {
+        AlertDialog(onDismissRequest = { if (!busy) { showEnableDialog = false; next = ""; confirmation = "" } },
+            title = { Text("Enable App Lock") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Create a new App Lock password. A one-time recovery code will be shown after setup.")
+                    OutlinedTextField(next, { next = it }, label = { Text("New App password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(confirmation, { confirmation = it }, label = { Text("Confirm password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && next.length >= 6 && next == confirmation, onClick = {
+                    busy = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { repository.setup(next.toCharArray(), confirmation.toCharArray()) }
+                        }
+                        busy = false
+                        result.onSuccess {
+                            appLockEnabled = true
+                            recoveryCode = it
+                            showEnableDialog = false
+                            next = ""; confirmation = ""
+                            onAppLockDisabled()
+                        }.onFailure { message = it.message ?: "App Lock could not be enabled." }
+                    }
+                }) { Text("Enable") }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { showEnableDialog = false; next = ""; confirmation = "" }) { Text("Cancel") } }
+        )
+    }
+
+    if (recoveryCode != null) {
+        AlertDialog(onDismissRequest = { recoveryCode = null },
+            title = { Text("Save App Lock Recovery Code") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Keep this code somewhere private. It can recover App Lock only and cannot open Private Vault.")
+                    Text(recoveryCode!!, fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = { TextButton(onClick = { recoveryCode = null }) { Text("I saved it") } }
         )
     }
 
