@@ -59,6 +59,9 @@ import kotlinx.coroutines.sync.withPermit
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Observer
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.CloudAccount
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
@@ -144,6 +147,25 @@ fun VaultScreen() {
     var pendingRecoveryUri by remember { mutableStateOf<Uri?>(null) }
     var pendingRecoveryIsLocalFolder by remember { mutableStateOf(false) }
     var localBackupState by remember { mutableStateOf(LocalVaultBackupStatus(context).state()) }
+    val localBackupWork = remember(context) {
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkLiveData(
+            "habib_storage_original_vault_local_incremental_backup"
+        )
+    }
+    DisposableEffect(localBackupWork) {
+        val observer = Observer<List<WorkInfo>> { workInfos ->
+            val latest = workInfos.lastOrNull()
+            localBackupState = when (latest?.state) {
+                WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> LocalVaultBackupStatus.STATE_PENDING
+                WorkInfo.State.RUNNING -> LocalVaultBackupStatus.STATE_RUNNING
+                WorkInfo.State.SUCCEEDED -> LocalVaultBackupStatus.STATE_UP_TO_DATE
+                WorkInfo.State.FAILED -> LocalVaultBackupStatus.STATE_ERROR
+                else -> LocalVaultBackupStatus(context).state()
+            }
+        }
+        localBackupWork.observeForever(observer)
+        onDispose { localBackupWork.removeObserver(observer) }
+    }
     var showRecoveryPasswordDialog by remember { mutableStateOf(false) }
     var recoveryPassword by remember { mutableStateOf("") }
     var backupRecoveryCode by remember { mutableStateOf<String?>(null) }
