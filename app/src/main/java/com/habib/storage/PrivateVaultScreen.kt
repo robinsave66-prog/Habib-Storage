@@ -93,6 +93,8 @@ fun VaultScreen() {
     var fileToRename by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var renamedFileName by remember { mutableStateOf("") }
     var folderToDelete by remember { mutableStateOf<String?>(null) }
+    var folderToRename by remember { mutableStateOf<String?>(null) }
+    var renamedFolderName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -651,7 +653,11 @@ fun VaultScreen() {
                                     Icon(Icons.Default.Add, null); Text("Add")
                                 }
                                 if (folder !in VaultCatalog.DEFAULT_FOLDERS) {
-                                    TextButton(onClick = { folderToDelete = folder }) { Text("Delete") }
+                                    TextButton(onClick = {
+                                        folderToRename = folder
+                                        renamedFolderName = folder.substringAfterLast('/')
+                                    }, enabled = !busy) { Text("Rename") }
+                                    TextButton(onClick = { folderToDelete = folder }, enabled = !busy) { Text("Delete") }
                                 }
                             }
                         }
@@ -710,7 +716,11 @@ fun VaultScreen() {
                                 Icon(Icons.Default.FolderOpen, null, tint = VaultBlue)
                                 Spacer(Modifier.width(10.dp))
                                 Text(child.substringAfterLast('/'), color = VaultInk, modifier = Modifier.weight(1f).clickable { currentFolder = child })
-                                TextButton(onClick = { folderToDelete = child }) { Text("Delete") }
+                                TextButton(onClick = {
+                                    folderToRename = child
+                                    renamedFolderName = child.substringAfterLast('/')
+                                }, enabled = !busy) { Text("Rename") }
+                                TextButton(onClick = { folderToDelete = child }, enabled = !busy) { Text("Delete") }
                             }
                         }
                     }
@@ -836,19 +846,57 @@ fun VaultScreen() {
             )
         }
 
+        folderToRename?.let { selected ->
+            AlertDialog(
+                onDismissRequest = { folderToRename = null; renamedFolderName = "" },
+                title = { Text("Rename folder") },
+                text = {
+                    Column {
+                        Text("Rename \${selected.substringAfterLast('/')} and keep all files and subfolders inside it.")
+                        OutlinedTextField(
+                            value = renamedFolderName,
+                            onValueChange = { renamedFolderName = it },
+                            label = { Text("Folder name") },
+                            singleLine = true,
+                            enabled = !busy
+                        )
+                    }
+                },
+                confirmButton = { TextButton(
+                    enabled = !busy && renamedFolderName.trim().isNotEmpty(),
+                    onClick = {
+                        try {
+                            val updated = VaultCatalogMutations.renameFolder(catalog!!, selected, renamedFolderName)
+                            persistCatalog(updated, "Folder renamed.")
+                            folderToRename = null
+                            renamedFolderName = ""
+                        } catch (failure: Exception) {
+                            error = failure.message ?: "Could not rename folder."
+                        }
+                    }
+                ) { Text("Save") } },
+                dismissButton = { TextButton(onClick = {
+                    folderToRename = null
+                    renamedFolderName = ""
+                }) { Text("Cancel") } }
+            )
+        }
+
         folderToDelete?.let { selected ->
             AlertDialog(
                 onDismissRequest = { folderToDelete = null },
-                title = { Text("Delete folder?") },
-                text = { Text("Only empty folders can be deleted. Move or delete files and subfolders first.") },
-                confirmButton = { TextButton(onClick = {
+                title = { Text("Delete folder tree?") },
+                text = { Text("This removes the selected folder and its empty subfolders only. If any file or Recycle Bin item exists anywhere inside, deletion is blocked and your data stays safe.") },
+                confirmButton = { TextButton(enabled = !busy, onClick = {
                     try {
-                        val updated = VaultCatalogMutations.deleteFolder(catalog!!, selected, false)
-                        persistCatalog(updated, "Folder deleted.")
-                    } catch (failure: Exception) { error = failure.message ?: "Folder is not empty." }
+                        val updated = VaultCatalogMutations.deleteFolder(catalog!!, selected, true)
+                        persistCatalog(updated, "Empty folder tree deleted.")
+                    } catch (failure: Exception) {
+                        error = failure.message ?: "Could not delete folder."
+                    }
                     folderToDelete = null
                 }) { Text("Delete") } },
-                dismissButton = { TextButton(onClick = { folderToDelete = null }) { Text("Cancel") } }
+                dismissButton = { TextButton(enabled = !busy, onClick = { folderToDelete = null }) { Text("Cancel") } }
             )
         }
 
