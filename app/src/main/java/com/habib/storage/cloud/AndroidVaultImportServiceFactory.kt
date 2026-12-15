@@ -171,7 +171,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
             try {
                 OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
             } finally {
-                currentPassphrase.fill('\\u0000')
+                currentPassphrase.fill('\u0000')
             }
 
             return try {
@@ -189,7 +189,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 warning
             }
         } finally {
-            backupPassword.fill('\\u0000')
+            backupPassword.fill('\u0000')
         }
     }
 
