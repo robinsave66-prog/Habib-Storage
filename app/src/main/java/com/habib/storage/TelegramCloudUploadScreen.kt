@@ -57,6 +57,7 @@ import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudFileUploadService
 import com.habib.storage.cloud.TelegramCloudUploadResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -257,26 +258,33 @@ internal fun TelegramCloudUploadScreen() {
                     scope.launch {
                         val collected = mutableListOf<TelegramCloudUploadResult>()
                         var failure: String? = null
-                        for ((index, file) in filesToUpload.withIndex()) {
-                            progress = "Encrypting and uploading file ${index + 1} of ${filesToUpload.size}…"
-                            try {
-                                val fileResults = uploadService.upload(
-                                    sourceUri = file.uri,
-                                    selectedAccountIds = destinations,
-                                    password = credential.toCharArray(),
-                                    onProgress = { update ->
-                                        scope.launch(Dispatchers.Main) { progress = update }
-                                    }
-                                )
-                                collected += fileResults
-                            } catch (error: Exception) {
-                                failure = error.message ?: "Upload could not be completed."
-                                break
+                        try {
+                            for ((index, file) in filesToUpload.withIndex()) {
+                                progress = "Encrypting and uploading file ${index + 1} of ${filesToUpload.size}…"
+                                try {
+                                    val fileResults = uploadService.upload(
+                                        sourceUri = file.uri,
+                                        selectedAccountIds = destinations,
+                                        password = credential.toCharArray(),
+                                        onProgress = { update ->
+                                            scope.launch(Dispatchers.Main) { progress = update }
+                                        }
+                                    )
+                                    collected += fileResults
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    failure = error.message ?: "Upload could not be completed."
+                                    break
+                                }
                             }
+                        } finally {
+                            // Do not retain the entered Vault credential after an upload attempt.
+                            password = ""
+                            progress = null
+                            uploading = false
                         }
                         results = collected
-                        progress = null
-                        uploading = false
                         message = failure ?: if (collected.isNotEmpty() && collected.all { it.success }) {
                             "All selected files were uploaded and verified."
                         } else if (collected.isEmpty()) {

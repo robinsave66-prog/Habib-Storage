@@ -2,7 +2,6 @@ package com.habib.storage.cloud
 
 import android.content.Context
 import android.net.Uri
-import com.habib.storage.vault.VaultKind
 import com.habib.storage.telegram.TelegramApiCredentials
 import com.habib.storage.telegram.TelegramSessionLocation
 import com.habib.storage.telegram.TelegramTdLibSessionRegistry
@@ -10,6 +9,7 @@ import com.habib.storage.vault.VaultFileCrypto
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -170,6 +170,8 @@ class TelegramCloudFileUploadService(context: Context) {
                             success = true,
                             message = "Encrypted copy uploaded and verified."
                         )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
                     } catch (error: Exception) {
                         TelegramCloudUploadResult(
                             accountId = account.id,
