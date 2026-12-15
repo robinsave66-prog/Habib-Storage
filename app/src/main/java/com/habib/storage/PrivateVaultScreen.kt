@@ -1444,11 +1444,11 @@ fun VaultScreen() {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Restore from older recovery ZIP") }
                         if (connectedTelegramAccounts.isNotEmpty()) {
-                            OutlinedButton(
-                                onClick = { findTelegramVaultBackups() },
-                                enabled = !busy,
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("Find & Restore from Telegram") }
+                            Text(
+                                "Telegram checks for an old Vault backup automatically the first time each account connects. Open that Telegram account to continue a pending recovery.",
+                                color = VaultMuted,
+                                fontSize = 12.sp
+                            )
                             Spacer(Modifier.height(8.dp))
                         }
                         Spacer(Modifier.height(12.dp))
