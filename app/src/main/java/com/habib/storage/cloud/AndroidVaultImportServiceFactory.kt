@@ -174,10 +174,14 @@ class AndroidVaultImportServiceFactory(context: Context) {
         }
 
         return try {
-            LocalVaultBackupConfiguration(appContext)
-                .updateVaultPasswordAfterRotation(backupPassword)
-            LocalVaultBackupScheduler.enqueue(appContext)
-            null
+            val configuration = LocalVaultBackupConfiguration(appContext)
+            if (!configuration.isConfigured()) {
+                "Automatic local backup is not configured. Choose a phone-local Internal storage or SD card folder to enable it."
+            } else {
+                configuration.updateVaultPasswordAfterRotation(backupPassword)
+                LocalVaultBackupScheduler.enqueue(appContext)
+                null
+            }
         } catch (failure: Exception) {
             val warning = "Vault password changed, but local backup refresh failed. Keep the app data and reconfigure/repair local backup before relying on recovery. ${failure.message ?: "Unknown backup error."}"
             runCatching { LocalVaultBackupStatus(appContext).markFailure(warning) }
