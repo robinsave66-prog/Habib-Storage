@@ -42,11 +42,11 @@ class LocalVaultIncrementalBackupManifestTest {
         )
         val decoded = store.decodeManifest(encoded)
 
-        assertEquals(2, decoded.objects.size.coerceAtMost(2)) // format marker is asserted by successful v2 decoding
+        assertEquals(1, decoded.objects.size)
         assertEquals(recoveryName, decoded.recoveryName)
         assertEquals(authName, decoded.recoveryAuthName)
         assertArrayEquals(recoveryDigest, decoded.recoveryDigest)
-        assertArrayEquals(authDigest, decoded.recoveryAuthDigest)
+        assertArrayEquals(authDigest, decoded.recoveryAuthDigest!!)
         assertEquals(objectName, decoded.objects.single().fileName)
         assertEquals(789L, decoded.objects.single().size)
         assertArrayEquals(objectDigest, decoded.objects.single().digest)
