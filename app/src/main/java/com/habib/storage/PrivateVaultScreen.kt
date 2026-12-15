@@ -68,6 +68,8 @@ import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.VaultDestinationSection
 import com.habib.storage.cloud.buildVaultDestinationSections
 import com.habib.storage.telegram.TelegramVaultChannelCandidate
+import com.habib.storage.telegram.TelegramVaultRecoveryState
+import com.habib.storage.telegram.TelegramVaultRecoveryStateStore
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultCatalogMutations
@@ -95,7 +97,18 @@ fun VaultScreen() {
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
     var connectedCloudAccounts by remember { mutableStateOf<List<CloudAccount>>(emptyList()) }
-    LaunchedEffect(context) { connectedCloudAccounts = runCatching { SharedPreferencesCloudAccountRepository(context).getAccounts() }.getOrDefault(emptyList()) }
+    var pendingTelegramRecoveries by remember { mutableStateOf<List<Pair<String, TelegramVaultChannelCandidate>>>(emptyList()) }
+    LaunchedEffect(context) {
+        connectedCloudAccounts = runCatching { SharedPreferencesCloudAccountRepository(context).getAccounts() }.getOrDefault(emptyList())
+    }
+    LaunchedEffect(connectedCloudAccounts) {
+        val store = TelegramVaultRecoveryStateStore(context)
+        pendingTelegramRecoveries = connectedCloudAccounts
+            .filter { it.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM }
+            .flatMap { account ->
+                runCatching { store.load(account.id).candidates.map { account.id to it } }.getOrDefault(emptyList())
+            }
+    }
     val connectedTelegramAccounts = connectedCloudAccounts.filter {
         it.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM &&
             it.enabled &&
@@ -449,6 +462,11 @@ fun VaultScreen() {
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 sessionVaultKind = restored.kind
+                TelegramVaultRecoveryStateStore(context).save(
+                    candidate.first,
+                    TelegramVaultRecoveryState(searchComplete = true, candidates = emptyList())
+                )
+                pendingTelegramRecoveries = pendingTelegramRecoveries.filterNot { it.first == candidate.first && it.second == candidate.second }
                 connectedCloudAccounts = runCatching {
                     SharedPreferencesCloudAccountRepository(context).getAccounts()
                 }.getOrDefault(emptyList())
@@ -1443,12 +1461,36 @@ fun VaultScreen() {
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Restore from older recovery ZIP") }
-                        if (connectedTelegramAccounts.isNotEmpty()) {
+                        if (connectedCloudAccounts.any { it.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM }) {
                             Text(
-                                "Telegram checks for an old Vault backup automatically the first time each account connects. Open that Telegram account to continue a pending recovery.",
+                                "Telegram checks each account once when it first connects. Any backup found stays here until you choose to restore it; reconnecting does not trigger another search.",
                                 color = VaultMuted,
                                 fontSize = 12.sp
                             )
+                            pendingTelegramRecoveries.forEach { (accountId, candidate) ->
+                                val account = connectedCloudAccounts.firstOrNull { it.id == accountId }
+                                val isConnected = account?.enabled == true &&
+                                    account.connectionState == com.habib.storage.cloud.CloudConnectionState.CONNECTED
+                                OutlinedButton(
+                                    onClick = {
+                                        selectedTelegramRecoveryCandidate = accountId to candidate
+                                        telegramRecoveryPassword = ""
+                                        showTelegramRecoveryPassword = true
+                                    },
+                                    enabled = !busy && isConnected,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(if (isConnected) "Restore ${candidate.title}" else "Connect ${account?.displayName ?: "Telegram account"} to restore")
+                                        Text(
+                                            if (isConnected) "${account?.displayName ?: "Telegram account"} • encrypted backup found"
+                                            else "Backup found earlier • no new search required",
+                                            color = VaultMuted,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(8.dp))
                         }
                         Spacer(Modifier.height(12.dp))
