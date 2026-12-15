@@ -1,0 +1,136 @@
+package com.habib.storage.cloud
+
+import android.content.Context
+import com.habib.storage.telegram.TdLibTelegramPersonalAccountClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.UUID
+
+/**
+ * Stores only the private channel ID for each connected Telegram account.
+ * The ID is metadata, not a credential; TDLib authentication remains in its
+ * separately encrypted session database.
+ */
+class TelegramVaultChannelRepository(context: Context) {
+    private val preferences = context.applicationContext.getSharedPreferences(
+        "telegram_vault_channels_v1",
+        Context.MODE_PRIVATE
+    )
+
+    @Synchronized
+    fun getChannelId(accountId: String): Long? {
+        require(accountId.isNotBlank())
+        val raw = preferences.getString(key(accountId), null) ?: return null
+        return raw.toLongOrNull()?.takeIf { it != 0L }
+    }
+
+    @Synchronized
+    fun saveChannelId(accountId: String, channelId: Long) {
+        require(accountId.isNotBlank())
+        require(channelId != 0L)
+        check(preferences.edit().putString(key(accountId), channelId.toString()).commit()) {
+            "Could not save the Telegram Vault channel reference."
+        }
+    }
+
+    @Synchronized
+    fun clearChannelId(accountId: String) {
+        require(accountId.isNotBlank())
+        check(preferences.edit().remove(key(accountId)).commit()) {
+            "Could not clear the Telegram Vault channel reference."
+        }
+    }
+
+    private fun key(accountId: String) = "channel_" + UUID.nameUUIDFromBytes(
+        accountId.toByteArray(Charsets.UTF_8)
+    ).toString()
+}
+
+/** Resolves the already-authenticated TDLib client owned by a Telegram account session. */
+fun interface TelegramTdLibClientResolver {
+    fun resolve(accountId: String): TdLibTelegramPersonalAccountClient?
+}
+
+/**
+ * Concrete Telegram adapter for the existing Vault upload coordinator.
+ *
+ * It accepts only the already-encrypted staged object, writes it to a short-lived
+ * private cache file, sends it as an opaque generic document, and returns VERIFIED
+ * only after TDLib reports the remote upload complete and the byte size matches.
+ */
+class TelegramVaultUploadProvider(
+    private val clients: TelegramTdLibClientResolver,
+    private val channels: TelegramVaultChannelRepository,
+    private val cacheDirectory: File
+) : VaultUploadProvider {
+
+    @Synchronized
+    override fun uploadAndVerify(
+        account: CloudAccount,
+        file: VaultCatalogFile,
+        encryptedBytes: InputStream
+    ): VaultDestinationCopy {
+        require(account.provider == CloudProvider.TELEGRAM) {
+            "Telegram upload provider received a non-Telegram account."
+        }
+        require(account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
+            "Telegram account is not connected."
+        }
+        require(file.fileId.isNotBlank() && file.encryptedObjectSizeBytes > 0L)
+        check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
+            "Could not prepare temporary encrypted upload storage."
+        }
+        val client = clients.resolve(account.id)
+            ?: error("Telegram session is not active. Reopen the Telegram account and retry.")
+
+        val channelId = channels.getChannelId(account.id) ?: runBlocking(Dispatchers.IO) {
+            client.createPrivateVaultChannel()
+        }.also { channels.saveChannelId(account.id, it) }
+
+        val temporary = File.createTempFile("hsv-encrypted-", ".upload", cacheDirectory)
+        try {
+            FileOutputStream(temporary).use { output ->
+                encryptedBytes.copyTo(output, DEFAULT_BUFFER_SIZE)
+                output.fd.sync()
+            }
+            check(temporary.length() == file.encryptedObjectSizeBytes) {
+                "Encrypted staged object size does not match the Vault catalogue."
+            }
+
+            val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
+            val uploaded = runBlocking(Dispatchers.IO) {
+                client.uploadEncryptedDocument(channelId, temporary, opaqueName)
+            }
+            check(uploaded.chatId == channelId)
+            check(uploaded.sizeBytes == file.encryptedObjectSizeBytes)
+            check(uploaded.remoteFileId.isNotBlank())
+
+            return VaultDestinationCopy(
+                accountId = account.id,
+                remoteObjectId = "${uploaded.chatId}:${uploaded.messageId}",
+                status = VaultRemoteCopyStatus.VERIFIED,
+                uploadedBytes = uploaded.sizeBytes,
+                actualRemoteSizeBytes = uploaded.sizeBytes,
+                lastVerifiedAtEpochMillis = System.currentTimeMillis()
+            )
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    companion object {
+        private const val DEFAULT_BUFFER_SIZE = 128 * 1024
+    }
+}
+
+/** Adds the Telegram adapter without changing other provider registrations. */
+class TelegramAwareVaultUploadProviderResolver(
+    private val telegram: VaultUploadProvider,
+    private val otherProviders: Map<CloudProvider, VaultUploadProvider> = emptyMap()
+) : VaultUploadProviderResolver {
+    override fun resolve(provider: CloudProvider): VaultUploadProvider? =
+        if (provider == CloudProvider.TELEGRAM) telegram else otherProviders[provider]
+}
