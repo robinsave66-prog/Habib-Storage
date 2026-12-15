@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -220,7 +221,7 @@ internal fun TelegramCloudUploadScreen() {
                                 onClick = { selectedFiles = selectedFiles.filterIndexed { i, _ -> i != index } },
                                 enabled = !uploading
                             ) {
-                                Icon(Icons.Default.DeleteOutline, "Remove file", tint = Muted)
+                                Icon(Icons.Default.DeleteOutline, "Remove file", tint = UploadMuted)
                             }
                         }
                     }
