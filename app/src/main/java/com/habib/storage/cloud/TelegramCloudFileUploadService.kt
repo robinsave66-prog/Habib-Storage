@@ -59,6 +59,9 @@ class TelegramCloudFileUploadService(context: Context) {
     private val accountRepository = SharedPreferencesCloudAccountRepository(appContext)
     private val channels = TelegramCloudUploadChannelRepository(appContext)
     private val uploadQueue = TelegramCloudUploadQueueStore(appContext)
+    private val passwordManager = TelegramCloudPasswordManager(
+        File(appContext.noBackupFilesDir, "telegram_cloud_password")
+    )
     private val crypto = TelegramCloudFileCrypto()
 
     suspend fun upload(
@@ -68,11 +71,16 @@ class TelegramCloudFileUploadService(context: Context) {
         onProgress: (String) -> Unit = {}
     ): List<TelegramCloudUploadResult> = withContext(Dispatchers.IO) {
         var encryptedSource: File? = null
+        var remoteVerifier: ByteArray? = null
         try {
             require(password.size in 6..128) {
                 "Enter the Telegram Cloud Storage encryption password (at least 6 characters)."
             }
             require(selectedAccountIds.isNotEmpty()) { "Select at least one Telegram account." }
+            check(passwordManager.verify(password.copyOf())) {
+                "The entered password does not match the configured Telegram Cloud password."
+            }
+            remoteVerifier = passwordManager.exportRemoteVerifier()
 
             val configuredAccounts = accountRepository.getAccounts()
                 .filter { it.id in selectedAccountIds }
@@ -144,6 +152,18 @@ class TelegramCloudFileUploadService(context: Context) {
                             description = "Private Habib Storage encrypted cloud files. File contents and names are encrypted before upload."
                         )
                         .also { channels.saveChannelId(account.id, it) }
+
+                    val storedVerifier = client.loadOrCreateCloudPasswordVerifier(
+                        channelId,
+                        remoteVerifier ?: error("Cloud password verifier is unavailable.")
+                    )
+                    try {
+                        check(passwordManager.verifyRemoteVerifier(storedVerifier, password.copyOf())) {
+                            "This Telegram account already has a different Cloud password. No files were uploaded to it."
+                        }
+                    } finally {
+                        storedVerifier.fill(0)
+                    }
 
                     // TDLib consumes/renames its input file. Give each destination its own
                     // disposable copy so mirrored uploads remain independent.
@@ -269,6 +289,7 @@ class TelegramCloudFileUploadService(context: Context) {
             throw cancelled
         } finally {
             encryptedSource?.delete()
+            remoteVerifier?.fill(0)
             password.fill('\u0000')
         }
     }

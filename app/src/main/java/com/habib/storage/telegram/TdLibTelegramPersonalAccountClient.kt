@@ -409,6 +409,91 @@ class TdLibTelegramPersonalAccountClient(
     }
 
     /**
+     * Returns the encrypted Cloud password verifier stored in this account's private
+     * Cloud channel. If absent, uploads it once. Existing markers are never replaced.
+     * The marker contains no recovery envelope or plaintext password.
+     */
+    suspend fun loadOrCreateCloudPasswordVerifier(
+        channelId: Long,
+        verifier: ByteArray
+    ): ByteArray {
+        require(verifier.isNotEmpty() && verifier.size <= 128 * 1024) {
+            "Telegram Cloud password verifier is invalid."
+        }
+        requirePrivateChannel(channelId)
+        val markerName = TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
+        val sessionFiles = File(
+            appContext.filesDir,
+            sessionLocation?.filesDirectoryName
+                ?: error("Telegram session has not been started.")
+        ).canonicalFile
+        val markerDirectory = File(sessionFiles, "cloud_password_verifier").canonicalFile
+        check(markerDirectory.path.startsWith(sessionFiles.path + File.separator)) {
+            "Telegram Cloud verifier staging directory is invalid."
+        }
+        check(markerDirectory.mkdirs() || markerDirectory.isDirectory) {
+            "Could not create the private Cloud verifier staging directory."
+        }
+
+        var marker = findRecentEncryptedMessage(channelId, markerName)
+        var uploadedMarker: TelegramRemoteDocument? = null
+        if (marker == null) {
+            val staged = File(markerDirectory, markerName)
+            if (staged.exists()) {
+                val stagedBytes = staged.readBytes()
+                try {
+                    check(stagedBytes.size == verifier.size &&
+                        java.security.MessageDigest.isEqual(stagedBytes, verifier)) {
+                        "A pending Cloud password verifier differs from the current setup; it was not replaced."
+                    }
+                } finally {
+                    stagedBytes.fill(0)
+                }
+            } else {
+                FileOutputStream(staged).use { output ->
+                    output.write(verifier)
+                    output.fd.sync()
+                }
+            }
+            uploadedMarker = uploadEncryptedDocument(channelId, staged, markerName)
+            marker = sendRequest(TdApi.GetMessage(channelId, uploadedMarker.messageId)) as? TdApi.Message
+                ?: error("Telegram uploaded the Cloud verifier but could not read it back.")
+        }
+
+        val document = (marker.content as? TdApi.MessageDocument)?.document
+            ?: error("The Telegram Cloud password marker is not a document.")
+        check(document.fileName == markerName) {
+            "The Telegram Cloud password marker has an unexpected filename."
+        }
+        check(document.document.size in 1L..(128L * 1024L)) {
+            "The Telegram Cloud password marker has an invalid size."
+        }
+        check(document.document.remote.isUploadingCompleted) {
+            "The Telegram Cloud password marker upload is not complete yet."
+        }
+
+        val downloaded = File(markerDirectory, "verify-" + java.util.UUID.randomUUID() + ".tmp")
+        try {
+            downloadEncryptedDocument(channelId, marker.id, downloaded)
+            val bytes = downloaded.readBytes()
+            check(bytes.isNotEmpty() && bytes.size <= 128 * 1024) {
+                "Downloaded Telegram Cloud password marker is invalid."
+            }
+            uploadedMarker?.let {
+                check(bytes.size.toLong() == it.sizeBytes) {
+                    "Telegram Cloud password marker failed its remote size check."
+                }
+            }
+            return bytes
+        } finally {
+            downloaded.delete()
+            if (uploadedMarker != null) {
+                File(markerDirectory, markerName).delete()
+            }
+        }
+    }
+
+    /**
      * Uploads an already-encrypted Cloud/Vault object as an opaque Telegram document.
      *
      * The caller owns the durable staging file. It must keep the same path until this

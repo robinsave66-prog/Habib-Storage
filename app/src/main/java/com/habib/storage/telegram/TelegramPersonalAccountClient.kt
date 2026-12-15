@@ -60,6 +60,11 @@ data class TelegramVaultChannelCandidate(
     val encryptedManifestSizeBytes: Long
 )
 
+/** Stable opaque Telegram document name for the encrypted Cloud password verifier. */
+object TelegramCloudPasswordVerifierLocator {
+    const val OPAQUE_FILE_NAME = "00000000000000000000000000000001.hsv"
+}
+
 /** Authorization states surfaced to the app without exposing TDLib types to UI. */
 sealed interface TelegramAuthorizationState {
     data object WaitingForPhoneNumber : TelegramAuthorizationState
