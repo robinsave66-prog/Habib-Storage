@@ -281,7 +281,7 @@ class TdLibTelegramPersonalAccountClient(
             // for each additional chat; collect those updates until TDLib returns 404.
             val firstPage = sendRequest(TdApi.GetChats(list, 1000)) as? TdApi.Chats
                 ?: error("Telegram did not return the chat list.")
-            chatIds.addAll(firstPage.chatIds)
+            chatIds.addAll(firstPage.chatIds.toList())
             var loadPages = 0
             while (loadMoreChatsOrFinish(list)) {
                 loadPages += 1
