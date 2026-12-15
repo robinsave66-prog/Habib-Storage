@@ -128,6 +128,7 @@ class TelegramCloudFileUploadService(context: Context) {
             destinations.map { account ->
                 currentCoroutineContext().ensureActive()
                 var queuedJob: TelegramCloudUploadJob? = null
+                val leaseOwner = "foreground-" + UUID.randomUUID().toString()
                 var destinationCopy: File? = null
                 try {
                     onProgress("Preparing " + account.displayName + "…")
@@ -173,7 +174,8 @@ class TelegramCloudFileUploadService(context: Context) {
                         expectedSizeBytes = accountStagingFile.length()
                     )
                     uploadQueue.save(initialJob)
-                    queuedJob = initialJob
+                    queuedJob = uploadQueue.claim(initialJob.jobId, leaseOwner)
+                        ?: error("This upload is already being processed by another task.")
                     onProgress("Uploading encrypted copy to " + account.displayName + "…")
                     val remote = client.uploadEncryptedDocument(
                         channelId,
@@ -190,7 +192,8 @@ class TelegramCloudFileUploadService(context: Context) {
                             queuedJob = updated
                         },
                         onProgress = { uploaded, total ->
-                            val current = queuedJob ?: initialJob
+                            val current = uploadQueue.renewLease(initialJob.jobId, leaseOwner)
+                                ?: error("The upload processing lease was lost; the encrypted staging file was retained.")
                             val safeTotal = total.coerceAtLeast(1L)
                             val updated = current.copy(
                                 uploadedBytes = uploaded.coerceIn(0L, current.expectedSizeBytes),
@@ -223,7 +226,10 @@ class TelegramCloudFileUploadService(context: Context) {
                     check(destinationCopy!!.delete() || !destinationCopy!!.exists()) {
                         "The verified encrypted staging copy could not be cleaned up."
                     }
-                    queuedJob?.let { uploadQueue.remove(it.jobId) }
+                    queuedJob?.let { job ->
+                        uploadQueue.release(job.jobId, leaseOwner)
+                        uploadQueue.remove(job.jobId)
+                    }
                     TelegramCloudUploadResult(
                         accountId = account.id,
                         accountName = account.displayName,
@@ -237,6 +243,7 @@ class TelegramCloudFileUploadService(context: Context) {
                             lastError = "Upload interrupted; encrypted staging copy retained.",
                             updatedAtEpochMillis = System.currentTimeMillis()
                         ))
+                        uploadQueue.release(job.jobId, leaseOwner)
                     }
                     throw cancelled
                 } catch (error: Exception) {
@@ -246,6 +253,7 @@ class TelegramCloudFileUploadService(context: Context) {
                             lastError = error.message ?: "Upload failed.",
                             updatedAtEpochMillis = System.currentTimeMillis()
                         ))
+                        uploadQueue.release(job.jobId, leaseOwner)
                     }
                     TelegramCloudUploadResult(
                         accountId = account.id,
