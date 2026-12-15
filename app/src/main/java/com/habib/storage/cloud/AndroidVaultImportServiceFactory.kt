@@ -18,6 +18,7 @@ import com.habib.storage.vault.VaultFileCrypto
 import com.habib.storage.vault.LocalVaultRecoveryArchive
 import com.habib.storage.vault.LocalVaultBackupScheduler
 import com.habib.storage.vault.LocalVaultBackupConfiguration
+import com.habib.storage.vault.LocalVaultBackupStatus
 import com.habib.storage.vault.VaultKind
 import com.habib.storage.vault.PendingVaultImportStore
 import java.io.InputStream
@@ -162,22 +163,27 @@ class AndroidVaultImportServiceFactory(context: Context) {
     }
 
     /** Change the Original Vault password after re-encrypting its catalogue and local objects. */
-    fun changeOriginalVaultPassword(currentPassphrase: CharArray, newPassphrase: CharArray) {
+    fun changeOriginalVaultPassword(currentPassphrase: CharArray, newPassphrase: CharArray): String? {
         // Keep a short-lived copy because the migration manager consumes both arguments.
         // The Keystore credential is refreshed only after the on-device Vault migration commits.
         val backupPassword = newPassphrase.copyOf()
         try {
             OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
+        } finally {
+            currentPassphrase.fill('\\u0000')
+        }
+
+        return try {
             LocalVaultBackupConfiguration(appContext)
                 .updateVaultPasswordAfterRotation(backupPassword.copyOf())
             LocalVaultBackupScheduler.enqueue(appContext)
+            null
         } catch (failure: Exception) {
-            throw IllegalStateException(
-                "Vault password migration completed or failed, but the local backup credential/refresh step needs attention: ${failure.message ?: "unknown error"}",
-                failure
-            )
+            val warning = "Vault password changed, but local backup refresh failed. Keep the app data and reconfigure/repair local backup before relying on recovery. ${failure.message ?: "Unknown backup error."}"
+            runCatching { LocalVaultBackupStatus(appContext).markFailure(warning) }
+            warning
         } finally {
-            backupPassword.fill('\u0000')
+            backupPassword.fill('\\u0000')
         }
     }
 
