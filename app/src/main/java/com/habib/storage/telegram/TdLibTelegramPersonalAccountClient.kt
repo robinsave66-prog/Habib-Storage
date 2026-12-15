@@ -411,9 +411,9 @@ class TdLibTelegramPersonalAccountClient(
         ) { "The Habib Storage Vault channel is public. Remove its public username before uploading backups." }
     }
 
-    private suspend fun sendRequest(function: TdApi.Function<*>) {
+    private suspend fun sendRequest(function: TdApi.Function<*>): TdApi.Object {
         val active = tdClient ?: error("Telegram TDLib session has not been started.")
-        suspendCoroutine<TdApi.Object> { continuation ->
+        return suspendCoroutine<TdApi.Object> { continuation ->
             active.send(function, Client.ResultHandler { result ->
                 if (result is TdApi.Error) {
                     val description = errorDescription(result)
