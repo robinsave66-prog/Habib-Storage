@@ -22,8 +22,7 @@ import com.habib.storage.vault.LocalVaultBackupConfiguration
 import com.habib.storage.vault.LocalVaultBackupStatus
 import com.habib.storage.vault.VaultKind
 import com.habib.storage.telegram.TelegramVaultChannelCandidate
-import com.habib.storage.telegram.TelegramVaultManifestLocator
-import java.io.ByteArrayOutputStream
+import com.habib.storage.vault.WipingByteArrayOutputStream
 import com.habib.storage.vault.PendingVaultImportStore
 import java.io.InputStream
 import java.io.File
@@ -650,11 +649,15 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 "Downloaded Telegram manifest size does not match the selected channel record."
             }
 
-            val plaintext = ByteArrayOutputStream()
-            FileInputStream(encryptedManifest!!).use { input ->
-                VaultFileCrypto().decrypt(input, plaintext, vaultPassphrase.copyOf())
+            val plaintext = WipingByteArrayOutputStream()
+            try {
+                FileInputStream(encryptedManifest!!).use { input ->
+                    VaultFileCrypto().decrypt(input, plaintext, vaultPassphrase.copyOf())
+                }
+                plaintextManifest = plaintext.copyBytes()
+            } finally {
+                plaintext.wipe()
             }
-            plaintextManifest = plaintext.toByteArray()
             val decoded = VaultCatalogCodec.decode(requireNotNull(plaintextManifest))
             plaintextManifest = null // VaultCatalogCodec.decode wipes its input on every exit path.
 
