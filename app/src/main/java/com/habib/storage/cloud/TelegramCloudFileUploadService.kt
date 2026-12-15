@@ -2,7 +2,7 @@ package com.habib.storage.cloud
 
 import android.content.Context
 import android.net.Uri
-import com.habib.storage.cloud.VaultKind
+import com.habib.storage.vault.VaultKind
 import com.habib.storage.telegram.TelegramApiCredentials
 import com.habib.storage.telegram.TelegramSessionLocation
 import com.habib.storage.telegram.TelegramTdLibSessionRegistry
