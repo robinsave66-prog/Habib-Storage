@@ -3,7 +3,7 @@
         <provider
             android:name="com.habib.storage.vault.InMemorySafDocumentsProvider"
             android:authorities="com.habib.storage.test.documents"
-            android:exported="true"
+            android:exported="false"
             android:grantUriPermissions="true" />
     </application>
 </manifest>
