@@ -1,0 +1,130 @@
+package com.habib.storage.cloud
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TelegramCloudCatalogCodecTest {
+    private val codec = TelegramCloudCatalogCodec()
+
+    private fun sampleSnapshot() = TelegramCloudCatalogSnapshot(
+        revision = 7L,
+        updatedAtEpochMillis = 1_800_000_000_000L,
+        entries = listOf(
+            TelegramCloudCatalogEntry(
+                entryId = "12345678-1234-1234-1234-123456789abc",
+                displayName = "Family photo.jpg",
+                mimeType = "image/jpeg",
+                folderPath = "Photos/Family/2026",
+                originalSizeBytes = 2048L,
+                encryptedSizeBytes = 2368L,
+                opaqueFileName = "abcdef12-3456-7890-abcd-ef1234567890.hsv",
+                messageId = 912L,
+                remoteFileId = "remote-file-id-opaque-912",
+                uploadedAtEpochMillis = 1_799_999_999_000L
+            )
+        )
+    )
+
+    @Test
+    fun encryptedCatalogRoundTripsAndClearsPassword() {
+        val expected = sampleSnapshot()
+        val password = "separate cloud password".toCharArray()
+
+        val encrypted = codec.encode(expected, password)
+
+        assertArrayEquals(CharArray(password.size), password)
+        assertFalse(String(encrypted, Charsets.ISO_8859_1).contains("Family photo.jpg"))
+        assertFalse(String(encrypted, Charsets.ISO_8859_1).contains("Photos/Family/2026"))
+
+        val decryptPassword = "separate cloud password".toCharArray()
+        val restored = codec.decode(encrypted, decryptPassword)
+
+        assertEquals(expected, restored)
+        assertArrayEquals(CharArray(decryptPassword.size), decryptPassword)
+        encrypted.fill(0)
+    }
+
+    @Test
+    fun rejectsWrongPasswordAndClearsIt() {
+        val encrypted = codec.encode(sampleSnapshot(), "correct cloud password".toCharArray())
+        val wrongPassword = "incorrect cloud password".toCharArray()
+
+        assertThrows(Exception::class.java) {
+            codec.decode(encrypted, wrongPassword)
+        }
+
+        assertArrayEquals(CharArray(wrongPassword.size), wrongPassword)
+        encrypted.fill(0)
+    }
+
+    @Test
+    fun rejectsTamperedEncryptedCatalog() {
+        val encrypted = codec.encode(sampleSnapshot(), "correct cloud password".toCharArray())
+        encrypted[encrypted.lastIndex] = (encrypted.last().toInt() xor 0x40).toByte()
+
+        assertThrows(Exception::class.java) {
+            codec.decode(encrypted, "correct cloud password".toCharArray())
+        }
+
+        encrypted.fill(0)
+    }
+
+    @Test
+    fun rejectsUnsafeFolderTraversalAndDuplicateRemoteObjects() {
+        val unsafeFolder = sampleSnapshot().copy(
+            entries = sampleSnapshot().entries.map { it.copy(folderPath = "Photos/../Private") }
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            codec.encode(unsafeFolder, "correct cloud password".toCharArray())
+        }
+
+        val entry = sampleSnapshot().entries.single()
+        val duplicateRemoteObject = sampleSnapshot().copy(
+            entries = listOf(entry, entry.copy(entryId = "22345678-1234-1234-1234-123456789abc"))
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            codec.encode(duplicateRemoteObject, "correct cloud password".toCharArray())
+        }
+    }
+
+    @Test
+    fun rejectsNonOpaqueRemoteNamesAndZeroSizedFiles() {
+        val entry = sampleSnapshot().entries.single()
+        val invalidName = sampleSnapshot().copy(
+            entries = listOf(entry.copy(opaqueFileName = "Family photo.jpg"))
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            codec.encode(invalidName, "correct cloud password".toCharArray())
+        }
+
+        val zeroSize = sampleSnapshot().copy(
+            entries = listOf(entry.copy(originalSizeBytes = 0L))
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            codec.encode(zeroSize, "correct cloud password".toCharArray())
+        }
+    }
+
+    @Test
+    fun rejectsCatalogsBeyondTheEntryLimitBeforeEncryption() {
+        val entry = sampleSnapshot().entries.single()
+        val tooMany = sampleSnapshot().copy(
+            entries = List(20_001) { index ->
+                entry.copy(
+                    entryId = "12345678-1234-1234-1234-" + index.toString().padStart(12, '0'),
+                    opaqueFileName = index.toString().padStart(32, '0') + ".hsv",
+                    messageId = index + 1L
+                )
+            }
+        )
+        val password = "correct cloud password".toCharArray()
+        assertThrows(IllegalArgumentException::class.java) {
+            codec.encode(tooMany, password)
+        }
+        assertArrayEquals(CharArray(password.size), password)
+    }
+}
