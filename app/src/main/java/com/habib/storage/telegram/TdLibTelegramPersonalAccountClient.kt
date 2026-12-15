@@ -68,6 +68,7 @@ class TdLibTelegramPersonalAccountClient(
             sessionLocation = location
             parametersSubmitted = false
             termsOfServiceRequired = false
+            lastAuthorizationState = null
 
             val root = appContext.filesDir.canonicalFile
             val databaseDirectory = safeSessionDirectory(root, location.databaseDirectoryName)
