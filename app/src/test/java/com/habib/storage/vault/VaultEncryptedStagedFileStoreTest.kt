@@ -43,6 +43,75 @@ class VaultEncryptedStagedFileStoreTest {
     }
 
     @Test
+    fun importsRemoteEncryptedObjectByteForByteAfterPasswordAuthentication() {
+        val directory = Files.createTempDirectory("habib-staged-remote-import").toFile()
+        try {
+            val plaintext = "encrypted Telegram backup bytes".toByteArray()
+            val encrypted = ByteArrayOutputStream()
+            VaultFileCrypto().encrypt(
+                ByteArrayInputStream(plaintext),
+                encrypted,
+                "remote import vault password".toCharArray()
+            )
+            val encryptedBytes = encrypted.toByteArray()
+            val password = "remote import vault password".toCharArray()
+            val stored = VaultEncryptedStagedFileStore(directory).importEncrypted(
+                ByteArrayInputStream(encryptedBytes),
+                encryptedBytes.size.toLong(),
+                password
+            )
+
+            assertEquals(plaintext.size.toLong(), stored.originalSizeBytes)
+            assertEquals(encryptedBytes.size.toLong(), stored.encryptedSizeBytes)
+            assertTrue(password.all { it == '\\u0000' })
+            assertArrayEquals(encryptedBytes, File(directory, "${stored.objectId}.vault").readBytes())
+
+            val restored = ByteArrayOutputStream()
+            VaultFileCrypto().decrypt(
+                VaultEncryptedStagedFileStore(directory).openEncrypted(stored.objectId),
+                restored,
+                "remote import vault password".toCharArray()
+            )
+            assertArrayEquals(plaintext, restored.toByteArray())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsWrongPasswordOrRemoteSizeWithoutPublishingEncryptedObject() {
+        val directory = Files.createTempDirectory("habib-staged-remote-reject").toFile()
+        try {
+            val encrypted = ByteArrayOutputStream()
+            VaultFileCrypto().encrypt(
+                ByteArrayInputStream(byteArrayOf(4, 5, 6)),
+                encrypted,
+                "remote import vault password".toCharArray()
+            )
+            val bytes = encrypted.toByteArray()
+            val store = VaultEncryptedStagedFileStore(directory)
+
+            val wrongPassword = "incorrect remote import password".toCharArray()
+            assertThrows(SecurityException::class.java) {
+                store.importEncrypted(ByteArrayInputStream(bytes), bytes.size.toLong(), wrongPassword)
+            }
+            assertTrue(wrongPassword.all { it == '\\u0000' })
+            assertEquals(0, directory.listFiles()!!.size)
+
+            assertThrows(IllegalArgumentException::class.java) {
+                store.importEncrypted(
+                    ByteArrayInputStream(bytes),
+                    bytes.size.toLong() + 1L,
+                    "remote import vault password".toCharArray()
+                )
+            }
+            assertEquals(0, directory.listFiles()!!.size)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun failedEncryptionDoesNotPublishPartialObjectAndClearsPassword() {
         val directory = Files.createTempDirectory("habib-staged-failure").toFile()
         try {
