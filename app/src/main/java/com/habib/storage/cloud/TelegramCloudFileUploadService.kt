@@ -2,6 +2,7 @@ package com.habib.storage.cloud
 
 import android.content.Context
 import android.net.Uri
+import com.habib.storage.cloud.VaultKind
 import com.habib.storage.telegram.TelegramApiCredentials
 import com.habib.storage.telegram.TelegramSessionLocation
 import com.habib.storage.telegram.TelegramTdLibSessionRegistry
@@ -73,6 +74,15 @@ class TelegramCloudFileUploadService(context: Context) {
             }
             require(selectedAccountIds.isNotEmpty()) { "Select at least one Telegram account." }
 
+            // Authenticate against the existing Original Vault before encrypting.
+            // This rejects arbitrary passwords and Fake Vault credentials.
+            val vaultFactory = AndroidVaultImportServiceFactory(appContext)
+            check(vaultFactory.hasVault()) { "Set up the Original Private Vault before using encrypted Cloud Upload." }
+            val openedVault = vaultFactory.openByPassword(password.copyOf())
+            check(openedVault.kind == VaultKind.ORIGINAL && openedVault.catalog.uploadsAllowed) {
+                "Cloud Upload requires the Original Vault password. Fake Vault uploads are disabled."
+            }
+
             val configuredAccounts = accountRepository.getAccounts()
                 .filter { it.id in selectedAccountIds }
             require(configuredAccounts.size == selectedAccountIds.size) {
@@ -93,9 +103,14 @@ class TelegramCloudFileUploadService(context: Context) {
                 val input = appContext.contentResolver.openInputStream(sourceUri)
                     ?: error("Android could not open the selected source file.")
                 input.use { source ->
-                    FileOutputStream(encryptedCopy).use { output ->
-                        crypto.encrypt(source, output, password.copyOf())
-                        output.fd.sync()
+                    val encryptionPassphrase = password.copyOf()
+                    try {
+                        FileOutputStream(encryptedCopy).use { output ->
+                            crypto.encrypt(source, output, encryptionPassphrase)
+                            output.fd.sync()
+                        }
+                    } finally {
+                        encryptionPassphrase.fill('\u0000')
                     }
                 }
                 check(encryptedCopy.isFile && encryptedCopy.length() > 0L) {
