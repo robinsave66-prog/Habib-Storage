@@ -20,6 +20,9 @@ import com.habib.storage.vault.LocalVaultBackupScheduler
 import com.habib.storage.vault.LocalVaultBackupConfiguration
 import com.habib.storage.vault.LocalVaultBackupStatus
 import com.habib.storage.vault.VaultKind
+import com.habib.storage.telegram.TelegramVaultChannelCandidate
+import com.habib.storage.telegram.TelegramVaultManifestLocator
+import java.io.ByteArrayOutputStream
 import com.habib.storage.vault.PendingVaultImportStore
 import java.io.InputStream
 import java.io.File
@@ -606,6 +609,93 @@ class AndroidVaultImportServiceFactory(context: Context) {
         kind: VaultKind = VaultKind.ORIGINAL
     ): LocalVaultRecoveryArchive.RestoreResult =
         LocalVaultRecoveryArchive(privateRoot(), kind).restore(input, passphrase)
+
+    /**
+     * Restores a Telegram-only Vault from a selected private channel's encrypted manifest.
+     * It refuses to overwrite any existing local Original Vault catalogue.
+     */
+    fun restoreTelegramVaultManifest(
+        accountId: String,
+        candidate: TelegramVaultChannelCandidate,
+        vaultPassphrase: CharArray
+    ): VaultCatalog {
+        var encryptedManifest: File? = null
+        var plaintextManifest: ByteArray? = null
+        try {
+            require(accountId.isNotBlank())
+            val account = SharedPreferencesCloudAccountRepository(appContext)
+                .getAccounts().firstOrNull {
+                    it.id == accountId && it.provider == CloudProvider.TELEGRAM &&
+                        it.enabled && it.connectionState == CloudConnectionState.CONNECTED
+                } ?: throw IllegalStateException("Connect the Telegram account before restoring its Vault.")
+
+            val root = privateRoot()
+            val catalogFile = File(root, CATALOG_FILE)
+            check(!catalogFile.exists()) {
+                "A local Original Vault already exists. It will not be overwritten by Telegram recovery."
+            }
+
+            val client = RegisteredTelegramTdLibClientResolver(appContext).resolve(account.id)
+            encryptedManifest = File.createTempFile("hsv-manifest-recovery-", ".encrypted", appContext.cacheDir)
+            runBlocking(Dispatchers.IO) {
+                client.awaitReady()
+                client.downloadEncryptedDocument(
+                    candidate.chatId,
+                    candidate.manifestMessageId,
+                    requireNotNull(encryptedManifest)
+                )
+            }
+            check(encryptedManifest!!.length() == candidate.encryptedManifestSizeBytes) {
+                "Downloaded Telegram manifest size does not match the selected channel record."
+            }
+
+            val plaintext = ByteArrayOutputStream()
+            FileInputStream(encryptedManifest!!).use { input ->
+                VaultFileCrypto().decrypt(input, plaintext, vaultPassphrase.copyOf())
+            }
+            plaintextManifest = plaintext.toByteArray()
+            val decoded = VaultCatalogCodec.decode(requireNotNull(plaintextManifest))
+            plaintextManifest = null // VaultCatalogCodec.decode wipes its input on every exit path.
+
+            fun restoreFile(file: VaultCatalogFile): VaultCatalogFile? {
+                val validCopies = file.destinations.filter { copy ->
+                    val remoteId = copy.remoteObjectId ?: return@filter false
+                    val parts = remoteId.split(':')
+                    copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
+                        parts.size == 2 &&
+                        parts[0].toLongOrNull() == candidate.chatId &&
+                        (parts[1].toLongOrNull() ?: 0L) > 0L &&
+                        copy.actualRemoteSizeBytes == file.encryptedObjectSizeBytes
+                }.map { copy -> copy.copy(accountId = account.id) }
+                if (validCopies.isEmpty()) return null
+                return file.copy(
+                    destinations = validCopies,
+                    localEncryptedObjectId = null
+                )
+            }
+
+            val restored = decoded.copy(
+                files = decoded.files.mapNotNull(::restoreFile),
+                recycleBin = decoded.recycleBin.mapNotNull { entry ->
+                    restoreFile(entry.file)?.let { entry.copy(file = it) }
+                }
+            )
+
+            EncryptedVaultCatalogStore(
+                catalogFile,
+                VaultFileCrypto(),
+                uploadsAllowedIfNew = true
+            ).save(restored, vaultPassphrase.copyOf())
+
+            // Persist the chosen channel only after the encrypted local catalogue is safely saved.
+            TelegramVaultChannelRepository(appContext).saveChannelId(account.id, candidate.chatId)
+            return restored
+        } finally {
+            plaintextManifest?.fill(0)
+            encryptedManifest?.delete()
+            vaultPassphrase.fill(0.toChar())
+        }
+    }
 
     fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile
 
