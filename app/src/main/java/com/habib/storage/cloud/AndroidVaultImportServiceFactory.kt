@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultCatalog
+import com.habib.storage.vault.VaultCatalogCodec
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultGalleryExportPolicy
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
