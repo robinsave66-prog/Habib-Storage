@@ -70,6 +70,57 @@ class VaultEncryptedStagedFileStore(
         }
     }
 
+    /**
+     * Imports a remote encrypted Vault object byte-for-byte after authenticating it
+     * with the current Vault password. No plaintext file is published to disk.
+     */
+    fun importEncrypted(
+        input: InputStream,
+        expectedEncryptedSizeBytes: Long,
+        vaultPassphrase: CharArray
+    ): StoredObject {
+        var temporary: File? = null
+        var published: File? = null
+        try {
+            require(expectedEncryptedSizeBytes > 0L) { "Encrypted remote object size is invalid." }
+            if (!privateDirectory.exists() && !privateDirectory.mkdirs()) {
+                throw IOException("Unable to create private Vault directory.")
+            }
+            if (!privateDirectory.isDirectory || Files.isSymbolicLink(privateDirectory.toPath())) {
+                throw IOException("Vault storage location is not a safe directory.")
+            }
+            val objectId = UUID.randomUUID().toString()
+            val destination = objectFile(objectId)
+            temporary = File(privateDirectory, ".$objectId.remote.tmp")
+            if (destination.exists() || temporary.exists()) throw IOException("Vault object ID collision.")
+
+            val countedEncrypted = CountingInputStream(input)
+            FileOutputStream(temporary).use { output ->
+                countedEncrypted.copyTo(output, 128 * 1024)
+                output.flush()
+                output.fd.sync()
+            }
+            val encryptedSize = temporary.length()
+            require(encryptedSize == expectedEncryptedSizeBytes && countedEncrypted.count == expectedEncryptedSizeBytes) {
+                "Downloaded encrypted object size does not match its remote receipt."
+            }
+
+            val plaintextCounter = CountingOutputStream()
+            FileInputStream(temporary).use { encrypted ->
+                crypto.decrypt(encrypted, plaintextCounter, vaultPassphrase.copyOf())
+            }
+            Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            published = destination
+            return StoredObject(objectId, plaintextCounter.count, encryptedSize)
+        } catch (error: Exception) {
+            temporary?.delete()
+            published?.delete()
+            throw error
+        } finally {
+            vaultPassphrase.fill('\u0000')
+        }
+    }
+
     /** Opens the encrypted bytes only; callers must decrypt to a protected temporary target. */
     fun openEncrypted(objectId: String): InputStream {
         val file = objectFile(objectId)
@@ -135,6 +186,20 @@ class VaultEncryptedStagedFileStore(
             "Vault object path escapes private storage."
         }
         return file
+    }
+
+    private class CountingOutputStream : java.io.OutputStream() {
+        var count: Long = 0
+            private set
+
+        override fun write(value: Int) {
+            count = Math.addExact(count, 1L)
+        }
+
+        override fun write(buffer: ByteArray, offset: Int, length: Int) {
+            require(offset >= 0 && length >= 0 && offset + length <= buffer.size)
+            count = Math.addExact(count, length.toLong())
+        }
     }
 
     private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
