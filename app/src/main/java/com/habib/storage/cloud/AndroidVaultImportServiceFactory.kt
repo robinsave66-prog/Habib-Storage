@@ -341,6 +341,79 @@ class AndroidVaultImportServiceFactory(context: Context) {
         }
     }
 
+    /**
+     * Decrypts a Telegram-only file directly into the existing app-private preview
+     * cache. The encrypted download is temporary and is deleted after preview
+     * creation; no permanent plaintext or staged local copy is created.
+     */
+    fun decryptTelegramPreview(
+        file: VaultCatalogFile,
+        previewExtension: String,
+        vaultPassphrase: CharArray
+    ): File {
+        var encryptedTemporary: File? = null
+        var preview: File? = null
+        try {
+            require(previewExtension.matches(Regex("^[a-z0-9]{2,8}$"))) {
+                "Unsupported private preview file extension."
+            }
+            val accounts = SharedPreferencesCloudAccountRepository(appContext)
+            val remoteCopy = file.destinations.firstOrNull { copy ->
+                copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
+                    !copy.remoteObjectId.isNullOrBlank() &&
+                    accounts.getAccounts().any { it.id == copy.accountId && it.provider == CloudProvider.TELEGRAM && it.enabled }
+            } ?: throw IllegalStateException("No verified Telegram backup is available for this file.")
+            val account = accounts.getAccounts().first { it.id == remoteCopy.accountId }
+            check(account.connectionState == CloudConnectionState.CONNECTED) {
+                "Reconnect the Telegram account that contains this backup before viewing it."
+            }
+            val parts = requireNotNull(remoteCopy.remoteObjectId).split(':')
+            require(parts.size == 2)
+            val chatId = parts[0].toLongOrNull()?.takeIf { it != 0L }
+                ?: throw IllegalStateException("Saved Telegram backup reference is invalid.")
+            val messageId = parts[1].toLongOrNull()?.takeIf { it != 0L }
+                ?: throw IllegalStateException("Saved Telegram backup reference is invalid.")
+
+            val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw IllegalStateException("Unable to create private preview cache.")
+            }
+            check(directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath()) &&
+                directory.canonicalFile.parentFile == appContext.cacheDir.canonicalFile) {
+                "Preview cache is not a safe app-private directory."
+            }
+
+            encryptedTemporary = File.createTempFile("hsv-remote-", ".encrypted", appContext.cacheDir)
+            val client = RegisteredTelegramTdLibClientResolver(appContext).resolve(account.id)
+            runBlocking(Dispatchers.IO) {
+                client.awaitReady()
+                client.downloadEncryptedDocument(chatId, messageId, encryptedTemporary!!)
+            }
+            check(encryptedTemporary!!.length() == file.encryptedObjectSizeBytes) {
+                "Downloaded Telegram backup does not match the Vault catalogue size."
+            }
+
+            preview = File.createTempFile("vault-remote-preview-", ".$previewExtension", directory)
+            FileInputStream(encryptedTemporary!!).use { encrypted ->
+                FileOutputStream(preview!!).use { output ->
+                    VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                    output.fd.sync()
+                }
+            }
+            check(preview!!.isFile && preview!!.length() == file.originalSizeBytes) {
+                "Decrypted Telegram preview size does not match the Vault catalogue."
+            }
+            activePreviewPaths.add(preview!!.canonicalPath)
+            return preview!!
+        } catch (failure: Exception) {
+            preview?.delete()
+            throw failure
+        } finally {
+            encryptedTemporary?.delete()
+            vaultPassphrase.fill('\\u0000')
+        }
+    }
+
     fun deleteLocalEncryptedObject(objectId: String, kind: VaultKind = VaultKind.ORIGINAL) {
         VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
             .deleteObject(objectId)
