@@ -2,6 +2,9 @@ package com.habib.storage.cloud
 
 import android.content.Context
 import com.habib.storage.telegram.TdLibTelegramPersonalAccountClient
+import com.habib.storage.vault.VaultCatalogFile
+import com.habib.storage.vault.VaultDestinationCopy
+import com.habib.storage.vault.VaultRemoteCopyStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import java.io.File
