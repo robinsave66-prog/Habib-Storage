@@ -24,6 +24,7 @@ import com.habib.storage.vault.PendingVaultImportStore
 import java.io.InputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FileInputStream
 
 data class OpenedPrivateVault(val catalog: VaultCatalog, val kind: VaultKind)
 
@@ -268,6 +269,74 @@ class AndroidVaultImportServiceFactory(context: Context) {
             manualDestinationIds = destinationAccountIds,
             vaultPassphrase = vaultPassphrase
         )
+    }
+
+    /**
+     * Downloads one verified Telegram replica as encrypted bytes, authenticates it
+     * with the Vault password, then publishes the local encrypted object reference.
+     * The remote Telegram message is never modified or deleted.
+     */
+    fun downloadFileFromTelegram(
+        fileId: String,
+        vaultPassphrase: CharArray
+    ): VaultCatalogFile {
+        var temporary: File? = null
+        try {
+            require(fileId.isNotBlank())
+            val root = privateRoot()
+            val crypto = VaultFileCrypto()
+            val catalogStore = EncryptedVaultCatalogStore(File(root, CATALOG_FILE), crypto)
+            val catalog = catalogStore.load(vaultPassphrase.copyOf())
+            val entry = catalog.files.firstOrNull { it.fileId == fileId }
+                ?: throw IllegalArgumentException("Vault file was not found.")
+            if (!entry.localEncryptedObjectId.isNullOrBlank()) return entry
+
+            val accounts = SharedPreferencesCloudAccountRepository(appContext)
+            val telegramCopy = entry.destinations.firstOrNull { copy ->
+                copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
+                    !copy.remoteObjectId.isNullOrBlank() &&
+                    accounts.getAccounts().any { it.id == copy.accountId && it.provider == CloudProvider.TELEGRAM && it.enabled }
+            } ?: throw IllegalStateException("No verified Telegram backup is available for this file.")
+
+            val account = accounts.getAccounts().first { it.id == telegramCopy.accountId }
+            check(account.connectionState == CloudConnectionState.CONNECTED) {
+                "Reconnect the Telegram account that contains this backup before downloading."
+            }
+            val parts = requireNotNull(telegramCopy.remoteObjectId).split(':')
+            require(parts.size == 2)
+            val chatId = parts[0].toLongOrNull()?.takeIf { it != 0L }
+                ?: throw IllegalStateException("Saved Telegram backup reference is invalid.")
+            val messageId = parts[1].toLongOrNull()?.takeIf { it != 0L }
+                ?: throw IllegalStateException("Saved Telegram backup reference is invalid.")
+
+            temporary = File.createTempFile("hsv-remote-", ".encrypted", appContext.cacheDir)
+            val client = RegisteredTelegramTdLibClientResolver(appContext).resolve(account.id)
+            runBlocking(Dispatchers.IO) {
+                client.awaitReady()
+                client.downloadEncryptedDocument(chatId, messageId, temporary!!)
+            }
+            check(temporary!!.length() == entry.encryptedObjectSizeBytes) {
+                "Downloaded Telegram backup does not match the Vault catalogue size."
+            }
+
+            val staged = VaultEncryptedStagedFileStore(File(root, STAGED_DIRECTORY), crypto)
+            val imported = FileInputStream(temporary!!).use { encrypted ->
+                staged.importEncrypted(
+                    encrypted,
+                    entry.encryptedObjectSizeBytes,
+                    vaultPassphrase.copyOf()
+                )
+            }
+            check(imported.originalSizeBytes == entry.originalSizeBytes) {
+                "Downloaded Telegram backup plaintext size does not match the Vault catalogue."
+            }
+            val updated = entry.copy(localEncryptedObjectId = imported.objectId)
+            catalogStore.putFile(updated, vaultPassphrase.copyOf())
+            return updated
+        } finally {
+            temporary?.delete()
+            vaultPassphrase.fill('\u0000')
+        }
     }
 
     fun deleteLocalEncryptedObject(objectId: String, kind: VaultKind = VaultKind.ORIGINAL) {
