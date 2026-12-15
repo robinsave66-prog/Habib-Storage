@@ -148,14 +148,15 @@ class TelegramCloudFileUploadService(context: Context) {
                     // TDLib consumes/renames its input file. Give each destination its own
                     // disposable copy so mirrored uploads remain independent.
                     val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
-                    destinationCopy = File(stagingDirectory, opaqueName)
-                    if (destinationCopy.exists()) {
-                        check(destinationCopy.isFile && destinationCopy.length() == encryptedSource!!.length()) {
+                    val accountStagingFile = File(stagingDirectory, opaqueName)
+                    destinationCopy = accountStagingFile
+                    if (accountStagingFile.exists()) {
+                        check(accountStagingFile.isFile && accountStagingFile.length() == encryptedSource!!.length()) {
                             "An existing encrypted staging copy does not match the selected upload."
                         }
                     } else {
                         FileInputStream(encryptedSource!!).use { source ->
-                            FileOutputStream(destinationCopy).use { output ->
+                            FileOutputStream(accountStagingFile).use { output ->
                                 source.copyTo(output)
                                 output.fd.sync()
                             }
@@ -168,15 +169,15 @@ class TelegramCloudFileUploadService(context: Context) {
                         accountId = account.id,
                         channelId = channelId,
                         opaqueFileName = opaqueName,
-                        stagingPath = destinationCopy!!.canonicalPath,
-                        expectedSizeBytes = destinationCopy!!.length()
+                        stagingPath = accountStagingFile.canonicalPath,
+                        expectedSizeBytes = accountStagingFile.length()
                     )
                     uploadQueue.save(initialJob)
                     queuedJob = initialJob
                     onProgress("Uploading encrypted copy to " + account.displayName + "…")
                     val remote = client.uploadEncryptedDocument(
                         channelId,
-                        destinationCopy!!,
+                        accountStagingFile,
                         opaqueName,
                         onMessageQueued = { messageId ->
                             val current = queuedJob ?: initialJob
