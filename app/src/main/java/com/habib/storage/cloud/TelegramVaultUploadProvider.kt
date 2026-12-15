@@ -5,6 +5,7 @@ import com.habib.storage.telegram.TdLibTelegramPersonalAccountClient
 import com.habib.storage.telegram.TelegramTdLibSessionRegistry
 import com.habib.storage.telegram.TelegramApiCredentials
 import com.habib.storage.telegram.TelegramSessionLocation
+import com.habib.storage.telegram.TelegramRemoteDocument
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogCodec
