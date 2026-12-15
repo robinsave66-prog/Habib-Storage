@@ -63,10 +63,21 @@ import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudFileUploadService
 import com.habib.storage.cloud.TelegramCloudUploadResult
+import com.habib.storage.cloud.TelegramCloudUploadChannelRepository
+import com.habib.storage.telegram.TelegramApiCredentials
+import com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate
+import com.habib.storage.telegram.TelegramSessionLocation
+import com.habib.storage.telegram.TelegramTdLibSessionRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private data class TelegramCloudVerifierCandidateSelection(
+    val accountId: String,
+    val accountName: String,
+    val candidate: TelegramCloudPasswordVerifierCandidate
+)
 
 private data class TelegramUploadSelection(
     val uri: Uri,
@@ -98,6 +109,9 @@ internal fun TelegramCloudUploadScreen() {
     var progress by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf(emptyList<TelegramCloudUploadResult>()) }
+    var verifierCandidates by remember { mutableStateOf(emptyList<TelegramCloudVerifierCandidateSelection>()) }
+    var verifierBusy by remember { mutableStateOf(false) }
+    var verifierStatus by remember { mutableStateOf<String?>(null) }
 
     val availableAccounts = accounts.filter {
         it.provider == CloudProvider.TELEGRAM &&
@@ -310,9 +324,155 @@ internal fun TelegramCloudUploadScreen() {
                 color = UploadMuted,
                 fontSize = 11.sp
             )
+            Text("Find an Existing Cloud Password", color = UploadInk, fontWeight = FontWeight.Bold)
+            Text(
+                "On a new device, scan each connected Telegram account for its encrypted Cloud password marker. A channel name is only a label; the entered password must pass cryptographic verification before the channel is selected.",
+                color = UploadMuted,
+                fontSize = 11.sp
+            )
+            availableAccounts.forEach { account ->
+                OutlinedButton(
+                    onClick = {
+                        if (!verifierBusy) {
+                            verifierBusy = true
+                            verifierStatus = "Scanning ${account.displayName} for an encrypted Cloud password marker…"
+                            scope.launch {
+                                try {
+                                    val found = withContext(Dispatchers.IO) {
+                                        val client = TelegramTdLibSessionRegistry.getOrCreate(context, account.id)
+                                        client.start(
+                                            TelegramApiCredentials.fromBuildConfig(),
+                                            TelegramSessionLocation.forAccount(account.id)
+                                        )
+                                        client.awaitReady()
+                                        client.discoverPrivateCloudPasswordVerifierChannels()
+                                    }
+                                    verifierCandidates = verifierCandidates.filterNot { it.accountId == account.id } +
+                                        found.map { candidate ->
+                                            TelegramCloudVerifierCandidateSelection(
+                                                accountId = account.id,
+                                                accountName = account.displayName,
+                                                candidate = candidate
+                                            )
+                                        }
+                                    verifierStatus = if (found.isEmpty()) {
+                                        "No encrypted Cloud password marker was found in ${account.displayName}."
+                                    } else {
+                                        "Found ${found.size} possible Cloud channel(s) in ${account.displayName}. Verify the password before using one."
+                                    }
+                                } catch (error: Exception) {
+                                    verifierStatus = error.message ?: "Could not scan ${account.displayName}."
+                                } finally {
+                                    verifierBusy = false
+                                }
+                            }
+                        }
+                    },
+                    enabled = !uploading && !verifierBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (verifierBusy) "Scanning…" else "Scan ${account.displayName}")
+                }
+            }
+            verifierCandidates.forEach { selection ->
+                Card(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    colors = CardDefaults.cardColors(containerColor = UploadPale),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text(selection.accountName, color = UploadInk, fontWeight = FontWeight.SemiBold)
+                        Text("Private channel: ${selection.candidate.title}", color = UploadMuted, fontSize = 12.sp)
+                        Text(
+                            "Encrypted marker: ${selection.candidate.encryptedVerifierSizeBytes} bytes. The title is not proof of ownership.",
+                            color = UploadMuted,
+                            fontSize = 10.sp
+                        )
+                        Button(
+                            onClick = {
+                                val enteredPassword = password
+                                if (enteredPassword.length < 6 || verifierBusy) {
+                                    verifierStatus = "Enter the Cloud Storage password before verifying this channel."
+                                } else {
+                                    verifierBusy = true
+                                    verifierStatus = "Revalidating and downloading the encrypted marker…"
+                                    scope.launch {
+                                        var markerFile: File? = null
+                                        var markerBytes: ByteArray? = null
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                val client = TelegramTdLibSessionRegistry.getOrCreate(context, selection.accountId)
+                                                client.start(
+                                                    TelegramApiCredentials.fromBuildConfig(),
+                                                    TelegramSessionLocation.forAccount(selection.accountId)
+                                                )
+                                                client.awaitReady()
+                                                client.verifyPrivateCloudPasswordVerifierCandidate(selection.candidate)
+                                                val markerDirectory = File(context.cacheDir, "telegram_cloud_verifier")
+                                                check(markerDirectory.mkdirs() || markerDirectory.isDirectory) {
+                                                    "Could not create a private temporary verifier directory."
+                                                }
+                                                markerFile = File(
+                                                    markerDirectory,
+                                                    "verify-${java.util.UUID.randomUUID()}.tmp"
+                                                )
+                                                client.downloadEncryptedDocument(
+                                                    selection.candidate.chatId,
+                                                    selection.candidate.verifierMessageId,
+                                                    markerFile!!
+                                                )
+                                                markerBytes = markerFile!!.readBytes()
+                                                check(markerBytes!!.size.toLong() ==
+                                                    selection.candidate.encryptedVerifierSizeBytes) {
+                                                    "Downloaded Cloud password marker size did not match discovery."
+                                                }
+                                                check(passwordManager.verifyRemoteVerifier(
+                                                    markerBytes!!,
+                                                    enteredPassword.toCharArray()
+                                                )) {
+                                                    "Incorrect Cloud Storage password for this Telegram channel."
+                                                }
+                                                if (passwordConfigured) {
+                                                    check(passwordManager.verify(enteredPassword.toCharArray())) {
+                                                        "The password matches Telegram but not this device's local recovery package. Import the matching recovery package or resolve the password mismatch before selecting this channel."
+                                                    }
+                                                }
+                                                TelegramCloudUploadChannelRepository(context)
+                                                    .saveChannelId(selection.accountId, selection.candidate.chatId)
+                                            }
+                                            verifierCandidates = verifierCandidates.filterNot {
+                                                it.accountId == selection.accountId &&
+                                                    it.candidate.chatId == selection.candidate.chatId
+                                            }
+                                            verifierStatus = if (passwordConfigured) {
+                                                "Cloud password verified. ${selection.accountName} is now linked to this private Cloud channel."
+                                            } else {
+                                                "Cloud password verified and channel linked. This device still needs a local Cloud password setup or the matching recovery package plus recovery code before uploads can start."
+                                            }
+                                        } catch (error: Exception) {
+                                            verifierStatus = error.message ?: "Cloud password verification failed."
+                                        } finally {
+                                            markerBytes?.fill(0)
+                                            markerFile?.delete()
+                                            password = ""
+                                            verifierBusy = false
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !uploading && !verifierBusy && password.length >= 6,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Verify Password & Use This Channel") }
+                    }
+                }
+            }
+            verifierStatus?.let {
+                Text(it, color = UploadInk, fontSize = 12.sp)
+            }
+
             if (!passwordConfigured && pendingPasswordSetup == null) {
                 Text(
-                    "For older Cloud uploads, enter the exact password previously used. This verifier is local to this installation; export the recovery package and keep the recovery code separately to restore it on another device.",
+                    "For older Cloud uploads, enter the exact password previously used. To restore an existing setup on another device, import the encrypted recovery package and enter its separate recovery code. If you know the original password, you may also create a fresh local recovery package after verifying the Telegram marker.",
                     color = UploadMuted,
                     fontSize = 11.sp
                 )
