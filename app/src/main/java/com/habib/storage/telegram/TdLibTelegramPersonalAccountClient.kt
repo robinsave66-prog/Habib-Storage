@@ -409,71 +409,110 @@ class TdLibTelegramPersonalAccountClient(
     }
 
     /**
-     * Uploads one already-encrypted Vault object as a generic document.
-     * The caller must provide an opaque filename; no plaintext name or MIME type is sent.
+     * Uploads an already-encrypted Cloud/Vault object as an opaque Telegram document.
+     *
+     * The caller owns the durable staging file. It must keep the same path until this
+     * method reports a verified completion. TDLib's file and message databases are
+     * enabled, so pending sends can survive a process restart when that path remains.
      */
     suspend fun uploadEncryptedDocument(
         channelId: Long,
         encryptedFile: File,
-        opaqueFileName: String
+        opaqueFileName: String,
+        onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        onMessageQueued: (messageId: Long) -> Unit = {}
     ): TelegramRemoteDocument {
         require(channelId != 0L)
         require(encryptedFile.isFile && encryptedFile.length() > 0L)
         require(!java.nio.file.Files.isSymbolicLink(encryptedFile.toPath()))
-        // Keep the original size before renaming: after rename the caller's File path
-        // no longer exists, so File.length() would incorrectly return zero.
         val expectedEncryptedSizeBytes = encryptedFile.length()
         require(opaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$"))) {
             "Telegram backup filename must be an opaque generated identifier."
         }
-
+        require(encryptedFile.name == opaqueFileName) {
+            "The durable staging filename must match its opaque Telegram filename."
+        }
         requirePrivateChannel(channelId)
 
-        val originalName = encryptedFile.name
-        val uploadFile = if (originalName == opaqueFileName) encryptedFile else {
-            val renamed = File(encryptedFile.parentFile, opaqueFileName)
-            check(!renamed.exists()) { "An upload staging file with this identifier already exists." }
-            check(encryptedFile.renameTo(renamed)) { "Could not prepare an opaque encrypted upload filename." }
-            renamed
-        }
-        try {
-            val sent = sendRequest(
+        // Reconcile a pending send before creating another message. A pending message is
+        // persisted by TDLib's message database and must be resumed, not duplicated.
+        var message = findRecentEncryptedMessage(channelId, opaqueFileName)
+        if (message == null) {
+            message = sendRequest(
                 TdApi.SendMessage(
                     channelId,
                     null,
                     null,
                     null,
                     null,
-                    TdApi.InputMessageDocument(TdApi.InputDocument(TdApi.InputFileLocal(uploadFile.absolutePath), null, true), null)
+                    TdApi.InputMessageDocument(
+                        TdApi.InputDocument(TdApi.InputFileLocal(encryptedFile.absolutePath), null, true),
+                        null
+                    )
                 )
             ) as? TdApi.Message ?: error("Telegram did not accept the encrypted backup document.")
+        }
+        var messageId = message.id
+        onMessageQueued(messageId)
 
-            return withTimeout(120_000L) {
-                while (true) {
-                    val latest = sendRequest(TdApi.GetMessage(channelId, sent.id)) as? TdApi.Message
-                        ?: error("Telegram could not verify the uploaded backup message.")
-                    val content = latest.content as? TdApi.MessageDocument
-                        ?: error("Telegram message does not contain the expected encrypted document.")
-                    val file = content.document.document
-                    if (file.remote.isUploadingCompleted) {
-                        val actualSize = file.remote.uploadedSize.takeIf { it > 0L } ?: file.size
-                        check(actualSize == expectedEncryptedSizeBytes) {
-                            "Telegram remote file size does not match the encrypted source."
-                        }
-                        return@withTimeout TelegramRemoteDocument(
-                            chatId = channelId,
-                            messageId = latest.id,
-                            remoteFileId = file.remote.id,
-                            sizeBytes = actualSize,
-                            opaqueFileName = opaqueFileName
-                        )
-                    }
-                    delay(500L)
+        while (true) {
+            val latest = sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
+                ?: error("Telegram could not verify the encrypted upload message.")
+            val content = latest.content as? TdApi.MessageDocument
+                ?: error("Telegram message does not contain the expected encrypted document.")
+            val file = content.document.document
+            val uploaded = file.remote.uploadedSize.coerceIn(0L, expectedEncryptedSizeBytes)
+            onProgress(uploaded, expectedEncryptedSizeBytes)
+
+            if (file.remote.isUploadingCompleted) {
+                val actualSize = file.remote.uploadedSize.takeIf { it > 0L } ?: file.size
+                check(actualSize == expectedEncryptedSizeBytes) {
+                    "Telegram remote file size does not match the encrypted source."
                 }
-                error("Unreachable")
+                check(file.remote.id.isNotBlank()) {
+                    "Telegram did not return a remote encrypted file identifier."
+                }
+                return TelegramRemoteDocument(
+                    chatId = channelId,
+                    messageId = latest.id,
+                    remoteFileId = file.remote.id,
+                    sizeBytes = actualSize,
+                    opaqueFileName = opaqueFileName
+                )
             }
-        } finally {
-            if (uploadFile != encryptedFile) uploadFile.delete()
+
+            val failed = latest.sendingState as? TdApi.MessageSendingStateFailed
+            if (failed != null) {
+                check(failed.canRetry) {
+                    "Telegram rejected this upload and marked it as non-retryable. The encrypted staging copy was retained."
+                }
+                val retryDelay = (failed.retryAfter * 1_000.0).toLong().coerceAtLeast(500L)
+                delay(retryDelay)
+                val resent = sendRequest(
+                    TdApi.ResendMessages(channelId, longArrayOf(messageId), null, 0L)
+                ) as? TdApi.Messages
+                message = resent?.messages?.firstOrNull()
+                    ?: error("Telegram could not resume the failed upload. The encrypted staging copy was retained.")
+                messageId = message.id
+                onMessageQueued(messageId)
+                continue
+            }
+
+            // Do not time out and delete the local source on transient network loss.
+            // TDLib continues/retries the pending send; the durable source remains available.
+            delay(500L)
+        }
+    }
+
+    private suspend fun findRecentEncryptedMessage(
+        channelId: Long,
+        opaqueFileName: String
+    ): TdApi.Message? {
+        val history = sendRequest(TdApi.GetChatHistory(channelId, 0L, 0, 100, false)) as? TdApi.Messages
+            ?: return null
+        return history.messages.firstOrNull { candidate ->
+            val document = (candidate.content as? TdApi.MessageDocument)?.document
+            document?.fileName == opaqueFileName
         }
     }
 
@@ -544,8 +583,9 @@ class TdLibTelegramPersonalAccountClient(
         return suspendCoroutine<TdApi.Object> { continuation ->
             active.send(function, Client.ResultHandler { result ->
                 if (result is TdApi.Error) {
+                    // A failed request is not proof that the Telegram account logged out.
+                    // Keep authorization state intact across transient network interruptions.
                     val description = errorDescription(result)
-                    publishFailure(description)
                     continuation.resumeWithException(IllegalStateException(description))
                 } else {
                     continuation.resume(result)
