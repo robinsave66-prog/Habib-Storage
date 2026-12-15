@@ -43,6 +43,9 @@ class TdLibTelegramPersonalAccountClient(
     @Volatile
     private var termsOfServiceRequired = false
 
+    @Volatile
+    private var lastAuthorizationState: TelegramAuthorizationState? = null
+
     override fun setAuthorizationStateListener(listener: (TelegramAuthorizationState) -> Unit) {
         stateListener = listener
     }
@@ -89,6 +92,31 @@ class TdLibTelegramPersonalAccountClient(
                     publishFailure("TDLib request callback failed: ${error.javaClass.simpleName}")
                 }
             )
+        }
+    }
+
+    /** Waits until the saved Telegram account session is fully authorized. */
+    suspend fun awaitReady(timeoutMillis: Long = 30_000L) {
+        require(timeoutMillis > 0L)
+        withTimeout(timeoutMillis) {
+            while (true) {
+                when (val state = lastAuthorizationState) {
+                    TelegramAuthorizationState.Ready -> return@withTimeout
+                    is TelegramAuthorizationState.Failed -> error(state.reason)
+                    TelegramAuthorizationState.WaitingForPhoneNumber,
+                    TelegramAuthorizationState.WaitingForCode,
+                    is TelegramAuthorizationState.WaitingForEmailAddress,
+                    is TelegramAuthorizationState.WaitingForEmailCode,
+                    is TelegramAuthorizationState.WaitingForQrCode,
+                    TelegramAuthorizationState.WaitingForPassword,
+                    is TelegramAuthorizationState.WaitingForRegistration ->
+                        error("Telegram sign-in is required. Open the Telegram account screen and complete sign-in.")
+                    TelegramAuthorizationState.LoggingOut,
+                    TelegramAuthorizationState.Closed ->
+                        error("Telegram session is not connected.")
+                    null -> delay(200L)
+                }
+            }
         }
     }
 
@@ -399,6 +427,7 @@ class TdLibTelegramPersonalAccountClient(
     private fun publishFailure(reason: String) = publish(TelegramAuthorizationState.Failed(reason))
 
     private fun publish(state: TelegramAuthorizationState) {
+        lastAuthorizationState = state
         runCatching { stateListener?.invoke(state) }
     }
 }
