@@ -794,38 +794,38 @@ fun VaultScreen() {
                 try {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
-                            val readyFile = if (selected.localEncryptedObjectId.isNullOrBlank()) {
+                            val preview = if (selected.localEncryptedObjectId.isNullOrBlank()) {
                                 check(activeKind == VaultKind.ORIGINAL) {
                                     "Remote Telegram recovery is available only for the Original Vault."
                                 }
-                                factory.downloadFileFromTelegram(selected.fileId, entered.copyOf())
-                            } else selected
-                            val objectId = readyFile.localEncryptedObjectId
-                                ?: error("The encrypted file could not be restored to private storage.")
-                            val preview = when {
-                                isPdf -> factory.decryptPdfPreview(objectId, entered.copyOf(), activeKind)
-                                isVideo -> factory.decryptVideoPreview(
-                                    objectId,
-                                    previewVideoExtensionForMime(selected.encryptedMimeType),
-                                    entered.copyOf(),
-                                    activeKind
-                                )
-                                else -> factory.decryptImagePreview(
-                                    objectId,
-                                    previewExtensionForMime(selected.encryptedMimeType),
-                                    entered.copyOf(),
-                                    activeKind
-                                )
+                                val extension = when {
+                                    isPdf -> "pdf"
+                                    isVideo -> previewVideoExtensionForMime(selected.encryptedMimeType)
+                                    else -> previewExtensionForMime(selected.encryptedMimeType)
+                                }
+                                factory.decryptTelegramPreview(selected, extension, entered.copyOf())
+                            } else {
+                                val objectId = selected.localEncryptedObjectId
+                                when {
+                                    isPdf -> factory.decryptPdfPreview(objectId, entered.copyOf(), activeKind)
+                                    isVideo -> factory.decryptVideoPreview(
+                                        objectId,
+                                        previewVideoExtensionForMime(selected.encryptedMimeType),
+                                        entered.copyOf(),
+                                        activeKind
+                                    )
+                                    else -> factory.decryptImagePreview(
+                                        objectId,
+                                        previewExtensionForMime(selected.encryptedMimeType),
+                                        entered.copyOf(),
+                                        activeKind
+                                    )
+                                }
                             }
-                            readyFile to preview
+                            selected to preview
                         }
                     }
                     result.onSuccess { (readyFile, preview) ->
-                        catalog = catalog?.let { current ->
-                            current.copy(files = current.files.map {
-                                if (it.fileId == readyFile.fileId) readyFile else it
-                            })
-                        }
                         previewFile = readyFile
                         previewContentFile = preview
                         previewError = null
