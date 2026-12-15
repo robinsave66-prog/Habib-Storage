@@ -180,13 +180,14 @@ class TelegramVaultManifestPublisher(
         account: CloudAccount,
         vaultPassphrase: CharArray
     ): TelegramRemoteDocument {
+        var manifestPlaintext: ByteArray? = null
         try {
             require(account.provider == CloudProvider.TELEGRAM)
             require(account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
                 "Telegram account is not connected."
             }
             val snapshot = TelegramVaultManifestSnapshot.forAccount(catalog, account.id)
-            val plaintext = VaultCatalogCodec.encode(snapshot)
+            manifestPlaintext = VaultCatalogCodec.encode(snapshot)
             val client = clients.resolve(account.id)
                 ?: error("Telegram session is not active. Reopen the Telegram account and retry.")
             val channelId = channels.getChannelId(account.id) ?: runBlocking(Dispatchers.IO) {
@@ -201,12 +202,13 @@ class TelegramVaultManifestPublisher(
             try {
                 FileOutputStream(temporary).use { output ->
                     crypto.encrypt(
-                        java.io.ByteArrayInputStream(plaintext),
+                        java.io.ByteArrayInputStream(requireNotNull(manifestPlaintext)),
                         output,
                         vaultPassphrase.copyOf()
                     )
                     output.fd.sync()
                 }
+                val expectedSize = temporary.length()
                 val uploaded = runBlocking(Dispatchers.IO) {
                     client.awaitReady()
                     client.uploadEncryptedDocument(
@@ -216,15 +218,15 @@ class TelegramVaultManifestPublisher(
                     )
                 }
                 check(uploaded.chatId == channelId)
-                check(uploaded.sizeBytes == temporary.length()) {
+                check(uploaded.sizeBytes == expectedSize) {
                     "Telegram manifest size verification failed."
                 }
                 return uploaded
             } finally {
                 temporary.delete()
-                plaintext.fill(0)
             }
         } finally {
+            manifestPlaintext?.fill(0)
             vaultPassphrase.fill(0.toChar())
         }
     }
