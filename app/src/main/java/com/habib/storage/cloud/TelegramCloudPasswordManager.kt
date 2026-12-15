@@ -139,6 +139,34 @@ class TelegramCloudPasswordManager(
         return packageFile.readBytes()
     }
 
+    /**
+     * Exports only the password-encrypted challenge for storage in the Telegram Cloud
+     * channel. The recovery envelope and recovery code are never included in this marker.
+     */
+    fun exportRemoteVerifier(): ByteArray {
+        check(packageFile.isFile) { "Cloud password has not been configured." }
+        return decodePackage(packageFile.readBytes()).verifier.copyOf()
+    }
+
+    /**
+     * Verifies a password against a verifier downloaded from Telegram. This does not
+     * create or modify local recovery configuration; callers must persist the full
+     * recovery package separately if they need cross-device password recovery.
+     */
+    fun verifyRemoteVerifier(verifier: ByteArray, password: CharArray): Boolean {
+        try {
+            require(verifier.isNotEmpty() && verifier.size <= MAX_PACKAGE_BYTES) {
+                "Telegram Cloud password verifier is invalid."
+            }
+            checkPassword(verifier.copyOf(), password)
+            return true
+        } catch (_: Exception) {
+            return false
+        } finally {
+            password.fill('\\u0000')
+        }
+    }
+
     private fun recoverPassword(parts: PackageParts, recoveryCode: CharArray): CharArray {
         val plaintext = WipingByteArrayOutputStream()
         try {

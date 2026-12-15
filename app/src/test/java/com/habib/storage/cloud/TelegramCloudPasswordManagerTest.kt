@@ -123,6 +123,41 @@ class TelegramCloudPasswordManagerTest {
         }
     }
 
+    @Test
+    fun remoteVerifierCanBeCheckedOnAnotherDeviceWithoutRecoveryEnvelope() {
+        val sourceRoot = Files.createTempDirectory("telegram-cloud-verifier-source").toFile()
+        val targetRoot = Files.createTempDirectory("telegram-cloud-verifier-target").toFile()
+        try {
+            val source = TelegramCloudPasswordManager(sourceRoot)
+            val prepared = source.prepare("remote cloud verifier password".toCharArray())
+            source.activate(prepared.portablePackage, "remote cloud verifier password".toCharArray())
+
+            val remoteVerifier = source.exportRemoteVerifier()
+            assertTrue(remoteVerifier.isNotEmpty())
+            assertFalse(remoteVerifier.contentEquals(prepared.portablePackage))
+
+            // A fresh device can verify the downloaded challenge without importing
+            // the recovery envelope or creating local password configuration.
+            val target = TelegramCloudPasswordManager(targetRoot)
+            assertTrue(target.verifyRemoteVerifier(
+                remoteVerifier.copyOf(),
+                "remote cloud verifier password".toCharArray()
+            ))
+            assertFalse(target.isConfigured())
+            assertFalse(target.verifyRemoteVerifier(
+                remoteVerifier.copyOf(),
+                "incorrect remote password".toCharArray()
+            ))
+            assertFalse(target.isConfigured())
+            assertFalse(String(remoteVerifier, Charsets.ISO_8859_1)
+                .contains("remote cloud verifier password"))
+            remoteVerifier.fill(0)
+        } finally {
+            sourceRoot.deleteRecursively()
+            targetRoot.deleteRecursively()
+        }
+    }
+
     private fun assertEqualsRecoveryCodeShape(code: String) {
         assertTrue(code.length == 64)
         assertTrue(code.all { it in '0'..'9' || it in 'A'..'F' })
