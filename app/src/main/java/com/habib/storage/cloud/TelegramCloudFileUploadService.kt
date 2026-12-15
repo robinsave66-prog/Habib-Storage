@@ -78,8 +78,8 @@ class TelegramCloudFileUploadService(context: Context) {
             // This rejects arbitrary passwords and Fake Vault credentials.
             val vaultFactory = AndroidVaultImportServiceFactory(appContext)
             check(vaultFactory.hasVault()) { "Set up the Original Private Vault before using encrypted Cloud Upload." }
-            val openedVault = vaultFactory.openByPassword(password.copyOf())
-            check(openedVault.kind == VaultKind.ORIGINAL && openedVault.catalog.uploadsAllowed) {
+            val verifiedCatalog = vaultFactory.verifyOriginalVaultPassword(password.copyOf())
+            check(verifiedCatalog.uploadsAllowed) {
                 "Cloud Upload requires the Original Vault password. Fake Vault uploads are disabled."
             }
 
