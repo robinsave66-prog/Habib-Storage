@@ -6,7 +6,6 @@ import android.provider.OpenableColumns
 import com.habib.storage.telegram.TelegramApiCredentials
 import com.habib.storage.telegram.TelegramSessionLocation
 import com.habib.storage.telegram.TelegramTdLibSessionRegistry
-import com.habib.storage.vault.VaultFileCrypto
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -60,7 +59,7 @@ class TelegramCloudFileUploadService(context: Context) {
     private val accountRepository = SharedPreferencesCloudAccountRepository(appContext)
     private val channels = TelegramCloudUploadChannelRepository(appContext)
     private val uploadQueue = TelegramCloudUploadQueueStore(appContext)
-    private val crypto = VaultFileCrypto()
+    private val crypto = TelegramCloudFileCrypto()
 
     suspend fun upload(
         sourceUri: Uri,

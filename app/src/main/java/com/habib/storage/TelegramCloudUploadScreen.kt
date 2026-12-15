@@ -124,7 +124,7 @@ internal fun TelegramCloudUploadScreen() {
                     }
                     Spacer(Modifier.size(6.dp))
                     Text(
-                        "The selected source files are read-only. Habib Storage encrypts temporary copies with your Original Vault password before sending them. Your original files are never moved or deleted.",
+                        "The selected source files are read-only. Habib Storage encrypts temporary copies with your separate Cloud Storage password before sending them. Your original files are never moved or deleted.",
                         color = UploadMuted,
                         fontSize = 12.sp
                     )
@@ -230,20 +230,25 @@ internal fun TelegramCloudUploadScreen() {
             }
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
-            Text("Original Vault Password", color = UploadInk, fontWeight = FontWeight.Bold)
+            Text("Cloud Storage Password", color = UploadInk, fontWeight = FontWeight.Bold)
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
                 enabled = !uploading,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("Verify and encrypt with Original Vault password") },
+                label = { Text("Encrypt with your separate Cloud Storage password") },
                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     TextButton(onClick = { showPassword = !showPassword }, enabled = !uploading) {
                         Text(if (showPassword) "Hide" else "Show")
                     }
                 }
+            )
+            Text(
+                "This password is separate from your Private Vault password. Keep it safe; you will need the same Cloud Storage password to decrypt these files later.",
+                color = UploadMuted,
+                fontSize = 11.sp
             )
             Spacer(Modifier.size(12.dp))
             Button(
@@ -279,7 +284,7 @@ internal fun TelegramCloudUploadScreen() {
                                 }
                             }
                         } finally {
-                            // Do not retain the entered Vault credential after an upload attempt.
+                            // Do not retain the entered Cloud Storage password after an upload attempt.
                             password = ""
                             progress = null
                             uploading = false
