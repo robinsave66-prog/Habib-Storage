@@ -36,7 +36,8 @@ class SafVaultEncryptedObjectBackendTest {
         val providerInfo = ProviderInfo().apply {
             authority = AUTHORITY
             exported = true
-            permission = Manifest.permission.MANAGE_DOCUMENTS
+            readPermission = Manifest.permission.MANAGE_DOCUMENTS
+            writePermission = Manifest.permission.MANAGE_DOCUMENTS
             grantUriPermissions = true
         }
         Robolectric.buildContentProvider(InMemorySafDocumentsProvider::class.java)
