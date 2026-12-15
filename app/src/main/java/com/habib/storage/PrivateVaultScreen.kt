@@ -782,37 +782,58 @@ fun VaultScreen() {
             val isPdf = selected.encryptedMimeType?.equals("application/pdf", ignoreCase = true) == true
             if (!isImage && !isVideo && !isPdf) {
                 previewError = "Preview is available for image, video, and PDF files."
-            } else if (selected.localEncryptedObjectId == null) {
-                previewError = "This file has no local encrypted copy."
             } else if (activePassphrase == null) {
                 previewError = "Unlock the Vault to preview this file."
             } else {
                 previewing = true
-                previewError = null
+                previewError = if (selected.localEncryptedObjectId == null) {
+                    "Downloading the encrypted backup from Telegram…"
+                } else null
                 val entered = activePassphrase.copyOf()
+                val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
                 try {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
-                            when {
-                                isPdf -> factory.decryptPdfPreview(selected.localEncryptedObjectId, entered.copyOf(), sessionVaultKind ?: VaultKind.ORIGINAL)
+                            val readyFile = if (selected.localEncryptedObjectId.isNullOrBlank()) {
+                                check(activeKind == VaultKind.ORIGINAL) {
+                                    "Remote Telegram recovery is available only for the Original Vault."
+                                }
+                                factory.downloadFileFromTelegram(selected.fileId, entered.copyOf())
+                            } else selected
+                            val objectId = readyFile.localEncryptedObjectId
+                                ?: error("The encrypted file could not be restored to private storage.")
+                            val preview = when {
+                                isPdf -> factory.decryptPdfPreview(objectId, entered.copyOf(), activeKind)
                                 isVideo -> factory.decryptVideoPreview(
-                                    selected.localEncryptedObjectId,
+                                    objectId,
                                     previewVideoExtensionForMime(selected.encryptedMimeType),
                                     entered.copyOf(),
-                                    sessionVaultKind ?: VaultKind.ORIGINAL
+                                    activeKind
                                 )
                                 else -> factory.decryptImagePreview(
-                                    selected.localEncryptedObjectId,
+                                    objectId,
                                     previewExtensionForMime(selected.encryptedMimeType),
                                     entered.copyOf(),
-                                    sessionVaultKind ?: VaultKind.ORIGINAL
+                                    activeKind
                                 )
                             }
+                            readyFile to preview
                         }
                     }
-                    result.onSuccess { previewContentFile = it }                        .onFailure { previewError = it.message ?: "Unable to decrypt this file preview." }
+                    result.onSuccess { (readyFile, preview) ->
+                        catalog = catalog?.let { current ->
+                            current.copy(files = current.files.map {
+                                if (it.fileId == readyFile.fileId) readyFile else it
+                            })
+                        }
+                        previewFile = readyFile
+                        previewContentFile = preview
+                        previewError = null
+                    }.onFailure {
+                        previewError = it.message ?: "Unable to download or decrypt this file preview."
+                    }
                 } finally {
-                    entered.fill('\u0000')
+                    entered.fill('\\u0000')
                     previewing = false
                 }
             }
