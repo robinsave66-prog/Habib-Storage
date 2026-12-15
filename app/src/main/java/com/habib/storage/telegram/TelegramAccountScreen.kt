@@ -81,11 +81,12 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     val recoveryStateStore = remember(context) { TelegramVaultRecoveryStateStore(context) }
 
     LaunchedEffect(client, accountId) {
-        val savedState = withContext(Dispatchers.IO) {
-            runCatching { recoveryStateStore.load(accountId) }.getOrElse {
-                error = it.message ?: "Could not read the encrypted Telegram recovery state."
-                TelegramVaultRecoveryState()
-            }
+        val loadedState = withContext(Dispatchers.IO) {
+            runCatching { recoveryStateStore.load(accountId) }
+        }
+        val savedState = loadedState.getOrElse {
+            error = it.message ?: "Could not read the encrypted Telegram recovery state."
+            TelegramVaultRecoveryState()
         }
         recoveryCandidates = savedState.candidates
         recoverySearchComplete = savedState.searchComplete
