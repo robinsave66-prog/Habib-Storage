@@ -311,7 +311,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                         }
                     }
                     recoveryMessage?.let { Text(it, color = Color(0xFF176B3A), fontSize = 13.sp) }
-                    OutlinedButton(onClick = { perform { client.logOut() } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Log out of this Telegram account") }
+                    OutlinedButton(onClick = { perform { client.logOut() } }, enabled = !busy && !recoverySearchInProgress, modifier = Modifier.fillMaxWidth()) { Text("Log out of this Telegram account") }
                 }
                 TelegramAuthorizationState.LoggingOut -> CircularProgressIndicator()
                 TelegramAuthorizationState.Closed -> Text("This session is closed. Return to Cloud Accounts and reopen this account to continue.")
