@@ -175,7 +175,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
 
         return try {
             LocalVaultBackupConfiguration(appContext)
-                .updateVaultPasswordAfterRotation(backupPassword.copyOf())
+                .updateVaultPasswordAfterRotation(backupPassword)
             LocalVaultBackupScheduler.enqueue(appContext)
             null
         } catch (failure: Exception) {
