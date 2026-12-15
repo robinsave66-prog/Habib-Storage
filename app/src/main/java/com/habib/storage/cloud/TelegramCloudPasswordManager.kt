@@ -163,7 +163,7 @@ class TelegramCloudPasswordManager(
         } catch (_: Exception) {
             return false
         } finally {
-            password.fill('\\u0000')
+            password.fill('\u0000')
         }
     }
 
