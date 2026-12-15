@@ -5,6 +5,9 @@ import android.os.Build
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -221,6 +224,128 @@ class TdLibTelegramPersonalAccountClient(
         }
     }
 
+    /** Creates a Telegram channel with no public username; TDLib creates it as private. */
+    suspend fun createPrivateVaultChannel(
+        title: String = "Habib Storage Vault",
+        description: String = "Encrypted Habib Storage backups. Files are encrypted before upload."
+    ): Long {
+        require(title.isNotBlank() && title.length <= 128)
+        require(description.length <= 255)
+        val created = sendRequest(
+            TdApi.CreateNewSupergroupChat(title, false, true, description, null, 0, false)
+        ) as? TdApi.Chat ?: error("Telegram did not return the created channel.")
+        val channelType = created.type as? TdApi.ChatTypeSupergroup
+            ?: error("Telegram created a chat that is not a channel.")
+        check(channelType.isChannel) { "Telegram did not create a private channel." }
+        return created.id
+    }
+
+    /**
+     * Uploads one already-encrypted Vault object as a generic document.
+     * The caller must provide an opaque filename; no plaintext name or MIME type is sent.
+     */
+    suspend fun uploadEncryptedDocument(
+        channelId: Long,
+        encryptedFile: File,
+        opaqueFileName: String
+    ): TelegramRemoteDocument {
+        require(channelId != 0L)
+        require(encryptedFile.isFile && encryptedFile.length() > 0L)
+        require(!java.nio.file.Files.isSymbolicLink(encryptedFile.toPath()))
+        require(opaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$"))) {
+            "Telegram backup filename must be an opaque generated identifier."
+        }
+
+        val chat = sendRequest(TdApi.GetChat(channelId)) as? TdApi.Chat
+            ?: error("Telegram Vault channel was not found.")
+        val channelType = chat.type as? TdApi.ChatTypeSupergroup
+            ?: error("The saved Telegram Vault destination is not a channel.")
+        check(channelType.isChannel) { "The saved Telegram Vault destination is not a channel." }
+
+        val originalName = encryptedFile.name
+        val uploadFile = if (originalName == opaqueFileName) encryptedFile else {
+            val renamed = File(encryptedFile.parentFile, opaqueFileName)
+            check(!renamed.exists()) { "An upload staging file with this identifier already exists." }
+            check(encryptedFile.renameTo(renamed)) { "Could not prepare an opaque encrypted upload filename." }
+            renamed
+        }
+        try {
+            val sent = sendRequest(
+                TdApi.SendMessage(
+                    channelId,
+                    null,
+                    null,
+                    null,
+                    null,
+                    TdApi.InputMessageDocument(TdApi.InputFileLocal(uploadFile.absolutePath), null)
+                )
+            ) as? TdApi.Message ?: error("Telegram did not accept the encrypted backup document.")
+
+            return withTimeout(120_000L) {
+                while (true) {
+                    val latest = sendRequest(TdApi.GetMessage(channelId, sent.id)) as? TdApi.Message
+                        ?: error("Telegram could not verify the uploaded backup message.")
+                    val content = latest.content as? TdApi.MessageDocument
+                        ?: error("Telegram message does not contain the expected encrypted document.")
+                    val file = content.document.document
+                    if (file.remote.isUploadingCompleted) {
+                        val actualSize = file.remote.uploadedSize.takeIf { it > 0L } ?: file.size
+                        check(actualSize == encryptedFile.length()) {
+                            "Telegram remote file size does not match the encrypted source."
+                        }
+                        return@withTimeout TelegramRemoteDocument(
+                            chatId = channelId,
+                            messageId = latest.id,
+                            remoteFileId = file.remote.id,
+                            sizeBytes = actualSize,
+                            opaqueFileName = opaqueFileName
+                        )
+                    }
+                    delay(500L)
+                }
+                error("Unreachable")
+            }
+        } finally {
+            if (uploadFile != encryptedFile) uploadFile.delete()
+        }
+    }
+
+    /** Downloads a channel document to a caller-owned temporary destination. */
+    suspend fun downloadEncryptedDocument(
+        channelId: Long,
+        messageId: Long,
+        destination: File
+    ): Long {
+        require(channelId != 0L && messageId != 0L)
+        require(destination.parentFile?.isDirectory == true)
+        require(!destination.exists())
+        val message = sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
+            ?: error("Telegram backup message was not found.")
+        val content = message.content as? TdApi.MessageDocument
+            ?: error("Telegram message is not an encrypted Vault document.")
+        val remoteFile = content.document.document
+        check(remoteFile.remote.isUploadingCompleted) { "Telegram backup upload is not complete." }
+        val downloaded = sendRequest(
+            TdApi.DownloadFile(remoteFile.id, 32, 0L, 0L, true)
+        ) as? TdApi.File ?: error("Telegram did not return the downloaded backup file.")
+        check(downloaded.local.isDownloadingCompleted && downloaded.local.path.isNotBlank()) {
+            "Telegram backup download did not complete."
+        }
+        val source = File(downloaded.local.path)
+        check(source.isFile && source.length() == remoteFile.size) {
+            "Downloaded encrypted backup failed its size check."
+        }
+        FileOutputStream(destination).use { output ->
+            source.inputStream().use { input -> input.copyTo(output) }
+            output.fd.sync()
+        }
+        check(destination.length() == remoteFile.size) {
+            destination.delete()
+            "Downloaded encrypted backup size verification failed."
+        }
+        return destination.length()
+    }
+
     private suspend fun sendRequest(function: TdApi.Function<*>) {
         val active = tdClient ?: error("Telegram TDLib session has not been started.")
         suspendCoroutine<TdApi.Object> { continuation ->
@@ -258,3 +383,12 @@ class TdLibTelegramPersonalAccountClient(
         runCatching { stateListener?.invoke(state) }
     }
 }
+
+/** Metadata returned only after TDLib reports the encrypted document fully uploaded. */
+data class TelegramRemoteDocument(
+    val chatId: Long,
+    val messageId: Long,
+    val remoteFileId: String,
+    val sizeBytes: Long,
+    val opaqueFileName: String
+)
