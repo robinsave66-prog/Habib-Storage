@@ -209,8 +209,9 @@ class VaultUploadOperationCoordinator(
             }
 
             val latest = catalog.load(vaultPassphrase.copyOf())
-            val latestFile = latest.files.firstOrNull { it.fileId == fileId }
-                ?: throw IllegalStateException("Vault catalogue entry disappeared.")
+            check(latest.files.any { it.fileId == fileId }) {
+                "Vault catalogue entry disappeared."
+            }
             // Remote uploads are copies. The encrypted local Vault object is the
             // authoritative on-device copy and must remain available even after every
             // selected destination has a verified receipt. Never release or unlink it.
