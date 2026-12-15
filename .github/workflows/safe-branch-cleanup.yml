@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "Preview first; choose delete only when ready"
+        description: "Delete only branches already merged into main; protected and unmerged branches are kept"
         required: true
         type: choice
         options:
           - preview
           - delete
-        default: preview
+        default: delete
       additional_branches:
         description: "Optional: exact extra branch names to delete, one per line (only after reviewing)"
         required: false
