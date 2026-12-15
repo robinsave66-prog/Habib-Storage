@@ -85,10 +85,7 @@ jobs:
           # Accept branch names separated by any whitespace or commas. Branch
           # names themselves cannot contain whitespace, so pasted single-line
           # or multi-line lists are parsed into the same exact-name tokens.
-          extra_input="${EXTRA_BRANCHES//$'\\r'/ }"
-          extra_input="${extra_input//$'\\n'/ }"
-          extra_input="${extra_input//$'\\t'/ }"
-          extra_input="${extra_input//,/ }"
+          extra_input="$(printf '%s' "$EXTRA_BRANCHES" | tr ',\\r\\n\\t' '    ')"
           read -r -a extra_branch_list <<< "$extra_input"
 
           for branch in "${extra_branch_list[@]}"; do
