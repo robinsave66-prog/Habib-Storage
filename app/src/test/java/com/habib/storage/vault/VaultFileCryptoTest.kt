@@ -168,4 +168,59 @@ class VaultFileCryptoTest {
         assertArrayEquals(CharArray(shortPassword.size), shortPassword)
     }
 
+
+    @Test
+    fun rewrapsFileKeyForNewPasswordWithoutChangingEncryptedContent() {
+        val crypto = VaultFileCrypto()
+        val encrypted = ByteArrayOutputStream()
+        crypto.encrypt(
+            ByteArrayInputStream(ByteArray(4097) { (it * 13).toByte() }),
+            encrypted,
+            "the original vault password".toCharArray()
+        )
+        val originalCiphertext = encrypted.toByteArray()
+        val rotated = ByteArrayOutputStream()
+        crypto.rewrapPassphrase(
+            ByteArrayInputStream(originalCiphertext),
+            rotated,
+            "the original vault password".toCharArray(),
+            "the replacement vault password".toCharArray()
+        )
+        val rotatedCiphertext = rotated.toByteArray()
+        assertArrayEquals(
+            originalCiphertext.copyOfRange(120, originalCiphertext.size),
+            rotatedCiphertext.copyOfRange(120, rotatedCiphertext.size)
+        )
+        val plaintext = ByteArrayOutputStream()
+        crypto.decrypt(
+            ByteArrayInputStream(rotatedCiphertext),
+            plaintext,
+            "the replacement vault password".toCharArray()
+        )
+        assertArrayEquals(ByteArray(4097) { (it * 13).toByte() }, plaintext.toByteArray())
+        assertThrows(Exception::class.java) {
+            crypto.decrypt(ByteArrayInputStream(rotatedCiphertext), ByteArrayOutputStream(),
+                "the original vault password".toCharArray())
+        }
+        originalCiphertext.fill(0)
+        rotatedCiphertext.fill(0)
+    }
+
+    @Test
+    fun rewrapRejectsWrongCurrentPasswordBeforeWritingAnyOutputAndClearsPasswords() {
+        val crypto = VaultFileCrypto()
+        val encrypted = ByteArrayOutputStream()
+        crypto.encrypt(ByteArrayInputStream(byteArrayOf(9, 8, 7)), encrypted,
+            "the original vault password".toCharArray())
+        val wrong = "a wrong current password".toCharArray()
+        val next = "the replacement vault password".toCharArray()
+        val output = ByteArrayOutputStream()
+        assertThrows(SecurityException::class.java) {
+            crypto.rewrapPassphrase(ByteArrayInputStream(encrypted.toByteArray()), output, wrong, next)
+        }
+        assertArrayEquals(CharArray(wrong.size), wrong)
+        assertArrayEquals(CharArray(next.size), next)
+        assertArrayEquals(byteArrayOf(), output.toByteArray())
+    }
+
 }
