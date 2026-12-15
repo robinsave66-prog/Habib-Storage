@@ -55,10 +55,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     }
 
     val client = remember(context, accountId) {
-        TdLibTelegramPersonalAccountClient(
-            context.applicationContext,
-            AndroidKeystoreTelegramDatabaseKeyProvider(context.applicationContext)
-        )
+        TelegramTdLibSessionRegistry.getOrCreate(context.applicationContext, accountId)
     }
     val scope = rememberCoroutineScope()
     var authState by remember(accountId) { mutableStateOf<TelegramAuthorizationState?>(null) }
@@ -74,10 +71,6 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-
-    DisposableEffect(client) {
-        onDispose { client.close() }
-    }
 
     LaunchedEffect(client) {
         client.setAuthorizationStateListener { next ->
