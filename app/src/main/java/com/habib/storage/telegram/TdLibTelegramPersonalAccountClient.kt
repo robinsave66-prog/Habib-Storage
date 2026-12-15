@@ -46,6 +46,9 @@ class TdLibTelegramPersonalAccountClient(
     @Volatile
     private var lastAuthorizationState: TelegramAuthorizationState? = null
 
+    // Populated from TDLib updates while loadChats walks each chat list.
+    private val discoveredChatIds = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
+
     override fun setAuthorizationStateListener(listener: (TelegramAuthorizationState) -> Unit) {
         stateListener = listener
         // A screen may be reopened while this process-wide TDLib session is already
@@ -87,8 +90,10 @@ class TdLibTelegramPersonalAccountClient(
 
             tdClient = Client.create(
                 Client.ResultHandler { result ->
-                    if (result is TdApi.UpdateAuthorizationState) {
-                        handleAuthorizationUpdate(result.authorizationState)
+                    when (result) {
+                        is TdApi.UpdateAuthorizationState -> handleAuthorizationUpdate(result.authorizationState)
+                        is TdApi.UpdateNewChat -> discoveredChatIds.add(result.chat.id)
+                        is TdApi.UpdateChatPosition -> discoveredChatIds.add(result.chatId)
                     }
                 },
                 Client.ExceptionHandler { error ->
@@ -270,10 +275,19 @@ class TdLibTelegramPersonalAccountClient(
     suspend fun discoverPrivateVaultManifestChannels(): List<TelegramVaultChannelCandidate> {
         awaitReady()
         val chatIds = linkedSetOf<Long>()
+        discoveredChatIds.clear()
         listOf<TdApi.ChatList>(TdApi.ChatListMain(), TdApi.ChatListArchive()).forEach { list ->
-            val chats = sendRequest(TdApi.GetChats(list, 1000)) as? TdApi.Chats
+            // GetChats is only a snapshot of the first page. LoadChats emits updates
+            // for each additional chat; collect those updates until TDLib returns 404.
+            val firstPage = sendRequest(TdApi.GetChats(list, 1000)) as? TdApi.Chats
                 ?: error("Telegram did not return the chat list.")
-            chats.chatIds.forEach { chatIds.add(it) }
+            chatIds.addAll(firstPage.chatIds)
+            var loadPages = 0
+            while (loadMoreChatsOrFinish(list)) {
+                loadPages += 1
+                check(loadPages <= 10_000) { "Telegram chat discovery exceeded the safety page limit." }
+            }
+            synchronized(discoveredChatIds) { chatIds.addAll(discoveredChatIds) }
         }
 
         val candidates = mutableListOf<TelegramVaultChannelCandidate>()
@@ -281,7 +295,7 @@ class TdLibTelegramPersonalAccountClient(
             val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
             val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
             if (!channelType.isChannel) continue
-            if (runCatching { requirePrivateChannel(chatId) }.isFailure) continue
+            if (!isPrivateChannelForDiscovery(chatId)) continue
 
             // The manifest is updated after Vault uploads, but older versions may be
             // buried beneath many file messages. Page backward through the complete
@@ -319,6 +333,43 @@ class TdLibTelegramPersonalAccountClient(
             )
         }
         return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
+    }
+
+    /**
+     * Loads another page from TDLib. A 404 specifically means all chats in this
+     * list are loaded; every other TDLib error remains a real discovery failure.
+     */
+    private suspend fun loadMoreChatsOrFinish(chatList: TdApi.ChatList): Boolean {
+        val active = tdClient ?: error("Telegram TDLib session has not been started.")
+        return suspendCoroutine { continuation ->
+            active.send(TdApi.LoadChats(chatList, 1000), Client.ResultHandler { result ->
+                when (result) {
+                    is TdApi.Error -> if (result.code == 404) {
+                        continuation.resume(false)
+                    } else {
+                        continuation.resumeWithException(
+                            IllegalStateException(errorDescription(result))
+                        )
+                    }
+                    else -> continuation.resume(true)
+                }
+            })
+        }
+    }
+
+    /** Public channels are skipped; TDLib/network failures are not mistaken for that. */
+    private suspend fun isPrivateChannelForDiscovery(chatId: Long): Boolean {
+        val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: return false
+        val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: return false
+        if (!channelType.isChannel) return false
+        val supergroup = sendRequest(TdApi.GetSupergroup(channelType.supergroupId)) as? TdApi.Supergroup
+            ?: error("Telegram could not verify a channel's privacy settings.")
+        val usernames = supergroup.usernames
+        return usernames == null || (
+            usernames.activeUsernames.isEmpty() &&
+                usernames.editableUsername.isBlank() &&
+                usernames.collectibleUsernames.isEmpty()
+            )
     }
 
     /** Revalidates a selected recovery candidate immediately before downloading it. */
