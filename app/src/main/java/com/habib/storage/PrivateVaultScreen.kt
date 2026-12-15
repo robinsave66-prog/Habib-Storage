@@ -94,6 +94,11 @@ fun VaultScreen() {
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
     var connectedCloudAccounts by remember { mutableStateOf<List<CloudAccount>>(emptyList()) }
+    val connectedTelegramAccounts = connectedCloudAccounts.filter {
+        it.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM &&
+            it.enabled &&
+            it.connectionState == com.habib.storage.cloud.CloudConnectionState.CONNECTED
+    }
     val destinationSections = remember(catalog, connectedCloudAccounts) {
         catalog?.let { buildVaultDestinationSections(connectedCloudAccounts, it.files) }.orEmpty()
     }
@@ -952,6 +957,113 @@ fun VaultScreen() {
                     pendingUris = emptyList()
                     password = ""
                 }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (fileToBackup != null) {
+        val backupFile = fileToBackup!!
+        AlertDialog(
+            onDismissRequest = {
+                if (!busy) {
+                    fileToBackup = null
+                    selectedTelegramBackupAccountIds = emptySet()
+                }
+            },
+            title = { Text("Back up to Telegram Private Channel") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "The file is encrypted by Habib Storage before upload. Telegram receives only an opaque encrypted document, not a viewable photo, video, or PDF.",
+                        color = VaultMuted,
+                        fontSize = 12.sp
+                    )
+                    if (connectedTelegramAccounts.isEmpty()) {
+                        Text(
+                            "No connected Telegram account is available. Connect a Telegram account first.",
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        Text("Choose where to store this encrypted copy:", color = VaultInk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        connectedTelegramAccounts.forEach { account ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = account.id in selectedTelegramBackupAccountIds,
+                                    onCheckedChange = { checked ->
+                                        selectedTelegramBackupAccountIds =
+                                            if (checked) selectedTelegramBackupAccountIds + account.id
+                                            else selectedTelegramBackupAccountIds - account.id
+                                    },
+                                    enabled = !busy
+                                )
+                                Column {
+                                    Text(account.displayName, color = VaultInk, fontSize = 12.sp)
+                                    Text("A private channel will be created automatically if needed.", color = VaultMuted, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        "Local encrypted storage is released only after the selected Telegram copy is verified.",
+                        color = VaultMuted,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy &&
+                        selectedTelegramBackupAccountIds.isNotEmpty() &&
+                        connectedTelegramAccounts.isNotEmpty() &&
+                        backupFile.localEncryptedObjectId != null,
+                    onClick = {
+                        val active = sessionPassphrase
+                        if (active == null) {
+                            error = "Unlock the Original Vault before backing up."
+                            return@TextButton
+                        }
+                        val selectedIds = selectedTelegramBackupAccountIds.toSet()
+                        val uploadPassword = active.copyOf()
+                        val refreshPassword = active.copyOf()
+                        fileToBackup = null
+                        selectedTelegramBackupAccountIds = emptySet()
+                        busy = true
+                        error = null
+                        scope.launch {
+                            val uploadResult = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    factory.uploadFileToTelegram(backupFile.fileId, uploadPassword, selectedIds)
+                                }
+                            }
+                            val refreshedCatalog = withContext(Dispatchers.IO) {
+                                runCatching { factory.openCatalog(refreshPassword) }
+                            }
+                            refreshedCatalog.onSuccess { catalog = it }
+                                .onFailure { error = it.message ?: "Backup completed, but the Vault list could not refresh." }
+                            uploadResult.onSuccess { result ->
+                                val allSelectedVerified = selectedIds.all { it in result.verifiedDestinationIds }
+                                if (allSelectedVerified && result.failedDestinationIds.isEmpty()) {
+                                    message = "Encrypted Telegram backup uploaded and verified. You can view remote-only files inside Habib Storage."
+                                } else {
+                                    error = "Some Telegram backups could not be verified. The local encrypted original was kept where required."
+                                }
+                            }.onFailure {
+                                error = it.message ?: "Telegram backup failed. The local encrypted original was kept."
+                            }
+                            busy = false
+                        }
+                    }
+                ) { Text(if (busy) "Uploading…" else "Upload encrypted copy") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        fileToBackup = null
+                        selectedTelegramBackupAccountIds = emptySet()
+                    }
+                ) { Text("Cancel") }
             }
         )
     }
