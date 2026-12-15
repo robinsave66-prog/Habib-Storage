@@ -631,8 +631,22 @@ class AndroidVaultImportServiceFactory(context: Context) {
 
             val root = privateRoot()
             val catalogFile = File(root, CATALOG_FILE)
-            check(!catalogFile.exists()) {
-                "A local Original Vault already exists. It will not be overwritten by Telegram recovery."
+            if (catalogFile.exists()) {
+                // Authenticate and inspect an existing catalogue before deciding whether
+                // it is safe to replace. Any user files, recycle-bin entries, or custom
+                // folders block recovery; a pristine empty first-run catalogue is safe.
+                val existing = EncryptedVaultCatalogStore(
+                    catalogFile,
+                    VaultFileCrypto(),
+                    uploadsAllowedIfNew = true
+                ).load(vaultPassphrase.copyOf())
+                check(
+                    existing.files.isEmpty() &&
+                        existing.recycleBin.isEmpty() &&
+                        existing.folders == VaultCatalog.DEFAULT_FOLDERS
+                ) {
+                    "A non-empty local Original Vault already exists. It will not be overwritten by Telegram recovery."
+                }
             }
 
             val client = RegisteredTelegramTdLibClientResolver(appContext).resolve(account.id)
