@@ -283,18 +283,38 @@ class TdLibTelegramPersonalAccountClient(
             if (!channelType.isChannel) continue
             if (runCatching { requirePrivateChannel(chatId) }.isFailure) continue
 
-            val history = sendRequest(TdApi.GetChatHistory(chatId, 0L, 0, 100, false))
-                as? TdApi.Messages ?: continue
-            val manifestMessage = history.messages.firstOrNull { message ->
-                val content = message.content as? TdApi.MessageDocument
-                content?.document?.fileName == TelegramVaultManifestLocator.OPAQUE_FILE_NAME
-            } ?: continue
-            val document = (manifestMessage.content as TdApi.MessageDocument).document
+            // The manifest is updated after Vault uploads, but older versions may be
+            // buried beneath many file messages. Page backward through the complete
+            // channel history instead of silently limiting recovery to the newest 100.
+            var fromMessageId = 0L
+            var manifestMessage: TdApi.Message? = null
+            while (manifestMessage == null) {
+                val history = sendRequest(
+                    TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
+                ) as? TdApi.Messages ?: break
+                if (history.messages.isEmpty()) break
+
+                manifestMessage = history.messages.firstOrNull { message ->
+                    val content = message.content as? TdApi.MessageDocument
+                    content?.document?.fileName == TelegramVaultManifestLocator.OPAQUE_FILE_NAME
+                }
+                if (manifestMessage != null) break
+
+                // TDLib returns history newest-to-oldest. The smallest message ID is
+                // the oldest item in this page and becomes the next page cursor.
+                val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
+                if (oldestMessageId <= 0L || oldestMessageId >= fromMessageId && fromMessageId != 0L) {
+                    break // Defensive stop if TDLib does not advance the cursor.
+                }
+                fromMessageId = oldestMessageId
+            }
+            val foundManifest = manifestMessage ?: continue
+            val document = (foundManifest.content as TdApi.MessageDocument).document
             if (document.document.size <= 0L) continue
             candidates += TelegramVaultChannelCandidate(
                 chatId = chatId,
                 title = chat.title,
-                manifestMessageId = manifestMessage.id,
+                manifestMessageId = foundManifest.id,
                 encryptedManifestSizeBytes = document.document.size
             )
         }
