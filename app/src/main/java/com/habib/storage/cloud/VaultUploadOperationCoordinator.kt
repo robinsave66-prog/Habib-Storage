@@ -212,10 +212,37 @@ class VaultUploadOperationCoordinator(
             check(latest.files.any { it.fileId == fileId }) {
                 "Vault catalogue entry disappeared."
             }
-            // Remote uploads are copies. The encrypted local Vault object is the
-            // authoritative on-device copy and must remain available even after every
-            // selected destination has a verified receipt. Never release or unlink it.
-            val released = false
+            val latestFile = latest.files.firstOrNull { it.fileId == fileId }
+                ?: throw IllegalStateException("Vault catalogue entry disappeared.")
+            val selectedReceipts = latestFile.destinations.filter { it.accountId in selectedDestinations }
+            val allVerified = selectedDestinations.all { destination ->
+                selectedReceipts.any {
+                    it.accountId == destination &&
+                        it.status == VaultRemoteCopyStatus.VERIFIED &&
+                        !it.remoteObjectId.isNullOrBlank() &&
+                        it.actualRemoteSizeBytes == latestFile.encryptedObjectSizeBytes &&
+                        it.lastVerifiedAtEpochMillis != null
+                }
+            }
+
+            var released = false
+            if (allVerified) {
+                val localId = latestFile.localEncryptedObjectId
+                if (!localId.isNullOrBlank()) {
+                    val result = stagedFiles.releaseAfterVerifiedCopies(
+                        localId,
+                        selectedDestinations,
+                        selectedReceipts
+                    )
+                    if (result == VaultEncryptedStagedFileStore.ReleaseResult.DELETED) {
+                        catalog.putFile(
+                            latestFile.copy(localEncryptedObjectId = null),
+                            vaultPassphrase.copyOf()
+                        )
+                        released = true
+                    }
+                }
+            }
             return VaultUploadOperationResult(
                 selectedDestinationIds = selectedDestinations,
                 verifiedDestinationIds = verified,
