@@ -24,6 +24,8 @@ import com.habib.storage.vault.PendingVaultImportStore
 import java.io.InputStream
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import java.io.FileInputStream
 
 data class OpenedPrivateVault(val catalog: VaultCatalog, val kind: VaultKind)
