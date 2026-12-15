@@ -95,6 +95,7 @@ fun VaultScreen() {
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
     var connectedCloudAccounts by remember { mutableStateOf<List<CloudAccount>>(emptyList()) }
+    LaunchedEffect(context) { connectedCloudAccounts = runCatching { SharedPreferencesCloudAccountRepository(context).getAccounts() }.getOrDefault(emptyList()) }
     val connectedTelegramAccounts = connectedCloudAccounts.filter {
         it.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM &&
             it.enabled &&
