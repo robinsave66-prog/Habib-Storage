@@ -264,3 +264,35 @@ internal object TelegramVaultManifestSnapshot {
         )
     }
 }
+
+
+/** Rebinds a decrypted remote manifest to the newly linked Telegram account. */
+internal object TelegramVaultManifestRecoveryMapper {
+    fun forAccount(catalog: VaultCatalog, accountId: String, chatId: Long): VaultCatalog {
+        require(accountId.isNotBlank())
+        require(chatId != 0L)
+
+        fun eligible(file: VaultCatalogFile): VaultCatalogFile? {
+            val copies = file.destinations.mapNotNull { copy ->
+                val parts = copy.remoteObjectId?.split(':') ?: return@mapNotNull null
+                if (
+                    copy.status != VaultRemoteCopyStatus.VERIFIED ||
+                    parts.size != 2 ||
+                    parts[0].toLongOrNull() != chatId ||
+                    (parts[1].toLongOrNull() ?: 0L) <= 0L ||
+                    copy.actualRemoteSizeBytes != file.encryptedObjectSizeBytes
+                ) return@mapNotNull null
+                copy.copy(accountId = accountId)
+            }
+            if (copies.isEmpty()) return null
+            return file.copy(destinations = copies, localEncryptedObjectId = null)
+        }
+
+        return catalog.copy(
+            files = catalog.files.mapNotNull(::eligible),
+            recycleBin = catalog.recycleBin.mapNotNull { entry ->
+                eligible(entry.file)?.let { entry.copy(file = it) }
+            }
+        )
+    }
+}
