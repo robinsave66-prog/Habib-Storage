@@ -55,6 +55,17 @@ class InMemorySafDocumentsProvider : DocumentsProvider() {
         }
     }
 
+    override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
+        if (parentDocumentId == documentId) return nodes.containsKey(documentId)
+
+        var current = nodes[documentId]?.parentId ?: return false
+        while (current != null) {
+            if (current == parentDocumentId) return true
+            current = nodes[current]?.parentId
+        }
+        return false
+    }
+
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor =
         documentCursor(requireNode(documentId), projection)
 
