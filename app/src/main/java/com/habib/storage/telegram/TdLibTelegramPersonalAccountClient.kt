@@ -285,7 +285,7 @@ class TdLibTelegramPersonalAccountClient(
                     null,
                     null,
                     null,
-                    TdApi.InputMessageDocument(TdApi.InputFileLocal(uploadFile.absolutePath), null)
+                    TdApi.InputMessageDocument(TdApi.InputDocument(TdApi.InputFileLocal(uploadFile.absolutePath), null, true), null)
                 )
             ) as? TdApi.Message ?: error("Telegram did not accept the encrypted backup document.")
 
