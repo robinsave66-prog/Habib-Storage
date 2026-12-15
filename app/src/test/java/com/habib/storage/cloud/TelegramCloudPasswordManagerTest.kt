@@ -64,6 +64,24 @@ class TelegramCloudPasswordManagerTest {
     }
 
     @Test
+    fun freshlyPreparedPackageCanBeActivatedUsingItsRecoveryCode() {
+        val root = Files.createTempDirectory("telegram-cloud-password-activate").toFile()
+        try {
+            val manager = TelegramCloudPasswordManager(root)
+            val prepared = manager.prepare("prepared cloud password".toCharArray())
+            val activatedPassword = manager.restore(
+                prepared.portablePackage,
+                prepared.recoveryCode.toCharArray()
+            )
+            assertArrayEquals("prepared cloud password".toCharArray(), activatedPassword)
+            activatedPassword.fill('\u0000')
+            assertTrue(manager.verify("prepared cloud password".toCharArray()))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun wrongRecoveryCodeDoesNotCreateLocalConfiguration() {
         val sourceRoot = Files.createTempDirectory("telegram-cloud-password-source").toFile()
         val targetRoot = Files.createTempDirectory("telegram-cloud-password-target").toFile()

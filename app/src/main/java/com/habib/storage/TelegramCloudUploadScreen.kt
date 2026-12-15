@@ -1,6 +1,7 @@
 package com.habib.storage
 
 import android.content.Context
+import java.io.File
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -51,6 +52,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.foundation.text.selection.SelectionContainer
+import com.habib.storage.cloud.TelegramCloudPasswordManager
+import com.habib.storage.cloud.PreparedTelegramCloudPassword
 import com.habib.storage.cloud.CloudAccount
 import com.habib.storage.cloud.CloudConnectionState
 import com.habib.storage.cloud.CloudProvider
@@ -74,6 +80,15 @@ internal fun TelegramCloudUploadScreen() {
     val scope = rememberCoroutineScope()
     val accountRepository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     val uploadService = remember(context) { TelegramCloudFileUploadService(context) }
+    val passwordManager = remember(context) {
+        TelegramCloudPasswordManager(File(context.noBackupFilesDir, "telegram_cloud_password"))
+    }
+    val clipboard = LocalClipboardManager.current
+    var passwordConfigured by remember { mutableStateOf(passwordManager.isConfigured()) }
+    var pendingPasswordSetup by remember { mutableStateOf<PreparedTelegramCloudPassword?>(null) }
+    var recoveryPackageSaved by remember { mutableStateOf(false) }
+    var recoveryCodeConfirmed by remember { mutableStateOf(false) }
+    var recoveryCodeInput by remember { mutableStateOf("") }
     var accounts by remember { mutableStateOf(accountRepository.getAccounts()) }
     var selectedAccountIds by remember { mutableStateOf(emptySet<String>()) }
     var selectedFiles by remember { mutableStateOf(emptyList<TelegramUploadSelection>()) }
@@ -107,6 +122,51 @@ internal fun TelegramCloudUploadScreen() {
         selectedFiles = (selectedFiles + newlySelected).distinctBy { it.uri }
         message = null
         results = emptyList()
+    }
+
+    val recoveryPackageExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri == null) {
+            message = "Recovery package was not saved."
+        } else {
+            try {
+                val payload = pendingPasswordSetup?.portablePackage
+                    ?: passwordManager.exportRecoveryPackage()
+                context.contentResolver.openOutputStream(uri)?.use { it.write(payload) }
+                    ?: error("Could not open the selected recovery backup location.")
+                if (pendingPasswordSetup != null) {
+                    recoveryPackageSaved = true
+                    message = "Recovery package saved. Save the recovery code separately before activation."
+                } else {
+                    message = "Encrypted Cloud recovery package exported."
+                }
+            } catch (error: Exception) {
+                message = error.message ?: "Could not save the recovery package."
+            }
+        }
+    }
+    val recoveryPackageImporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Could not read the selected recovery package.")
+                val restored = passwordManager.restore(bytes, recoveryCodeInput.toCharArray())
+                try {
+                    password = String(restored)
+                    passwordConfigured = true
+                    recoveryCodeInput = ""
+                    message = "Cloud password restored. Verify it before uploading files."
+                } finally {
+                    restored.fill('\u0000')
+                    bytes.fill(0)
+                }
+            } catch (error: Exception) {
+                message = error.message ?: "Cloud password recovery failed."
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -250,6 +310,132 @@ internal fun TelegramCloudUploadScreen() {
                 color = UploadMuted,
                 fontSize = 11.sp
             )
+            if (!passwordConfigured && pendingPasswordSetup == null) {
+                Text(
+                    "For older Cloud uploads, enter the exact password previously used. This verifier is local to this installation; export the recovery package and keep the recovery code separately to restore it on another device.",
+                    color = UploadMuted,
+                    fontSize = 11.sp
+                )
+                Button(
+                    onClick = {
+                        try {
+                            pendingPasswordSetup = passwordManager.prepare(password.toCharArray())
+                            password = ""
+                            recoveryPackageSaved = false
+                            recoveryCodeConfirmed = false
+                            recoveryCodeInput = ""
+                            message = "Save the encrypted recovery package and recovery code before activation."
+                        } catch (error: Exception) {
+                            message = error.message ?: "Could not prepare Cloud password protection."
+                        }
+                    },
+                    enabled = !uploading && password.length >= 6,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Create Cloud Password Protection") }
+            }
+
+            pendingPasswordSetup?.let { setup ->
+                Card(
+                    Modifier.fillMaxWidth().padding(top = 10.dp),
+                    colors = CardDefaults.cardColors(containerColor = UploadPale),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text("Cloud Recovery Code", color = UploadInk, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Save this 64-character code separately from the recovery package. Anyone with both can recover your Cloud password.",
+                            color = UploadMuted,
+                            fontSize = 11.sp
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        SelectionContainer {
+                            Text(setup.recoveryCode, color = UploadInk, fontWeight = FontWeight.SemiBold)
+                        }
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(setup.recoveryCode))
+                            message = "Recovery code copied. Store it somewhere private."
+                        }) { Text("Copy Recovery Code") }
+                        OutlinedButton(
+                            onClick = { recoveryPackageExporter.launch("Habib_Storage_Cloud_Recovery.hcr") },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (recoveryPackageSaved) "Save Recovery Package Again" else "Save Encrypted Recovery Package")
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = recoveryCodeConfirmed,
+                                onCheckedChange = { recoveryCodeConfirmed = it }
+                            )
+                            Text("I saved the recovery code separately.", color = UploadInk, fontSize = 11.sp)
+                        }
+                        Button(
+                            onClick = {
+                                try {
+                                    val restored = passwordManager.restore(
+                                        setup.portablePackage,
+                                        setup.recoveryCode.toCharArray()
+                                    )
+                                    password = String(restored)
+                                    restored.fill('\u0000')
+                                    passwordConfigured = true
+                                    pendingPasswordSetup = null
+                                    recoveryCodeConfirmed = false
+                                    message = "Cloud password protection activated. Verify the password before uploading."
+                                } catch (error: Exception) {
+                                    message = error.message ?: "Could not activate Cloud password protection."
+                                }
+                            },
+                            enabled = recoveryPackageSaved && recoveryCodeConfirmed,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Activate Cloud Password") }
+                    }
+                }
+            }
+
+            if (passwordConfigured) {
+                OutlinedButton(
+                    onClick = { recoveryPackageExporter.launch("Habib_Storage_Cloud_Recovery.hcr") },
+                    enabled = !uploading,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Export Recovery Package") }
+                OutlinedTextField(
+                    value = recoveryCodeInput,
+                    onValueChange = { recoveryCodeInput = it.filter { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' }.uppercase().take(64) },
+                    enabled = !uploading,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("64-character Cloud Recovery Code") }
+                )
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            val recovered = passwordManager.recover(recoveryCodeInput.toCharArray())
+                            password = String(recovered)
+                            recovered.fill('\u0000')
+                            recoveryCodeInput = ""
+                            message = "Cloud password recovered on this device."
+                        } catch (error: Exception) {
+                            message = error.message ?: "Cloud password recovery failed."
+                        }
+                    },
+                    enabled = !uploading && recoveryCodeInput.length == 64,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Recover Password on This Device") }
+            } else if (pendingPasswordSetup == null) {
+                OutlinedTextField(
+                    value = recoveryCodeInput,
+                    onValueChange = { recoveryCodeInput = it.filter { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' }.uppercase().take(64) },
+                    enabled = !uploading,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Recovery Code for Imported Package") }
+                )
+                OutlinedButton(
+                    onClick = { recoveryPackageImporter.launch(arrayOf("application/octet-stream", "*/*")) },
+                    enabled = !uploading && recoveryCodeInput.length == 64,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Import Recovery Package & Restore") }
+            }
             Spacer(Modifier.size(12.dp))
             Button(
                 onClick = {
@@ -264,10 +450,17 @@ internal fun TelegramCloudUploadScreen() {
                         val collected = mutableListOf<TelegramCloudUploadResult>()
                         var failure: String? = null
                         try {
-                            for ((index, file) in filesToUpload.withIndex()) {
-                                progress = "Encrypting and uploading file ${index + 1} of ${filesToUpload.size}…"
-                                try {
-                                    val fileResults = uploadService.upload(
+                            progress = "Verifying Cloud Storage password…"
+                            val passwordValid = withContext(Dispatchers.IO) {
+                                passwordManager.verify(credential.toCharArray())
+                            }
+                            if (!passwordValid) {
+                                failure = "Incorrect Cloud Storage password. Use the recovery code if you have forgotten it."
+                            } else {
+                                for ((index, file) in filesToUpload.withIndex()) {
+                                    progress = "Encrypting and uploading file ${index + 1} of ${filesToUpload.size}…"
+                                    try {
+                                        val fileResults = uploadService.upload(
                                         sourceUri = file.uri,
                                         selectedAccountIds = destinations,
                                         password = credential.toCharArray(),
@@ -275,12 +468,13 @@ internal fun TelegramCloudUploadScreen() {
                                             scope.launch(Dispatchers.Main) { progress = update }
                                         }
                                     )
-                                    collected += fileResults
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
-                                    failure = error.message ?: "Upload could not be completed."
-                                    break
+                                        collected += fileResults
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (error: Exception) {
+                                        failure = error.message ?: "Upload could not be completed."
+                                        break
+                                    }
                                 }
                             }
                         } finally {
@@ -299,7 +493,7 @@ internal fun TelegramCloudUploadScreen() {
                         }
                     }
                 },
-                enabled = !uploading && selectedFiles.isNotEmpty() &&
+                enabled = !uploading && passwordConfigured && selectedFiles.isNotEmpty() &&
                     selectedAccountIds.isNotEmpty() && password.length >= 6,
                 modifier = Modifier.fillMaxWidth()
             ) {

@@ -84,6 +84,24 @@ class TelegramCloudPasswordManager(
         }
     }
 
+    /** Imports a portable package or activates a prepared setup using its recovery code. */
+    fun restore(portablePackage: ByteArray, recoveryCode: CharArray): CharArray {
+        try {
+            check(!packageFile.exists()) { "Cloud password is already configured on this device." }
+            requireRecoveryCode(recoveryCode)
+            val recovered = recoverPassword(decodePackage(portablePackage), recoveryCode)
+            try {
+                persist(portablePackage)
+                return recovered
+            } catch (failure: Exception) {
+                recovered.fill('\u0000')
+                throw failure
+            }
+        } finally {
+            recoveryCode.fill('\u0000')
+        }
+    }
+
     /** Verifies an entered password against the authenticated encrypted challenge. */
     fun verify(password: CharArray): Boolean {
         try {
@@ -147,14 +165,15 @@ class TelegramCloudPasswordManager(
     }
 
     private fun recoverPassword(parts: PackageParts, recoveryCode: CharArray): CharArray {
-        val plaintext = ByteArrayOutputStream()
+        val plaintext = WipingByteArrayOutputStream()
         try {
             crypto.decrypt(
                 ByteArrayInputStream(parts.recoveryEnvelope),
                 plaintext,
                 recoveryCode.copyOf()
             )
-            val recovered = decodePassword(plaintext.toByteArray())
+            val recoveredBytes = plaintext.takeAndWipe()
+            val recovered = try { decodePassword(recoveredBytes) } finally { recoveredBytes.fill(0) }
             try {
                 checkPassword(parts.verifier, recovered)
                 return recovered
@@ -165,25 +184,30 @@ class TelegramCloudPasswordManager(
         } catch (failure: Exception) {
             throw SecurityException("Recovery code is incorrect or the recovery package is damaged.", failure)
         } finally {
-            plaintext.toByteArray().fill(0)
+            plaintext.wipe()
         }
     }
 
     private fun checkPassword(verifier: ByteArray, password: CharArray) {
-        val plaintext = ByteArrayOutputStream()
+        val plaintext = WipingByteArrayOutputStream()
         try {
             crypto.decrypt(
                 ByteArrayInputStream(verifier),
                 plaintext,
                 password.copyOf()
             )
-            if (!MessageDigest.isEqual(VERIFIER_CHALLENGE, plaintext.toByteArray())) {
-                throw SecurityException("Cloud password verification failed.")
+            val actual = plaintext.takeAndWipe()
+            try {
+                if (!MessageDigest.isEqual(VERIFIER_CHALLENGE, actual)) {
+                    throw SecurityException("Cloud password verification failed.")
+                }
+            } finally {
+                actual.fill(0)
             }
         } catch (failure: Exception) {
             throw SecurityException("Incorrect Cloud Storage password.", failure)
         } finally {
-            plaintext.toByteArray().fill(0)
+            plaintext.wipe()
         }
     }
 
@@ -270,6 +294,14 @@ class TelegramCloudPasswordManager(
             val envelope = ByteArray(envelopeSize)
             input.readFully(envelope)
             return PackageParts(verifier, envelope)
+        }
+    }
+
+    private class WipingByteArrayOutputStream : ByteArrayOutputStream() {
+        fun takeAndWipe(): ByteArray = toByteArray().also { wipe() }
+        fun wipe() {
+            buf.fill(0)
+            reset()
         }
     }
 
