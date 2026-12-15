@@ -34,15 +34,24 @@ import java.util.zip.ZipOutputStream
 internal class LocalVaultIncrementalBackupStore(private val context: Context) {
     data class Result(val fileCount: Int, val copiedObjects: Int, val copiedBytes: Long, val generation: Long)
 
-    private data class ObjectRecord(val id: String, val size: Long, val digest: ByteArray)
+    private data class ObjectRecord(
+        val id: String,
+        val fileName: String,
+        val size: Long,
+        val digest: ByteArray
+    )
     private data class BackupManifest(
         val generation: Long,
         val catalogName: String,
         val catalogSize: Long,
         val catalogDigest: ByteArray,
+        val recoveryName: String,
+        val recoveryAuthName: String,
         val recoveryDigest: ByteArray,
+        val recoveryAuthDigest: ByteArray?,
         val objects: List<ObjectRecord>
     )
+    private data class RecoveryPair(val envelope: DocumentFile, val auth: DocumentFile)
 
     fun backup(treeUri: Uri, passphrase: CharArray, recoveryCode: CharArray): Result {
         require(treeUri.scheme == "content" &&
@@ -91,9 +100,6 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             }.forEach { it.delete() }
 
             val crypto = VaultFileCrypto()
-            val recoveryEnvelope = ensureRecoveryEnvelope(
-                backupFolder, snapshotDir, pass.copyOf(), code.copyOf(), crypto
-            )
             val latest = runCatching { newestCompleteManifest(backupFolder) }.getOrNull()
             if (latest != null) {
                 val currentCatalogDigest = sha256(snapshotCatalog)
@@ -107,6 +113,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                     currentCatalogDigest.fill(0)
                     latest.catalogDigest.fill(0)
                     latest.recoveryDigest.fill(0)
+                    latest.recoveryAuthDigest?.fill(0)
                     latest.objects.forEach { it.digest.fill(0) }
                 }
             }
@@ -114,6 +121,13 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             val catalogGeneration = maxOf(System.currentTimeMillis().coerceAtLeast(1L), nextGeneration)
             val catalogName = "catalog-$catalogGeneration-${UUID.randomUUID()}.enc"
             val catalogDoc = copyVerifiedDocument(snapshotCatalog, backupFolder, catalogName)
+            val recoverySuffix = "$catalogGeneration-${UUID.randomUUID()}"
+            val recoveryName = "recovery-$recoverySuffix.enc"
+            val recoveryAuthName = "recovery-auth-$recoverySuffix.enc"
+            val recoveryPair = createRecoveryEnvelope(
+                backupFolder, snapshotDir, recoveryName, recoveryAuthName,
+                pass.copyOf(), code.copyOf(), crypto
+            )
             val records = mutableListOf<ObjectRecord>()
             var copiedObjects = 0
             var copiedBytes = catalogDoc.length().coerceAtLeast(0L)
@@ -125,7 +139,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 }
                 FileInputStream(source).use { crypto.decrypt(it, NullOutputStream(), pass.copyOf()) }
                 val digest = sha256(source)
-                val targetName = "$id.vault"
+                val targetName = "$id-${digest.toHex()}.vault"
                 val existing = objectFolder.findFile(targetName)
                 if (existing != null) {
                     require(existing.isFile && existing.length() == source.length()) {
@@ -142,15 +156,16 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                     copiedObjects++
                     copiedBytes = Math.addExact(copiedBytes, source.length())
                 }
-                records += ObjectRecord(id, source.length(), digest)
+                records += ObjectRecord(id, targetName, source.length(), digest)
             }
 
-            val recoveryDigest = sha256Document(recoveryEnvelope)
+            val recoveryDigest = sha256Document(recoveryPair.envelope)
+            val recoveryAuthDigest = sha256Document(recoveryPair.auth)
             val catalogDigest = sha256Document(catalogDoc)
             val manifestName = "manifest-$catalogGeneration-${UUID.randomUUID()}.bin"
             val manifestBytes = encodeManifest(
                 catalogGeneration, catalogName, catalogDoc.length(), catalogDigest,
-                recoveryDigest, records
+                recoveryName, recoveryAuthName, recoveryDigest, recoveryAuthDigest, records
             )
             try {
                 val manifestDoc = backupFolder.createFile("application/octet-stream", manifestName)
@@ -171,6 +186,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 } finally { publishedManifest.fill(0) }
             } finally {
                 recoveryDigest.fill(0)
+                recoveryAuthDigest.fill(0)
                 catalogDigest.fill(0)
                 manifestBytes.fill(0)
                 records.forEach { it.digest.fill(0) }
@@ -215,14 +231,14 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         val catalog = backupFolder.findFile(manifest.catalogName)
             ?: throw IOException("The committed encrypted catalogue is missing.")
         items += "catalog.enc" to catalog
-        items += "recovery.enc" to (backupFolder.findFile("recovery.enc")
+        items += "recovery.enc" to (backupFolder.findFile(manifest.recoveryName)
             ?: throw IOException("Recovery-code envelope is missing."))
-        items += "recovery-auth.enc" to (backupFolder.findFile("recovery-auth.enc")
+        items += "recovery-auth.enc" to (backupFolder.findFile(manifest.recoveryAuthName)
             ?: throw IOException("Recovery-code authentication file is missing."))
         val objectFolder = backupFolder.findFile("objects")
             ?: throw IOException("Encrypted backup objects are missing.")
         manifest.objects.forEach { item ->
-            val doc = objectFolder.findFile("${item.id}.vault")
+            val doc = objectFolder.findFile(item.fileName)
                 ?: throw IOException("An encrypted Vault object is missing from the backup.")
             items += "objects/${item.id}.vault" to doc
         }
@@ -317,15 +333,22 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 val catalogHash = sha256Document(catalog)
                 try { require(catalogHash.contentEquals(parsed.catalogDigest)) { "Committed catalogue integrity check failed." } }
                 finally { catalogHash.fill(0) }
-                val recovery = folder.findFile("recovery.enc")
+                val recovery = folder.findFile(parsed.recoveryName)
                     ?: throw IOException("Recovery envelope is missing.")
                 val recoveryHash = sha256Document(recovery)
                 try { require(recoveryHash.contentEquals(parsed.recoveryDigest)) { "Recovery envelope integrity check failed." } }
                 finally { recoveryHash.fill(0) }
+                val recoveryAuth = folder.findFile(parsed.recoveryAuthName)
+                    ?: throw IOException("Recovery authentication file is missing.")
+                parsed.recoveryAuthDigest?.let { expected ->
+                    val authHash = sha256Document(recoveryAuth)
+                    try { require(authHash.contentEquals(expected)) { "Recovery authentication integrity check failed." } }
+                    finally { authHash.fill(0) }
+                }
                 val objects = folder.findFile("objects")
                     ?: throw IOException("Encrypted backup object folder is missing.")
                 parsed.objects.forEach { item ->
-                    val objectDoc = objects.findFile("${item.id}.vault")
+                    val objectDoc = objects.findFile(item.fileName)
                         ?: throw IOException("A committed encrypted object is missing.")
                     require(objectDoc.length() == item.size) { "Committed object size does not match." }
                     val hash = sha256Document(objectDoc)
@@ -373,7 +396,10 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         val keep = parsed.take(2)
         val keepManifestNames = keep.mapNotNull { it.first.name }.toSet()
         val keepCatalogNames = keep.map { it.second.catalogName }.toSet()
-        val keepObjectIds = keep.flatMap { it.second.objects }.map { it.id }.toSet()
+        val keepObjectNames = keep.flatMap { it.second.objects }.map { it.fileName }.toSet()
+        val keepRecoveryNames = keep.flatMap {
+            listOf(it.second.recoveryName, it.second.recoveryAuthName)
+        }.toSet()
 
         parsed.drop(2).forEach { it.first.delete() }
         folder.listFiles().filter {
@@ -386,12 +412,17 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         }.forEach { it.delete() }
         objectFolder.listFiles().filter {
             it.isFile && it.name?.endsWith(".vault") == true &&
-                it.name.orEmpty().removeSuffix(".vault") !in keepObjectIds
+                it.name.orEmpty() !in keepObjectNames
+        }.forEach { it.delete() }
+        folder.listFiles().filter {
+            it.isFile && (it.name?.startsWith("recovery-") == true) &&
+                it.name.orEmpty() !in keepRecoveryNames
         }.forEach { it.delete() }
 
         parsed.forEach { (_, manifest) ->
             manifest.catalogDigest.fill(0)
             manifest.recoveryDigest.fill(0)
+            manifest.recoveryAuthDigest?.fill(0)
             manifest.objects.forEach { it.digest.fill(0) }
         }
     }
@@ -401,7 +432,8 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             val magic = ByteArray(MAGIC.size)
             input.readFully(magic)
             require(magic.contentEquals(MAGIC)) { "Unsupported local Vault backup manifest." }
-            require(input.readInt() == VERSION) { "Unsupported local Vault backup version." }
+            val version = input.readInt()
+            require(version in 1..VERSION) { "Unsupported local Vault backup version." }
             val generation = input.readLong()
             require(generation > 0L)
             val catalogName = input.readUTF()
@@ -411,7 +443,23 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             val catalogSize = input.readLong()
             require(catalogSize > 0L)
             val catalogDigest = readDigest(input)
-            val recoveryDigest = readDigest(input)
+            val recoveryName: String
+            val recoveryAuthName: String
+            val recoveryDigest: ByteArray
+            val recoveryAuthDigest: ByteArray?
+            if (version >= 2) {
+                recoveryName = input.readUTF()
+                recoveryAuthName = input.readUTF()
+                require(recoveryName.matches(Regex("recovery-[0-9]+-[0-9a-fA-F-]{36}\\.enc")))
+                require(recoveryAuthName.matches(Regex("recovery-auth-[0-9]+-[0-9a-fA-F-]{36}\\.enc")))
+                recoveryDigest = readDigest(input)
+                recoveryAuthDigest = readDigest(input)
+            } else {
+                recoveryName = "recovery.enc"
+                recoveryAuthName = "recovery-auth.enc"
+                recoveryDigest = readDigest(input)
+                recoveryAuthDigest = null
+            }
             val count = input.readInt()
             require(count in 0..MAX_OBJECTS)
             val seen = mutableSetOf<String>()
@@ -419,12 +467,19 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 val id = input.readUTF()
                 require(runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false))
                 require(seen.add(id)) { "Duplicate encrypted object in local backup manifest." }
+                val fileName = if (version >= 2) input.readUTF() else "$id.vault"
+                if (version >= 2) {
+                    require(fileName.matches(Regex("${Regex.escape(id)}-[0-9a-f]{64}\\.vault")))
+                }
                 val size = input.readLong()
                 require(size > 0L)
-                ObjectRecord(id, size, readDigest(input))
+                ObjectRecord(id, fileName, size, readDigest(input))
             }
             require(input.available() == 0) { "Unexpected data in local backup manifest." }
-            return BackupManifest(generation, catalogName, catalogSize, catalogDigest, recoveryDigest, objects)
+            return BackupManifest(
+                generation, catalogName, catalogSize, catalogDigest,
+                recoveryName, recoveryAuthName, recoveryDigest, recoveryAuthDigest, objects
+            )
         }
     }
 
@@ -455,86 +510,44 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         }
     }
 
-    private fun ensureRecoveryEnvelope(
+    /**
+     * Each committed generation gets its own password-wrapped envelope pair.
+     * This lets a password rotation publish a new pair without invalidating the
+     * previous committed generation or overwriting its recovery material.
+     */
+    private fun createRecoveryEnvelope(
         folder: DocumentFile,
         temp: File,
+        envelopeName: String,
+        authName: String,
         passphrase: CharArray,
         recoveryCode: CharArray,
         crypto: VaultFileCrypto
-    ): DocumentFile {
-        var envelope = folder.findFile("recovery.enc")
-        var auth = folder.findFile("recovery-auth.enc")
-        if ((envelope == null) != (auth == null)) {
-            val hasCommittedGeneration = folder.listFiles().any {
-                it.isFile && it.name?.startsWith("manifest-") == true
-            }
-            require(!hasCommittedGeneration) {
-                "The committed recovery-code envelope is incomplete. Existing backup generations were preserved."
-            }
-            // A first-run interruption may occur between publishing the two envelope files.
-            // No generation can be restored yet, so discard only this uncommitted pair and retry.
-            envelope?.delete()
-            auth?.delete()
-            envelope = null
-            auth = null
-        }
-        if (envelope != null || auth != null) {
-            try {
-                require(envelope?.isFile == true && auth?.isFile == true) {
-                    "The existing recovery-code envelope is incomplete. Existing backup data was preserved."
-                }
-                val authBytes = ByteArrayOutputStream()
-                context.contentResolver.openInputStream(auth.uri)?.use {
-                    crypto.decrypt(it, authBytes, passphrase.copyOf())
-                } ?: throw IOException("Could not verify the recovery-code envelope.")
-                val expected = authBytes.toByteArray()
-                val actual = sha256Document(envelope)
-                try {
-                    require(expected.contentEquals(actual)) {
-                        "The existing recovery-code envelope failed authentication. Existing backup data was preserved."
-                    }
-                } finally { expected.fill(0); actual.fill(0) }
-
-                val recoveredPassword = ByteArrayOutputStream()
-                context.contentResolver.openInputStream(envelope.uri)?.use {
-                    crypto.decrypt(it, recoveredPassword, recoveryCode.copyOf())
-                } ?: throw IOException("Could not open the existing recovery-code envelope.")
-                val expectedPassword = encodeChars(passphrase)
-                val actualPassword = recoveredPassword.toByteArray()
-                try {
-                    require(actualPassword.contentEquals(expectedPassword)) {
-                        "The recovery code does not match this Vault backup set. Existing backup data was preserved."
-                    }
-                } finally { expectedPassword.fill(0); actualPassword.fill(0) }
-                return envelope
-            } finally {
-                passphrase.fill('\u0000')
-                recoveryCode.fill('\u0000')
-            }
-        }
-
+    ): RecoveryPair {
+        val envelopeFile = File(temp, envelopeName)
+        val authFile = File(temp, authName)
         val passwordBytes = encodeChars(passphrase)
-        val envelopeFile = File(temp, "recovery.enc")
-        val authFile = File(temp, "recovery-auth.enc")
         try {
             FileOutputStream(envelopeFile).use { output ->
                 crypto.encrypt(ByteArrayInputStream(passwordBytes), output, recoveryCode.copyOf())
                 output.fd.sync()
             }
-            val digest = sha256(envelopeFile)
+            val envelopeHash = sha256(envelopeFile)
             try {
                 FileOutputStream(authFile).use { output ->
-                    crypto.encrypt(ByteArrayInputStream(digest), output, passphrase.copyOf())
+                    crypto.encrypt(ByteArrayInputStream(envelopeHash), output, passphrase.copyOf())
                     output.fd.sync()
                 }
-            } finally { digest.fill(0) }
-            return copyVerifiedDocument(envelopeFile, folder, "recovery.enc").also {
-                copyVerifiedDocument(authFile, folder, "recovery-auth.enc")
+            } finally {
+                envelopeHash.fill(0)
             }
+            val envelope = copyVerifiedDocument(envelopeFile, folder, envelopeName)
+            val auth = copyVerifiedDocument(authFile, folder, authName)
+            return RecoveryPair(envelope, auth)
         } finally {
             passwordBytes.fill(0)
-            passphrase.fill('\u0000')
-            recoveryCode.fill('\u0000')
+            passphrase.fill('\\u0000')
+            recoveryCode.fill('\\u0000')
             envelopeFile.delete()
             authFile.delete()
         }
@@ -574,7 +587,10 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         catalogName: String,
         catalogSize: Long,
         catalogDigest: ByteArray,
+        recoveryName: String,
+        recoveryAuthName: String,
         recoveryDigest: ByteArray,
+        recoveryAuthDigest: ByteArray,
         objects: List<ObjectRecord>
     ): ByteArray {
         val bytes = ByteArrayOutputStream()
@@ -586,11 +602,16 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             out.writeLong(catalogSize)
             out.writeInt(catalogDigest.size)
             out.write(catalogDigest)
+            out.writeUTF(recoveryName)
+            out.writeUTF(recoveryAuthName)
             out.writeInt(recoveryDigest.size)
             out.write(recoveryDigest)
+            out.writeInt(recoveryAuthDigest.size)
+            out.write(recoveryAuthDigest)
             out.writeInt(objects.size)
             objects.forEach {
                 out.writeUTF(it.id)
+                out.writeUTF(it.fileName)
                 out.writeLong(it.size)
                 out.writeInt(it.digest.size)
                 out.write(it.digest)
@@ -646,8 +667,11 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         override fun write(buffer: ByteArray, offset: Int, length: Int) = Unit
     }
 
+    private fun ByteArray.toHex(): String =
+        joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
     private companion object {
-        const val VERSION = 1
+        const val VERSION = 2
         const val MAX_OBJECTS = 99_997
         const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
         val MAGIC = "HABIBLOCALVAULT".toByteArray(Charsets.US_ASCII)
