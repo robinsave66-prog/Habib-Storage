@@ -650,6 +650,11 @@ class AndroidVaultImportServiceFactory(context: Context) {
             }
 
             val client = RegisteredTelegramTdLibClientResolver(appContext).resolve(account.id)
+            // A candidate may have become stale or been altered after discovery. Recheck
+            // channel privacy, exact locator filename and manifest size before download.
+            runBlocking(Dispatchers.IO) {
+                client.verifyPrivateVaultManifestCandidate(candidate)
+            }
             encryptedManifest = File.createTempFile("hsv-manifest-recovery-", ".encrypted", appContext.cacheDir)
             runBlocking(Dispatchers.IO) {
                 client.awaitReady()
