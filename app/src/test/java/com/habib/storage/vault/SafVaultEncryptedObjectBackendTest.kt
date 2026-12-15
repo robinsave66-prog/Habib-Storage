@@ -1,8 +1,10 @@
 package com.habib.storage.vault
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.content.pm.ProviderInfo
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.test.core.app.ApplicationProvider
@@ -29,9 +31,16 @@ class SafVaultEncryptedObjectBackendTest {
 
     @Before
     fun registerDocumentsProvider() {
-        // Load ProviderInfo from the test manifest so DocumentsProvider receives
-        // the required exported=true and MANAGE_DOCUMENTS protection attributes.
-        Robolectric.setupContentProvider(InMemorySafDocumentsProvider::class.java)
+        // Supply the complete metadata required by DocumentsProvider.attachInfo().
+        // The test manifest is not consistently merged into Robolectric's package manager.
+        val providerInfo = ProviderInfo().apply {
+            authority = AUTHORITY
+            exported = true
+            permission = Manifest.permission.MANAGE_DOCUMENTS
+            grantUriPermissions = true
+        }
+        Robolectric.buildContentProvider(InMemorySafDocumentsProvider::class.java)
+            .create(providerInfo)
     }
 
     private val treeUri: Uri
