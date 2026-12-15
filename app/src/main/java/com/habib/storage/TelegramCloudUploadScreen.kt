@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.habib.storage.cloud.CloudAccount
 import com.habib.storage.cloud.CloudConnectionState
@@ -107,22 +108,22 @@ internal fun TelegramCloudUploadScreen() {
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader("Upload Manager", "Encrypt and upload copies to your Telegram accounts")
+        UploadPageHeader("Upload Manager", "Encrypt and upload copies to your Telegram accounts")
         Column(Modifier.padding(16.dp)) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = Pale),
+                colors = CardDefaults.cardColors(containerColor = UploadPale),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CloudUpload, contentDescription = null, tint = Blue)
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, tint = UploadBlue)
                         Spacer(Modifier.size(8.dp))
-                        Text("Encrypted Cloud Upload", color = Ink, fontWeight = FontWeight.Bold)
+                        Text("Encrypted Cloud Upload", color = UploadInk, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.size(6.dp))
                     Text(
                         "The selected source files are read-only. Habib Storage encrypts temporary copies with your Original Vault password before sending them. Your original files are never moved or deleted.",
-                        color = Muted,
+                        color = UploadMuted,
                         fontSize = 12.sp
                     )
                 }
@@ -134,7 +135,7 @@ internal fun TelegramCloudUploadScreen() {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Telegram Destinations", color = Ink, fontWeight = FontWeight.Bold)
+                Text("Telegram Destinations", color = UploadInk, fontWeight = FontWeight.Bold)
                 TextButton(
                     onClick = {
                         accounts = accountRepository.getAccounts()
@@ -154,7 +155,7 @@ internal fun TelegramCloudUploadScreen() {
             if (availableAccounts.isEmpty()) {
                 Text(
                     "No enabled, connected Telegram accounts. Connect an account in Cloud Accounts first.",
-                    color = Muted,
+                    color = UploadMuted,
                     fontSize = 12.sp
                 )
             } else {
@@ -178,15 +179,15 @@ internal fun TelegramCloudUploadScreen() {
                             enabled = !uploading
                         )
                         Column {
-                            Text(account.displayName, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Connected Telegram account", color = Muted, fontSize = 10.sp)
+                            Text(account.displayName, color = UploadInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Connected Telegram account", color = UploadMuted, fontSize = 10.sp)
                         }
                     }
                 }
             }
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
-            Text("Files", color = Ink, fontWeight = FontWeight.Bold)
+            Text("Files", color = UploadInk, fontWeight = FontWeight.Bold)
             Button(
                 onClick = { filePicker.launch(arrayOf("*/*")) },
                 enabled = !uploading,
@@ -197,7 +198,7 @@ internal fun TelegramCloudUploadScreen() {
                 Text(if (selectedFiles.isEmpty()) "Choose Files" else "Add More Files")
             }
             if (selectedFiles.isEmpty()) {
-                Text("No files selected yet.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+                Text("No files selected yet.", color = UploadMuted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
             } else {
                 selectedFiles.forEachIndexed { index, file ->
                     Card(
@@ -209,11 +210,11 @@ internal fun TelegramCloudUploadScreen() {
                             Modifier.fillMaxWidth().padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.InsertDriveFile, null, tint = Blue)
+                            Icon(Icons.Default.InsertDriveFile, null, tint = UploadBlue)
                             Spacer(Modifier.size(8.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(file.name, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Text(file.sizeBytes?.let(::formatUploadFileSize) ?: "Size unavailable", color = Muted, fontSize = 10.sp)
+                                Text(file.name, color = UploadInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(file.sizeBytes?.let(::formatUploadFileSize) ?: "Size unavailable", color = UploadMuted, fontSize = 10.sp)
                             }
                             IconButton(
                                 onClick = { selectedFiles = selectedFiles.filterIndexed { i, _ -> i != index } },
@@ -227,7 +228,7 @@ internal fun TelegramCloudUploadScreen() {
             }
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
-            Text("Original Vault Password", color = Ink, fontWeight = FontWeight.Bold)
+            Text("Original Vault Password", color = UploadInk, fontWeight = FontWeight.Bold)
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
@@ -304,12 +305,12 @@ internal fun TelegramCloudUploadScreen() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.size(8.dp))
-                    Text(it, color = Muted, fontSize = 11.sp)
+                    Text(it, color = UploadMuted, fontSize = 11.sp)
                 }
             }
             message?.let {
                 Spacer(Modifier.size(10.dp))
-                Text(it, color = if (results.isNotEmpty() && results.all { item -> item.success }) Green else Ink, fontSize = 12.sp)
+                Text(it, color = if (results.isNotEmpty() && results.all { item -> item.success }) UploadGreen else UploadInk, fontSize = 12.sp)
             }
             results.forEach { result ->
                 Card(
@@ -320,8 +321,8 @@ internal fun TelegramCloudUploadScreen() {
                     )
                 ) {
                     Column(Modifier.padding(10.dp)) {
-                        Text(result.accountName, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Text(result.message, color = Muted, fontSize = 11.sp)
+                        Text(result.accountName, color = UploadInk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text(result.message, color = UploadMuted, fontSize = 11.sp)
                     }
                 }
             }
@@ -329,7 +330,7 @@ internal fun TelegramCloudUploadScreen() {
             Spacer(Modifier.size(10.dp))
             Text(
                 "Cloud Uploads are stored in a separate private Telegram channel and do not appear inside Private Vault recovery. The selected source files remain unchanged on this phone.",
-                color = Muted,
+                color = UploadMuted,
                 fontSize = 11.sp
             )
         }
@@ -366,4 +367,22 @@ private fun formatUploadFileSize(bytes: Long): String {
         index++
     } while (value >= 1024.0 && index < units.lastIndex)
     return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
+}
+
+
+private val UploadBlue = Color(0xFF0866E8)
+private val UploadInk = Color(0xFF17243A)
+private val UploadMuted = Color(0xFF718096)
+private val UploadPale = Color(0xFFF3F7FF)
+private val UploadGreen = Color(0xFF13B981)
+
+@Composable
+private fun UploadPageHeader(title: String, subtitle: String) {
+    Column(
+        Modifier.fillMaxWidth().background(UploadPale).padding(horizontal = 20.dp, vertical = 18.dp)
+    ) {
+        Text(title, color = UploadInk, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.size(4.dp))
+        Text(subtitle, color = UploadMuted, fontSize = 12.sp)
+    }
 }
