@@ -133,31 +133,6 @@ class TelegramCloudPasswordManager(
         }
     }
 
-    /**
-     * Imports a portable package on a new installation using the recovery code.
-     * Existing local configuration is never silently overwritten.
-     */
-    fun restore(
-        portablePackage: ByteArray,
-        recoveryCode: CharArray
-    ): CharArray {
-        try {
-            check(!packageFile.exists()) { "Cloud password is already configured on this device." }
-            requireRecoveryCode(recoveryCode)
-            val parts = decodePackage(portablePackage)
-            val recovered = recoverPassword(parts, recoveryCode)
-            try {
-                persist(portablePackage)
-                return recovered
-            } catch (failure: Exception) {
-                recovered.fill('\u0000')
-                throw failure
-            }
-        } finally {
-            recoveryCode.fill('\u0000')
-        }
-    }
-
     /** Returns the encrypted portable package; callers should export it via SAF. */
     fun exportRecoveryPackage(): ByteArray {
         check(packageFile.isFile) { "Cloud password has not been configured." }
