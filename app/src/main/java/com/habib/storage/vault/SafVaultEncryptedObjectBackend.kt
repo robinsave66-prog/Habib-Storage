@@ -3,6 +3,7 @@ package com.habib.storage.vault
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import java.io.IOException
@@ -172,7 +173,7 @@ internal class SafVaultEncryptedObjectBackend(
         )
         val objects = ArrayList<VaultEncryptedObjectBackend.ObjectInfo>()
 
-        resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+        resolver.query(childrenUri, projection, Bundle.EMPTY, null)?.use { cursor ->
             val nameColumn = cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)
             val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
             val mimeColumn = cursor.getColumnIndexOrThrow(
@@ -248,7 +249,7 @@ internal class SafVaultEncryptedObjectBackend(
         )
         val matches = ArrayList<Uri>()
 
-        resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+        resolver.query(childrenUri, projection, Bundle.EMPTY, null)?.use { cursor ->
             val idColumn = cursor.getColumnIndexOrThrow(
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID
             )
@@ -282,7 +283,7 @@ internal class SafVaultEncryptedObjectBackend(
         column: String,
         read: (android.database.Cursor, Int) -> T
     ): T? {
-        resolver.query(document, arrayOf(column), null, null, null)?.use { cursor ->
+        resolver.query(document, arrayOf(column), Bundle.EMPTY, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val index = cursor.getColumnIndex(column)
                 if (index >= 0) return read(cursor, index)
