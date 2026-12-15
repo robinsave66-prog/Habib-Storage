@@ -80,9 +80,13 @@ internal fun OriginalVaultPasswordSection(
                                 runCatching { factory.changeOriginalVaultPassword(oldCredential, newCredentialForMigration) }
                             }
                             onBusyChange(false)
-                            result.onSuccess {
+                            result.onSuccess { backupWarning ->
                                 onPasswordChanged(newCredentialForSession)
-                                onMessage("Original Vault password changed. The encrypted catalogue and local files were re-encrypted and verified. Fake Vault remains unchanged.")
+                                if (backupWarning == null) {
+                                    onMessage("Original Vault password changed. The encrypted catalogue and local files were re-encrypted and verified. Local backup refresh has been queued. Fake Vault remains unchanged.")
+                                } else {
+                                    onMessage("Original Vault password changed. $backupWarning Fake Vault remains unchanged.")
+                                }
                             }.onFailure {
                                 newCredentialForSession.fill('\u0000')
                                 onError(it.message ?: "Original Vault password could not be changed. Existing data was retained.")

@@ -2,6 +2,7 @@ package com.habib.storage
 
 import android.Manifest
 import android.net.Uri
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.app.Activity
 import android.content.ContentUris
@@ -58,6 +59,9 @@ import kotlinx.coroutines.sync.withPermit
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Observer
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.CloudAccount
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
@@ -67,6 +71,11 @@ import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultCatalogMutations
 import com.habib.storage.vault.VaultKind
+import com.habib.storage.vault.LocalVaultBackupConfiguration
+import com.habib.storage.vault.LocalVaultBackupLocationPolicy
+import com.habib.storage.vault.LocalVaultBackupScheduler
+import com.habib.storage.vault.LocalVaultBackupStatus
+import com.habib.storage.vault.LocalVaultIncrementalBackupStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -136,6 +145,32 @@ fun VaultScreen() {
     var fakePassword by remember { mutableStateOf("") }
     var fakePasswordConfirmation by remember { mutableStateOf("") }
     var showFakePassword by remember { mutableStateOf(false) }
+    var pendingRecoveryUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingRecoveryIsLocalFolder by remember { mutableStateOf(false) }
+    var localBackupState by remember { mutableStateOf(LocalVaultBackupStatus(context).state()) }
+    val localBackupWork = remember(context) {
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkLiveData(
+            "habib_storage_original_vault_local_incremental_backup"
+        )
+    }
+    DisposableEffect(localBackupWork) {
+        val observer = Observer<List<WorkInfo>> { workInfos ->
+            val latest = workInfos.lastOrNull()
+            localBackupState = when (latest?.state) {
+                WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> LocalVaultBackupStatus.STATE_PENDING
+                WorkInfo.State.RUNNING -> LocalVaultBackupStatus.STATE_RUNNING
+                WorkInfo.State.SUCCEEDED -> LocalVaultBackupStatus.STATE_UP_TO_DATE
+                WorkInfo.State.FAILED -> LocalVaultBackupStatus.STATE_ERROR
+                else -> LocalVaultBackupStatus(context).state()
+            }
+        }
+        localBackupWork.observeForever(observer)
+        onDispose { localBackupWork.removeObserver(observer) }
+    }
+    var showRecoveryPasswordDialog by remember { mutableStateOf(false) }
+    var recoveryPassword by remember { mutableStateOf("") }
+    var backupRecoveryCode by remember { mutableStateOf<String?>(null) }
+    var recoveredVaultPassword by remember { mutableStateOf<String?>(null) }
     // Keep decrypted thumbnail files for the whole unlocked Vault screen session.
     // LazyColumn may dispose off-screen rows; this cache prevents decrypting them again on return.
     val thumbnailCache = remember { mutableStateMapOf<String, java.io.File>() }
@@ -307,12 +342,96 @@ fun VaultScreen() {
                 if (unsupportedCount > 0) {
                     warnings += "$unsupportedCount selected source file(s) came from providers that do not support safe MediaStore removal; those originals remain unchanged."
                 }
-                if (warnings.isNotEmpty()) error = warnings.joinToString("\\n")
+                if (warnings.isNotEmpty()) error = warnings.joinToString("\n")
             }
         } else if (importedCount > 0) {
             message = "$importedCount file(s) encrypted in Vault. Original media files remain in Gallery because deletion permission was not approved."
             if (unsupportedCount > 0) {
                 error = "$unsupportedCount source file(s) are from providers that do not support safe MediaStore removal; their originals remain unchanged."
+            }
+        }
+    }
+
+    fun exportLocalVault(uri: Uri) {
+        val credential = sessionPassphrase?.copyOf()
+        if (credential == null) { error = "Unlock the Vault before creating a recovery backup."; return }
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri, "w")
+                        ?: throw IllegalStateException("Could not open the selected backup location.")
+                    output.use { factory.exportLocalRecovery(it, credential, sessionVaultKind ?: VaultKind.ORIGINAL) }
+                }
+                backupRecoveryCode = result.recoveryCode
+                message = "Encrypted Vault recovery backup created and verified (${result.fileCount} item(s)). Save the recovery code shown on screen separately."
+            } catch (failure: Exception) {
+                runCatching { context.contentResolver.delete(uri, null, null) }
+                error = failure.message ?: "Could not create the Vault recovery backup."
+            } finally {
+                credential.fill('\u0000')
+                busy = false
+            }
+        }
+    }
+
+    fun restoreLocalVault(uri: Uri, passphrase: CharArray) {
+        busy = true
+        error = null
+        val enteredCredential = passphrase.copyOf()
+        scope.launch {
+            var restoredPassphrase: CharArray? = null
+            try {
+                val restoreFromLocalFolder = pendingRecoveryIsLocalFolder
+                val restored = withContext(Dispatchers.IO) {
+                    if (restoreFromLocalFolder) {
+                        LocalVaultIncrementalBackupStore(context).restore(uri, passphrase.copyOf())
+                    } else {
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: throw IllegalStateException("Could not open the selected recovery archive.")
+                        input.use { factory.restoreLocalRecovery(it, passphrase.copyOf(), VaultKind.ORIGINAL) }
+                    }
+                }
+                restoredPassphrase = restored.vaultPassphrase
+                val opened = withContext(Dispatchers.IO) {
+                    factory.openByPassword(restored.vaultPassphrase.copyOf())
+                }
+                catalog = opened.catalog
+                sessionPassphrase?.fill('\u0000')
+                sessionPassphrase = restored.vaultPassphrase.copyOf()
+                if (restored.usedRecoveryCode) {
+                    recoveredVaultPassword = restored.vaultPassphrase.concatToString()
+                }
+                if (restoreFromLocalFolder && restored.usedRecoveryCode) {
+                    LocalVaultBackupConfiguration(context).configureWithRecoveryCode(
+                        uri, restored.vaultPassphrase.copyOf(), enteredCredential.copyOf()
+                    )
+                    LocalVaultBackupScheduler.enqueue(context)
+                    localBackupState = LocalVaultBackupStatus(context).state()
+                }
+                sessionVaultKind = opened.kind
+                currentFolder = null
+                showRecycleBin = false
+                connectedCloudAccounts = runCatching {
+                    SharedPreferencesCloudAccountRepository(context).getAccounts()
+                }.getOrDefault(emptyList())
+                message = if (restoreFromLocalFolder && restored.usedRecoveryCode) {
+                    "Local Vault recovery completed. Automatic incremental backup has been reconnected to this phone folder."
+                } else {
+                    "Vault recovery completed. All local files passed authentication checks. Select a new local backup folder to resume automatic backup."
+                }
+                pendingRecoveryUri = null
+                pendingRecoveryIsLocalFolder = false
+                recoveryPassword = ""
+                showRecoveryPasswordDialog = false
+            } catch (failure: Exception) {
+                error = failure.message ?: "Vault recovery failed. Existing Vault data was not overwritten."
+            } finally {
+                restoredPassphrase?.fill('\u0000')
+                enteredCredential.fill('\u0000')
+                passphrase.fill('\u0000')
+                busy = false
             }
         }
     }
@@ -388,6 +507,10 @@ fun VaultScreen() {
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 sessionVaultKind = opened.kind
+                if (opened.kind == VaultKind.ORIGINAL && LocalVaultBackupConfiguration(context).isConfigured()) {
+                    // Reconcile any catalogue commit that may have happened immediately before process death.
+                    LocalVaultBackupScheduler.enqueue(context)
+                }
                 pendingUris = emptyList()
                 message = if (count > 0) "$count file(s) encrypted and added to Private Vault."
                     else if (opened.catalog.files.isEmpty()) "Private Vault is ready. Choose files to add."
@@ -427,6 +550,118 @@ fun VaultScreen() {
                 // Clear the UI-owned password buffer even if the coroutine is cancelled.
                 passphrase.fill('\u0000')
                 busy = false
+            }
+        }
+    }
+
+    fun createRecoveryArchiveDocument(treeUri: Uri): Uri {
+        val resolver = context.contentResolver
+        val treeId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeId)
+        fun childDocuments(parent: Uri): List<Triple<String, String, String>> {
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                treeUri, DocumentsContract.getDocumentId(parent)
+            )
+            return resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
+                null, null, null
+            )?.use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        add(Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2)))
+                    }
+                }
+            }.orEmpty()
+        }
+        val appFolder = childDocuments(rootUri).firstOrNull {
+            it.second == "Habib Storage" &&
+                it.third == DocumentsContract.Document.MIME_TYPE_DIR
+        }?.let { DocumentsContract.buildDocumentUriUsingTree(treeUri, it.first) }
+            ?: DocumentsContract.createDocument(
+                resolver, rootUri, DocumentsContract.Document.MIME_TYPE_DIR, "Habib Storage"
+            )
+            ?: throw IllegalStateException("Could not create the Habib Storage backup folder.")
+        val existingNames = childDocuments(appFolder).map { it.second }.toSet()
+        val baseName = "Habib-Storage-Vault-Recovery"
+        var suffix = 1
+        var fileName = "$baseName.zip"
+        while (fileName in existingNames) {
+            suffix++
+            fileName = "$baseName-$suffix.zip"
+            check(suffix < 10_000) { "Could not create a unique recovery archive name." }
+        }
+        return DocumentsContract.createDocument(resolver, appFolder, "application/zip", fileName)
+            ?: throw IllegalStateException("Could not create the Vault recovery archive.")
+    }
+
+    val recoveryBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            scope.launch {
+                val credential = sessionPassphrase?.copyOf()
+                try {
+                    require(sessionVaultKind == VaultKind.ORIGINAL) {
+                        "Automatic local backup is available only for the Original Vault."
+                    }
+                    require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(treeUri)) {
+                        "Choose phone Internal storage or an SD card. Cloud providers are not supported."
+                    }
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                    val recoveryCode = withContext(Dispatchers.IO) {
+                        LocalVaultBackupConfiguration(context).configure(
+                            treeUri,
+                            credential ?: throw IllegalStateException("Unlock the Original Vault first.")
+                        )
+                    }
+                    backupRecoveryCode = recoveryCode
+                    LocalVaultBackupScheduler.enqueue(context)
+                    localBackupState = LocalVaultBackupStatus(context).state()
+                    message = "Automatic phone-local incremental backup is set up. Save this Recovery Code separately."
+                } catch (failure: Exception) {
+                    credential?.fill('\u0000')
+                    error = failure.message ?: "Could not configure automatic phone-local backup."
+                }
+            }
+        }
+    }
+
+    val recoveryRestoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            pendingRecoveryUri = uri
+            pendingRecoveryIsLocalFolder = false
+            recoveryPassword = ""
+            showRecoveryPasswordDialog = true
+        }
+    }
+    val localRecoveryFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(uri)) {
+                    "Choose the phone-local backup folder. Cloud providers are not supported."
+                }
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+                pendingRecoveryUri = uri
+                pendingRecoveryIsLocalFolder = true
+                recoveryPassword = ""
+                showRecoveryPasswordDialog = true
+            } catch (failure: Exception) {
+                error = failure.message ?: "Could not access the selected phone-local backup folder."
             }
         }
     }
@@ -653,7 +888,7 @@ fun VaultScreen() {
                 Column {
                     Text(
                         if (factory.hasVault()) "Enter your existing Vault password to import selected files."
-                        else "Create a Vault password. You will need this same password to recover your Vault on another phone.",
+                        else "Create a Vault password. A separate recovery code will be generated when you create a backup.",
                         fontSize = 13.sp, color = VaultMuted
                     )
                     Spacer(Modifier.height(12.dp))
@@ -693,6 +928,99 @@ fun VaultScreen() {
                     showPasswordDialog = false
                     pendingUris = emptyList()
                     password = ""
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (backupRecoveryCode != null) {
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("Save Your Vault Recovery Code") },
+            text = {
+                Column {
+                    Text("Keep this code somewhere separate from your phone and backup archive. It can recover your previous Vault password if you forget it. If you lose both the code and password, the encrypted backup cannot be opened.", color = VaultMuted, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(backupRecoveryCode!!.chunked(8).joinToString("\n"), color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    context.getSystemService(android.content.ClipboardManager::class.java)
+                        ?.setPrimaryClip(android.content.ClipData.newPlainText("Vault recovery code", backupRecoveryCode.orEmpty()))
+                    message = "Recovery code copied. Store it safely and separately from the backup."
+                }) { Text("Copy Code") }
+            },
+            dismissButton = {
+                TextButton(onClick = { backupRecoveryCode = null }) { Text("I Saved It") }
+            }
+        )
+    }
+
+    if (recoveredVaultPassword != null) {
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("Previous Vault Password Recovered") },
+            text = {
+                Column {
+                    Text("Your previous Vault password was recovered using the recovery code. Save it securely; it is still the password used to unlock this Vault.", color = VaultMuted, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(recoveredVaultPassword!!, color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    context.getSystemService(android.content.ClipboardManager::class.java)
+                        ?.setPrimaryClip(android.content.ClipData.newPlainText("Recovered Vault password", recoveredVaultPassword.orEmpty()))
+                    message = "Recovered Vault password copied. Store it safely."
+                }) { Text("Copy Password") }
+            },
+            dismissButton = {
+                TextButton(onClick = { recoveredVaultPassword = null }) { Text("I Saved It") }
+            }
+        )
+    }
+
+    if (showRecoveryPasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) { showRecoveryPasswordDialog = false; pendingRecoveryUri = null; pendingRecoveryIsLocalFolder = false; recoveryPassword = "" } },
+            title = { Text("Restore Private Vault") },
+            text = {
+                Column {
+                    Text(
+                        "Enter the latest Vault password you used before reinstalling or clearing app storage. You can also use the 32-character Recovery Code saved for this backup. Recovery verifies the encrypted catalogue and every file before installing anything.",
+                        color = VaultMuted,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = recoveryPassword,
+                        onValueChange = { recoveryPassword = it.take(128) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Previous Vault password or Recovery Code") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !busy
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy && recoveryPassword.length >= 6 && pendingRecoveryUri != null,
+                    onClick = {
+                        val uri = pendingRecoveryUri ?: return@TextButton
+                        val credential = recoveryPassword.toCharArray()
+                        recoveryPassword = ""
+                        restoreLocalVault(uri, credential)
+                    }
+                ) { Text(if (busy) "Restoring…" else "Restore") }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = {
+                    showRecoveryPasswordDialog = false
+                    pendingRecoveryUri = null
+                    pendingRecoveryIsLocalFolder = false
+                    recoveryPassword = ""
                 }) { Text("Cancel") }
             }
         )
@@ -795,15 +1123,48 @@ fun VaultScreen() {
                 Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.Lock, null, tint = VaultBlue, modifier = Modifier.size(44.dp))
                     Spacer(Modifier.height(10.dp))
-                    Text(if (factory.hasVault()) "Vault Locked" else "Create Your Private Vault", color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Text(
-                        if (factory.hasVault()) "Unlock with your existing Vault password to see your private files."
-                        else "Your files will be encrypted before being saved inside app-private storage.",
+                        if (factory.hasVault()) "Vault Locked" else "Welcome Back to Private Vault",
+                        color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp
+                    )
+                    Text(
+                        if (factory.hasVault()) {
+                            "Unlock with your existing Vault password to see your private files."
+                        } else {
+                            "If you reinstalled Habib Storage or cleared its storage, restore your previous Vault before creating a new one. Choose the phone-local backup folder and enter the latest Vault password you used before reinstalling. A Recovery Code is also supported."
+                        },
                         color = VaultMuted, textAlign = TextAlign.Center, fontSize = 12.sp
                     )
-                    Spacer(Modifier.height(14.dp))
-                    Button(onClick = { pendingUris = emptyList(); showPasswordDialog = true }, enabled = !busy) {
-                        Text(if (factory.hasVault()) "Unlock Vault" else "Create Vault")
+                    Spacer(Modifier.height(16.dp))
+                    if (!factory.hasVault()) {
+                        Button(
+                            onClick = { localRecoveryFolderLauncher.launch(null) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Restore Previous Vault") }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Use your previous Vault password or the backup's Recovery Code.",
+                            color = VaultMuted, textAlign = TextAlign.Center, fontSize = 11.sp
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { recoveryRestoreLauncher.launch(arrayOf("*/*")) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Restore from older recovery ZIP") }
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(color = Color(0xFFE5EAF1))
+                        Spacer(Modifier.height(12.dp))
+                        Text("Or start fresh", color = VaultMuted, fontSize = 12.sp)
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    Button(
+                        onClick = { pendingUris = emptyList(); showPasswordDialog = true },
+                        enabled = !busy,
+                        modifier = if (!factory.hasVault()) Modifier.fillMaxWidth() else Modifier
+                    ) {
+                        Text(if (factory.hasVault()) "Unlock Vault" else "Create New Vault")
                     }
                 }
             }
@@ -820,6 +1181,38 @@ fun VaultScreen() {
                 ) { Text(if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})", color = Color.White) }
                 if (!showRecycleBin) {
                     TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
+                    if (sessionVaultKind == VaultKind.ORIGINAL) {
+                        TextButton(onClick = { recoveryBackupLauncher.launch(null) }, enabled = !busy) {
+                            Text(
+                                if (LocalVaultBackupConfiguration(context).isConfigured()) "Change Auto Backup Folder" else "Set Up Auto Backup",
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+            if (sessionVaultKind == VaultKind.ORIGINAL) {
+                Text(
+                    "Phone-local automatic backup: " + when (localBackupState) {
+                        LocalVaultBackupStatus.STATE_PENDING -> "Pending"
+                        LocalVaultBackupStatus.STATE_RUNNING -> "Backing up"
+                        LocalVaultBackupStatus.STATE_UP_TO_DATE -> "Up to date"
+                        LocalVaultBackupStatus.STATE_ERROR -> "Backup error"
+                        else -> "Not configured"
+                    },
+                    color = Color.White.copy(alpha = .82f),
+                    fontSize = 11.sp
+                )
+                if (localBackupState != LocalVaultBackupStatus.STATE_UP_TO_DATE) {
+                    Text(
+                        if (localBackupState == LocalVaultBackupStatus.STATE_ERROR) {
+                            "Backup needs attention. Do not clear app storage until the issue is fixed and backup is up to date."
+                        } else {
+                            "Do not clear app storage until backup shows Up to date. Pending changes are still only on this phone."
+                        },
+                        color = Color(0xFFFFD18A),
+                        fontSize = 10.sp
+                    )
                 }
             }
             Spacer(Modifier.height(8.dp))

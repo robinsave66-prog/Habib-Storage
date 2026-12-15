@@ -15,6 +15,10 @@ import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultGalleryExportPolicy
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
+import com.habib.storage.vault.LocalVaultRecoveryArchive
+import com.habib.storage.vault.LocalVaultBackupScheduler
+import com.habib.storage.vault.LocalVaultBackupConfiguration
+import com.habib.storage.vault.LocalVaultBackupStatus
 import com.habib.storage.vault.VaultKind
 import com.habib.storage.vault.PendingVaultImportStore
 import java.io.InputStream
@@ -51,7 +55,11 @@ class AndroidVaultImportServiceFactory(context: Context) {
         return VaultImportService(
             stage = { input, passphrase -> stagedStore.store(input, passphrase) },
             register = { entry, stagedObject, passphrase ->
-                registrar.registerStagedFile(entry, stagedObject, passphrase)
+                val registered = registrar.registerStagedFile(entry, stagedObject, passphrase)
+                if (kind == VaultKind.ORIGINAL) {
+                    LocalVaultBackupScheduler.enqueue(appContext)
+                }
+                registered
             }
         )
     }
@@ -126,11 +134,15 @@ class AndroidVaultImportServiceFactory(context: Context) {
             originalPasswordManager.recoverInterruptedMigration()
             val originalFile = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL))
             if (!originalFile.isFile) {
+                LocalVaultRecoveryArchive(privateRoot(), VaultKind.ORIGINAL).recoverInterruptedRestore()
                 return OpenedPrivateVault(
                     openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true),
                     VaultKind.ORIGINAL
                 )
             }
+            // A stale marker must not prevent opening a valid existing Vault; the
+            // recovery path itself still refuses to overwrite inconsistent data.
+            runCatching { LocalVaultRecoveryArchive(privateRoot(), VaultKind.ORIGINAL).recoverInterruptedRestore() }
             runCatching {
                 openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true)
             }.getOrNull()?.let { return OpenedPrivateVault(it, VaultKind.ORIGINAL) }
@@ -151,8 +163,35 @@ class AndroidVaultImportServiceFactory(context: Context) {
     }
 
     /** Change the Original Vault password after re-encrypting its catalogue and local objects. */
-    fun changeOriginalVaultPassword(currentPassphrase: CharArray, newPassphrase: CharArray) =
-        OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
+    fun changeOriginalVaultPassword(currentPassphrase: CharArray, newPassphrase: CharArray): String? {
+        // Keep a short-lived copy because the migration manager consumes both arguments.
+        // The Keystore credential is refreshed only after the on-device Vault migration commits.
+        val backupPassword = newPassphrase.copyOf()
+        try {
+            try {
+                OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
+            } finally {
+                currentPassphrase.fill('\u0000')
+            }
+
+            return try {
+                val configuration = LocalVaultBackupConfiguration(appContext)
+                if (!configuration.isConfigured()) {
+                    "Automatic local backup is not configured. Choose a phone-local Internal storage or SD card folder to enable it."
+                } else {
+                    configuration.updateVaultPasswordAfterRotation(backupPassword)
+                    LocalVaultBackupScheduler.enqueue(appContext)
+                    null
+                }
+            } catch (failure: Exception) {
+                val warning = "Vault password changed, but local backup refresh failed. Keep the app data and reconfigure/repair local backup before relying on recovery. ${failure.message ?: "Unknown backup error."}"
+                runCatching { LocalVaultBackupStatus(appContext).markFailure(warning) }
+                warning
+            }
+        } finally {
+            backupPassword.fill('\u0000')
+        }
+    }
 
     /** Creates the separate decoy catalogue only after the Original password is verified. */
     fun createFakeVault(originalPassphrase: CharArray, fakePassphrase: CharArray) =
@@ -187,6 +226,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
             uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
         )
             .save(catalog, vaultPassphrase)
+        if (kind == VaultKind.ORIGINAL) {
+            // Includes rename, move, recycle-bin and folder metadata changes.
+            LocalVaultBackupScheduler.enqueue(appContext)
+        }
     }
 
     fun deleteLocalEncryptedObject(objectId: String, kind: VaultKind = VaultKind.ORIGINAL) {
@@ -314,6 +357,22 @@ class AndroidVaultImportServiceFactory(context: Context) {
             vaultPassphrase.fill('\u0000')
         }
     }
+
+    /** Writes a passphrase-recoverable encrypted archive without changing local Vault data. */
+    fun exportLocalRecovery(
+        output: java.io.OutputStream,
+        passphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
+    ): LocalVaultRecoveryArchive.ExportResult =
+        LocalVaultRecoveryArchive(privateRoot(), kind).export(output, passphrase)
+
+    /** Restores only into an empty namespace after authenticating the catalogue and every object. */
+    fun restoreLocalRecovery(
+        input: InputStream,
+        passphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
+    ): LocalVaultRecoveryArchive.RestoreResult =
+        LocalVaultRecoveryArchive(privateRoot(), kind).restore(input, passphrase)
 
     fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile
 
