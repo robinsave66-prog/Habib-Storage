@@ -480,7 +480,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         }
                     )
                     page == "Cloud Download Location" -> CloudDownloadLocationScreen()
-                    page == "Upload Manager" -> UploadScreen()
+                    page == "Upload Manager" -> TelegramCloudUploadScreen()
                     page == "Private Vault" -> VaultScreen()
                     else -> HomeScreen { navigateTo(it) }
                 }
