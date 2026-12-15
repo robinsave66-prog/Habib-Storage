@@ -31,6 +31,8 @@ data class TelegramCloudUploadJob(
     val uploadedBytes: Long = 0L,
     val state: TelegramCloudUploadJobState = TelegramCloudUploadJobState.QUEUED,
     val lastError: String? = null,
+    val leaseOwner: String? = null,
+    val leaseExpiresAtEpochMillis: Long? = null,
     val createdAtEpochMillis: Long = System.currentTimeMillis(),
     val updatedAtEpochMillis: Long = createdAtEpochMillis
 ) {
@@ -42,6 +44,8 @@ data class TelegramCloudUploadJob(
         require(expectedSizeBytes > 0L)
         require(messageId == null || messageId > 0L)
         require(uploadedBytes in 0L..expectedSizeBytes)
+        require((leaseOwner == null) == (leaseExpiresAtEpochMillis == null))
+        require(leaseOwner == null || leaseOwner.isNotBlank())
     }
 }
 
@@ -60,8 +64,11 @@ class TelegramCloudUploadQueueStore(context: Context) {
         "telegram_cloud_upload_staging"
     ).canonicalFile
 
-    @Synchronized
-    fun getAll(): List<TelegramCloudUploadJob> {
+    fun getAll(): List<TelegramCloudUploadJob> = synchronized(processLock) {
+        readAll()
+    }
+
+    private fun readAll(): List<TelegramCloudUploadJob> {
         val encoded = preferences.getString(KEY_JOBS, null) ?: return emptyList()
         return try {
             val array = JSONArray(encoded)
@@ -78,12 +85,11 @@ class TelegramCloudUploadQueueStore(context: Context) {
         }
     }
 
-    @Synchronized
-    fun get(jobId: String): TelegramCloudUploadJob? =
-        getAll().firstOrNull { it.jobId == jobId }
+    fun get(jobId: String): TelegramCloudUploadJob? = synchronized(processLock) {
+        readAll().firstOrNull { it.jobId == jobId }
+    }
 
-    @Synchronized
-    fun save(job: TelegramCloudUploadJob) {
+    fun save(job: TelegramCloudUploadJob) = synchronized(processLock) {
         validateStagingPath(job.stagingPath)
         val jobs = getAll().toMutableList()
         require(jobs.none {
@@ -108,12 +114,58 @@ class TelegramCloudUploadQueueStore(context: Context) {
         persist(jobs)
     }
 
-    @Synchronized
-    fun remove(jobId: String): Boolean {
-        val jobs = getAll().toMutableList()
+    fun remove(jobId: String): Boolean = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
         val removed = jobs.removeAll { it.jobId == jobId }
         if (removed) persist(jobs)
         return removed
+    }
+
+    /** Prevents a foreground upload and recovery worker from sending one job concurrently. */
+    fun claim(jobId: String, owner: String, leaseDurationMillis: Long = DEFAULT_LEASE_MILLIS,
+              nowEpochMillis: Long = System.currentTimeMillis()): TelegramCloudUploadJob? =
+        synchronized(processLock) {
+            require(owner.isNotBlank() && leaseDurationMillis > 0L)
+            val jobs = readAll().toMutableList()
+            val index = jobs.indexOfFirst { it.jobId == jobId }
+            if (index < 0) return@synchronized null
+            val current = jobs[index]
+            if (current.state == TelegramCloudUploadJobState.VERIFIED ||
+                current.state == TelegramCloudUploadJobState.CANCELLED) return@synchronized null
+            if (current.leaseOwner != null &&
+                (current.leaseExpiresAtEpochMillis ?: 0L) > nowEpochMillis &&
+                current.leaseOwner != owner) return@synchronized null
+            val claimed = current.copy(leaseOwner = owner,
+                leaseExpiresAtEpochMillis = nowEpochMillis + leaseDurationMillis,
+                updatedAtEpochMillis = nowEpochMillis)
+            jobs[index] = claimed
+            persist(jobs)
+            claimed
+        }
+
+    fun renewLease(jobId: String, owner: String, leaseDurationMillis: Long = DEFAULT_LEASE_MILLIS,
+                   nowEpochMillis: Long = System.currentTimeMillis()): TelegramCloudUploadJob? =
+        synchronized(processLock) {
+            require(owner.isNotBlank() && leaseDurationMillis > 0L)
+            val jobs = readAll().toMutableList()
+            val index = jobs.indexOfFirst { it.jobId == jobId }
+            if (index < 0 || jobs[index].leaseOwner != owner) return@synchronized null
+            val renewed = jobs[index].copy(
+                leaseExpiresAtEpochMillis = nowEpochMillis + leaseDurationMillis,
+                updatedAtEpochMillis = nowEpochMillis)
+            jobs[index] = renewed
+            persist(jobs)
+            renewed
+        }
+
+    fun release(jobId: String, owner: String): Boolean = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0 || jobs[index].leaseOwner != owner) return@synchronized false
+        jobs[index] = jobs[index].copy(leaseOwner = null, leaseExpiresAtEpochMillis = null,
+            updatedAtEpochMillis = System.currentTimeMillis())
+        persist(jobs)
+        true
     }
 
     private fun validateStagingPath(path: String) {
@@ -144,6 +196,8 @@ class TelegramCloudUploadQueueStore(context: Context) {
         put("uploadedBytes", uploadedBytes)
         put("state", state.name)
         put("lastError", lastError ?: JSONObject.NULL)
+        put("leaseOwner", leaseOwner ?: JSONObject.NULL)
+        put("leaseExpiresAtEpochMillis", leaseExpiresAtEpochMillis ?: JSONObject.NULL)
         put("createdAtEpochMillis", createdAtEpochMillis)
         put("updatedAtEpochMillis", updatedAtEpochMillis)
     }
@@ -159,11 +213,15 @@ class TelegramCloudUploadQueueStore(context: Context) {
         uploadedBytes = getLong("uploadedBytes"),
         state = TelegramCloudUploadJobState.valueOf(getString("state")),
         lastError = if (isNull("lastError")) null else getString("lastError"),
+        leaseOwner = if (!has("leaseOwner") || isNull("leaseOwner")) null else getString("leaseOwner"),
+        leaseExpiresAtEpochMillis = if (!has("leaseExpiresAtEpochMillis") || isNull("leaseExpiresAtEpochMillis")) null else getLong("leaseExpiresAtEpochMillis"),
         createdAtEpochMillis = getLong("createdAtEpochMillis"),
         updatedAtEpochMillis = getLong("updatedAtEpochMillis")
     )
 
     private companion object {
         const val KEY_JOBS = "jobs_v1"
+        const val DEFAULT_LEASE_MILLIS = 5 * 60 * 1000L
+        val processLock = Any()
     }
 }
