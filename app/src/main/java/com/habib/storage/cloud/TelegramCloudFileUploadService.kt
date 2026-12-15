@@ -59,6 +59,7 @@ class TelegramCloudFileUploadService(context: Context) {
     private val appContext = context.applicationContext
     private val accountRepository = SharedPreferencesCloudAccountRepository(appContext)
     private val channels = TelegramCloudUploadChannelRepository(appContext)
+    private val uploadQueue = TelegramCloudUploadQueueStore(appContext)
     private val crypto = VaultFileCrypto()
 
     suspend fun upload(
@@ -126,6 +127,8 @@ class TelegramCloudFileUploadService(context: Context) {
 
             destinations.map { account ->
                 currentCoroutineContext().ensureActive()
+                var queuedJob: TelegramCloudUploadJob? = null
+                var destinationCopy: File? = null
                 try {
                     onProgress("Preparing " + account.displayName + "…")
                     val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
@@ -145,7 +148,7 @@ class TelegramCloudFileUploadService(context: Context) {
                     // TDLib consumes/renames its input file. Give each destination its own
                     // disposable copy so mirrored uploads remain independent.
                     val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
-                    val destinationCopy = File(stagingDirectory, opaqueName)
+                    destinationCopy = File(stagingDirectory, opaqueName)
                     if (destinationCopy.exists()) {
                         check(destinationCopy.isFile && destinationCopy.length() == encryptedSource!!.length()) {
                             "An existing encrypted staging copy does not match the selected upload."
@@ -158,16 +161,44 @@ class TelegramCloudFileUploadService(context: Context) {
                             }
                         }
                     }
-                    check(destinationCopy.length() == encryptedSource!!.length()) {
+                    check(destinationCopy!!.length() == encryptedSource!!.length()) {
                         "The encrypted destination copy is incomplete."
                     }
+                    val initialJob = TelegramCloudUploadJob(
+                        accountId = account.id,
+                        channelId = channelId,
+                        opaqueFileName = opaqueName,
+                        stagingPath = destinationCopy!!.canonicalPath,
+                        expectedSizeBytes = destinationCopy!!.length()
+                    )
+                    uploadQueue.save(initialJob)
+                    queuedJob = initialJob
                     onProgress("Uploading encrypted copy to " + account.displayName + "…")
                     val remote = client.uploadEncryptedDocument(
                         channelId,
-                        destinationCopy,
+                        destinationCopy!!,
                         opaqueName,
+                        onMessageQueued = { messageId ->
+                            val current = queuedJob ?: initialJob
+                            val updated = current.copy(
+                                messageId = messageId,
+                                state = TelegramCloudUploadJobState.UPLOADING,
+                                updatedAtEpochMillis = System.currentTimeMillis()
+                            )
+                            uploadQueue.save(updated)
+                            queuedJob = updated
+                        },
                         onProgress = { uploaded, total ->
-                            val percent = if (total > 0L) (uploaded * 100L / total).coerceIn(0L, 100L) else 0L
+                            val current = queuedJob ?: initialJob
+                            val safeTotal = total.coerceAtLeast(1L)
+                            val updated = current.copy(
+                                uploadedBytes = uploaded.coerceIn(0L, current.expectedSizeBytes),
+                                state = TelegramCloudUploadJobState.UPLOADING,
+                                updatedAtEpochMillis = System.currentTimeMillis()
+                            )
+                            uploadQueue.save(updated)
+                            queuedJob = updated
+                            val percent = (uploaded * 100L / safeTotal).coerceIn(0L, 100L)
                             onProgress("Uploading to " + account.displayName + "… " + percent + "%")
                         }
                     )
@@ -180,9 +211,18 @@ class TelegramCloudFileUploadService(context: Context) {
                     }
                     // The staging file is released only after Telegram confirms the full
                     // encrypted remote copy. Interrupted/failed sends keep their source.
-                    check(destinationCopy.delete() || !destinationCopy.exists()) {
+                    queuedJob?.let { job ->
+                        uploadQueue.save(job.copy(
+                            uploadedBytes = job.expectedSizeBytes,
+                            state = TelegramCloudUploadJobState.VERIFIED,
+                            lastError = null,
+                            updatedAtEpochMillis = System.currentTimeMillis()
+                        ))
+                    }
+                    check(destinationCopy!!.delete() || !destinationCopy!!.exists()) {
                         "The verified encrypted staging copy could not be cleaned up."
                     }
+                    queuedJob?.let { uploadQueue.remove(it.jobId) }
                     TelegramCloudUploadResult(
                         accountId = account.id,
                         accountName = account.displayName,
@@ -190,8 +230,22 @@ class TelegramCloudFileUploadService(context: Context) {
                         message = "Encrypted copy uploaded and verified. The original phone file was not changed."
                     )
                 } catch (cancelled: CancellationException) {
+                    queuedJob?.let { job ->
+                        uploadQueue.save(job.copy(
+                            state = TelegramCloudUploadJobState.QUEUED,
+                            lastError = "Upload interrupted; encrypted staging copy retained.",
+                            updatedAtEpochMillis = System.currentTimeMillis()
+                        ))
+                    }
                     throw cancelled
                 } catch (error: Exception) {
+                    queuedJob?.let { job ->
+                        uploadQueue.save(job.copy(
+                            state = TelegramCloudUploadJobState.FAILED,
+                            lastError = error.message ?: "Upload failed.",
+                            updatedAtEpochMillis = System.currentTimeMillis()
+                        ))
+                    }
                     TelegramCloudUploadResult(
                         accountId = account.id,
                         accountName = account.displayName,
