@@ -28,6 +28,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.QRCodeWriter
+import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.CloudConnectionState
 import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
@@ -71,6 +72,9 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var recoveryCandidates by remember(accountId) { mutableStateOf<List<TelegramVaultChannelCandidate>>(emptyList()) }
+    var recoveryPassword by remember(accountId) { mutableStateOf("") }
+    var recoveryMessage by remember(accountId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(client) {
         client.setAuthorizationStateListener { next ->
@@ -216,6 +220,59 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                 }
                 TelegramAuthorizationState.Ready -> {
                     Text("Your Telegram account is connected and its TDLib session is saved on this device.")
+                    Text("Recover an existing Vault from a private Telegram channel. Only encrypted manifest files are searched; channel titles are not treated as proof.")
+                    OutlinedButton(
+                        onClick = {
+                            perform {
+                                recoveryCandidates = withContext(Dispatchers.IO) {
+                                    client.discoverPrivateVaultManifestChannels()
+                                }
+                                recoveryMessage = if (recoveryCandidates.isEmpty()) {
+                                    "No private channel with a Habib Storage encrypted manifest was found."
+                                } else {
+                                    "Found ${recoveryCandidates.size} possible encrypted Vault backup channel(s)."
+                                }
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Find Existing Vault Backup") }
+
+                    if (recoveryCandidates.isNotEmpty()) {
+                        OutlinedTextField(
+                            value = recoveryPassword,
+                            onValueChange = { recoveryPassword = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Original Vault password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation()
+                        )
+                        recoveryCandidates.forEach { candidate ->
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                    Text(candidate.title, fontWeight = FontWeight.SemiBold)
+                                    Text("Encrypted manifest: ${candidate.encryptedManifestSizeBytes} bytes", fontSize = 12.sp)
+                                    Button(
+                                        onClick = {
+                                            val secret = recoveryPassword.toCharArray()
+                                            recoveryPassword = ""
+                                            perform {
+                                                withContext(Dispatchers.IO) {
+                                                    AndroidVaultImportServiceFactory(context)
+                                                        .restoreTelegramVaultManifest(accountId, candidate, secret)
+                                                }
+                                                recoveryCandidates = emptyList()
+                                                recoveryMessage = "Vault recovery completed. Return to Habib Storage and unlock the restored Vault."
+                                            }
+                                        },
+                                        enabled = !busy && recoveryPassword.length >= 8,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Restore This Vault") }
+                                }
+                            }
+                        }
+                    }
+                    recoveryMessage?.let { Text(it, color = Color(0xFF176B3A), fontSize = 13.sp) }
                     OutlinedButton(onClick = { perform { client.logOut() } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Log out of this Telegram account") }
                 }
                 TelegramAuthorizationState.LoggingOut -> CircularProgressIndicator()
