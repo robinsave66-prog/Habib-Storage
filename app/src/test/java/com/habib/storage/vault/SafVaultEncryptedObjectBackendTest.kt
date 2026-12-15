@@ -29,9 +29,9 @@ class SafVaultEncryptedObjectBackendTest {
 
     @Before
     fun registerDocumentsProvider() {
-        // Register explicitly: Robolectric's unit-test manifest merger does not
-        // reliably expose test-only providers through PackageManager resolution.
-        Robolectric.setupContentProvider(InMemorySafDocumentsProvider::class.java, AUTHORITY)
+        // Load ProviderInfo from the test manifest so DocumentsProvider receives
+        // the required exported=true and MANAGE_DOCUMENTS protection attributes.
+        Robolectric.setupContentProvider(InMemorySafDocumentsProvider::class.java)
     }
 
     private val treeUri: Uri
