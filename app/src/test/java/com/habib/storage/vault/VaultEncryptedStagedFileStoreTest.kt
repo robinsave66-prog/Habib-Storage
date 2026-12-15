@@ -95,7 +95,7 @@ class VaultEncryptedStagedFileStoreTest {
             assertThrows(SecurityException::class.java) {
                 store.importEncrypted(ByteArrayInputStream(bytes), bytes.size.toLong(), wrongPassword)
             }
-            assertTrue(wrongPassword.all { it == '\\u0000' })
+            assertTrue(wrongPassword.all { it == '\u0000' })
             assertEquals(0, directory.listFiles()!!.size)
 
             assertThrows(IllegalArgumentException::class.java) {
