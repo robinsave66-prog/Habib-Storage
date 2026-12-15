@@ -429,7 +429,7 @@ fun VaultScreen() {
                     factory.openByPassword(passphrase.copyOf())
                 }
                 catalog = restored.catalog
-                sessionPassphrase?.fill('\\u0000')
+                sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 sessionVaultKind = restored.kind
                 connectedCloudAccounts = runCatching {
@@ -444,7 +444,7 @@ fun VaultScreen() {
             } catch (failure: Exception) {
                 error = failure.message ?: "Telegram Vault recovery failed. Existing local Vault data was not overwritten."
             } finally {
-                passphrase.fill('\\u0000')
+                passphrase.fill('\u0000')
                 busy = false
             }
         }
