@@ -223,15 +223,54 @@ class AndroidVaultImportServiceFactory(context: Context) {
         vaultPassphrase: CharArray,
         kind: VaultKind = VaultKind.ORIGINAL
     ) {
-        EncryptedVaultCatalogStore(
-            File(privateRoot(), catalogFileName(kind)),
-            VaultFileCrypto(),
-            uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
+        try {
+            EncryptedVaultCatalogStore(
+                File(privateRoot(), catalogFileName(kind)),
+                VaultFileCrypto(),
+                uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
+            ).save(catalog, vaultPassphrase.copyOf())
+            if (kind == VaultKind.ORIGINAL) {
+                // Includes rename, move, recycle-bin and folder metadata changes.
+                LocalVaultBackupScheduler.enqueue(appContext)
+                publishTelegramManifestsForCatalog(catalog, vaultPassphrase)
+            }
+        } finally {
+            vaultPassphrase.fill(0.toChar())
+        }
+    }
+
+    private fun publishTelegramManifestsForCatalog(
+        catalog: VaultCatalog,
+        vaultPassphrase: CharArray
+    ) {
+        val eligibleAccountIds = (catalog.files.map { it.destinations } +
+            catalog.recycleBin.map { it.file.destinations })
+            .flatten()
+            .filter {
+                it.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
+                    !it.remoteObjectId.isNullOrBlank()
+            }
+            .map { it.accountId }
+            .toSet()
+        if (eligibleAccountIds.isEmpty()) return
+
+        val connectedAccounts = SharedPreferencesCloudAccountRepository(appContext)
+            .getAccounts()
+            .filter {
+                it.id in eligibleAccountIds &&
+                    it.provider == CloudProvider.TELEGRAM &&
+                    it.enabled &&
+                    it.connectionState == CloudConnectionState.CONNECTED
+            }
+        if (connectedAccounts.isEmpty()) return
+
+        val publisher = TelegramVaultManifestPublisher(
+            clients = RegisteredTelegramTdLibClientResolver(appContext),
+            channels = TelegramVaultChannelRepository(appContext),
+            cacheDirectory = appContext.cacheDir
         )
-            .save(catalog, vaultPassphrase)
-        if (kind == VaultKind.ORIGINAL) {
-            // Includes rename, move, recycle-bin and folder metadata changes.
-            LocalVaultBackupScheduler.enqueue(appContext)
+        connectedAccounts.forEach { account ->
+            publisher.publish(catalog, account, vaultPassphrase.copyOf())
         }
     }
 
