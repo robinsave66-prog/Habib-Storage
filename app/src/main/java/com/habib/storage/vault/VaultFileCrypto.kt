@@ -253,8 +253,8 @@ class VaultFileCrypto(
             nextSalt?.fill(0)
             nextWrapNonce?.fill(0)
             nextWrappedKey?.fill(0)
-            currentPassphrase.fill('\\u0000')
-            nextPassphrase.fill('\\u0000')
+            currentPassphrase.fill('\u0000')
+            nextPassphrase.fill('\u0000')
         }
     }
 
