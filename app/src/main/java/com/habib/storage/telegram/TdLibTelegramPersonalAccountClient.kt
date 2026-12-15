@@ -419,6 +419,7 @@ class TdLibTelegramPersonalAccountClient(
         channelId: Long,
         encryptedFile: File,
         opaqueFileName: String,
+        existingMessageId: Long? = null,
         onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
         onMessageQueued: (messageId: Long) -> Unit = {}
     ): TelegramRemoteDocument {
@@ -436,7 +437,14 @@ class TdLibTelegramPersonalAccountClient(
 
         // Reconcile a pending send before creating another message. A pending message is
         // persisted by TDLib's message database and must be resumed, not duplicated.
-        var message = findRecentEncryptedMessage(channelId, opaqueFileName)
+        val persistedMessage = existingMessageId?.takeIf { it > 0L }?.let { id ->
+            runCatching { sendRequest(TdApi.GetMessage(channelId, id)) as? TdApi.Message }
+                .getOrNull()
+                ?.takeIf { candidate ->
+                    (candidate.content as? TdApi.MessageDocument)?.document?.fileName == opaqueFileName
+                }
+        }
+        var message = persistedMessage ?: findRecentEncryptedMessage(channelId, opaqueFileName)
         if (message == null) {
             message = sendRequest(
                 TdApi.SendMessage(
@@ -508,11 +516,23 @@ class TdLibTelegramPersonalAccountClient(
         channelId: Long,
         opaqueFileName: String
     ): TdApi.Message? {
-        val history = sendRequest(TdApi.GetChatHistory(channelId, 0L, 0, 100, false)) as? TdApi.Messages
-            ?: return null
-        return history.messages.firstOrNull { candidate ->
-            val document = (candidate.content as? TdApi.MessageDocument)?.document
-            document?.fileName == opaqueFileName
+        // Search older pages too: a delayed recovery must not duplicate a file that
+        // has moved beyond the newest 100 messages in a busy Cloud channel.
+        var fromMessageId = 0L
+        while (true) {
+            val history = sendRequest(
+                TdApi.GetChatHistory(channelId, fromMessageId, 0, 100, false)
+            ) as? TdApi.Messages ?: return null
+            if (history.messages.isEmpty()) return null
+            history.messages.firstOrNull { candidate ->
+                val document = (candidate.content as? TdApi.MessageDocument)?.document
+                document?.fileName == opaqueFileName
+            }?.let { return it }
+
+            val oldestMessageId = history.messages.minOfOrNull { it.id } ?: return null
+            if (oldestMessageId <= 0L ||
+                (fromMessageId != 0L && oldestMessageId >= fromMessageId)) return null
+            fromMessageId = oldestMessageId
         }
     }
 

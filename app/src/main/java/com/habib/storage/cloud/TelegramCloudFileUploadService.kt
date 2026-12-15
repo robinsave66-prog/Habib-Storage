@@ -176,6 +176,9 @@ class TelegramCloudFileUploadService(context: Context) {
                     uploadQueue.save(initialJob)
                     queuedJob = uploadQueue.claim(initialJob.jobId, leaseOwner)
                         ?: error("This upload is already being processed by another task.")
+                    // The worker is durable recovery; the foreground upload keeps the lease.
+                    // If the process dies, the worker resumes after the lease expires.
+                    runCatching { TelegramCloudUploadScheduler.enqueue(appContext, initialJob.jobId) }
                     onProgress("Uploading encrypted copy to " + account.displayName + "…")
                     val remote = client.uploadEncryptedDocument(
                         channelId,
