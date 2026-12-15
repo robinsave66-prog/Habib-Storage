@@ -1,6 +1,7 @@
 package com.habib.storage.vault
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -27,12 +28,19 @@ class SafVaultEncryptedObjectBackendTest {
     private val treeUri: Uri
         get() = DocumentsContract.buildTreeDocumentUri(AUTHORITY, ROOT_DOCUMENT_ID)
 
-    private fun backend(namespace: String) = SafVaultEncryptedObjectBackend(
+    private fun backend(namespace: String) : SafVaultEncryptedObjectBackend {
+        context.grantUriPermission(
+            context.packageName,
+            treeUri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        )
+        return SafVaultEncryptedObjectBackend(
         context = context,
         treeUri = treeUri,
         namespace = namespace,
-        hasPersistedReadWriteGrant = { _, _ -> true }
-    )
+            hasPersistedReadWriteGrant = { _, _ -> true }
+        )
+    }
 
     @Test
     fun createsListsOpensAndDeletesEncryptedObject() {
