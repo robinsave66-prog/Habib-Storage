@@ -47,6 +47,19 @@ data class TelegramSessionLocation private constructor(
     }
 }
 
+/** Stable opaque document locator used only to find encrypted Telegram Vault manifests. */
+object TelegramVaultManifestLocator {
+    const val OPAQUE_FILE_NAME = "00000000000000000000000000000000.hsv"
+}
+
+/** A private Telegram channel that contains an encrypted Vault manifest. */
+data class TelegramVaultChannelCandidate(
+    val chatId: Long,
+    val title: String,
+    val manifestMessageId: Long,
+    val encryptedManifestSizeBytes: Long
+)
+
 /** Authorization states surfaced to the app without exposing TDLib types to UI. */
 sealed interface TelegramAuthorizationState {
     data object WaitingForPhoneNumber : TelegramAuthorizationState
