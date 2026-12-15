@@ -62,6 +62,7 @@ jobs:
           open_pr_heads="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json headRefName --jq '.[].headRefName')"
 
           declare -a targets=()
+          declare -a review_needed=()
           declare -A seen=()
 
           # Automatically include only branches whose current commit is already
@@ -76,6 +77,8 @@ jobs:
             if git merge-base --is-ancestor "refs/remotes/origin/$branch" origin/main; then
               targets+=("$branch")
               seen["$branch"]=1
+            else
+              review_needed+=("$branch")
             fi
           done < <(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin)
 
@@ -106,10 +109,16 @@ jobs:
           echo "Action: $CLEANUP_ACTION"
           echo "Protected branches: ${protected_branches[*]}"
           echo "Branches selected (${#targets[@]}):"
-          if (("${#targets[@]}" == 0)); then
+          if [[ "${#targets[@]}" -eq 0 ]]; then
             echo "  (none)"
           else
-            printf '  - %s\\n' "${targets[@]}"
+            for branch in "${targets[@]}"; do echo "  - $branch"; done
+          fi
+          echo "Branches kept for manual review (unmerged commits):"
+          if [[ "${#review_needed[@]}" -eq 0 ]]; then
+            echo "  (none)"
+          else
+            for branch in "${review_needed[@]}"; do echo "  - $branch"; done
           fi
 
           if [[ "$CLEANUP_ACTION" == "preview" ]]; then
