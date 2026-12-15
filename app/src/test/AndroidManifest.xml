@@ -4,7 +4,6 @@
             android:name="com.habib.storage.vault.InMemorySafDocumentsProvider"
             android:authorities="com.habib.storage.test.documents"
             android:exported="true"
-            android:permission="android.permission.MANAGE_DOCUMENTS"
             android:grantUriPermissions="true">
             <intent-filter>
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
