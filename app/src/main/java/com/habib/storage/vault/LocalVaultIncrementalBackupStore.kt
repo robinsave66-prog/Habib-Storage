@@ -34,13 +34,13 @@ import java.util.zip.ZipOutputStream
 internal class LocalVaultIncrementalBackupStore(private val context: Context) {
     data class Result(val fileCount: Int, val copiedObjects: Int, val copiedBytes: Long, val generation: Long)
 
-    private data class ObjectRecord(
+    internal data class ObjectRecord(
         val id: String,
         val fileName: String,
         val size: Long,
         val digest: ByteArray
     )
-    private data class BackupManifest(
+    internal data class BackupManifest(
         val generation: Long,
         val catalogName: String,
         val catalogSize: Long,
@@ -446,7 +446,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         }
     }
 
-    private fun decodeManifest(bytes: ByteArray): BackupManifest {
+    internal fun decodeManifest(bytes: ByteArray): BackupManifest {
         DataInputStream(ByteArrayInputStream(bytes)).use { input ->
             val magic = ByteArray(MAGIC.size)
             input.readFully(magic)
@@ -601,7 +601,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         }
     }
 
-    private fun encodeManifest(
+    internal fun encodeManifest(
         generation: Long,
         catalogName: String,
         catalogSize: Long,
