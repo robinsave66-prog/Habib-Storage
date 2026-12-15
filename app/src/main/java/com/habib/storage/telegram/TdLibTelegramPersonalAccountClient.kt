@@ -263,6 +263,44 @@ class TdLibTelegramPersonalAccountClient(
         }
     }
 
+    /**
+     * Searches main and archived chats for private channels containing the encrypted
+     * Vault manifest locator. It never trusts a channel title as proof of ownership.
+     */
+    suspend fun discoverPrivateVaultManifestChannels(): List<TelegramVaultChannelCandidate> {
+        awaitReady()
+        val chatIds = linkedSetOf<Long>()
+        listOf<TdApi.ChatList>(TdApi.ChatListMain(), TdApi.ChatListArchive()).forEach { list ->
+            val chats = sendRequest(TdApi.GetChats(list, 1000)) as? TdApi.Chats
+                ?: error("Telegram did not return the chat list.")
+            chats.chatIds.forEach { chatIds.add(it) }
+        }
+
+        val candidates = mutableListOf<TelegramVaultChannelCandidate>()
+        for (chatId in chatIds) {
+            val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
+            val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
+            if (!channelType.isChannel) continue
+            if (runCatching { requirePrivateChannel(chatId) }.isFailure) continue
+
+            val history = sendRequest(TdApi.GetChatHistory(chatId, 0L, 0, 100, false))
+                as? TdApi.Messages ?: continue
+            val manifestMessage = history.messages.firstOrNull { message ->
+                val content = message.content as? TdApi.MessageDocument
+                content?.document?.fileName == TelegramVaultManifestLocator.OPAQUE_FILE_NAME
+            } ?: continue
+            val document = (manifestMessage.content as TdApi.MessageDocument).document
+            if (document.document.size <= 0L) continue
+            candidates += TelegramVaultChannelCandidate(
+                chatId = chatId,
+                title = chat.title,
+                manifestMessageId = manifestMessage.id,
+                encryptedManifestSizeBytes = document.document.size
+            )
+        }
+        return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
+    }
+
     /** Creates a Telegram channel with no public username; TDLib creates it as private. */
     suspend fun createPrivateVaultChannel(
         title: String = "Habib Storage Vault",
