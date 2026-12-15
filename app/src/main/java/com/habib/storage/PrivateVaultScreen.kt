@@ -401,15 +401,31 @@ fun VaultScreen() {
         message = null
         scope.launch {
             try {
-                val found = withContext(Dispatchers.IO) {
-                    accounts.flatMap { account ->
-                        factory.discoverTelegramVaultManifests(account.id).map { account.id to it }
+                val searchResults = withContext(Dispatchers.IO) {
+                    accounts.map { account ->
+                        account to runCatching { factory.discoverTelegramVaultManifests(account.id) }
+                    }
+                }
+                val found = searchResults.flatMap { (account, result) ->
+                    result.getOrDefault(emptyList()).map { account.id to it }
+                }
+                val failedAccounts = searchResults.mapNotNull { (account, result) ->
+                    result.exceptionOrNull()?.let { failure ->
+                        val accountName = account.displayName.ifBlank { "Telegram account" }
+                        "$accountName: ${failure.message ?: "search failed"}"
                     }
                 }
                 telegramRecoveryCandidates = found
                 if (found.isEmpty()) {
-                    error = "No Habib Storage encrypted Vault manifest was found in the connected Telegram account(s). Check that you signed in to the original account and that its private Vault channel is still accessible."
+                    error = if (failedAccounts.isNotEmpty()) {
+                        "Could not search the connected Telegram account(s). ${failedAccounts.joinToString("; ")}"
+                    } else {
+                        "No Habib Storage encrypted Vault manifest was found in the connected Telegram account(s). Check that you signed in to the original account and that its private Vault channel is still accessible."
+                    }
                 } else {
+                    if (failedAccounts.isNotEmpty()) {
+                        message = "Found ${found.size} Vault backup(s). Some accounts could not be searched: ${failedAccounts.joinToString("; ")}"
+                    }
                     showTelegramRecoveryCandidates = true
                 }
             } catch (failure: Exception) {
