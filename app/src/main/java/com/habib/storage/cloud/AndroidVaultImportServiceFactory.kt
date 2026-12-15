@@ -96,6 +96,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
     fun openCatalog(vaultPassphrase: CharArray): VaultCatalog =
         openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase, processPendingImports = true)
 
+    /** Authenticate an Original Vault password without processing queued imports or mutating its catalogue. */
+    fun verifyOriginalVaultPassword(vaultPassphrase: CharArray): VaultCatalog =
+        openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase, processPendingImports = false)
+
     private fun openCatalogForKind(
         kind: VaultKind,
         vaultPassphrase: CharArray,
