@@ -1,0 +1,296 @@
+package com.habib.storage.cloud
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.habib.storage.telegram.TelegramApiCredentials
+import com.habib.storage.telegram.TelegramSessionLocation
+import com.habib.storage.telegram.TelegramTdLibSessionRegistry
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+/** Stores the private Cloud Storage channel separately from the Private Vault channel. */
+class TelegramCloudUploadChannelRepository(context: Context) {
+    private val preferences = context.applicationContext.getSharedPreferences(
+        "telegram_cloud_upload_channels_v1",
+        Context.MODE_PRIVATE
+    )
+
+    @Synchronized
+    fun getChannelId(accountId: String): Long? {
+        require(accountId.isNotBlank())
+        return preferences.getString(key(accountId), null)?.toLongOrNull()?.takeIf { it != 0L }
+    }
+
+    @Synchronized
+    fun saveChannelId(accountId: String, channelId: Long) {
+        require(accountId.isNotBlank() && channelId != 0L)
+        check(preferences.edit().putString(key(accountId), channelId.toString()).commit()) {
+            "Could not save the Telegram Cloud Storage channel reference."
+        }
+    }
+
+    private fun key(accountId: String): String =
+        "channel_" + UUID.nameUUIDFromBytes(accountId.toByteArray(Charsets.UTF_8)).toString()
+}
+
+data class TelegramCloudUploadResult(
+    val accountId: String,
+    val accountName: String,
+    val success: Boolean,
+    val message: String
+)
+
+/**
+ * Uploads ordinary device files directly to independent Telegram Cloud Storage.
+ * The source URI is read-only and never moved or deleted. A temporary copy is encrypted
+ * with the separate Cloud Storage password using Argon2id + AES-256-GCM. Only an opaque
+ * encrypted document is sent to Telegram. The Private Vault is never accessed or changed.
+ */
+class TelegramCloudFileUploadService(context: Context) {
+    private val appContext = context.applicationContext
+    private val accountRepository = SharedPreferencesCloudAccountRepository(appContext)
+    private val channels = TelegramCloudUploadChannelRepository(appContext)
+    private val uploadQueue = TelegramCloudUploadQueueStore(appContext)
+    private val passwordManager = TelegramCloudPasswordManager(
+        File(appContext.noBackupFilesDir, "telegram_cloud_password")
+    )
+    private val crypto = TelegramCloudFileCrypto()
+
+    suspend fun upload(
+        sourceUri: Uri,
+        selectedAccountIds: Set<String>,
+        password: CharArray,
+        onProgress: (String) -> Unit = {}
+    ): List<TelegramCloudUploadResult> = withContext(Dispatchers.IO) {
+        var encryptedSource: File? = null
+        var remoteVerifier: ByteArray? = null
+        try {
+            require(password.size in 6..128) {
+                "Enter the Telegram Cloud Storage encryption password (at least 6 characters)."
+            }
+            require(selectedAccountIds.isNotEmpty()) { "Select at least one Telegram account." }
+            check(passwordManager.verify(password.copyOf())) {
+                "The entered password does not match the configured Telegram Cloud password."
+            }
+            remoteVerifier = passwordManager.exportRemoteVerifier()
+
+            val configuredAccounts = accountRepository.getAccounts()
+                .filter { it.id in selectedAccountIds }
+            require(configuredAccounts.size == selectedAccountIds.size) {
+                "One or more selected Telegram accounts are no longer available."
+            }
+            val destinations = configuredAccounts.filter {
+                it.provider == CloudProvider.TELEGRAM &&
+                    it.enabled &&
+                    it.connectionState == CloudConnectionState.CONNECTED
+            }
+            require(destinations.size == selectedAccountIds.size) {
+                "Every selected Telegram account must be enabled and connected."
+            }
+
+            currentCoroutineContext().ensureActive()
+            val resolver = appContext.contentResolver
+            val displayName = resolver.query(
+                sourceUri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (cursor.moveToFirst() && column >= 0) cursor.getString(column) else null
+            }?.takeIf(String::isNotBlank) ?: "Selected file"
+
+            val stagingDirectory = File(appContext.filesDir, "telegram_cloud_upload_staging")
+            check(stagingDirectory.mkdirs() || stagingDirectory.isDirectory) {
+                "Could not create the private Telegram Cloud upload staging directory."
+            }
+            encryptedSource = File(stagingDirectory, "source-" + UUID.randomUUID().toString().replace("-", "") + ".hsc")
+            onProgress("Encrypting a temporary copy of " + displayName + "…")
+            val input = resolver.openInputStream(sourceUri)
+                ?: error("Android could not open the selected source file.")
+            input.use { source ->
+                FileOutputStream(encryptedSource!!).use { output ->
+                    val encryptionPassword = password.copyOf()
+                    try {
+                        crypto.encrypt(source, output, encryptionPassword)
+                    } finally {
+                        encryptionPassword.fill('\u0000')
+                    }
+                    output.fd.sync()
+                }
+            }
+            check(encryptedSource!!.isFile && encryptedSource!!.length() > 0L) {
+                "The encrypted temporary copy could not be created."
+            }
+
+            destinations.map { account ->
+                currentCoroutineContext().ensureActive()
+                var queuedJob: TelegramCloudUploadJob? = null
+                val leaseOwner = "foreground-" + UUID.randomUUID().toString()
+                var destinationCopy: File? = null
+                try {
+                    onProgress("Preparing " + account.displayName + "…")
+                    val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
+                    client.start(
+                        TelegramApiCredentials.fromBuildConfig(),
+                        TelegramSessionLocation.forAccount(account.id)
+                    )
+                    client.awaitReady()
+
+                    val channelId = channels.getChannelId(account.id) ?: client
+                        .createPrivateVaultChannel(
+                            title = "Habib Storage Cloud Storage",
+                            description = "Private Habib Storage encrypted cloud files. File contents and names are encrypted before upload."
+                        )
+                        .also { channels.saveChannelId(account.id, it) }
+
+                    val storedVerifier = client.loadOrCreateCloudPasswordVerifier(
+                        channelId,
+                        remoteVerifier ?: error("Cloud password verifier is unavailable.")
+                    )
+                    try {
+                        check(passwordManager.verifyRemoteVerifier(storedVerifier, password.copyOf())) {
+                            "This Telegram account already has a different Cloud password. No files were uploaded to it."
+                        }
+                    } finally {
+                        storedVerifier.fill(0)
+                    }
+
+                    // TDLib consumes/renames its input file. Give each destination its own
+                    // disposable copy so mirrored uploads remain independent.
+                    val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
+                    val accountStagingFile = File(stagingDirectory, opaqueName)
+                    destinationCopy = accountStagingFile
+                    if (accountStagingFile.exists()) {
+                        check(accountStagingFile.isFile && accountStagingFile.length() == encryptedSource!!.length()) {
+                            "An existing encrypted staging copy does not match the selected upload."
+                        }
+                    } else {
+                        FileInputStream(encryptedSource!!).use { source ->
+                            FileOutputStream(accountStagingFile).use { output ->
+                                source.copyTo(output)
+                                output.fd.sync()
+                            }
+                        }
+                    }
+                    check(destinationCopy!!.length() == encryptedSource!!.length()) {
+                        "The encrypted destination copy is incomplete."
+                    }
+                    val initialJob = TelegramCloudUploadJob(
+                        accountId = account.id,
+                        channelId = channelId,
+                        opaqueFileName = opaqueName,
+                        stagingPath = accountStagingFile.canonicalPath,
+                        expectedSizeBytes = accountStagingFile.length()
+                    )
+                    uploadQueue.save(initialJob)
+                    queuedJob = uploadQueue.claim(initialJob.jobId, leaseOwner)
+                        ?: error("This upload is already being processed by another task.")
+                    // The worker is durable recovery; the foreground upload keeps the lease.
+                    // If the process dies, the worker resumes after the lease expires.
+                    runCatching { TelegramCloudUploadScheduler.enqueue(appContext, initialJob.jobId) }
+                    onProgress("Uploading encrypted copy to " + account.displayName + "…")
+                    val remote = client.uploadEncryptedDocument(
+                        channelId,
+                        accountStagingFile,
+                        opaqueName,
+                        onMessageQueued = { messageId ->
+                            val current = queuedJob ?: initialJob
+                            val updated = current.copy(
+                                messageId = messageId,
+                                state = TelegramCloudUploadJobState.UPLOADING,
+                                updatedAtEpochMillis = System.currentTimeMillis()
+                            )
+                            uploadQueue.save(updated)
+                            queuedJob = updated
+                        },
+                        onProgress = { uploaded, total ->
+                            val current = uploadQueue.renewLease(initialJob.jobId, leaseOwner)
+                                ?: error("The upload processing lease was lost; the encrypted staging file was retained.")
+                            val safeTotal = total.coerceAtLeast(1L)
+                            val updated = current.copy(
+                                uploadedBytes = uploaded.coerceIn(0L, current.expectedSizeBytes),
+                                state = TelegramCloudUploadJobState.UPLOADING,
+                                updatedAtEpochMillis = System.currentTimeMillis()
+                            )
+                            uploadQueue.save(updated)
+                            queuedJob = updated
+                            val percent = (uploaded * 100L / safeTotal).coerceIn(0L, 100L)
+                            onProgress("Uploading to " + account.displayName + "… " + percent + "%")
+                        }
+                    )
+
+                    check(remote.chatId == channelId && remote.sizeBytes == encryptedSource!!.length()) {
+                        "Telegram upload verification did not match the encrypted source."
+                    }
+                    check(remote.remoteFileId.isNotBlank() && remote.messageId > 0L) {
+                        "Telegram did not return a verified remote file reference."
+                    }
+                    // The staging file is released only after Telegram confirms the full
+                    // encrypted remote copy. Interrupted/failed sends keep their source.
+                    queuedJob?.let { job ->
+                        uploadQueue.save(job.copy(
+                            uploadedBytes = job.expectedSizeBytes,
+                            state = TelegramCloudUploadJobState.VERIFIED,
+                            lastError = null,
+                            updatedAtEpochMillis = System.currentTimeMillis()
+                        ))
+                    }
+                    check(destinationCopy!!.delete() || !destinationCopy!!.exists()) {
+                        "The verified encrypted staging copy could not be cleaned up."
+                    }
+                    queuedJob?.let { job ->
+                        uploadQueue.release(job.jobId, leaseOwner)
+                        uploadQueue.remove(job.jobId)
+                    }
+                    TelegramCloudUploadResult(
+                        accountId = account.id,
+                        accountName = account.displayName,
+                        success = true,
+                        message = "Encrypted copy uploaded and verified. The original phone file was not changed."
+                    )
+                } catch (cancelled: CancellationException) {
+                    queuedJob?.let { job ->
+                        uploadQueue.save(job.copy(
+                            state = TelegramCloudUploadJobState.QUEUED,
+                            lastError = "Upload interrupted; encrypted staging copy retained.",
+                            updatedAtEpochMillis = System.currentTimeMillis()
+                        ))
+                        uploadQueue.release(job.jobId, leaseOwner)
+                    }
+                    throw cancelled
+                } catch (error: Exception) {
+                    queuedJob?.let { job ->
+                        uploadQueue.save(job.copy(
+                            state = TelegramCloudUploadJobState.FAILED,
+                            lastError = error.message ?: "Upload failed.",
+                            updatedAtEpochMillis = System.currentTimeMillis()
+                        ))
+                        uploadQueue.release(job.jobId, leaseOwner)
+                    }
+                    TelegramCloudUploadResult(
+                        accountId = account.id,
+                        accountName = account.displayName,
+                        success = false,
+                        message = error.message ?: "Upload failed."
+                    )
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } finally {
+            encryptedSource?.delete()
+            remoteVerifier?.fill(0)
+            password.fill('\u0000')
+        }
+    }
+}

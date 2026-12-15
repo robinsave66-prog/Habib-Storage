@@ -1,0 +1,198 @@
+package com.habib.storage.cloud
+
+import androidx.test.core.app.ApplicationProvider
+import android.content.Context
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class TelegramCloudUploadQueueStoreTest {
+
+    private val context: Context
+        get() = ApplicationProvider.getApplicationContext()
+
+    private fun stagedFile(name: String = "0123456789abcdef0123456789abcdef.hsv"): File {
+        val directory = File(context.filesDir, "telegram_cloud_upload_staging")
+        check(directory.mkdirs() || directory.isDirectory)
+        return File(directory, name).apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+    }
+
+    private fun job(file: File, accountId: String = "telegram-account-1") =
+        TelegramCloudUploadJob(
+            accountId = accountId,
+            channelId = 123L,
+            opaqueFileName = file.name,
+            stagingPath = file.absolutePath,
+            expectedSizeBytes = file.length()
+        )
+
+    @Test
+    fun queueSurvivesStoreRecreationAndPersistsProgressAndMessageId() {
+        val file = stagedFile()
+        val firstStore = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        firstStore.save(queued)
+        firstStore.save(
+            queued.copy(
+                messageId = 456L,
+                uploadedBytes = 2L,
+                state = TelegramCloudUploadJobState.UPLOADING,
+                updatedAtEpochMillis = queued.createdAtEpochMillis + 1L
+            )
+        )
+
+        val restored = TelegramCloudUploadQueueStore(context).get(queued.jobId)
+        assertEquals(456L, restored?.messageId)
+        assertEquals(2L, restored?.uploadedBytes)
+        assertEquals(TelegramCloudUploadJobState.UPLOADING, restored?.state)
+        assertEquals(file.absolutePath, restored?.stagingPath)
+    }
+
+    @Test
+    fun sameEncryptedFileCannotBeQueuedTwiceForOneAccount() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        store.save(job(file))
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(job(file))
+        }
+        assertEquals(1, store.getAll().size)
+    }
+
+    @Test
+    fun sameEncryptedFileCanBeQueuedForDifferentTelegramAccounts() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        store.save(job(file, "telegram-account-1"))
+        store.save(job(file, "telegram-account-2"))
+        assertEquals(2, store.getAll().size)
+    }
+
+    @Test
+    fun rejectsStagingPathsOutsidePrivateCloudDirectory() {
+        val outside = File(context.cacheDir, "0123456789abcdef0123456789abcdef.hsv")
+            .apply { writeBytes(byteArrayOf(1)) }
+        val store = TelegramCloudUploadQueueStore(context)
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(
+                TelegramCloudUploadJob(
+                    accountId = "telegram-account-1",
+                    channelId = 123L,
+                    opaqueFileName = outside.name,
+                    stagingPath = outside.absolutePath,
+                    expectedSizeBytes = outside.length()
+                )
+            )
+        }
+        assertTrue(store.getAll().isEmpty())
+    }
+
+    @Test
+    fun removeDeletesOnlyQueueMetadataAndNotTheStagedFile() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        store.save(queued)
+
+        assertTrue(store.remove(queued.jobId))
+        assertFalse(store.remove(queued.jobId))
+        assertTrue(file.exists())
+        assertTrue(store.getAll().isEmpty())
+    }
+
+    @Test
+    fun onlyOneStoreInstanceCanClaimAnUnexpiredLease() {
+        val file = stagedFile()
+        val first = TelegramCloudUploadQueueStore(context)
+        val second = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        first.save(queued)
+
+        val claimed = first.claim(queued.jobId, "foreground-a", 500L, 1_000L)
+        assertEquals("foreground-a", claimed?.leaseOwner)
+        assertEquals(1_500L, claimed?.leaseExpiresAtEpochMillis)
+        assertEquals(null, second.claim(queued.jobId, "worker-b", 500L, 1_200L))
+        assertEquals("foreground-a", second.get(queued.jobId)?.leaseOwner)
+    }
+
+    @Test
+    fun expiredLeaseCanBeClaimedByRecoveryWorker() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        store.save(queued)
+        store.claim(queued.jobId, "foreground-a", 500L, 1_000L)
+
+        val recovered = TelegramCloudUploadQueueStore(context)
+            .claim(queued.jobId, "worker-b", 500L, 1_500L)
+
+        assertEquals("worker-b", recovered?.leaseOwner)
+        assertEquals(2_000L, recovered?.leaseExpiresAtEpochMillis)
+    }
+
+    @Test
+    fun onlyLeaseOwnerCanRenewOrReleaseLease() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        store.save(queued)
+        store.claim(queued.jobId, "worker-a", 500L, 1_000L)
+
+        assertEquals(null, store.renewLease(queued.jobId, "worker-b", 500L, 1_100L))
+        assertFalse(store.release(queued.jobId, "worker-b"))
+        val renewed = store.renewLease(queued.jobId, "worker-a", 700L, 1_100L)
+        assertEquals(1_800L, renewed?.leaseExpiresAtEpochMillis)
+        assertTrue(store.release(queued.jobId, "worker-a"))
+        assertEquals(null, store.get(queued.jobId)?.leaseOwner)
+        assertEquals(null, store.get(queued.jobId)?.leaseExpiresAtEpochMillis)
+    }
+
+    @Test
+    fun verifiedAndCancelledJobsCannotBeClaimed() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val verified = job(file).copy(state = TelegramCloudUploadJobState.VERIFIED)
+        store.save(verified)
+        assertEquals(null, store.claim(verified.jobId, "worker", 500L, 1_000L))
+
+        val cancelledFile = stagedFile("fedcba9876543210fedcba9876543210.hsv")
+        val cancelled = job(cancelledFile).copy(state = TelegramCloudUploadJobState.CANCELLED)
+        store.save(cancelled)
+        assertEquals(null, store.claim(cancelled.jobId, "worker", 500L, 1_000L))
+    }
+
+    @Test
+    fun legacyQueueRecordsWithoutLeaseFieldsRemainReadable() {
+        val file = stagedFile()
+        val queued = job(file)
+        val legacyRecord = org.json.JSONObject().apply {
+            put("jobId", queued.jobId)
+            put("accountId", queued.accountId)
+            put("channelId", queued.channelId)
+            put("opaqueFileName", queued.opaqueFileName)
+            put("stagingPath", queued.stagingPath)
+            put("expectedSizeBytes", queued.expectedSizeBytes)
+            put("messageId", org.json.JSONObject.NULL)
+            put("uploadedBytes", 0L)
+            put("state", TelegramCloudUploadJobState.QUEUED.name)
+            put("lastError", org.json.JSONObject.NULL)
+            put("createdAtEpochMillis", queued.createdAtEpochMillis)
+            put("updatedAtEpochMillis", queued.updatedAtEpochMillis)
+        }
+        context.getSharedPreferences("telegram_cloud_upload_queue_v1", Context.MODE_PRIVATE)
+            .edit().putString("jobs_v1", org.json.JSONArray().put(legacyRecord).toString()).commit()
+
+        val restored = TelegramCloudUploadQueueStore(context).get(queued.jobId)
+        assertEquals(queued.jobId, restored?.jobId)
+        assertEquals(null, restored?.leaseOwner)
+        assertEquals(null, restored?.leaseExpiresAtEpochMillis)
+    }
+}

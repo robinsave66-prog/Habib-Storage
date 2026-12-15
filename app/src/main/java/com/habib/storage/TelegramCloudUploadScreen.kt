@@ -1,0 +1,756 @@
+package com.habib.storage
+
+import android.content.Context
+import java.io.File
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.foundation.text.selection.SelectionContainer
+import com.habib.storage.cloud.TelegramCloudPasswordManager
+import com.habib.storage.cloud.PreparedTelegramCloudPassword
+import com.habib.storage.cloud.CloudAccount
+import com.habib.storage.cloud.CloudConnectionState
+import com.habib.storage.cloud.CloudProvider
+import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
+import com.habib.storage.cloud.TelegramCloudFileUploadService
+import com.habib.storage.cloud.TelegramCloudUploadResult
+import com.habib.storage.cloud.TelegramCloudUploadChannelRepository
+import com.habib.storage.telegram.TelegramApiCredentials
+import com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate
+import com.habib.storage.telegram.TelegramSessionLocation
+import com.habib.storage.telegram.TelegramTdLibSessionRegistry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class TelegramCloudVerifierCandidateSelection(
+    val accountId: String,
+    val accountName: String,
+    val candidate: TelegramCloudPasswordVerifierCandidate
+)
+
+private data class TelegramUploadSelection(
+    val uri: Uri,
+    val name: String,
+    val sizeBytes: Long?
+)
+
+@Composable
+internal fun TelegramCloudUploadScreen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val accountRepository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
+    val uploadService = remember(context) { TelegramCloudFileUploadService(context) }
+    val passwordManager = remember(context) {
+        TelegramCloudPasswordManager(File(context.noBackupFilesDir, "telegram_cloud_password"))
+    }
+    val clipboard = LocalClipboardManager.current
+    var passwordConfigured by remember { mutableStateOf(passwordManager.isConfigured()) }
+    var pendingPasswordSetup by remember { mutableStateOf<PreparedTelegramCloudPassword?>(null) }
+    var recoveryPackageSaved by remember { mutableStateOf(false) }
+    var recoveryCodeConfirmed by remember { mutableStateOf(false) }
+    var recoveryCodeInput by remember { mutableStateOf("") }
+    var accounts by remember { mutableStateOf(accountRepository.getAccounts()) }
+    var selectedAccountIds by remember { mutableStateOf(emptySet<String>()) }
+    var selectedFiles by remember { mutableStateOf(emptyList<TelegramUploadSelection>()) }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var results by remember { mutableStateOf(emptyList<TelegramCloudUploadResult>()) }
+    var verifierCandidates by remember { mutableStateOf(emptyList<TelegramCloudVerifierCandidateSelection>()) }
+    var verifierBusy by remember { mutableStateOf(false) }
+    var verifierStatus by remember { mutableStateOf<String?>(null) }
+
+    val availableAccounts = accounts.filter {
+        it.provider == CloudProvider.TELEGRAM &&
+            it.enabled &&
+            it.connectionState == CloudConnectionState.CONNECTED
+    }
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val newlySelected = uris.map { uri ->
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+                // A provider may grant only a temporary read permission.
+            }
+            val (name, size) = queryUploadFileMetadata(context, uri)
+            TelegramUploadSelection(uri, name, size)
+        }
+        selectedFiles = (selectedFiles + newlySelected).distinctBy { it.uri }
+        message = null
+        results = emptyList()
+    }
+
+    val recoveryPackageExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri == null) {
+            message = "Recovery package was not saved."
+        } else {
+            try {
+                val payload = pendingPasswordSetup?.portablePackage
+                    ?: passwordManager.exportRecoveryPackage()
+                context.contentResolver.openOutputStream(uri)?.use { it.write(payload) }
+                    ?: error("Could not open the selected recovery backup location.")
+                if (pendingPasswordSetup != null) {
+                    recoveryPackageSaved = true
+                    message = "Recovery package saved. Save the recovery code separately before activation."
+                } else {
+                    message = "Encrypted Cloud recovery package exported."
+                }
+            } catch (error: Exception) {
+                message = error.message ?: "Could not save the recovery package."
+            }
+        }
+    }
+    val recoveryPackageImporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Could not read the selected recovery package.")
+                val restored = passwordManager.restore(bytes, recoveryCodeInput.toCharArray())
+                try {
+                    password = String(restored)
+                    passwordConfigured = true
+                    recoveryCodeInput = ""
+                    message = "Cloud password restored. Verify it before uploading files."
+                } finally {
+                    restored.fill('\u0000')
+                    bytes.fill(0)
+                }
+            } catch (error: Exception) {
+                message = error.message ?: "Cloud password recovery failed."
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        UploadPageHeader("Upload Manager", "Encrypt and upload copies to your Telegram accounts")
+        Column(Modifier.padding(16.dp)) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = UploadPale),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, tint = UploadBlue)
+                        Spacer(Modifier.size(8.dp))
+                        Text("Encrypted Cloud Upload", color = UploadInk, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        "The selected source files are read-only. Habib Storage encrypts temporary copies with your separate Cloud Storage password before sending them. Your original files are never moved or deleted.",
+                        color = UploadMuted,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            Spacer(Modifier.size(16.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Telegram Destinations", color = UploadInk, fontWeight = FontWeight.Bold)
+                TextButton(
+                    onClick = {
+                        accounts = accountRepository.getAccounts()
+                        selectedAccountIds = selectedAccountIds.intersect(
+                            accountRepository.getAccounts().filter {
+                                it.provider == CloudProvider.TELEGRAM && it.enabled &&
+                                    it.connectionState == CloudConnectionState.CONNECTED
+                            }.map { it.id }.toSet()
+                        )
+                    },
+                    enabled = !uploading
+                ) {
+                    Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
+                    Text("Refresh")
+                }
+            }
+            if (availableAccounts.isEmpty()) {
+                Text(
+                    "No enabled, connected Telegram accounts. Connect an account in Cloud Accounts first.",
+                    color = UploadMuted,
+                    fontSize = 12.sp
+                )
+            } else {
+                availableAccounts.forEach { account ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !uploading) {
+                            selectedAccountIds = if (account.id in selectedAccountIds) {
+                                selectedAccountIds - account.id
+                            } else {
+                                selectedAccountIds + account.id
+                            }
+                        }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = account.id in selectedAccountIds,
+                            onCheckedChange = { checked ->
+                                selectedAccountIds = if (checked) selectedAccountIds + account.id
+                                else selectedAccountIds - account.id
+                            },
+                            enabled = !uploading
+                        )
+                        Column {
+                            Text(account.displayName, color = UploadInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Connected Telegram account", color = UploadMuted, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            Text("Files", color = UploadInk, fontWeight = FontWeight.Bold)
+            Button(
+                onClick = { filePicker.launch(arrayOf("*/*")) },
+                enabled = !uploading,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Add, null)
+                Spacer(Modifier.size(8.dp))
+                Text(if (selectedFiles.isEmpty()) "Choose Files" else "Add More Files")
+            }
+            if (selectedFiles.isEmpty()) {
+                Text("No files selected yet.", color = UploadMuted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+            } else {
+                selectedFiles.forEachIndexed { index, file ->
+                    Card(
+                        Modifier.fillMaxWidth().padding(top = 7.dp),
+                        colors = CardDefaults.cardColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.InsertDriveFile, null, tint = UploadBlue)
+                            Spacer(Modifier.size(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(file.name, color = UploadInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(file.sizeBytes?.let(::formatUploadFileSize) ?: "Size unavailable", color = UploadMuted, fontSize = 10.sp)
+                            }
+                            IconButton(
+                                onClick = { selectedFiles = selectedFiles.filterIndexed { i, _ -> i != index } },
+                                enabled = !uploading
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, "Remove file", tint = UploadMuted)
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            Text("Cloud Storage Password", color = UploadInk, fontWeight = FontWeight.Bold)
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                enabled = !uploading,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Encrypt with your separate Cloud Storage password") },
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    TextButton(onClick = { showPassword = !showPassword }, enabled = !uploading) {
+                        Text(if (showPassword) "Hide" else "Show")
+                    }
+                }
+            )
+            Text(
+                "This password is separate from your Private Vault password. Keep it safe; you will need the same Cloud Storage password to decrypt these files later.",
+                color = UploadMuted,
+                fontSize = 11.sp
+            )
+            Text("Find an Existing Cloud Password", color = UploadInk, fontWeight = FontWeight.Bold)
+            Text(
+                "On a new device, scan each connected Telegram account for its encrypted Cloud password marker. A channel name is only a label; the entered password must pass cryptographic verification before the channel is selected.",
+                color = UploadMuted,
+                fontSize = 11.sp
+            )
+            availableAccounts.forEach { account ->
+                OutlinedButton(
+                    onClick = {
+                        if (!verifierBusy) {
+                            verifierBusy = true
+                            verifierStatus = "Scanning ${account.displayName} for an encrypted Cloud password marker…"
+                            scope.launch {
+                                try {
+                                    val found = withContext(Dispatchers.IO) {
+                                        val client = TelegramTdLibSessionRegistry.getOrCreate(context, account.id)
+                                        client.start(
+                                            TelegramApiCredentials.fromBuildConfig(),
+                                            TelegramSessionLocation.forAccount(account.id)
+                                        )
+                                        client.awaitReady()
+                                        client.discoverPrivateCloudPasswordVerifierChannels()
+                                    }
+                                    verifierCandidates = verifierCandidates.filterNot { it.accountId == account.id } +
+                                        found.map { candidate ->
+                                            TelegramCloudVerifierCandidateSelection(
+                                                accountId = account.id,
+                                                accountName = account.displayName,
+                                                candidate = candidate
+                                            )
+                                        }
+                                    verifierStatus = if (found.isEmpty()) {
+                                        "No encrypted Cloud password marker was found in ${account.displayName}."
+                                    } else {
+                                        "Found ${found.size} possible Cloud channel(s) in ${account.displayName}. Verify the password before using one."
+                                    }
+                                } catch (error: Exception) {
+                                    verifierStatus = error.message ?: "Could not scan ${account.displayName}."
+                                } finally {
+                                    verifierBusy = false
+                                }
+                            }
+                        }
+                    },
+                    enabled = !uploading && !verifierBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (verifierBusy) "Scanning…" else "Scan ${account.displayName}")
+                }
+            }
+            verifierCandidates.forEach { selection ->
+                Card(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    colors = CardDefaults.cardColors(containerColor = UploadPale),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text(selection.accountName, color = UploadInk, fontWeight = FontWeight.SemiBold)
+                        Text("Private channel: ${selection.candidate.title}", color = UploadMuted, fontSize = 12.sp)
+                        Text(
+                            "Encrypted marker: ${selection.candidate.encryptedVerifierSizeBytes} bytes. The title is not proof of ownership.",
+                            color = UploadMuted,
+                            fontSize = 10.sp
+                        )
+                        Button(
+                            onClick = {
+                                val enteredPassword = password
+                                if (enteredPassword.length < 6 || verifierBusy) {
+                                    verifierStatus = "Enter the Cloud Storage password before verifying this channel."
+                                } else {
+                                    verifierBusy = true
+                                    verifierStatus = "Revalidating and downloading the encrypted marker…"
+                                    scope.launch {
+                                        var markerFile: File? = null
+                                        var markerBytes: ByteArray? = null
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                val client = TelegramTdLibSessionRegistry.getOrCreate(context, selection.accountId)
+                                                client.start(
+                                                    TelegramApiCredentials.fromBuildConfig(),
+                                                    TelegramSessionLocation.forAccount(selection.accountId)
+                                                )
+                                                client.awaitReady()
+                                                client.verifyPrivateCloudPasswordVerifierCandidate(selection.candidate)
+                                                val markerDirectory = File(context.cacheDir, "telegram_cloud_verifier")
+                                                check(markerDirectory.mkdirs() || markerDirectory.isDirectory) {
+                                                    "Could not create a private temporary verifier directory."
+                                                }
+                                                markerFile = File(
+                                                    markerDirectory,
+                                                    "verify-${java.util.UUID.randomUUID()}.tmp"
+                                                )
+                                                client.downloadEncryptedDocument(
+                                                    selection.candidate.chatId,
+                                                    selection.candidate.verifierMessageId,
+                                                    markerFile!!
+                                                )
+                                                markerBytes = markerFile!!.readBytes()
+                                                check(markerBytes!!.size.toLong() ==
+                                                    selection.candidate.encryptedVerifierSizeBytes) {
+                                                    "Downloaded Cloud password marker size did not match discovery."
+                                                }
+                                                check(passwordManager.verifyRemoteVerifier(
+                                                    markerBytes!!,
+                                                    enteredPassword.toCharArray()
+                                                )) {
+                                                    "Incorrect Cloud Storage password for this Telegram channel."
+                                                }
+                                                if (passwordConfigured) {
+                                                    check(passwordManager.verify(enteredPassword.toCharArray())) {
+                                                        "The password matches Telegram but not this device's local recovery package. Import the matching recovery package or resolve the password mismatch before selecting this channel."
+                                                    }
+                                                }
+                                                TelegramCloudUploadChannelRepository(context)
+                                                    .saveChannelId(selection.accountId, selection.candidate.chatId)
+                                            }
+                                            verifierCandidates = verifierCandidates.filterNot {
+                                                it.accountId == selection.accountId &&
+                                                    it.candidate.chatId == selection.candidate.chatId
+                                            }
+                                            verifierStatus = if (passwordConfigured) {
+                                                "Cloud password verified. ${selection.accountName} is now linked to this private Cloud channel."
+                                            } else {
+                                                "Cloud password verified and channel linked. This device still needs a local Cloud password setup or the matching recovery package plus recovery code before uploads can start."
+                                            }
+                                        } catch (error: Exception) {
+                                            verifierStatus = error.message ?: "Cloud password verification failed."
+                                        } finally {
+                                            markerBytes?.fill(0)
+                                            markerFile?.delete()
+                                            password = ""
+                                            verifierBusy = false
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !uploading && !verifierBusy && password.length >= 6,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Verify Password & Use This Channel") }
+                    }
+                }
+            }
+            verifierStatus?.let {
+                Text(it, color = UploadInk, fontSize = 12.sp)
+            }
+
+            if (!passwordConfigured && pendingPasswordSetup == null) {
+                Text(
+                    "For older Cloud uploads, enter the exact password previously used. To restore an existing setup on another device, import the encrypted recovery package and enter its separate recovery code. If you know the original password, you may also create a fresh local recovery package after verifying the Telegram marker.",
+                    color = UploadMuted,
+                    fontSize = 11.sp
+                )
+                Button(
+                    onClick = {
+                        try {
+                            pendingPasswordSetup = passwordManager.prepare(password.toCharArray())
+                            password = ""
+                            recoveryPackageSaved = false
+                            recoveryCodeConfirmed = false
+                            recoveryCodeInput = ""
+                            message = "Save the encrypted recovery package and recovery code before activation."
+                        } catch (error: Exception) {
+                            message = error.message ?: "Could not prepare Cloud password protection."
+                        }
+                    },
+                    enabled = !uploading && password.length >= 6,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Create Cloud Password Protection") }
+            }
+
+            pendingPasswordSetup?.let { setup ->
+                Card(
+                    Modifier.fillMaxWidth().padding(top = 10.dp),
+                    colors = CardDefaults.cardColors(containerColor = UploadPale),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text("Cloud Recovery Code", color = UploadInk, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Save this 64-character code separately from the recovery package. Anyone with both can recover your Cloud password.",
+                            color = UploadMuted,
+                            fontSize = 11.sp
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        SelectionContainer {
+                            Text(setup.recoveryCode, color = UploadInk, fontWeight = FontWeight.SemiBold)
+                        }
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(setup.recoveryCode))
+                            message = "Recovery code copied. Store it somewhere private."
+                        }) { Text("Copy Recovery Code") }
+                        OutlinedButton(
+                            onClick = { recoveryPackageExporter.launch("Habib_Storage_Cloud_Recovery.hcr") },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (recoveryPackageSaved) "Save Recovery Package Again" else "Save Encrypted Recovery Package")
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = recoveryCodeConfirmed,
+                                onCheckedChange = { recoveryCodeConfirmed = it }
+                            )
+                            Text("I saved the recovery code separately.", color = UploadInk, fontSize = 11.sp)
+                        }
+                        Button(
+                            onClick = {
+                                try {
+                                    val restored = passwordManager.restore(
+                                        setup.portablePackage,
+                                        setup.recoveryCode.toCharArray()
+                                    )
+                                    password = String(restored)
+                                    restored.fill('\u0000')
+                                    passwordConfigured = true
+                                    pendingPasswordSetup = null
+                                    recoveryCodeConfirmed = false
+                                    message = "Cloud password protection activated. Verify the password before uploading."
+                                } catch (error: Exception) {
+                                    message = error.message ?: "Could not activate Cloud password protection."
+                                }
+                            },
+                            enabled = recoveryPackageSaved && recoveryCodeConfirmed,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Activate Cloud Password") }
+                    }
+                }
+            }
+
+            if (passwordConfigured) {
+                OutlinedButton(
+                    onClick = { recoveryPackageExporter.launch("Habib_Storage_Cloud_Recovery.hcr") },
+                    enabled = !uploading,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Export Recovery Package") }
+                OutlinedTextField(
+                    value = recoveryCodeInput,
+                    onValueChange = { recoveryCodeInput = it.filter { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' }.uppercase().take(64) },
+                    enabled = !uploading,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("64-character Cloud Recovery Code") }
+                )
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            val recovered = passwordManager.recover(recoveryCodeInput.toCharArray())
+                            password = String(recovered)
+                            recovered.fill('\u0000')
+                            recoveryCodeInput = ""
+                            message = "Cloud password recovered on this device."
+                        } catch (error: Exception) {
+                            message = error.message ?: "Cloud password recovery failed."
+                        }
+                    },
+                    enabled = !uploading && recoveryCodeInput.length == 64,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Recover Password on This Device") }
+            } else if (pendingPasswordSetup == null) {
+                OutlinedTextField(
+                    value = recoveryCodeInput,
+                    onValueChange = { recoveryCodeInput = it.filter { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' }.uppercase().take(64) },
+                    enabled = !uploading,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Recovery Code for Imported Package") }
+                )
+                OutlinedButton(
+                    onClick = { recoveryPackageImporter.launch(arrayOf("application/octet-stream", "*/*")) },
+                    enabled = !uploading && recoveryCodeInput.length == 64,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Import Recovery Package & Restore") }
+            }
+            Spacer(Modifier.size(12.dp))
+            Button(
+                onClick = {
+                    uploading = true
+                    progress = "Preparing encrypted uploads…"
+                    message = null
+                    results = emptyList()
+                    val filesToUpload = selectedFiles.toList()
+                    val destinations = selectedAccountIds.toSet()
+                    val credential = password
+                    scope.launch {
+                        val collected = mutableListOf<TelegramCloudUploadResult>()
+                        var failure: String? = null
+                        try {
+                            progress = "Verifying Cloud Storage password…"
+                            val passwordValid = withContext(Dispatchers.IO) {
+                                passwordManager.verify(credential.toCharArray())
+                            }
+                            if (!passwordValid) {
+                                failure = "Incorrect Cloud Storage password. Use the recovery code if you have forgotten it."
+                            } else {
+                                for ((index, file) in filesToUpload.withIndex()) {
+                                    progress = "Encrypting and uploading file ${index + 1} of ${filesToUpload.size}…"
+                                    try {
+                                        val fileResults = uploadService.upload(
+                                        sourceUri = file.uri,
+                                        selectedAccountIds = destinations,
+                                        password = credential.toCharArray(),
+                                        onProgress = { update ->
+                                            scope.launch(Dispatchers.Main) { progress = update }
+                                        }
+                                    )
+                                        collected += fileResults
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (error: Exception) {
+                                        failure = error.message ?: "Upload could not be completed."
+                                        break
+                                    }
+                                }
+                            }
+                        } finally {
+                            // Do not retain the entered Cloud Storage password after an upload attempt.
+                            password = ""
+                            progress = null
+                            uploading = false
+                        }
+                        results = collected
+                        message = failure ?: if (collected.isNotEmpty() && collected.all { it.success }) {
+                            "All selected files were uploaded and verified."
+                        } else if (collected.isEmpty()) {
+                            "No files were uploaded."
+                        } else {
+                            "Upload finished with one or more destination errors."
+                        }
+                    }
+                },
+                enabled = !uploading && passwordConfigured && selectedFiles.isNotEmpty() &&
+                    selectedAccountIds.isNotEmpty() && password.length >= 6,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (uploading) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
+                    Text("Uploading…")
+                } else {
+                    Icon(Icons.Default.CloudUpload, null)
+                    Spacer(Modifier.size(8.dp))
+                    Text("Encrypt & Upload")
+                }
+            }
+
+            progress?.let {
+                Spacer(Modifier.size(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
+                    Text(it, color = UploadMuted, fontSize = 11.sp)
+                }
+            }
+            message?.let {
+                Spacer(Modifier.size(10.dp))
+                Text(it, color = if (results.isNotEmpty() && results.all { item -> item.success }) UploadGreen else UploadInk, fontSize = 12.sp)
+            }
+            results.forEach { result ->
+                Card(
+                    Modifier.fillMaxWidth().padding(top = 7.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (result.success) androidx.compose.material3.MaterialTheme.colorScheme.surface
+                        else androidx.compose.material3.MaterialTheme.colorScheme.errorContainer
+                    )
+                ) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(result.accountName, color = UploadInk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text(result.message, color = UploadMuted, fontSize = 11.sp)
+                    }
+                }
+            }
+
+            Spacer(Modifier.size(10.dp))
+            Text(
+                "Cloud Uploads are stored in a separate private Telegram channel and do not appear inside Private Vault recovery. The selected source files remain unchanged on this phone.",
+                color = UploadMuted,
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+private fun queryUploadFileMetadata(context: Context, uri: Uri): Pair<String, Long?> {
+    var name = "Selected file"
+    var size: Long? = null
+    context.contentResolver.query(
+        uri,
+        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+        null,
+        null,
+        null
+    )?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (nameIndex >= 0) name = cursor.getString(nameIndex) ?: name
+            if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) size = cursor.getLong(sizeIndex)
+        }
+    }
+    return name to size
+}
+
+private fun formatUploadFileSize(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var index = -1
+    do {
+        value /= 1024.0
+        index++
+    } while (value >= 1024.0 && index < units.lastIndex)
+    return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
+}
+
+
+private val UploadBlue = Color(0xFF0866E8)
+private val UploadInk = Color(0xFF17243A)
+private val UploadMuted = Color(0xFF718096)
+private val UploadPale = Color(0xFFF3F7FF)
+private val UploadGreen = Color(0xFF13B981)
+
+@Composable
+private fun UploadPageHeader(title: String, subtitle: String) {
+    Column(
+        Modifier.fillMaxWidth().background(UploadPale).padding(horizontal = 20.dp, vertical = 18.dp)
+    ) {
+        Text(title, color = UploadInk, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.size(4.dp))
+        Text(subtitle, color = UploadMuted, fontSize = 12.sp)
+    }
+}

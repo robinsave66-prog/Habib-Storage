@@ -80,6 +80,7 @@ import com.habib.storage.cloud.BackupDestinationRepository
 import com.habib.storage.cloud.BackupSettings
 import com.habib.storage.cloud.BackupSettingsRepository
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
+import com.habib.storage.cloud.TelegramCloudUploadScheduler
 import com.habib.storage.telegram.TelegramAccountScreen
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -108,6 +109,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Recover any encrypted Telegram uploads left queued by a previous process.
+        TelegramCloudUploadScheduler.reconcile(this)
         val screenOffFilter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(screenOffReceiver, screenOffFilter, Context.RECEIVER_NOT_EXPORTED)
@@ -480,7 +483,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         }
                     )
                     page == "Cloud Download Location" -> CloudDownloadLocationScreen()
-                    page == "Upload Manager" -> UploadScreen()
+                    page == "Upload Manager" -> TelegramCloudUploadScreen()
                     page == "Private Vault" -> VaultScreen()
                     else -> HomeScreen { navigateTo(it) }
                 }

@@ -5,6 +5,9 @@ import android.os.Build
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -40,8 +43,19 @@ class TdLibTelegramPersonalAccountClient(
     @Volatile
     private var termsOfServiceRequired = false
 
+    @Volatile
+    private var lastAuthorizationState: TelegramAuthorizationState? = null
+
+    // Populated from TDLib updates while loadChats walks each chat list.
+    private val discoveredChatIds = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
+
     override fun setAuthorizationStateListener(listener: (TelegramAuthorizationState) -> Unit) {
         stateListener = listener
+        // A screen may be reopened while this process-wide TDLib session is already
+        // authorized. Replay the last state so the UI does not remain on "Connecting".
+        lastAuthorizationState?.let { state ->
+            runCatching { listener(state) }
+        }
     }
 
     override suspend fun start(
@@ -51,12 +65,18 @@ class TdLibTelegramPersonalAccountClient(
         // Keep the critical section synchronous; Kotlin does not allow @Synchronized
         // on suspend functions. No suspension occurs while the session is initialized.
         synchronized(this) {
-            check(tdClient == null) { "This Telegram client already owns an active TDLib session." }
+            if (tdClient != null) {
+                check(apiCredentials == credentials && sessionLocation == location) {
+                    "This Telegram client is already bound to another account session."
+                }
+                return
+            }
             require(location.accountId.isNotBlank())
             apiCredentials = credentials
             sessionLocation = location
             parametersSubmitted = false
             termsOfServiceRequired = false
+            lastAuthorizationState = null
 
             val root = appContext.filesDir.canonicalFile
             val databaseDirectory = safeSessionDirectory(root, location.databaseDirectoryName)
@@ -70,8 +90,10 @@ class TdLibTelegramPersonalAccountClient(
 
             tdClient = Client.create(
                 Client.ResultHandler { result ->
-                    if (result is TdApi.UpdateAuthorizationState) {
-                        handleAuthorizationUpdate(result.authorizationState)
+                    when (result) {
+                        is TdApi.UpdateAuthorizationState -> handleAuthorizationUpdate(result.authorizationState)
+                        is TdApi.UpdateNewChat -> discoveredChatIds.add(result.chat.id)
+                        is TdApi.UpdateChatPosition -> discoveredChatIds.add(result.chatId)
                     }
                 },
                 Client.ExceptionHandler { error ->
@@ -81,6 +103,31 @@ class TdLibTelegramPersonalAccountClient(
                     publishFailure("TDLib request callback failed: ${error.javaClass.simpleName}")
                 }
             )
+        }
+    }
+
+    /** Waits until the saved Telegram account session is fully authorized. */
+    suspend fun awaitReady(timeoutMillis: Long = 30_000L) {
+        require(timeoutMillis > 0L)
+        withTimeout(timeoutMillis) {
+            while (true) {
+                when (val state = lastAuthorizationState) {
+                    TelegramAuthorizationState.Ready -> return@withTimeout
+                    is TelegramAuthorizationState.Failed -> error(state.reason)
+                    TelegramAuthorizationState.WaitingForPhoneNumber,
+                    TelegramAuthorizationState.WaitingForCode,
+                    is TelegramAuthorizationState.WaitingForEmailAddress,
+                    is TelegramAuthorizationState.WaitingForEmailCode,
+                    is TelegramAuthorizationState.WaitingForQrCode,
+                    TelegramAuthorizationState.WaitingForPassword,
+                    is TelegramAuthorizationState.WaitingForRegistration ->
+                        error("Telegram sign-in is required. Open the Telegram account screen and complete sign-in.")
+                    TelegramAuthorizationState.LoggingOut,
+                    TelegramAuthorizationState.Closed ->
+                        error("Telegram session is not connected.")
+                    null -> delay(200L)
+                }
+            }
         }
     }
 
@@ -221,13 +268,514 @@ class TdLibTelegramPersonalAccountClient(
         }
     }
 
-    private suspend fun sendRequest(function: TdApi.Function<*>) {
+    /**
+     * Searches main and archived chats for private channels containing the encrypted
+     * Vault manifest locator. It never trusts a channel title as proof of ownership.
+     */
+    suspend fun discoverPrivateVaultManifestChannels(): List<TelegramVaultChannelCandidate> {
+        awaitReady()
+        val chatIds = linkedSetOf<Long>()
+        discoveredChatIds.clear()
+        listOf<TdApi.ChatList>(TdApi.ChatListMain(), TdApi.ChatListArchive()).forEach { list ->
+            // GetChats is only a snapshot of the first page. LoadChats emits updates
+            // for each additional chat; collect those updates until TDLib returns 404.
+            val firstPage = sendRequest(TdApi.GetChats(list, 1000)) as? TdApi.Chats
+                ?: error("Telegram did not return the chat list.")
+            chatIds.addAll(firstPage.chatIds.toList())
+            var loadPages = 0
+            while (loadMoreChatsOrFinish(list)) {
+                loadPages += 1
+                check(loadPages <= 10_000) { "Telegram chat discovery exceeded the safety page limit." }
+            }
+            synchronized(discoveredChatIds) { chatIds.addAll(discoveredChatIds) }
+        }
+
+        val candidates = mutableListOf<TelegramVaultChannelCandidate>()
+        for (chatId in chatIds) {
+            val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
+            val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
+            if (!channelType.isChannel) continue
+            if (!isPrivateChannelForDiscovery(chatId)) continue
+
+            // The manifest is updated after Vault uploads, but older versions may be
+            // buried beneath many file messages. Page backward through the complete
+            // channel history instead of silently limiting recovery to the newest 100.
+            var fromMessageId = 0L
+            var manifestMessage: TdApi.Message? = null
+            while (manifestMessage == null) {
+                val history = sendRequest(
+                    TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
+                ) as? TdApi.Messages ?: break
+                if (history.messages.isEmpty()) break
+
+                manifestMessage = history.messages.firstOrNull { message ->
+                    val content = message.content as? TdApi.MessageDocument
+                    content?.document?.fileName == TelegramVaultManifestLocator.OPAQUE_FILE_NAME
+                }
+                if (manifestMessage != null) break
+
+                // TDLib returns history newest-to-oldest. The smallest message ID is
+                // the oldest item in this page and becomes the next page cursor.
+                val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
+                if (oldestMessageId <= 0L || oldestMessageId >= fromMessageId && fromMessageId != 0L) {
+                    break // Defensive stop if TDLib does not advance the cursor.
+                }
+                fromMessageId = oldestMessageId
+            }
+            val foundManifest = manifestMessage ?: continue
+            val document = (foundManifest.content as TdApi.MessageDocument).document
+            if (document.document.size <= 0L) continue
+            candidates += TelegramVaultChannelCandidate(
+                chatId = chatId,
+                title = chat.title,
+                manifestMessageId = foundManifest.id,
+                encryptedManifestSizeBytes = document.document.size
+            )
+        }
+        return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
+    }
+
+    /**
+     * Finds private Telegram channels that contain the opaque encrypted Cloud
+     * password verifier marker. This allows a newly connected device to locate
+     * a Cloud channel without relying on a locally saved channel ID.
+     */
+    suspend fun discoverPrivateCloudPasswordVerifierChannels(): List<TelegramCloudPasswordVerifierCandidate> {
+        awaitReady()
+        val chatIds = linkedSetOf<Long>()
+        discoveredChatIds.clear()
+        listOf<TdApi.ChatList>(TdApi.ChatListMain(), TdApi.ChatListArchive()).forEach { list ->
+            val firstPage = sendRequest(TdApi.GetChats(list, 1000)) as? TdApi.Chats
+                ?: error("Telegram did not return the chat list.")
+            chatIds.addAll(firstPage.chatIds.toList())
+            var loadPages = 0
+            while (loadMoreChatsOrFinish(list)) {
+                loadPages += 1
+                check(loadPages <= 10_000) {
+                    "Telegram chat discovery exceeded the safety page limit."
+                }
+            }
+            synchronized(discoveredChatIds) { chatIds.addAll(discoveredChatIds) }
+        }
+
+        val candidates = mutableListOf<TelegramCloudPasswordVerifierCandidate>()
+        for (chatId in chatIds) {
+            val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
+            val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
+            if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) continue
+
+            var fromMessageId = 0L
+            var marker: TdApi.Message? = null
+            while (marker == null) {
+                val history = sendRequest(
+                    TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
+                ) as? TdApi.Messages ?: break
+                if (history.messages.isEmpty()) break
+                marker = history.messages.firstOrNull { message ->
+                    val document = (message.content as? TdApi.MessageDocument)?.document
+                    document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
+                }
+                if (marker != null) break
+                val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
+                if (oldestMessageId <= 0L ||
+                    (fromMessageId != 0L && oldestMessageId >= fromMessageId)) break
+                fromMessageId = oldestMessageId
+            }
+
+            val found = marker ?: continue
+            val document = (found.content as TdApi.MessageDocument).document
+            if (document.document.size !in 1L..(128L * 1024L)) continue
+            candidates += TelegramCloudPasswordVerifierCandidate(
+                chatId = chatId,
+                title = chat.title,
+                verifierMessageId = found.id,
+                encryptedVerifierSizeBytes = document.document.size
+            )
+        }
+        return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
+    }
+
+    /** Revalidates a discovered Cloud verifier marker before it is downloaded. */
+    suspend fun verifyPrivateCloudPasswordVerifierCandidate(
+        candidate: TelegramCloudPasswordVerifierCandidate
+    ) {
+        awaitReady()
+        require(candidate.chatId != 0L && candidate.verifierMessageId > 0L)
+        requirePrivateChannel(candidate.chatId)
+        val message = sendRequest(
+            TdApi.GetMessage(candidate.chatId, candidate.verifierMessageId)
+        ) as? TdApi.Message
+            ?: error("The selected Telegram Cloud password marker no longer exists.")
+        val document = (message.content as? TdApi.MessageDocument)?.document
+            ?: error("The selected Telegram message is not a document.")
+        check(document.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME) {
+            "The selected Telegram message is not a Habib Storage Cloud password marker."
+        }
+        check(document.document.size == candidate.encryptedVerifierSizeBytes &&
+            candidate.encryptedVerifierSizeBytes in 1L..(128L * 1024L)) {
+            "The selected Telegram Cloud password marker changed after discovery."
+        }
+        check(document.document.remote.isUploadingCompleted) {
+            "The selected Telegram Cloud password marker is not fully uploaded."
+        }
+    }
+
+    /**
+     * Loads another page from TDLib. A 404 specifically means all chats in this
+     * list are loaded; every other TDLib error remains a real discovery failure.
+     */
+    private suspend fun loadMoreChatsOrFinish(chatList: TdApi.ChatList): Boolean {
         val active = tdClient ?: error("Telegram TDLib session has not been started.")
-        suspendCoroutine<TdApi.Object> { continuation ->
+        return suspendCoroutine { continuation ->
+            active.send(TdApi.LoadChats(chatList, 1000), Client.ResultHandler { result ->
+                when (result) {
+                    is TdApi.Error -> if (result.code == 404) {
+                        continuation.resume(false)
+                    } else {
+                        continuation.resumeWithException(
+                            IllegalStateException(errorDescription(result))
+                        )
+                    }
+                    else -> continuation.resume(true)
+                }
+            })
+        }
+    }
+
+    /** Public channels are skipped; TDLib/network failures are not mistaken for that. */
+    private suspend fun isPrivateChannelForDiscovery(chatId: Long): Boolean {
+        val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: return false
+        val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: return false
+        if (!channelType.isChannel) return false
+        val supergroup = sendRequest(TdApi.GetSupergroup(channelType.supergroupId)) as? TdApi.Supergroup
+            ?: error("Telegram could not verify a channel's privacy settings.")
+        val usernames = supergroup.usernames
+        return usernames == null || (
+            usernames.activeUsernames.isEmpty() &&
+                usernames.editableUsername.isBlank() &&
+                usernames.collectibleUsernames.isEmpty()
+            )
+    }
+
+    /** Revalidates a selected recovery candidate immediately before downloading it. */
+    suspend fun verifyPrivateVaultManifestCandidate(candidate: TelegramVaultChannelCandidate) {
+        awaitReady()
+        require(candidate.chatId != 0L && candidate.manifestMessageId > 0L)
+        requirePrivateChannel(candidate.chatId)
+        val message = sendRequest(
+            TdApi.GetMessage(candidate.chatId, candidate.manifestMessageId)
+        ) as? TdApi.Message ?: error("The selected Telegram Vault manifest message no longer exists.")
+        val content = message.content as? TdApi.MessageDocument
+            ?: error("The selected Telegram message is not a document.")
+        check(content.document.fileName == TelegramVaultManifestLocator.OPAQUE_FILE_NAME) {
+            "The selected Telegram message is not a Habib Storage encrypted manifest."
+        }
+        check(content.document.document.size == candidate.encryptedManifestSizeBytes &&
+            candidate.encryptedManifestSizeBytes > 0L) {
+            "The selected Telegram manifest changed after channel discovery."
+        }
+    }
+
+    /** Creates a Telegram channel with no public username; TDLib creates it as private. */
+    suspend fun createPrivateVaultChannel(
+        title: String = "Habib Storage Vault",
+        description: String = "Encrypted Habib Storage backups. Files are encrypted before upload."
+    ): Long {
+        require(title.isNotBlank() && title.length <= 128)
+        require(description.length <= 255)
+        val created = sendRequest(
+            TdApi.CreateNewSupergroupChat(title, false, true, description, null, 0, false)
+        ) as? TdApi.Chat ?: error("Telegram did not return the created channel.")
+        val channelType = created.type as? TdApi.ChatTypeSupergroup
+            ?: error("Telegram created a chat that is not a channel.")
+        check(channelType.isChannel) { "Telegram did not create a channel." }
+        requirePrivateChannel(created.id)
+        return created.id
+    }
+
+    /**
+     * Returns the encrypted Cloud password verifier stored in this account's private
+     * Cloud channel. If absent, uploads it once. Existing markers are never replaced.
+     * The marker contains no recovery envelope or plaintext password.
+     */
+    suspend fun loadOrCreateCloudPasswordVerifier(
+        channelId: Long,
+        verifier: ByteArray
+    ): ByteArray {
+        require(verifier.isNotEmpty() && verifier.size <= 128 * 1024) {
+            "Telegram Cloud password verifier is invalid."
+        }
+        requirePrivateChannel(channelId)
+        val markerName = TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
+        val sessionFiles = File(
+            appContext.filesDir,
+            sessionLocation?.filesDirectoryName
+                ?: error("Telegram session has not been started.")
+        ).canonicalFile
+        val markerDirectory = File(sessionFiles, "cloud_password_verifier").canonicalFile
+        check(markerDirectory.path.startsWith(sessionFiles.path + File.separator)) {
+            "Telegram Cloud verifier staging directory is invalid."
+        }
+        check(markerDirectory.mkdirs() || markerDirectory.isDirectory) {
+            "Could not create the private Cloud verifier staging directory."
+        }
+
+        var marker = findRecentEncryptedMessage(channelId, markerName)
+        var uploadedMarker: TelegramRemoteDocument? = null
+        if (marker == null) {
+            val staged = File(markerDirectory, markerName)
+            if (staged.exists()) {
+                val stagedBytes = staged.readBytes()
+                try {
+                    check(stagedBytes.size == verifier.size &&
+                        java.security.MessageDigest.isEqual(stagedBytes, verifier)) {
+                        "A pending Cloud password verifier differs from the current setup; it was not replaced."
+                    }
+                } finally {
+                    stagedBytes.fill(0)
+                }
+            } else {
+                FileOutputStream(staged).use { output ->
+                    output.write(verifier)
+                    output.fd.sync()
+                }
+            }
+            uploadedMarker = uploadEncryptedDocument(channelId, staged, markerName)
+            marker = sendRequest(TdApi.GetMessage(channelId, uploadedMarker.messageId)) as? TdApi.Message
+                ?: error("Telegram uploaded the Cloud verifier but could not read it back.")
+        }
+
+        val document = (marker.content as? TdApi.MessageDocument)?.document
+            ?: error("The Telegram Cloud password marker is not a document.")
+        check(document.fileName == markerName) {
+            "The Telegram Cloud password marker has an unexpected filename."
+        }
+        check(document.document.size in 1L..(128L * 1024L)) {
+            "The Telegram Cloud password marker has an invalid size."
+        }
+        check(document.document.remote.isUploadingCompleted) {
+            "The Telegram Cloud password marker upload is not complete yet."
+        }
+
+        val downloaded = File(markerDirectory, "verify-" + java.util.UUID.randomUUID() + ".tmp")
+        try {
+            downloadEncryptedDocument(channelId, marker.id, downloaded)
+            val bytes = downloaded.readBytes()
+            check(bytes.isNotEmpty() && bytes.size <= 128 * 1024) {
+                "Downloaded Telegram Cloud password marker is invalid."
+            }
+            uploadedMarker?.let {
+                check(bytes.size.toLong() == it.sizeBytes) {
+                    "Telegram Cloud password marker failed its remote size check."
+                }
+            }
+            return bytes
+        } finally {
+            downloaded.delete()
+            if (uploadedMarker != null) {
+                File(markerDirectory, markerName).delete()
+            }
+        }
+    }
+
+    /**
+     * Uploads an already-encrypted Cloud/Vault object as an opaque Telegram document.
+     *
+     * The caller owns the durable staging file. It must keep the same path until this
+     * method reports a verified completion. TDLib's file and message databases are
+     * enabled, so pending sends can survive a process restart when that path remains.
+     */
+    suspend fun uploadEncryptedDocument(
+        channelId: Long,
+        encryptedFile: File,
+        opaqueFileName: String,
+        existingMessageId: Long? = null,
+        onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        onMessageQueued: (messageId: Long) -> Unit = {}
+    ): TelegramRemoteDocument {
+        require(channelId != 0L)
+        require(encryptedFile.isFile && encryptedFile.length() > 0L)
+        require(!java.nio.file.Files.isSymbolicLink(encryptedFile.toPath()))
+        val expectedEncryptedSizeBytes = encryptedFile.length()
+        require(opaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$"))) {
+            "Telegram backup filename must be an opaque generated identifier."
+        }
+        require(encryptedFile.name == opaqueFileName) {
+            "The durable staging filename must match its opaque Telegram filename."
+        }
+        requirePrivateChannel(channelId)
+
+        // Reconcile a pending send before creating another message. A pending message is
+        // persisted by TDLib's message database and must be resumed, not duplicated.
+        val persistedMessage = existingMessageId?.takeIf { it > 0L }?.let { id ->
+            runCatching { sendRequest(TdApi.GetMessage(channelId, id)) as? TdApi.Message }
+                .getOrNull()
+                ?.takeIf { candidate ->
+                    (candidate.content as? TdApi.MessageDocument)?.document?.fileName == opaqueFileName
+                }
+        }
+        var message = persistedMessage ?: findRecentEncryptedMessage(channelId, opaqueFileName)
+        if (message == null) {
+            message = sendRequest(
+                TdApi.SendMessage(
+                    channelId,
+                    null,
+                    null,
+                    null,
+                    null,
+                    TdApi.InputMessageDocument(
+                        TdApi.InputDocument(TdApi.InputFileLocal(encryptedFile.absolutePath), null, true),
+                        null
+                    )
+                )
+            ) as? TdApi.Message ?: error("Telegram did not accept the encrypted backup document.")
+        }
+        var messageId = message.id
+        onMessageQueued(messageId)
+
+        while (true) {
+            val latest = sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
+                ?: error("Telegram could not verify the encrypted upload message.")
+            val content = latest.content as? TdApi.MessageDocument
+                ?: error("Telegram message does not contain the expected encrypted document.")
+            val file = content.document.document
+            val uploaded = file.remote.uploadedSize.coerceIn(0L, expectedEncryptedSizeBytes)
+            onProgress(uploaded, expectedEncryptedSizeBytes)
+
+            if (file.remote.isUploadingCompleted) {
+                val actualSize = file.remote.uploadedSize.takeIf { it > 0L } ?: file.size
+                check(actualSize == expectedEncryptedSizeBytes) {
+                    "Telegram remote file size does not match the encrypted source."
+                }
+                check(file.remote.id.isNotBlank()) {
+                    "Telegram did not return a remote encrypted file identifier."
+                }
+                return TelegramRemoteDocument(
+                    chatId = channelId,
+                    messageId = latest.id,
+                    remoteFileId = file.remote.id,
+                    sizeBytes = actualSize,
+                    opaqueFileName = opaqueFileName
+                )
+            }
+
+            val failed = latest.sendingState as? TdApi.MessageSendingStateFailed
+            if (failed != null) {
+                check(failed.canRetry) {
+                    "Telegram rejected this upload and marked it as non-retryable. The encrypted staging copy was retained."
+                }
+                val retryDelay = (failed.retryAfter * 1_000.0).toLong().coerceAtLeast(500L)
+                delay(retryDelay)
+                val resent = sendRequest(
+                    TdApi.ResendMessages(channelId, longArrayOf(messageId), null, 0L)
+                ) as? TdApi.Messages
+                message = resent?.messages?.firstOrNull()
+                    ?: error("Telegram could not resume the failed upload. The encrypted staging copy was retained.")
+                messageId = message.id
+                onMessageQueued(messageId)
+                continue
+            }
+
+            // Do not time out and delete the local source on transient network loss.
+            // TDLib continues/retries the pending send; the durable source remains available.
+            delay(500L)
+        }
+    }
+
+    private suspend fun findRecentEncryptedMessage(
+        channelId: Long,
+        opaqueFileName: String
+    ): TdApi.Message? {
+        // Search older pages too: a delayed recovery must not duplicate a file that
+        // has moved beyond the newest 100 messages in a busy Cloud channel.
+        var fromMessageId = 0L
+        while (true) {
+            val history = sendRequest(
+                TdApi.GetChatHistory(channelId, fromMessageId, 0, 100, false)
+            ) as? TdApi.Messages ?: return null
+            if (history.messages.isEmpty()) return null
+            history.messages.firstOrNull { candidate ->
+                val document = (candidate.content as? TdApi.MessageDocument)?.document
+                document?.fileName == opaqueFileName
+            }?.let { return it }
+
+            val oldestMessageId = history.messages.minOfOrNull { it.id } ?: return null
+            if (oldestMessageId <= 0L ||
+                (fromMessageId != 0L && oldestMessageId >= fromMessageId)) return null
+            fromMessageId = oldestMessageId
+        }
+    }
+
+    /** Downloads a channel document to a caller-owned temporary destination. */
+    suspend fun downloadEncryptedDocument(
+        channelId: Long,
+        messageId: Long,
+        destination: File
+    ): Long {
+        require(channelId != 0L && messageId != 0L)
+        require(destination.parentFile?.isDirectory == true)
+        require(!destination.exists())
+        val message = sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
+            ?: error("Telegram backup message was not found.")
+        val content = message.content as? TdApi.MessageDocument
+            ?: error("Telegram message is not an encrypted Vault document.")
+        val remoteFile = content.document.document
+        check(remoteFile.remote.isUploadingCompleted) { "Telegram backup upload is not complete." }
+        val requested = sendRequest(
+            TdApi.DownloadFile(remoteFile.id, 32, 0L, 0L, true)
+        ) as? TdApi.File ?: error("Telegram did not return the downloaded backup file.")
+        val downloaded = withTimeout(120_000L) {
+            var current = requested
+            while (!current.local.isDownloadingCompleted) {
+                current = sendRequest(TdApi.GetFile(requested.id)) as? TdApi.File
+                    ?: error("Telegram could not report encrypted backup download progress.")
+                if (!current.local.isDownloadingCompleted) delay(300L)
+            }
+            current
+        }
+        check(downloaded.local.path.isNotBlank()) {
+            "Telegram completed the download without a local encrypted file."
+        }
+        val source = File(downloaded.local.path)
+        check(source.isFile && source.length() == remoteFile.size) {
+            "Downloaded encrypted backup failed its size check."
+        }
+        FileOutputStream(destination).use { output ->
+            source.inputStream().use { input -> input.copyTo(output) }
+            output.fd.sync()
+        }
+        check(destination.length() == remoteFile.size) {
+            destination.delete()
+            "Downloaded encrypted backup size verification failed."
+        }
+        return destination.length()
+    }
+
+    private suspend fun requirePrivateChannel(channelId: Long) {
+        val chat = sendRequest(TdApi.GetChat(channelId)) as? TdApi.Chat
+            ?: error("Telegram Vault channel was not found.")
+        val channelType = chat.type as? TdApi.ChatTypeSupergroup
+            ?: error("The saved Telegram Vault destination is not a channel.")
+        check(channelType.isChannel) { "The saved Telegram Vault destination is not a channel." }
+        val supergroup = sendRequest(TdApi.GetSupergroup(channelType.supergroupId)) as? TdApi.Supergroup
+            ?: error("Telegram could not verify the Vault channel privacy settings.")
+        val usernames = supergroup.usernames
+        check(
+            usernames == null ||
+                (usernames.activeUsernames.isEmpty() &&
+                    usernames.editableUsername.isBlank() &&
+                    usernames.collectibleUsernames.isEmpty())
+        ) { "The Habib Storage Vault channel is public. Remove its public username before uploading backups." }
+    }
+
+    private suspend fun sendRequest(function: TdApi.Function<*>): TdApi.Object {
+        val active = tdClient ?: error("Telegram TDLib session has not been started.")
+        return suspendCoroutine<TdApi.Object> { continuation ->
             active.send(function, Client.ResultHandler { result ->
                 if (result is TdApi.Error) {
+                    // A failed request is not proof that the Telegram account logged out.
+                    // Keep authorization state intact across transient network interruptions.
                     val description = errorDescription(result)
-                    publishFailure(description)
                     continuation.resumeWithException(IllegalStateException(description))
                 } else {
                     continuation.resume(result)
@@ -255,6 +803,16 @@ class TdLibTelegramPersonalAccountClient(
     private fun publishFailure(reason: String) = publish(TelegramAuthorizationState.Failed(reason))
 
     private fun publish(state: TelegramAuthorizationState) {
+        lastAuthorizationState = state
         runCatching { stateListener?.invoke(state) }
     }
 }
+
+/** Metadata returned only after TDLib reports the encrypted document fully uploaded. */
+data class TelegramRemoteDocument(
+    val chatId: Long,
+    val messageId: Long,
+    val remoteFileId: String,
+    val sizeBytes: Long,
+    val opaqueFileName: String
+)

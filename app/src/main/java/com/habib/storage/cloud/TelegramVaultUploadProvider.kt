@@ -1,0 +1,298 @@
+package com.habib.storage.cloud
+
+import android.content.Context
+import com.habib.storage.telegram.TdLibTelegramPersonalAccountClient
+import com.habib.storage.telegram.TelegramTdLibSessionRegistry
+import com.habib.storage.telegram.TelegramApiCredentials
+import com.habib.storage.telegram.TelegramSessionLocation
+import com.habib.storage.telegram.TelegramRemoteDocument
+import com.habib.storage.telegram.TelegramVaultManifestLocator
+import com.habib.storage.vault.VaultCatalogFile
+import com.habib.storage.vault.VaultCatalog
+import com.habib.storage.vault.VaultCatalogCodec
+import com.habib.storage.vault.VaultFileCrypto
+import com.habib.storage.vault.VaultDestinationCopy
+import com.habib.storage.vault.VaultRemoteCopyStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.UUID
+
+/**
+ * Stores only the private channel ID for each connected Telegram account.
+ * The ID is metadata, not a credential; TDLib authentication remains in its
+ * separately encrypted session database.
+ */
+class TelegramVaultChannelRepository(context: Context) {
+    private val preferences = context.applicationContext.getSharedPreferences(
+        "telegram_vault_channels_v1",
+        Context.MODE_PRIVATE
+    )
+
+    @Synchronized
+    fun getChannelId(accountId: String): Long? {
+        require(accountId.isNotBlank())
+        val raw = preferences.getString(key(accountId), null) ?: return null
+        return raw.toLongOrNull()?.takeIf { it != 0L }
+    }
+
+    @Synchronized
+    fun saveChannelId(accountId: String, channelId: Long) {
+        require(accountId.isNotBlank())
+        require(channelId != 0L)
+        check(preferences.edit().putString(key(accountId), channelId.toString()).commit()) {
+            "Could not save the Telegram Vault channel reference."
+        }
+    }
+
+    @Synchronized
+    fun clearChannelId(accountId: String) {
+        require(accountId.isNotBlank())
+        check(preferences.edit().remove(key(accountId)).commit()) {
+            "Could not clear the Telegram Vault channel reference."
+        }
+    }
+
+    private fun key(accountId: String) = "channel_" + UUID.nameUUIDFromBytes(
+        accountId.toByteArray(Charsets.UTF_8)
+    ).toString()
+}
+
+/** Resolves the already-authenticated TDLib client owned by a Telegram account session. */
+fun interface TelegramTdLibClientResolver {
+    fun resolve(accountId: String): TdLibTelegramPersonalAccountClient?
+}
+
+/** Resolves the process-wide TDLib session kept alive across screen navigation. */
+class RegisteredTelegramTdLibClientResolver(
+    private val context: Context
+) : TelegramTdLibClientResolver {
+    override fun resolve(accountId: String): TdLibTelegramPersonalAccountClient {
+        val client = TelegramTdLibSessionRegistry.getOrCreate(context.applicationContext, accountId)
+        runBlocking(Dispatchers.IO) {
+            client.start(
+                TelegramApiCredentials.fromBuildConfig(),
+                TelegramSessionLocation.forAccount(accountId)
+            )
+        }
+        return client
+    }
+}
+
+/**
+ * Concrete Telegram adapter for the existing Vault upload coordinator.
+ *
+ * It accepts only the already-encrypted staged object, writes it to a short-lived
+ * private cache file, sends it as an opaque generic document, and returns VERIFIED
+ * only after TDLib reports the remote upload complete and the byte size matches.
+ */
+class TelegramVaultUploadProvider(
+    private val clients: TelegramTdLibClientResolver,
+    private val channels: TelegramVaultChannelRepository,
+    private val cacheDirectory: File
+) : VaultUploadProvider {
+
+    @Synchronized
+    override fun uploadAndVerify(
+        account: CloudAccount,
+        file: VaultCatalogFile,
+        encryptedBytes: InputStream
+    ): VaultDestinationCopy {
+        require(account.provider == CloudProvider.TELEGRAM) {
+            "Telegram upload provider received a non-Telegram account."
+        }
+        require(account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
+            "Telegram account is not connected."
+        }
+        require(file.fileId.isNotBlank() && file.encryptedObjectSizeBytes > 0L)
+        check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
+            "Could not prepare temporary encrypted upload storage."
+        }
+        val client = clients.resolve(account.id)
+            ?: error("Telegram session is not active. Reopen the Telegram account and retry.")
+
+        val channelId = channels.getChannelId(account.id) ?: runBlocking(Dispatchers.IO) {
+            client.awaitReady()
+            client.createPrivateVaultChannel()
+        }.also { channels.saveChannelId(account.id, it) }
+
+        val temporary = File.createTempFile("hsv-encrypted-", ".upload", cacheDirectory)
+        try {
+            FileOutputStream(temporary).use { output ->
+                encryptedBytes.copyTo(output, DEFAULT_BUFFER_SIZE)
+                output.fd.sync()
+            }
+            check(temporary.length() == file.encryptedObjectSizeBytes) {
+                "Encrypted staged object size does not match the Vault catalogue."
+            }
+
+            val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
+            val uploaded = runBlocking(Dispatchers.IO) {
+                client.awaitReady()
+                client.uploadEncryptedDocument(channelId, temporary, opaqueName)
+            }
+            check(uploaded.chatId == channelId)
+            check(uploaded.sizeBytes == file.encryptedObjectSizeBytes)
+            check(uploaded.remoteFileId.isNotBlank())
+
+            return VaultDestinationCopy(
+                accountId = account.id,
+                remoteObjectId = "${uploaded.chatId}:${uploaded.messageId}",
+                status = VaultRemoteCopyStatus.VERIFIED,
+                uploadedBytes = uploaded.sizeBytes,
+                actualRemoteSizeBytes = uploaded.sizeBytes,
+                lastVerifiedAtEpochMillis = System.currentTimeMillis()
+            )
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    companion object {
+        private const val DEFAULT_BUFFER_SIZE = 128 * 1024
+    }
+}
+
+/** Adds the Telegram adapter without changing other provider registrations. */
+class TelegramAwareVaultUploadProviderResolver(
+    private val telegram: VaultUploadProvider,
+    private val otherProviders: Map<CloudProvider, VaultUploadProvider> = emptyMap()
+) : VaultUploadProviderResolver {
+    override fun resolve(provider: CloudProvider): VaultUploadProvider? =
+        if (provider == CloudProvider.TELEGRAM) telegram else otherProviders[provider]
+}
+
+
+/**
+ * Publishes an account-scoped encrypted catalogue snapshot to that account's private
+ * Telegram Vault channel. The fixed opaque document name is only a locator; all
+ * filenames, folders, file IDs and remote message IDs remain inside Vault encryption.
+ */
+class TelegramVaultManifestPublisher(
+    private val clients: TelegramTdLibClientResolver,
+    private val channels: TelegramVaultChannelRepository,
+    private val cacheDirectory: File,
+    private val crypto: VaultFileCrypto = VaultFileCrypto()
+) {
+    @Synchronized
+    fun publish(
+        catalog: VaultCatalog,
+        account: CloudAccount,
+        vaultPassphrase: CharArray
+    ): TelegramRemoteDocument {
+        var manifestPlaintext: ByteArray? = null
+        try {
+            require(account.provider == CloudProvider.TELEGRAM)
+            require(account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
+                "Telegram account is not connected."
+            }
+            val snapshot = TelegramVaultManifestSnapshot.forAccount(catalog, account.id)
+            manifestPlaintext = VaultCatalogCodec.encode(snapshot)
+            val client = clients.resolve(account.id)
+                ?: error("Telegram session is not active. Reopen the Telegram account and retry.")
+            val channelId = channels.getChannelId(account.id) ?: runBlocking(Dispatchers.IO) {
+                client.awaitReady()
+                client.createPrivateVaultChannel()
+            }.also { channels.saveChannelId(account.id, it) }
+
+            check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
+                "Could not prepare temporary encrypted manifest storage."
+            }
+            val temporary = File.createTempFile("hsv-manifest-", ".upload", cacheDirectory)
+            try {
+                FileOutputStream(temporary).use { output ->
+                    crypto.encrypt(
+                        java.io.ByteArrayInputStream(requireNotNull(manifestPlaintext)),
+                        output,
+                        vaultPassphrase.copyOf()
+                    )
+                    output.fd.sync()
+                }
+                val expectedSize = temporary.length()
+                val uploaded = runBlocking(Dispatchers.IO) {
+                    client.awaitReady()
+                    client.uploadEncryptedDocument(
+                        channelId,
+                        temporary,
+                        MANIFEST_OPAQUE_FILE_NAME
+                    )
+                }
+                check(uploaded.chatId == channelId)
+                check(uploaded.sizeBytes == expectedSize) {
+                    "Telegram manifest size verification failed."
+                }
+                return uploaded
+            } finally {
+                temporary.delete()
+            }
+        } finally {
+            manifestPlaintext?.fill(0)
+            vaultPassphrase.fill(0.toChar())
+        }
+    }
+
+    companion object {
+        /** Reserved opaque locator; it contains no Vault identity or user metadata. */
+        const val MANIFEST_OPAQUE_FILE_NAME = TelegramVaultManifestLocator.OPAQUE_FILE_NAME
+    }
+}
+
+
+/** Builds a recovery snapshot containing only verified replicas for one Telegram account. */
+internal object TelegramVaultManifestSnapshot {
+    fun forAccount(catalog: VaultCatalog, accountId: String): VaultCatalog {
+        require(accountId.isNotBlank())
+        fun eligible(file: VaultCatalogFile): VaultCatalogFile? {
+            val copies = file.destinations.filter {
+                it.accountId == accountId &&
+                    it.status == VaultRemoteCopyStatus.VERIFIED &&
+                    !it.remoteObjectId.isNullOrBlank() &&
+                    it.actualRemoteSizeBytes == file.encryptedObjectSizeBytes
+            }
+            return if (copies.isEmpty()) null else file.copy(
+                destinations = copies,
+                localEncryptedObjectId = null
+            )
+        }
+        return catalog.copy(
+            files = catalog.files.mapNotNull(::eligible),
+            recycleBin = catalog.recycleBin.mapNotNull { entry ->
+                eligible(entry.file)?.let { entry.copy(file = it) }
+            }
+        )
+    }
+}
+
+
+/** Rebinds a decrypted remote manifest to the newly linked Telegram account. */
+internal object TelegramVaultManifestRecoveryMapper {
+    fun forAccount(catalog: VaultCatalog, accountId: String, chatId: Long): VaultCatalog {
+        require(accountId.isNotBlank())
+        require(chatId != 0L)
+
+        fun eligible(file: VaultCatalogFile): VaultCatalogFile? {
+            val copies = file.destinations.mapNotNull { copy ->
+                val parts = copy.remoteObjectId?.split(':') ?: return@mapNotNull null
+                if (
+                    copy.status != VaultRemoteCopyStatus.VERIFIED ||
+                    parts.size != 2 ||
+                    parts[0].toLongOrNull() != chatId ||
+                    (parts[1].toLongOrNull() ?: 0L) <= 0L ||
+                    copy.actualRemoteSizeBytes != file.encryptedObjectSizeBytes
+                ) return@mapNotNull null
+                copy.copy(accountId = accountId)
+            }
+            if (copies.isEmpty()) return null
+            return file.copy(destinations = copies, localEncryptedObjectId = null)
+        }
+
+        return catalog.copy(
+            files = catalog.files.mapNotNull(::eligible),
+            recycleBin = catalog.recycleBin.mapNotNull { entry ->
+                eligible(entry.file)?.let { entry.copy(file = it) }
+            }
+        )
+    }
+}

@@ -47,6 +47,32 @@ data class TelegramSessionLocation private constructor(
     }
 }
 
+/** Stable opaque document locator used only to find encrypted Telegram Vault manifests. */
+object TelegramVaultManifestLocator {
+    const val OPAQUE_FILE_NAME = "00000000000000000000000000000000.hsv"
+}
+
+/** A private Telegram Cloud channel containing its encrypted password verifier marker. */
+data class TelegramCloudPasswordVerifierCandidate(
+    val chatId: Long,
+    val title: String,
+    val verifierMessageId: Long,
+    val encryptedVerifierSizeBytes: Long
+)
+
+/** A private Telegram channel that contains an encrypted Vault manifest. */
+data class TelegramVaultChannelCandidate(
+    val chatId: Long,
+    val title: String,
+    val manifestMessageId: Long,
+    val encryptedManifestSizeBytes: Long
+)
+
+/** Stable opaque Telegram document name for the encrypted Cloud password verifier. */
+object TelegramCloudPasswordVerifierLocator {
+    const val OPAQUE_FILE_NAME = "00000000000000000000000000000001.hsv"
+}
+
 /** Authorization states surfaced to the app without exposing TDLib types to UI. */
 sealed interface TelegramAuthorizationState {
     data object WaitingForPhoneNumber : TelegramAuthorizationState

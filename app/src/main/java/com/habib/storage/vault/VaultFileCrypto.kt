@@ -135,6 +135,130 @@ class VaultFileCrypto(
     }
 
     /**
+     * Changes only the passphrase-wrapped data-encryption key in a Vault file.
+     *
+     * The random file key and authenticated content chunks remain byte-for-byte
+     * unchanged. This makes cloud password rotation a bounded-memory streaming
+     * operation: callers can download one encrypted object, rewrap it, upload a
+     * replacement, then fully decrypt-verify that replacement before publishing
+     * its new remote reference. The caller must discard partial output on failure.
+     *
+     * Streams are not closed. Both passphrase arrays are cleared before return.
+     */
+    fun rewrapPassphrase(
+        input: InputStream,
+        output: OutputStream,
+        currentPassphrase: CharArray,
+        nextPassphrase: CharArray
+    ) {
+        var oldSalt: ByteArray? = null
+        var fileId: ByteArray? = null
+        var oldWrapNonce: ByteArray? = null
+        var oldWrappedKey: ByteArray? = null
+        var chunkNoncePrefix: ByteArray? = null
+        var oldMasterKey: ByteArray? = null
+        var nextMasterKey: ByteArray? = null
+        var fileKey: ByteArray? = null
+        var nextSalt: ByteArray? = null
+        var nextWrapNonce: ByteArray? = null
+        var nextWrappedKey: ByteArray? = null
+        try {
+            require(currentPassphrase.size >= VaultKeyDerivation.MIN_PASSPHRASE_CHARACTERS) {
+                "Current Vault password is invalid."
+            }
+            require(nextPassphrase.size >= VaultKeyDerivation.MIN_PASSPHRASE_CHARACTERS) {
+                "New Vault password must contain at least ${VaultKeyDerivation.MIN_PASSPHRASE_CHARACTERS} characters."
+            }
+            require(!currentPassphrase.contentEquals(nextPassphrase)) {
+                "New Vault password must be different."
+            }
+
+            val data = DataInputStream(BufferedInputStream(input))
+            val magic = ByteArray(MAGIC.size)
+            try {
+                data.readFully(magic)
+                if (!magic.contentEquals(MAGIC)) throw GeneralSecurityException("Not a supported Vault file.")
+            } finally {
+                magic.fill(0)
+            }
+            if (data.readInt() != FORMAT_VERSION) throw GeneralSecurityException("Unsupported Vault file version.")
+            val kdfVersion = data.readInt()
+            oldSalt = ByteArray(VaultKdfHeader.SALT_LENGTH_BYTES).also(data::readFully)
+            fileId = ByteArray(FILE_ID_LENGTH).also(data::readFully)
+            oldWrapNonce = ByteArray(NONCE_LENGTH).also(data::readFully)
+            oldWrappedKey = ByteArray(WRAPPED_KEY_LENGTH).also(data::readFully)
+            chunkNoncePrefix = ByteArray(NONCE_PREFIX_LENGTH).also(data::readFully)
+            val chunkSize = data.readInt()
+            if (chunkSize != CHUNK_SIZE) throw GeneralSecurityException("Unsupported Vault chunk size.")
+
+            oldMasterKey = keyDerivation.deriveKey(
+                currentPassphrase, VaultKdfHeader(kdfVersion, oldSalt!!)
+            )
+            fileKey = try {
+                crypt(Cipher.DECRYPT_MODE, oldMasterKey!!, oldWrapNonce!!, wrapAad(fileId!!), oldWrappedKey!!)
+            } catch (_: AEADBadTagException) {
+                throw SecurityException("Incorrect Vault password or damaged file.")
+            }
+            if (fileKey!!.size != KEY_LENGTH) throw GeneralSecurityException("Invalid encrypted file key.")
+
+            val nextHeader = keyDerivation.createHeader()
+            nextSalt = nextHeader.copySalt()
+            try {
+                nextMasterKey = keyDerivation.deriveKey(nextPassphrase, nextHeader)
+            } finally {
+                nextHeader.salt.fill(0)
+            }
+            nextWrapNonce = randomBytes(NONCE_LENGTH)
+            nextWrappedKey = crypt(
+                Cipher.ENCRYPT_MODE, nextMasterKey!!, nextWrapNonce!!,
+                wrapAad(fileId!!), fileKey!!
+            )
+            if (nextWrappedKey!!.size != WRAPPED_KEY_LENGTH) {
+                throw GeneralSecurityException("Unexpected wrapped key length.")
+            }
+
+            val result = DataOutputStream(BufferedOutputStream(output))
+            result.write(MAGIC)
+            result.writeInt(FORMAT_VERSION)
+            result.writeInt(VaultKdfHeader.CURRENT_FORMAT_VERSION)
+            result.write(nextSalt!!)
+            result.write(fileId!!)
+            result.write(nextWrapNonce!!)
+            result.write(nextWrappedKey!!)
+            result.write(chunkNoncePrefix!!)
+            result.writeInt(CHUNK_SIZE)
+
+            val buffer = ByteArray(128 * 1024)
+            try {
+                while (true) {
+                    val count = data.read(buffer)
+                    if (count < 0) break
+                    if (count == 0) continue
+                    result.write(buffer, 0, count)
+                    buffer.fill(0, 0, count)
+                }
+                result.flush()
+            } finally {
+                buffer.fill(0)
+            }
+        } finally {
+            oldSalt?.fill(0)
+            fileId?.fill(0)
+            oldWrapNonce?.fill(0)
+            oldWrappedKey?.fill(0)
+            chunkNoncePrefix?.fill(0)
+            oldMasterKey?.fill(0)
+            nextMasterKey?.fill(0)
+            fileKey?.fill(0)
+            nextSalt?.fill(0)
+            nextWrapNonce?.fill(0)
+            nextWrappedKey?.fill(0)
+            currentPassphrase.fill('\u0000')
+            nextPassphrase.fill('\u0000')
+        }
+    }
+
+    /**
      * Decrypts authenticated chunks to the supplied output stream.
      * On any error, callers must discard the output (prefer a temporary file).
      */

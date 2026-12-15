@@ -67,6 +67,9 @@ import com.habib.storage.cloud.CloudAccount
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.VaultDestinationSection
 import com.habib.storage.cloud.buildVaultDestinationSections
+import com.habib.storage.telegram.TelegramVaultChannelCandidate
+import com.habib.storage.telegram.TelegramVaultRecoveryState
+import com.habib.storage.telegram.TelegramVaultRecoveryStateStore
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultCatalogMutations
@@ -94,6 +97,23 @@ fun VaultScreen() {
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
     var connectedCloudAccounts by remember { mutableStateOf<List<CloudAccount>>(emptyList()) }
+    var pendingTelegramRecoveries by remember { mutableStateOf<List<Pair<String, TelegramVaultChannelCandidate>>>(emptyList()) }
+    LaunchedEffect(context) {
+        connectedCloudAccounts = runCatching { SharedPreferencesCloudAccountRepository(context).getAccounts() }.getOrDefault(emptyList())
+    }
+    LaunchedEffect(connectedCloudAccounts) {
+        val store = TelegramVaultRecoveryStateStore(context)
+        pendingTelegramRecoveries = connectedCloudAccounts
+            .filter { it.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM }
+            .flatMap { account ->
+                runCatching { store.load(account.id).candidates.map { account.id to it } }.getOrDefault(emptyList())
+            }
+    }
+    val connectedTelegramAccounts = connectedCloudAccounts.filter {
+        it.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM &&
+            it.enabled &&
+            it.connectionState == com.habib.storage.cloud.CloudConnectionState.CONNECTED
+    }
     val destinationSections = remember(catalog, connectedCloudAccounts) {
         catalog?.let { buildVaultDestinationSections(connectedCloudAccounts, it.files) }.orEmpty()
     }
@@ -107,6 +127,8 @@ fun VaultScreen() {
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var selectedFileForAction by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var fileToBackup by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var selectedTelegramBackupAccountIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var folderAction by remember { mutableStateOf("Move") }
     var showDestinationDialog by remember { mutableStateOf(false) }
     var fileToDelete by remember { mutableStateOf<VaultCatalogFile?>(null) }
@@ -147,6 +169,11 @@ fun VaultScreen() {
     var showFakePassword by remember { mutableStateOf(false) }
     var pendingRecoveryUri by remember { mutableStateOf<Uri?>(null) }
     var pendingRecoveryIsLocalFolder by remember { mutableStateOf(false) }
+    var telegramRecoveryCandidates by remember { mutableStateOf<List<Pair<String, TelegramVaultChannelCandidate>>>(emptyList()) }
+    var selectedTelegramRecoveryCandidate by remember { mutableStateOf<Pair<String, TelegramVaultChannelCandidate>?>(null) }
+    var showTelegramRecoveryCandidates by remember { mutableStateOf(false) }
+    var showTelegramRecoveryPassword by remember { mutableStateOf(false) }
+    var telegramRecoveryPassword by remember { mutableStateOf("") }
     var localBackupState by remember { mutableStateOf(LocalVaultBackupStatus(context).state()) }
     val localBackupWork = remember(context) {
         WorkManager.getInstance(context).getWorkInfosForUniqueWorkLiveData(
@@ -371,6 +398,88 @@ fun VaultScreen() {
                 error = failure.message ?: "Could not create the Vault recovery backup."
             } finally {
                 credential.fill('\u0000')
+                busy = false
+            }
+        }
+    }
+
+    fun findTelegramVaultBackups() {
+        val accounts = connectedTelegramAccounts
+        if (accounts.isEmpty()) {
+            error = "Connect and sign in to your Telegram account first."
+            return
+        }
+        busy = true
+        error = null
+        message = null
+        scope.launch {
+            try {
+                val searchResults = withContext(Dispatchers.IO) {
+                    accounts.map { account ->
+                        account to runCatching { factory.discoverTelegramVaultManifests(account.id) }
+                    }
+                }
+                val found = searchResults.flatMap { (account, result) ->
+                    result.getOrDefault(emptyList()).map { account.id to it }
+                }
+                val failedAccounts = searchResults.mapNotNull { (account, result) ->
+                    result.exceptionOrNull()?.let { failure ->
+                        val accountName = account.displayName.ifBlank { "Telegram account" }
+                        "$accountName: ${failure.message ?: "search failed"}"
+                    }
+                }
+                telegramRecoveryCandidates = found
+                if (found.isEmpty()) {
+                    error = if (failedAccounts.isNotEmpty()) {
+                        "Could not search the connected Telegram account(s). ${failedAccounts.joinToString("; ")}"
+                    } else {
+                        "No Habib Storage encrypted Vault manifest was found in the connected Telegram account(s). Check that you signed in to the original account and that its private Vault channel is still accessible."
+                    }
+                } else {
+                    if (failedAccounts.isNotEmpty()) {
+                        message = "Found ${found.size} Vault backup(s). Some accounts could not be searched: ${failedAccounts.joinToString("; ")}"
+                    }
+                    showTelegramRecoveryCandidates = true
+                }
+            } catch (failure: Exception) {
+                error = failure.message ?: "Could not search Telegram for an encrypted Vault backup."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun restoreTelegramVault(candidate: Pair<String, TelegramVaultChannelCandidate>, passphrase: CharArray) {
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val restored = withContext(Dispatchers.IO) {
+                    factory.restoreTelegramVaultManifest(candidate.first, candidate.second, passphrase.copyOf())
+                    factory.openByPassword(passphrase.copyOf())
+                }
+                catalog = restored.catalog
+                sessionPassphrase?.fill('\u0000')
+                sessionPassphrase = passphrase.copyOf()
+                sessionVaultKind = restored.kind
+                TelegramVaultRecoveryStateStore(context).save(
+                    candidate.first,
+                    TelegramVaultRecoveryState(searchComplete = true, candidates = emptyList())
+                )
+                pendingTelegramRecoveries = pendingTelegramRecoveries.filterNot { it.first == candidate.first && it.second == candidate.second }
+                connectedCloudAccounts = runCatching {
+                    SharedPreferencesCloudAccountRepository(context).getAccounts()
+                }.getOrDefault(emptyList())
+                currentFolder = null
+                showRecycleBin = false
+                selectedTelegramRecoveryCandidate = null
+                showTelegramRecoveryPassword = false
+                telegramRecoveryPassword = ""
+                message = "Telegram Vault recovery completed. The encrypted catalogue was restored. Files remain encrypted in the private Telegram channel until opened in Habib Storage."
+            } catch (failure: Exception) {
+                error = failure.message ?: "Telegram Vault recovery failed. Existing local Vault data was not overwritten."
+            } finally {
+                passphrase.fill('\u0000')
                 busy = false
             }
         }
@@ -782,35 +891,56 @@ fun VaultScreen() {
             val isPdf = selected.encryptedMimeType?.equals("application/pdf", ignoreCase = true) == true
             if (!isImage && !isVideo && !isPdf) {
                 previewError = "Preview is available for image, video, and PDF files."
-            } else if (selected.localEncryptedObjectId == null) {
-                previewError = "This file has no local encrypted copy."
             } else if (activePassphrase == null) {
                 previewError = "Unlock the Vault to preview this file."
             } else {
                 previewing = true
-                previewError = null
+                previewError = if (selected.localEncryptedObjectId == null) {
+                    "Downloading the encrypted backup from Telegram…"
+                } else null
                 val entered = activePassphrase.copyOf()
+                val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
                 try {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
-                            when {
-                                isPdf -> factory.decryptPdfPreview(selected.localEncryptedObjectId, entered.copyOf(), sessionVaultKind ?: VaultKind.ORIGINAL)
-                                isVideo -> factory.decryptVideoPreview(
-                                    selected.localEncryptedObjectId,
-                                    previewVideoExtensionForMime(selected.encryptedMimeType),
-                                    entered.copyOf(),
-                                    sessionVaultKind ?: VaultKind.ORIGINAL
-                                )
-                                else -> factory.decryptImagePreview(
-                                    selected.localEncryptedObjectId,
-                                    previewExtensionForMime(selected.encryptedMimeType),
-                                    entered.copyOf(),
-                                    sessionVaultKind ?: VaultKind.ORIGINAL
-                                )
+                            val preview = if (selected.localEncryptedObjectId.isNullOrBlank()) {
+                                check(activeKind == VaultKind.ORIGINAL) {
+                                    "Remote Telegram recovery is available only for the Original Vault."
+                                }
+                                val extension = when {
+                                    isPdf -> "pdf"
+                                    isVideo -> previewVideoExtensionForMime(selected.encryptedMimeType)
+                                    else -> previewExtensionForMime(selected.encryptedMimeType)
+                                }
+                                factory.decryptTelegramPreview(selected, extension, entered.copyOf())
+                            } else {
+                                val objectId = selected.localEncryptedObjectId
+                                when {
+                                    isPdf -> factory.decryptPdfPreview(objectId, entered.copyOf(), activeKind)
+                                    isVideo -> factory.decryptVideoPreview(
+                                        objectId,
+                                        previewVideoExtensionForMime(selected.encryptedMimeType),
+                                        entered.copyOf(),
+                                        activeKind
+                                    )
+                                    else -> factory.decryptImagePreview(
+                                        objectId,
+                                        previewExtensionForMime(selected.encryptedMimeType),
+                                        entered.copyOf(),
+                                        activeKind
+                                    )
+                                }
                             }
+                            selected to preview
                         }
                     }
-                    result.onSuccess { previewContentFile = it }                        .onFailure { previewError = it.message ?: "Unable to decrypt this file preview." }
+                    result.onSuccess { (readyFile, preview) ->
+                        previewFile = readyFile
+                        previewContentFile = preview
+                        previewError = null
+                    }.onFailure {
+                        previewError = it.message ?: "Unable to download or decrypt this file preview."
+                    }
                 } finally {
                     entered.fill('\u0000')
                     previewing = false
@@ -933,6 +1063,113 @@ fun VaultScreen() {
         )
     }
 
+    if (fileToBackup != null) {
+        val backupFile = fileToBackup!!
+        AlertDialog(
+            onDismissRequest = {
+                if (!busy) {
+                    fileToBackup = null
+                    selectedTelegramBackupAccountIds = emptySet()
+                }
+            },
+            title = { Text("Back up to Telegram Private Channel") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "The file is encrypted by Habib Storage before upload. Telegram receives only an opaque encrypted document, not a viewable photo, video, or PDF.",
+                        color = VaultMuted,
+                        fontSize = 12.sp
+                    )
+                    if (connectedTelegramAccounts.isEmpty()) {
+                        Text(
+                            "No connected Telegram account is available. Connect a Telegram account first.",
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        Text("Choose where to store this encrypted copy:", color = VaultInk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        connectedTelegramAccounts.forEach { account ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = account.id in selectedTelegramBackupAccountIds,
+                                    onCheckedChange = { checked ->
+                                        selectedTelegramBackupAccountIds =
+                                            if (checked) selectedTelegramBackupAccountIds + account.id
+                                            else selectedTelegramBackupAccountIds - account.id
+                                    },
+                                    enabled = !busy
+                                )
+                                Column {
+                                    Text(account.displayName, color = VaultInk, fontSize = 12.sp)
+                                    Text("A private channel will be created automatically if needed.", color = VaultMuted, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        "Local encrypted storage is released only after the selected Telegram copy is verified.",
+                        color = VaultMuted,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy &&
+                        selectedTelegramBackupAccountIds.isNotEmpty() &&
+                        connectedTelegramAccounts.isNotEmpty() &&
+                        backupFile.localEncryptedObjectId != null,
+                    onClick = {
+                        val active = sessionPassphrase
+                        if (active == null) {
+                            error = "Unlock the Original Vault before backing up."
+                            return@TextButton
+                        }
+                        val selectedIds = selectedTelegramBackupAccountIds.toSet()
+                        val uploadPassword = active.copyOf()
+                        val refreshPassword = active.copyOf()
+                        fileToBackup = null
+                        selectedTelegramBackupAccountIds = emptySet()
+                        busy = true
+                        error = null
+                        scope.launch {
+                            val uploadResult = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    factory.uploadFileToTelegram(backupFile.fileId, uploadPassword, selectedIds)
+                                }
+                            }
+                            val refreshedCatalog = withContext(Dispatchers.IO) {
+                                runCatching { factory.openCatalog(refreshPassword) }
+                            }
+                            refreshedCatalog.onSuccess { catalog = it }
+                                .onFailure { error = it.message ?: "Backup completed, but the Vault list could not refresh." }
+                            uploadResult.onSuccess { result ->
+                                val allSelectedVerified = selectedIds.all { it in result.verifiedDestinationIds }
+                                if (allSelectedVerified && result.failedDestinationIds.isEmpty()) {
+                                    message = "Encrypted Telegram backup uploaded and verified. You can view remote-only files inside Habib Storage."
+                                } else {
+                                    error = "Some Telegram backups could not be verified. The local encrypted original was kept where required."
+                                }
+                            }.onFailure {
+                                error = it.message ?: "Telegram backup failed. The local encrypted original was kept."
+                            }
+                            busy = false
+                        }
+                    }
+                ) { Text(if (busy) "Uploading…" else "Upload encrypted copy") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        fileToBackup = null
+                        selectedTelegramBackupAccountIds = emptySet()
+                    }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
     if (backupRecoveryCode != null) {
         AlertDialog(
             onDismissRequest = { },
@@ -977,6 +1214,77 @@ fun VaultScreen() {
             },
             dismissButton = {
                 TextButton(onClick = { recoveredVaultPassword = null }) { Text("I Saved It") }
+            }
+        )
+    }
+
+    if (showTelegramRecoveryCandidates) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) showTelegramRecoveryCandidates = false },
+            title = { Text("Choose Telegram Vault Backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Select the private channel containing the encrypted Vault manifest. Channel titles alone are not used to identify a backup.", color = VaultMuted, fontSize = 12.sp)
+                    telegramRecoveryCandidates.forEach { (accountId, candidate) ->
+                        val accountName = connectedTelegramAccounts.firstOrNull { it.id == accountId }?.displayName ?: "Telegram account"
+                        OutlinedButton(
+                            onClick = {
+                                selectedTelegramRecoveryCandidate = accountId to candidate
+                                showTelegramRecoveryCandidates = false
+                                telegramRecoveryPassword = ""
+                                showTelegramRecoveryPassword = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(candidate.title, color = VaultInk, fontWeight = FontWeight.SemiBold)
+                                Text("$accountName • encrypted manifest", color = VaultMuted, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showTelegramRecoveryCandidates = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showTelegramRecoveryPassword) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) { showTelegramRecoveryPassword = false; selectedTelegramRecoveryCandidate = null; telegramRecoveryPassword = "" } },
+            title = { Text("Unlock Telegram Vault Backup") },
+            text = {
+                Column {
+                    Text("Enter the previous Original Vault password. Habib Storage will decrypt and validate the manifest before restoring it. Existing non-empty local Vault data will not be overwritten.", color = VaultMuted, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = telegramRecoveryPassword,
+                        onValueChange = { telegramRecoveryPassword = it.take(128) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Previous Vault password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !busy
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy && telegramRecoveryPassword.length >= 6 && selectedTelegramRecoveryCandidate != null,
+                    onClick = {
+                        val candidate = selectedTelegramRecoveryCandidate ?: return@TextButton
+                        val credential = telegramRecoveryPassword.toCharArray()
+                        telegramRecoveryPassword = ""
+                        restoreTelegramVault(candidate, credential)
+                    }
+                ) { Text(if (busy) "Restoring…" else "Restore Vault") }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = {
+                    showTelegramRecoveryPassword = false
+                    selectedTelegramRecoveryCandidate = null
+                    telegramRecoveryPassword = ""
+                }) { Text("Cancel") }
             }
         )
     }
@@ -1153,6 +1461,38 @@ fun VaultScreen() {
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Restore from older recovery ZIP") }
+                        if (connectedCloudAccounts.any { it.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM }) {
+                            Text(
+                                "Telegram checks each account once when it first connects. Any backup found stays here until you choose to restore it; reconnecting does not trigger another search.",
+                                color = VaultMuted,
+                                fontSize = 12.sp
+                            )
+                            pendingTelegramRecoveries.forEach { (accountId, candidate) ->
+                                val account = connectedCloudAccounts.firstOrNull { it.id == accountId }
+                                val isConnected = account?.enabled == true &&
+                                    account.connectionState == com.habib.storage.cloud.CloudConnectionState.CONNECTED
+                                OutlinedButton(
+                                    onClick = {
+                                        selectedTelegramRecoveryCandidate = accountId to candidate
+                                        telegramRecoveryPassword = ""
+                                        showTelegramRecoveryPassword = true
+                                    },
+                                    enabled = !busy && isConnected,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(if (isConnected) "Restore ${candidate.title}" else "Connect ${account?.displayName ?: "Telegram account"} to restore")
+                                        Text(
+                                            if (isConnected) "${account?.displayName ?: "Telegram account"} • encrypted backup found"
+                                            else "Backup found earlier • no new search required",
+                                            color = VaultMuted,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
                         Spacer(Modifier.height(12.dp))
                         HorizontalDivider(color = Color(0xFFE5EAF1))
                         Spacer(Modifier.height(12.dp))
@@ -1392,6 +1732,16 @@ fun VaultScreen() {
                             onMove = { selectedFileForAction = file; folderAction = "Move"; showDestinationDialog = true },
                             onCopy = { selectedFileForAction = file; folderAction = "Copy"; showDestinationDialog = true },
                             onMoveToGallery = { fileToMoveToGallery = file },
+                            onBackup = {
+                                if (sessionVaultKind != VaultKind.ORIGINAL) {
+                                    error = "Only the Original Vault can be backed up to Telegram."
+                                } else if (file.localEncryptedObjectId.isNullOrBlank()) {
+                                    error = "Download the encrypted file into this Vault before creating another remote copy."
+                                } else {
+                                    fileToBackup = file
+                                    selectedTelegramBackupAccountIds = emptySet()
+                                }
+                            },
                             onDelete = { fileToDelete = file },
                             onRename = { fileToRename = file; renamedFileName = file.encryptedName }
                         )
@@ -1747,6 +2097,7 @@ private fun VaultFileRow(
     onMove: () -> Unit,
     onCopy: () -> Unit,
     onMoveToGallery: () -> Unit,
+    onBackup: () -> Unit,
     onDelete: () -> Unit,
     onRename: () -> Unit
 ) {
@@ -1823,6 +2174,11 @@ private fun VaultFileRow(
                     }
                     TextButton(onClick = onMoveToGallery, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
                         Text("To Gallery", fontSize = 10.sp)
+                    }
+                    if (vaultKind == VaultKind.ORIGINAL && file.localEncryptedObjectId != null) {
+                        TextButton(onClick = onBackup, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                            Text("Telegram", fontSize = 10.sp)
+                        }
                     }
                     TextButton(onClick = onRename, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
                         Text("Rename", fontSize = 10.sp)

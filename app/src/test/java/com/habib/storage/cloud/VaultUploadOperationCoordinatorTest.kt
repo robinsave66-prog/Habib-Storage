@@ -7,7 +7,6 @@ import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultRemoteCopyStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -113,7 +112,7 @@ class VaultUploadOperationCoordinatorTest {
     )
 
     @Test
-    fun releasesLocalObjectOnlyAfterEverySelectedDestinationVerified() {
+    fun retainsLocalEncryptedObjectAfterEverySelectedDestinationIsVerified() {
         val catalog = FakeCatalog(initialCatalog())
         val staged = FakeStagedFiles()
 
@@ -125,9 +124,10 @@ class VaultUploadOperationCoordinatorTest {
         )
 
         assertEquals(setOf("telegram-1", "telegram-2"), result.verifiedDestinationIds)
-        assertTrue(result.localStorageReleased)
-        assertTrue(staged.bytes.isEmpty())
-        assertNull(catalog.value.files.single().localEncryptedObjectId)
+        assertFalse(result.localStorageReleased)
+        assertEquals(0, staged.releaseCalls)
+        assertTrue(staged.bytes.containsKey("local-object"))
+        assertEquals("local-object", catalog.value.files.single().localEncryptedObjectId)
     }
 
     @Test
