@@ -3,13 +3,44 @@ package com.habib.storage.cloud
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import com.habib.storage.vault.VaultCatalogFile
-import java.util.Locale
+import com.habib.storage.telegram.TelegramApiCredentials
+import com.habib.storage.telegram.TelegramSessionLocation
+import com.habib.storage.telegram.TelegramTdLibSessionRegistry
+import com.habib.storage.vault.VaultFileCrypto
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+
+/** Stores the private Cloud Storage channel separately from the Private Vault channel. */
+class TelegramCloudUploadChannelRepository(context: Context) {
+    private val preferences = context.applicationContext.getSharedPreferences(
+        "telegram_cloud_upload_channels_v1",
+        Context.MODE_PRIVATE
+    )
+
+    @Synchronized
+    fun getChannelId(accountId: String): Long? {
+        require(accountId.isNotBlank())
+        return preferences.getString(key(accountId), null)?.toLongOrNull()?.takeIf { it != 0L }
+    }
+
+    @Synchronized
+    fun saveChannelId(accountId: String, channelId: Long) {
+        require(accountId.isNotBlank() && channelId != 0L)
+        check(preferences.edit().putString(key(accountId), channelId.toString()).commit()) {
+            "Could not save the Telegram Cloud Storage channel reference."
+        }
+    }
+
+    private fun key(accountId: String): String =
+        "channel_" + UUID.nameUUIDFromBytes(accountId.toByteArray(Charsets.UTF_8)).toString()
+}
 
 data class TelegramCloudUploadResult(
     val accountId: String,
@@ -19,16 +50,16 @@ data class TelegramCloudUploadResult(
 )
 
 /**
- * Imports selected device files into the Original Private Vault first, then
- * uploads their encrypted staged objects through the same destination and
- * manifest pipeline used by files added directly inside the Vault.
- *
- * The source URI is read-only. The local encrypted Vault object is retained
- * after upload, and the encrypted catalogue entry is eligible for recovery.
+ * Uploads ordinary device files directly to independent Telegram Cloud Storage.
+ * The source URI is read-only and never moved or deleted. A temporary copy is encrypted
+ * with the separate Cloud Storage password using Argon2id + AES-256-GCM. Only an opaque
+ * encrypted document is sent to Telegram. The Private Vault is never accessed or changed.
  */
 class TelegramCloudFileUploadService(context: Context) {
     private val appContext = context.applicationContext
     private val accountRepository = SharedPreferencesCloudAccountRepository(appContext)
+    private val channels = TelegramCloudUploadChannelRepository(appContext)
+    private val crypto = VaultFileCrypto()
 
     suspend fun upload(
         sourceUri: Uri,
@@ -36,20 +67,12 @@ class TelegramCloudFileUploadService(context: Context) {
         password: CharArray,
         onProgress: (String) -> Unit = {}
     ): List<TelegramCloudUploadResult> = withContext(Dispatchers.IO) {
+        var encryptedSource: File? = null
         try {
             require(password.size in 6..128) {
-                "Enter the Original Vault password (at least 6 characters)."
+                "Enter the Telegram Cloud Storage encryption password (at least 6 characters)."
             }
             require(selectedAccountIds.isNotEmpty()) { "Select at least one Telegram account." }
-
-            val vaultFactory = AndroidVaultImportServiceFactory(appContext)
-            check(vaultFactory.hasVault()) {
-                "Set up the Original Private Vault before using encrypted Cloud Upload."
-            }
-            val verifiedCatalog = vaultFactory.verifyOriginalVaultPassword(password.copyOf())
-            check(verifiedCatalog.uploadsAllowed) {
-                "Cloud Upload requires the Original Vault password. Fake Vault uploads are disabled."
-            }
 
             val configuredAccounts = accountRepository.getAccounts()
                 .filter { it.id in selectedAccountIds }
@@ -67,7 +90,6 @@ class TelegramCloudFileUploadService(context: Context) {
 
             currentCoroutineContext().ensureActive()
             val resolver = appContext.contentResolver
-            val mimeType = resolver.getType(sourceUri)
             val displayName = resolver.query(
                 sourceUri,
                 arrayOf(OpenableColumns.DISPLAY_NAME),
@@ -77,66 +99,96 @@ class TelegramCloudFileUploadService(context: Context) {
             )?.use { cursor ->
                 val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (cursor.moveToFirst() && column >= 0) cursor.getString(column) else null
-            }?.takeIf(String::isNotBlank) ?: "Imported file"
-            val targetFolder = folderForMimeType(mimeType)
+            }?.takeIf(String::isNotBlank) ?: "Selected file"
 
-            onProgress("Adding $displayName to Private Vault…")
-            val source = resolver.openInputStream(sourceUri)
+            encryptedSource = File.createTempFile(
+                "habib-cloud-encrypted-",
+                ".hsc",
+                appContext.cacheDir
+            )
+            onProgress("Encrypting a temporary copy of " + displayName + "…")
+            val input = resolver.openInputStream(sourceUri)
                 ?: error("Android could not open the selected source file.")
-            val importedFile: VaultCatalogFile = vaultFactory.create().import(
-                source = source,
-                displayName = displayName,
-                mimeType = mimeType,
-                vaultPassphrase = password.copyOf(),
-                folder = targetFolder
-            )
-
-            // The file is now safely present in the encrypted local Vault catalogue.
-            // If upload fails or is cancelled, the local encrypted copy remains.
-            currentCoroutineContext().ensureActive()
-            onProgress("Uploading the Vault-encrypted file to selected Telegram drives…")
-            val uploadResult = vaultFactory.uploadFileToTelegram(
-                fileId = importedFile.fileId,
-                vaultPassphrase = password.copyOf(),
-                destinationAccountIds = selectedAccountIds
-            )
+            input.use { source ->
+                FileOutputStream(encryptedSource!!).use { output ->
+                    crypto.encrypt(source, output, password.copyOf())
+                    output.fd.sync()
+                }
+            }
+            check(encryptedSource!!.isFile && encryptedSource!!.length() > 0L) {
+                "The encrypted temporary copy could not be created."
+            }
 
             destinations.map { account ->
-                when {
-                    account.id in uploadResult.verifiedDestinationIds -> TelegramCloudUploadResult(
+                currentCoroutineContext().ensureActive()
+                try {
+                    onProgress("Preparing " + account.displayName + "…")
+                    val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
+                    client.start(
+                        TelegramApiCredentials.fromBuildConfig(),
+                        TelegramSessionLocation.forAccount(account.id)
+                    )
+                    client.awaitReady()
+
+                    val channelId = channels.getChannelId(account.id) ?: client
+                        .createPrivateVaultChannel(
+                            title = "Habib Storage Cloud Storage",
+                            description = "Private Habib Storage encrypted cloud files. File contents and names are encrypted before upload."
+                        )
+                        .also { channels.saveChannelId(account.id, it) }
+
+                    // TDLib consumes/renames its input file. Give each destination its own
+                    // disposable copy so mirrored uploads remain independent.
+                    val destinationCopy = File.createTempFile(
+                        "habib-cloud-destination-",
+                        ".tmp",
+                        appContext.cacheDir
+                    )
+                    val remote = try {
+                        FileInputStream(encryptedSource!!).use { source ->
+                            FileOutputStream(destinationCopy).use { output ->
+                                source.copyTo(output)
+                                output.fd.sync()
+                            }
+                        }
+                        check(destinationCopy.length() == encryptedSource!!.length()) {
+                            "The encrypted destination copy is incomplete."
+                        }
+                        val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
+                        onProgress("Uploading encrypted copy to " + account.displayName + "…")
+                        client.uploadEncryptedDocument(channelId, destinationCopy, opaqueName)
+                    } finally {
+                        destinationCopy.delete()
+                    }
+
+                    check(remote.chatId == channelId && remote.sizeBytes == encryptedSource!!.length()) {
+                        "Telegram upload verification did not match the encrypted source."
+                    }
+                    check(remote.remoteFileId.isNotBlank() && remote.messageId > 0L) {
+                        "Telegram did not return a verified remote file reference."
+                    }
+                    TelegramCloudUploadResult(
                         accountId = account.id,
                         accountName = account.displayName,
                         success = true,
-                        message = "Added to Private Vault and encrypted copy uploaded and verified."
+                        message = "Encrypted copy uploaded and verified. The original phone file was not changed."
                     )
-                    account.id in uploadResult.failedDestinationIds -> TelegramCloudUploadResult(
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    TelegramCloudUploadResult(
                         accountId = account.id,
                         accountName = account.displayName,
                         success = false,
-                        message = "File is safely stored in Private Vault on this device, but the Telegram upload failed."
-                    )
-                    else -> TelegramCloudUploadResult(
-                        accountId = account.id,
-                        accountName = account.displayName,
-                        success = false,
-                        message = "File is safely stored in Private Vault on this device, but this destination was not completed."
+                        message = error.message ?: "Upload failed."
                     )
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } finally {
+            encryptedSource?.delete()
             password.fill('\u0000')
-        }
-    }
-
-    private fun folderForMimeType(mimeType: String?): String {
-        val mime = mimeType?.lowercase(Locale.ROOT).orEmpty()
-        return when {
-            mime.startsWith("image/") -> "Pictures"
-            mime.startsWith("video/") -> "Videos"
-            mime.startsWith("audio/") -> "Audio"
-            else -> "Files"
         }
     }
 }
