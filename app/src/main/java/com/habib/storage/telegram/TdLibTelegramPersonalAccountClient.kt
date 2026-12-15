@@ -264,6 +264,7 @@ class TdLibTelegramPersonalAccountClient(
         val supergroup = sendRequest(TdApi.GetSupergroup(channelType.supergroupId)) as? TdApi.Supergroup
             ?: error("Telegram could not verify the Vault channel privacy settings.")
         val usernames = supergroup.usernames
+            ?: error("Telegram did not return the channel username privacy settings.")
         check(
             usernames.activeUsernames.isEmpty() &&
                 usernames.editableUsername.isBlank() &&
