@@ -3,6 +3,8 @@ package com.habib.storage.cloud
 import android.content.Context
 import com.habib.storage.telegram.TdLibTelegramPersonalAccountClient
 import com.habib.storage.telegram.TelegramTdLibSessionRegistry
+import com.habib.storage.telegram.TelegramApiCredentials
+import com.habib.storage.telegram.TelegramSessionLocation
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultDestinationCopy
 import com.habib.storage.vault.VaultRemoteCopyStatus
@@ -59,9 +61,19 @@ fun interface TelegramTdLibClientResolver {
 }
 
 /** Resolves the process-wide TDLib session kept alive across screen navigation. */
-class RegisteredTelegramTdLibClientResolver : TelegramTdLibClientResolver {
-    override fun resolve(accountId: String): TdLibTelegramPersonalAccountClient? =
-        TelegramTdLibSessionRegistry.get(accountId)
+class RegisteredTelegramTdLibClientResolver(
+    private val context: Context
+) : TelegramTdLibClientResolver {
+    override fun resolve(accountId: String): TdLibTelegramPersonalAccountClient {
+        val client = TelegramTdLibSessionRegistry.getOrCreate(context.applicationContext, accountId)
+        runBlocking(Dispatchers.IO) {
+            client.start(
+                TelegramApiCredentials.fromBuildConfig(),
+                TelegramSessionLocation.forAccount(accountId)
+            )
+        }
+        return client
+    }
 }
 
 /**
@@ -97,6 +109,7 @@ class TelegramVaultUploadProvider(
             ?: error("Telegram session is not active. Reopen the Telegram account and retry.")
 
         val channelId = channels.getChannelId(account.id) ?: runBlocking(Dispatchers.IO) {
+            client.awaitReady()
             client.createPrivateVaultChannel()
         }.also { channels.saveChannelId(account.id, it) }
 
@@ -112,6 +125,7 @@ class TelegramVaultUploadProvider(
 
             val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
             val uploaded = runBlocking(Dispatchers.IO) {
+                client.awaitReady()
                 client.uploadEncryptedDocument(channelId, temporary, opaqueName)
             }
             check(uploaded.chatId == channelId)
