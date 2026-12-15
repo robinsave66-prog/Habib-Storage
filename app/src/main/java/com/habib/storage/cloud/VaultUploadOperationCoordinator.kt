@@ -211,17 +211,6 @@ class VaultUploadOperationCoordinator(
             val latest = catalog.load(vaultPassphrase.copyOf())
             val latestFile = latest.files.firstOrNull { it.fileId == fileId }
                 ?: throw IllegalStateException("Vault catalogue entry disappeared.")
-            val selectedReceipts = latestFile.destinations.filter { it.accountId in selectedDestinations }
-            val allVerified = selectedDestinations.all { destination ->
-                selectedReceipts.any {
-                    it.accountId == destination &&
-                        it.status == VaultRemoteCopyStatus.VERIFIED &&
-                        !it.remoteObjectId.isNullOrBlank() &&
-                        it.actualRemoteSizeBytes == latestFile.encryptedObjectSizeBytes &&
-                        it.lastVerifiedAtEpochMillis != null
-                }
-            }
-
             // Remote uploads are copies. The encrypted local Vault object is the
             // authoritative on-device copy and must remain available even after every
             // selected destination has a verified receipt. Never release or unlink it.
