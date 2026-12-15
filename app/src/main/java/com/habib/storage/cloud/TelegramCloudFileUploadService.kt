@@ -115,7 +115,7 @@ class TelegramCloudFileUploadService(context: Context) {
                     try {
                         crypto.encrypt(source, output, encryptionPassword)
                     } finally {
-                        encryptionPassword.fill('\\u0000')
+                        encryptionPassword.fill('\u0000')
                     }
                     output.fd.sync()
                 }
