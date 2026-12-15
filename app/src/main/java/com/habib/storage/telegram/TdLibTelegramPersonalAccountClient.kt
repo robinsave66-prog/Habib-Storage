@@ -236,7 +236,8 @@ class TdLibTelegramPersonalAccountClient(
         ) as? TdApi.Chat ?: error("Telegram did not return the created channel.")
         val channelType = created.type as? TdApi.ChatTypeSupergroup
             ?: error("Telegram created a chat that is not a channel.")
-        check(channelType.isChannel) { "Telegram did not create a private channel." }
+        check(channelType.isChannel) { "Telegram did not create a channel." }
+        requirePrivateChannel(created.id)
         return created.id
     }
 
@@ -256,20 +257,7 @@ class TdLibTelegramPersonalAccountClient(
             "Telegram backup filename must be an opaque generated identifier."
         }
 
-        val chat = sendRequest(TdApi.GetChat(channelId)) as? TdApi.Chat
-            ?: error("Telegram Vault channel was not found.")
-        val channelType = chat.type as? TdApi.ChatTypeSupergroup
-            ?: error("The saved Telegram Vault destination is not a channel.")
-        check(channelType.isChannel) { "The saved Telegram Vault destination is not a channel." }
-        val supergroup = sendRequest(TdApi.GetSupergroup(channelType.supergroupId)) as? TdApi.Supergroup
-            ?: error("Telegram could not verify the Vault channel privacy settings.")
-        val usernames = supergroup.usernames
-            ?: error("Telegram did not return the channel username privacy settings.")
-        check(
-            usernames.activeUsernames.isEmpty() &&
-                usernames.editableUsername.isBlank() &&
-                usernames.collectibleUsernames.isEmpty()
-        ) { "The Habib Storage Vault channel is public. Remove its public username before uploading backups." }
+        requirePrivateChannel(channelId)
 
         val originalName = encryptedFile.name
         val uploadFile = if (originalName == opaqueFileName) encryptedFile else {
@@ -353,6 +341,23 @@ class TdLibTelegramPersonalAccountClient(
             "Downloaded encrypted backup size verification failed."
         }
         return destination.length()
+    }
+
+    private suspend fun requirePrivateChannel(channelId: Long) {
+        val chat = sendRequest(TdApi.GetChat(channelId)) as? TdApi.Chat
+            ?: error("Telegram Vault channel was not found.")
+        val channelType = chat.type as? TdApi.ChatTypeSupergroup
+            ?: error("The saved Telegram Vault destination is not a channel.")
+        check(channelType.isChannel) { "The saved Telegram Vault destination is not a channel." }
+        val supergroup = sendRequest(TdApi.GetSupergroup(channelType.supergroupId)) as? TdApi.Supergroup
+            ?: error("Telegram could not verify the Vault channel privacy settings.")
+        val usernames = supergroup.usernames
+        check(
+            usernames == null ||
+                (usernames.activeUsernames.isEmpty() &&
+                    usernames.editableUsername.isBlank() &&
+                    usernames.collectibleUsernames.isEmpty())
+        ) { "The Habib Storage Vault channel is public. Remove its public username before uploading backups." }
     }
 
     private suspend fun sendRequest(function: TdApi.Function<*>) {
