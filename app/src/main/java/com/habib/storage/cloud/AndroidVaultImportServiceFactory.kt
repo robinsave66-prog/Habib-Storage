@@ -680,6 +680,12 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 account.id,
                 candidate.chatId
             )
+            check(
+                restored.files.size == decoded.files.size &&
+                    restored.recycleBin.size == decoded.recycleBin.size
+            ) {
+                "The selected channel does not match every encrypted Vault manifest reference. No local data was changed."
+            }
 
             EncryptedVaultCatalogStore(
                 catalogFile,
