@@ -118,7 +118,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val jobs = readAll().toMutableList()
         val removed = jobs.removeAll { it.jobId == jobId }
         if (removed) persist(jobs)
-        return removed
+        removed
     }
 
     /** Prevents a foreground upload and recovery worker from sending one job concurrently. */
