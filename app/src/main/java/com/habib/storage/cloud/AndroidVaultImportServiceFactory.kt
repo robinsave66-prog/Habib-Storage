@@ -708,6 +708,20 @@ class AndroidVaultImportServiceFactory(context: Context) {
         }
     }
 
+    /** Finds encrypted Vault manifests in the selected, already-connected Telegram account. */
+    fun discoverTelegramVaultManifests(accountId: String): List<TelegramVaultChannelCandidate> {
+        require(accountId.isNotBlank())
+        val account = SharedPreferencesCloudAccountRepository(appContext).getAccounts().firstOrNull {
+            it.id == accountId && it.provider == CloudProvider.TELEGRAM &&
+                it.enabled && it.connectionState == CloudConnectionState.CONNECTED
+        } ?: throw IllegalStateException("Connect the Telegram account before searching for a Vault.")
+        val client = RegisteredTelegramTdLibClientResolver(appContext).resolve(account.id)
+        return runBlocking(Dispatchers.IO) {
+            client.awaitReady()
+            client.discoverPrivateVaultManifestChannels()
+        }
+    }
+
     fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile
 
     fun hasFakeVault(): Boolean {
