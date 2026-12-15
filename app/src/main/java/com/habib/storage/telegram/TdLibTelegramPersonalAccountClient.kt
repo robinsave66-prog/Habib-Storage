@@ -292,6 +292,9 @@ class TdLibTelegramPersonalAccountClient(
         require(channelId != 0L)
         require(encryptedFile.isFile && encryptedFile.length() > 0L)
         require(!java.nio.file.Files.isSymbolicLink(encryptedFile.toPath()))
+        // Keep the original size before renaming: after rename the caller's File path
+        // no longer exists, so File.length() would incorrectly return zero.
+        val expectedEncryptedSizeBytes = encryptedFile.length()
         require(opaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$"))) {
             "Telegram backup filename must be an opaque generated identifier."
         }
@@ -326,7 +329,7 @@ class TdLibTelegramPersonalAccountClient(
                     val file = content.document.document
                     if (file.remote.isUploadingCompleted) {
                         val actualSize = file.remote.uploadedSize.takeIf { it > 0L } ?: file.size
-                        check(actualSize == encryptedFile.length()) {
+                        check(actualSize == expectedEncryptedSizeBytes) {
                             "Telegram remote file size does not match the encrypted source."
                         }
                         return@withTimeout TelegramRemoteDocument(
