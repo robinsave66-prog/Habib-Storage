@@ -410,7 +410,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
             throw failure
         } finally {
             encryptedTemporary?.delete()
-            vaultPassphrase.fill('\\u0000')
+            vaultPassphrase.fill('\u0000')
         }
     }
 
