@@ -687,14 +687,14 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 "The selected channel does not match every encrypted Vault manifest reference. No local data was changed."
             }
 
+            // Persist the selected destination first. If the catalogue write fails,
+            // retry remains safe because no local Vault data has been published yet.
+            TelegramVaultChannelRepository(appContext).saveChannelId(account.id, candidate.chatId)
             EncryptedVaultCatalogStore(
                 catalogFile,
                 VaultFileCrypto(),
                 uploadsAllowedIfNew = true
             ).save(restored, vaultPassphrase.copyOf())
-
-            // Persist the chosen channel only after the encrypted local catalogue is safely saved.
-            TelegramVaultChannelRepository(appContext).saveChannelId(account.id, candidate.chatId)
             return restored
         } finally {
             plaintextManifest?.fill(0)
