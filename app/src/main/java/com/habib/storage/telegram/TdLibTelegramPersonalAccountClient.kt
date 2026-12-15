@@ -54,7 +54,12 @@ class TdLibTelegramPersonalAccountClient(
         // Keep the critical section synchronous; Kotlin does not allow @Synchronized
         // on suspend functions. No suspension occurs while the session is initialized.
         synchronized(this) {
-            check(tdClient == null) { "This Telegram client already owns an active TDLib session." }
+            if (tdClient != null) {
+                check(apiCredentials == credentials && sessionLocation == location) {
+                    "This Telegram client is already bound to another account session."
+                }
+                return
+            }
             require(location.accountId.isNotBlank())
             apiCredentials = credentials
             sessionLocation = location
