@@ -222,24 +222,10 @@ class VaultUploadOperationCoordinator(
                 }
             }
 
-            var released = false
-            if (allVerified) {
-                val localId = latestFile.localEncryptedObjectId
-                if (!localId.isNullOrBlank()) {
-                    val result = stagedFiles.releaseAfterVerifiedCopies(
-                        localId,
-                        selectedDestinations,
-                        selectedReceipts
-                    )
-                    if (result == VaultEncryptedStagedFileStore.ReleaseResult.DELETED) {
-                        catalog.putFile(
-                            latestFile.copy(localEncryptedObjectId = null),
-                            vaultPassphrase.copyOf()
-                        )
-                        released = true
-                    }
-                }
-            }
+            // Remote uploads are copies. The encrypted local Vault object is the
+            // authoritative on-device copy and must remain available even after every
+            // selected destination has a verified receipt. Never release or unlink it.
+            val released = false
             return VaultUploadOperationResult(
                 selectedDestinationIds = selectedDestinations,
                 verifiedDestinationIds = verified,
