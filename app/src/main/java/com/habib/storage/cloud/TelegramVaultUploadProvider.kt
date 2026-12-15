@@ -6,6 +6,9 @@ import com.habib.storage.telegram.TelegramTdLibSessionRegistry
 import com.habib.storage.telegram.TelegramApiCredentials
 import com.habib.storage.telegram.TelegramSessionLocation
 import com.habib.storage.vault.VaultCatalogFile
+import com.habib.storage.vault.VaultCatalog
+import com.habib.storage.vault.VaultCatalogCodec
+import com.habib.storage.vault.VaultFileCrypto
 import com.habib.storage.vault.VaultDestinationCopy
 import com.habib.storage.vault.VaultRemoteCopyStatus
 import kotlinx.coroutines.Dispatchers
@@ -157,4 +160,101 @@ class TelegramAwareVaultUploadProviderResolver(
 ) : VaultUploadProviderResolver {
     override fun resolve(provider: CloudProvider): VaultUploadProvider? =
         if (provider == CloudProvider.TELEGRAM) telegram else otherProviders[provider]
+}
+
+
+/**
+ * Publishes an account-scoped encrypted catalogue snapshot to that account's private
+ * Telegram Vault channel. The fixed opaque document name is only a locator; all
+ * filenames, folders, file IDs and remote message IDs remain inside Vault encryption.
+ */
+class TelegramVaultManifestPublisher(
+    private val clients: TelegramTdLibClientResolver,
+    private val channels: TelegramVaultChannelRepository,
+    private val cacheDirectory: File,
+    private val crypto: VaultFileCrypto = VaultFileCrypto()
+) {
+    @Synchronized
+    fun publish(
+        catalog: VaultCatalog,
+        account: CloudAccount,
+        vaultPassphrase: CharArray
+    ): TelegramRemoteDocument {
+        try {
+            require(account.provider == CloudProvider.TELEGRAM)
+            require(account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
+                "Telegram account is not connected."
+            }
+            val accountFiles = catalog.files.mapNotNull { file ->
+                val copies = file.destinations.filter {
+                    it.accountId == account.id &&
+                        it.status == VaultRemoteCopyStatus.VERIFIED &&
+                        !it.remoteObjectId.isNullOrBlank() &&
+                        it.actualRemoteSizeBytes == file.encryptedObjectSizeBytes
+                }
+                if (copies.isEmpty()) null else file.copy(
+                    destinations = copies,
+                    localEncryptedObjectId = null
+                )
+            }
+            val accountRecycleBin = catalog.recycleBin.mapNotNull { entry ->
+                val file = entry.file
+                val copies = file.destinations.filter {
+                    it.accountId == account.id &&
+                        it.status == VaultRemoteCopyStatus.VERIFIED &&
+                        !it.remoteObjectId.isNullOrBlank() &&
+                        it.actualRemoteSizeBytes == file.encryptedObjectSizeBytes
+                }
+                if (copies.isEmpty()) null else entry.copy(
+                    file = file.copy(destinations = copies, localEncryptedObjectId = null)
+                )
+            }
+            val snapshot = catalog.copy(files = accountFiles, recycleBin = accountRecycleBin)
+            val plaintext = VaultCatalogCodec.encode(snapshot)
+            val client = clients.resolve(account.id)
+                ?: error("Telegram session is not active. Reopen the Telegram account and retry.")
+            val channelId = channels.getChannelId(account.id) ?: runBlocking(Dispatchers.IO) {
+                client.awaitReady()
+                client.createPrivateVaultChannel()
+            }.also { channels.saveChannelId(account.id, it) }
+
+            check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
+                "Could not prepare temporary encrypted manifest storage."
+            }
+            val temporary = File.createTempFile("hsv-manifest-", ".upload", cacheDirectory)
+            try {
+                FileOutputStream(temporary).use { output ->
+                    crypto.encrypt(
+                        java.io.ByteArrayInputStream(plaintext),
+                        output,
+                        vaultPassphrase.copyOf()
+                    )
+                    output.fd.sync()
+                }
+                val uploaded = runBlocking(Dispatchers.IO) {
+                    client.awaitReady()
+                    client.uploadEncryptedDocument(
+                        channelId,
+                        temporary,
+                        MANIFEST_OPAQUE_FILE_NAME
+                    )
+                }
+                check(uploaded.chatId == channelId)
+                check(uploaded.sizeBytes == temporary.length()) {
+                    "Telegram manifest size verification failed."
+                }
+                return uploaded
+            } finally {
+                temporary.delete()
+                plaintext.fill(0)
+            }
+        } finally {
+            vaultPassphrase.fill(0.toChar())
+        }
+    }
+
+    companion object {
+        /** Reserved opaque locator; it contains no Vault identity or user metadata. */
+        const val MANIFEST_OPAQUE_FILE_NAME = "00000000000000000000000000000000.hsv"
+    }
 }
