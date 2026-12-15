@@ -48,6 +48,11 @@ class TdLibTelegramPersonalAccountClient(
 
     override fun setAuthorizationStateListener(listener: (TelegramAuthorizationState) -> Unit) {
         stateListener = listener
+        // A screen may be reopened while this process-wide TDLib session is already
+        // authorized. Replay the last state so the UI does not remain on "Connecting".
+        lastAuthorizationState?.let { state ->
+            runCatching { listener(state) }
+        }
     }
 
     override suspend fun start(
