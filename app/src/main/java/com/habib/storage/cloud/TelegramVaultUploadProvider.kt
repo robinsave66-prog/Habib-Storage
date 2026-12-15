@@ -2,6 +2,7 @@ package com.habib.storage.cloud
 
 import android.content.Context
 import com.habib.storage.telegram.TdLibTelegramPersonalAccountClient
+import com.habib.storage.telegram.TelegramTdLibSessionRegistry
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultDestinationCopy
 import com.habib.storage.vault.VaultRemoteCopyStatus
@@ -55,6 +56,12 @@ class TelegramVaultChannelRepository(context: Context) {
 /** Resolves the already-authenticated TDLib client owned by a Telegram account session. */
 fun interface TelegramTdLibClientResolver {
     fun resolve(accountId: String): TdLibTelegramPersonalAccountClient?
+}
+
+/** Resolves the process-wide TDLib session kept alive across screen navigation. */
+class RegisteredTelegramTdLibClientResolver : TelegramTdLibClientResolver {
+    override fun resolve(accountId: String): TdLibTelegramPersonalAccountClient? =
+        TelegramTdLibSessionRegistry.get(accountId)
 }
 
 /**
