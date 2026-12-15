@@ -63,7 +63,7 @@ class VaultEncryptedStagedFileStoreTest {
 
             assertEquals(plaintext.size.toLong(), stored.originalSizeBytes)
             assertEquals(encryptedBytes.size.toLong(), stored.encryptedSizeBytes)
-            assertTrue(password.all { it == '\\u0000' })
+            assertTrue(password.all { it == '\u0000' })
             assertArrayEquals(encryptedBytes, File(directory, "${stored.objectId}.vault").readBytes())
 
             val restored = ByteArrayOutputStream()
