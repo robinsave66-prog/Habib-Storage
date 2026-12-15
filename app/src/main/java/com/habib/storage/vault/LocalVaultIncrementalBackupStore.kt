@@ -546,8 +546,8 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             return RecoveryPair(envelope, auth)
         } finally {
             passwordBytes.fill(0)
-            passphrase.fill('\\u0000')
-            recoveryCode.fill('\\u0000')
+            passphrase.fill('\u0000')
+            recoveryCode.fill('\u0000')
             envelopeFile.delete()
             authFile.delete()
         }
