@@ -168,26 +168,28 @@ class AndroidVaultImportServiceFactory(context: Context) {
         // The Keystore credential is refreshed only after the on-device Vault migration commits.
         val backupPassword = newPassphrase.copyOf()
         try {
-            OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
-        } finally {
-            currentPassphrase.fill('\u0000')
-        }
-
-        return try {
-            val configuration = LocalVaultBackupConfiguration(appContext)
-            if (!configuration.isConfigured()) {
-                "Automatic local backup is not configured. Choose a phone-local Internal storage or SD card folder to enable it."
-            } else {
-                configuration.updateVaultPasswordAfterRotation(backupPassword)
-                LocalVaultBackupScheduler.enqueue(appContext)
-                null
+            try {
+                OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
+            } finally {
+                currentPassphrase.fill('\\u0000')
             }
-        } catch (failure: Exception) {
-            val warning = "Vault password changed, but local backup refresh failed. Keep the app data and reconfigure/repair local backup before relying on recovery. ${failure.message ?: "Unknown backup error."}"
-            runCatching { LocalVaultBackupStatus(appContext).markFailure(warning) }
-            warning
+
+            return try {
+                val configuration = LocalVaultBackupConfiguration(appContext)
+                if (!configuration.isConfigured()) {
+                    "Automatic local backup is not configured. Choose a phone-local Internal storage or SD card folder to enable it."
+                } else {
+                    configuration.updateVaultPasswordAfterRotation(backupPassword)
+                    LocalVaultBackupScheduler.enqueue(appContext)
+                    null
+                }
+            } catch (failure: Exception) {
+                val warning = "Vault password changed, but local backup refresh failed. Keep the app data and reconfigure/repair local backup before relying on recovery. ${failure.message ?: "Unknown backup error."}"
+                runCatching { LocalVaultBackupStatus(appContext).markFailure(warning) }
+                warning
+            }
         } finally {
-            backupPassword.fill('\u0000')
+            backupPassword.fill('\\u0000')
         }
     }
 
