@@ -336,6 +336,91 @@ class TdLibTelegramPersonalAccountClient(
     }
 
     /**
+     * Finds private Telegram channels that contain the opaque encrypted Cloud
+     * password verifier marker. This allows a newly connected device to locate
+     * a Cloud channel without relying on a locally saved channel ID.
+     */
+    suspend fun discoverPrivateCloudPasswordVerifierChannels(): List<TelegramCloudPasswordVerifierCandidate> {
+        awaitReady()
+        val chatIds = linkedSetOf<Long>()
+        discoveredChatIds.clear()
+        listOf<TdApi.ChatList>(TdApi.ChatListMain(), TdApi.ChatListArchive()).forEach { list ->
+            val firstPage = sendRequest(TdApi.GetChats(list, 1000)) as? TdApi.Chats
+                ?: error("Telegram did not return the chat list.")
+            chatIds.addAll(firstPage.chatIds.toList())
+            var loadPages = 0
+            while (loadMoreChatsOrFinish(list)) {
+                loadPages += 1
+                check(loadPages <= 10_000) {
+                    "Telegram chat discovery exceeded the safety page limit."
+                }
+            }
+            synchronized(discoveredChatIds) { chatIds.addAll(discoveredChatIds) }
+        }
+
+        val candidates = mutableListOf<TelegramCloudPasswordVerifierCandidate>()
+        for (chatId in chatIds) {
+            val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
+            val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
+            if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) continue
+
+            var fromMessageId = 0L
+            var marker: TdApi.Message? = null
+            while (marker == null) {
+                val history = sendRequest(
+                    TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
+                ) as? TdApi.Messages ?: break
+                if (history.messages.isEmpty()) break
+                marker = history.messages.firstOrNull { message ->
+                    val document = (message.content as? TdApi.MessageDocument)?.document
+                    document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
+                }
+                if (marker != null) break
+                val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
+                if (oldestMessageId <= 0L ||
+                    (fromMessageId != 0L && oldestMessageId >= fromMessageId)) break
+                fromMessageId = oldestMessageId
+            }
+
+            val found = marker ?: continue
+            val document = (found.content as TdApi.MessageDocument).document
+            if (document.document.size !in 1L..(128L * 1024L)) continue
+            candidates += TelegramCloudPasswordVerifierCandidate(
+                chatId = chatId,
+                title = chat.title,
+                verifierMessageId = found.id,
+                encryptedVerifierSizeBytes = document.document.size
+            )
+        }
+        return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
+    }
+
+    /** Revalidates a discovered Cloud verifier marker before it is downloaded. */
+    suspend fun verifyPrivateCloudPasswordVerifierCandidate(
+        candidate: TelegramCloudPasswordVerifierCandidate
+    ) {
+        awaitReady()
+        require(candidate.chatId != 0L && candidate.verifierMessageId > 0L)
+        requirePrivateChannel(candidate.chatId)
+        val message = sendRequest(
+            TdApi.GetMessage(candidate.chatId, candidate.verifierMessageId)
+        ) as? TdApi.Message
+            ?: error("The selected Telegram Cloud password marker no longer exists.")
+        val document = (message.content as? TdApi.MessageDocument)?.document
+            ?: error("The selected Telegram message is not a document.")
+        check(document.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME) {
+            "The selected Telegram message is not a Habib Storage Cloud password marker."
+        }
+        check(document.document.size == candidate.encryptedVerifierSizeBytes &&
+            candidate.encryptedVerifierSizeBytes in 1L..(128L * 1024L)) {
+            "The selected Telegram Cloud password marker changed after discovery."
+        }
+        check(document.document.remote.isUploadingCompleted) {
+            "The selected Telegram Cloud password marker is not fully uploaded."
+        }
+    }
+
+    /**
      * Loads another page from TDLib. A 404 specifically means all chats in this
      * list are loaded; every other TDLib error remains a real discovery failure.
      */
