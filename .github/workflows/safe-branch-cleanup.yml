@@ -12,7 +12,7 @@ on:
           - delete
         default: delete
       additional_branches:
-        description: "Optional: exact extra branch names to delete, one per line (only after reviewing)"
+        description: "Optional: exact extra branch names to delete; spaces, commas, tabs, or new lines are accepted"
         required: false
         type: string
 
@@ -82,10 +82,13 @@ jobs:
             fi
           done < <(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin)
 
-          # Optional manual additions are exact branch names supplied by the user.
-          # They are still blocked if protected, missing, or used by an open PR.
-          while IFS= read -r branch; do
-            branch="${branch//$'\\r'/}"
+          # Accept branch names separated by any whitespace or commas. Branch
+          # names themselves cannot contain whitespace, so pasted single-line
+          # or multi-line lists are parsed into the same exact-name tokens.
+          extra_input="$(printf '%s' "$EXTRA_BRANCHES" | tr ',[:space:]' ' ')"
+          read -r -a extra_branch_list <<< "$extra_input"
+
+          for branch in "${extra_branch_list[@]}"; do
             [[ -z "$branch" ]] && continue
             if is_protected "$branch"; then
               echo "BLOCKED protected branch: $branch"
@@ -103,7 +106,7 @@ jobs:
               targets+=("$branch")
               seen["$branch"]=1
             fi
-          done <<< "${EXTRA_BRANCHES:-}"
+          done
 
           echo ""
           echo "Action: $CLEANUP_ACTION"
