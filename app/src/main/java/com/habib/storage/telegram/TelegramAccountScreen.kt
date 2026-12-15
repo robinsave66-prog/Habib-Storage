@@ -24,8 +24,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.graphics.Bitmap
-import org.json.JSONArray
-import org.json.JSONObject
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
@@ -80,33 +78,17 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     var recoverySearchComplete by remember(accountId) { mutableStateOf(false) }
     var recoverySearchInProgress by remember(accountId) { mutableStateOf(false) }
 
-    val recoveryPreferences = remember(context) {
-        context.applicationContext.getSharedPreferences("telegram_vault_recovery_v1", android.content.Context.MODE_PRIVATE)
-    }
-    val recoveryCompleteKey = remember(accountId) { "scan_complete_$accountId" }
-    val recoveryCandidatesKey = remember(accountId) { "pending_candidates_$accountId" }
+    val recoveryStateStore = remember(context) { TelegramVaultRecoveryStateStore(context) }
 
     LaunchedEffect(client, accountId) {
-        val savedCandidates = withContext(Dispatchers.IO) {
-            runCatching {
-                val array = JSONArray(recoveryPreferences.getString(recoveryCandidatesKey, "[]"))
-                buildList {
-                    for (index in 0 until array.length()) {
-                        val item = array.getJSONObject(index)
-                        add(
-                            TelegramVaultChannelCandidate(
-                                chatId = item.getLong("chatId"),
-                                title = item.getString("title"),
-                                manifestMessageId = item.getLong("messageId"),
-                                encryptedManifestSizeBytes = item.getLong("size")
-                            )
-                        )
-                    }
-                }
-            }.getOrDefault(emptyList())
+        val savedState = withContext(Dispatchers.IO) {
+            runCatching { recoveryStateStore.load(accountId) }.getOrElse {
+                error = it.message ?: "Could not read the encrypted Telegram recovery state."
+                TelegramVaultRecoveryState()
+            }
         }
-        recoveryCandidates = savedCandidates
-        recoverySearchComplete = recoveryPreferences.getBoolean(recoveryCompleteKey, false)
+        recoveryCandidates = savedState.candidates
+        recoverySearchComplete = savedState.searchComplete
         client.setAuthorizationStateListener { next ->
             Handler(Looper.getMainLooper()).post { authState = next }
         }
@@ -137,23 +119,12 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                         val found = withContext(Dispatchers.IO) {
                             client.discoverPrivateVaultManifestChannels()
                         }
-                        val encoded = JSONArray().apply {
-                            found.forEach { candidate ->
-                                put(
-                                    JSONObject()
-                                        .put("chatId", candidate.chatId)
-                                        .put("title", candidate.title)
-                                        .put("messageId", candidate.manifestMessageId)
-                                        .put("size", candidate.encryptedManifestSizeBytes)
-                                )
-                            }
-                        }.toString()
-                        check(
-                            recoveryPreferences.edit()
-                                .putString(recoveryCandidatesKey, encoded)
-                                .putBoolean(recoveryCompleteKey, true)
-                                .commit()
-                        ) { "Could not save the Telegram Vault recovery check result." }
+                        withContext(Dispatchers.IO) {
+                            recoveryStateStore.save(
+                                accountId,
+                                TelegramVaultRecoveryState(searchComplete = true, candidates = found)
+                            )
+                        }
                         recoveryCandidates = found
                         recoverySearchComplete = true
                         recoveryMessage = if (found.isEmpty()) {
@@ -321,12 +292,12 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                                                     AndroidVaultImportServiceFactory(context)
                                                         .restoreTelegramVaultManifest(accountId, candidate, secret)
                                                 }
-                                                check(
-                                                    recoveryPreferences.edit()
-                                                        .putString(recoveryCandidatesKey, "[]")
-                                                        .putBoolean(recoveryCompleteKey, true)
-                                                        .commit()
-                                                ) { "Vault was restored, but the recovery status could not be saved." }
+                                                withContext(Dispatchers.IO) {
+                                                    recoveryStateStore.save(
+                                                        accountId,
+                                                        TelegramVaultRecoveryState(searchComplete = true, candidates = emptyList())
+                                                    )
+                                                }
                                                 recoveryCandidates = emptyList()
                                                 recoveryMessage = "Vault recovery completed. Return to Habib Storage and unlock the restored Vault."
                                             }
