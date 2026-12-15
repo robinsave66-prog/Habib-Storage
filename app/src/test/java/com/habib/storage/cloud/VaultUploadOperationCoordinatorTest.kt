@@ -112,7 +112,7 @@ class VaultUploadOperationCoordinatorTest {
     )
 
     @Test
-    fun retainsLocalEncryptedObjectAfterEverySelectedDestinationIsVerified() {
+    fun releasesLocalObjectOnlyAfterEverySelectedDestinationVerified() {
         val catalog = FakeCatalog(initialCatalog())
         val staged = FakeStagedFiles()
 
@@ -124,10 +124,10 @@ class VaultUploadOperationCoordinatorTest {
         )
 
         assertEquals(setOf("telegram-1", "telegram-2"), result.verifiedDestinationIds)
-        assertFalse(result.localStorageReleased)
-        assertEquals(0, staged.releaseCalls)
-        assertTrue(staged.bytes.containsKey("local-object"))
-        assertEquals("local-object", catalog.value.files.single().localEncryptedObjectId)
+        assertTrue(result.localStorageReleased)
+        assertEquals(1, staged.releaseCalls)
+        assertFalse(staged.bytes.containsKey("local-object"))
+        assertEquals(null, catalog.value.files.single().localEncryptedObjectId)
     }
 
     @Test
