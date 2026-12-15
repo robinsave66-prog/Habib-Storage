@@ -301,6 +301,25 @@ class TdLibTelegramPersonalAccountClient(
         return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
     }
 
+    /** Revalidates a selected recovery candidate immediately before downloading it. */
+    suspend fun verifyPrivateVaultManifestCandidate(candidate: TelegramVaultChannelCandidate) {
+        awaitReady()
+        require(candidate.chatId != 0L && candidate.manifestMessageId > 0L)
+        requirePrivateChannel(candidate.chatId)
+        val message = sendRequest(
+            TdApi.GetMessage(candidate.chatId, candidate.manifestMessageId)
+        ) as? TdApi.Message ?: error("The selected Telegram Vault manifest message no longer exists.")
+        val content = message.content as? TdApi.MessageDocument
+            ?: error("The selected Telegram message is not a document.")
+        check(content.document.fileName == TelegramVaultManifestLocator.OPAQUE_FILE_NAME) {
+            "The selected Telegram message is not a Habib Storage encrypted manifest."
+        }
+        check(content.document.document.size == candidate.encryptedManifestSizeBytes &&
+            candidate.encryptedManifestSizeBytes > 0L) {
+            "The selected Telegram manifest changed after channel discovery."
+        }
+    }
+
     /** Creates a Telegram channel with no public username; TDLib creates it as private. */
     suspend fun createPrivateVaultChannel(
         title: String = "Habib Storage Vault",
