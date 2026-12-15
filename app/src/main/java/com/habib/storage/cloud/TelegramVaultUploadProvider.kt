@@ -185,31 +185,7 @@ class TelegramVaultManifestPublisher(
             require(account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
                 "Telegram account is not connected."
             }
-            val accountFiles = catalog.files.mapNotNull { file ->
-                val copies = file.destinations.filter {
-                    it.accountId == account.id &&
-                        it.status == VaultRemoteCopyStatus.VERIFIED &&
-                        !it.remoteObjectId.isNullOrBlank() &&
-                        it.actualRemoteSizeBytes == file.encryptedObjectSizeBytes
-                }
-                if (copies.isEmpty()) null else file.copy(
-                    destinations = copies,
-                    localEncryptedObjectId = null
-                )
-            }
-            val accountRecycleBin = catalog.recycleBin.mapNotNull { entry ->
-                val file = entry.file
-                val copies = file.destinations.filter {
-                    it.accountId == account.id &&
-                        it.status == VaultRemoteCopyStatus.VERIFIED &&
-                        !it.remoteObjectId.isNullOrBlank() &&
-                        it.actualRemoteSizeBytes == file.encryptedObjectSizeBytes
-                }
-                if (copies.isEmpty()) null else entry.copy(
-                    file = file.copy(destinations = copies, localEncryptedObjectId = null)
-                )
-            }
-            val snapshot = catalog.copy(files = accountFiles, recycleBin = accountRecycleBin)
+            val snapshot = TelegramVaultManifestSnapshot.forAccount(catalog, account.id)
             val plaintext = VaultCatalogCodec.encode(snapshot)
             val client = clients.resolve(account.id)
                 ?: error("Telegram session is not active. Reopen the Telegram account and retry.")
@@ -256,5 +232,31 @@ class TelegramVaultManifestPublisher(
     companion object {
         /** Reserved opaque locator; it contains no Vault identity or user metadata. */
         const val MANIFEST_OPAQUE_FILE_NAME = "00000000000000000000000000000000.hsv"
+    }
+}
+
+
+/** Builds a recovery snapshot containing only verified replicas for one Telegram account. */
+internal object TelegramVaultManifestSnapshot {
+    fun forAccount(catalog: VaultCatalog, accountId: String): VaultCatalog {
+        require(accountId.isNotBlank())
+        fun eligible(file: VaultCatalogFile): VaultCatalogFile? {
+            val copies = file.destinations.filter {
+                it.accountId == accountId &&
+                    it.status == VaultRemoteCopyStatus.VERIFIED &&
+                    !it.remoteObjectId.isNullOrBlank() &&
+                    it.actualRemoteSizeBytes == file.encryptedObjectSizeBytes
+            }
+            return if (copies.isEmpty()) null else file.copy(
+                destinations = copies,
+                localEncryptedObjectId = null
+            )
+        }
+        return catalog.copy(
+            files = catalog.files.mapNotNull(::eligible),
+            recycleBin = catalog.recycleBin.mapNotNull { entry ->
+                eligible(entry.file)?.let { entry.copy(file = it) }
+            }
+        )
     }
 }
