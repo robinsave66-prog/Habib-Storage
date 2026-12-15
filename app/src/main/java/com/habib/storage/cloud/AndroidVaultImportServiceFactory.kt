@@ -304,12 +304,24 @@ class AndroidVaultImportServiceFactory(context: Context) {
             automaticDestinationIdsProvider = BackupDestinationRepository(appContext)::getSelectedAccountIds,
             providers = TelegramAwareVaultUploadProviderResolver(provider)
         )
-        return coordinator.execute(
-            fileId = fileId,
-            mode = VaultUploadOperationMode.MANUAL,
-            manualDestinationIds = destinationAccountIds,
-            vaultPassphrase = vaultPassphrase
-        )
+        try {
+            val result = coordinator.execute(
+                fileId = fileId,
+                mode = VaultUploadOperationMode.MANUAL,
+                manualDestinationIds = destinationAccountIds,
+                vaultPassphrase = vaultPassphrase.copyOf()
+            )
+            if (result.verifiedDestinationIds.isNotEmpty()) {
+                val latestCatalog = EncryptedVaultCatalogStore(
+                    File(root, CATALOG_FILE),
+                    crypto
+                ).load(vaultPassphrase.copyOf())
+                publishTelegramManifestsForCatalog(latestCatalog, vaultPassphrase)
+            }
+            return result
+        } finally {
+            vaultPassphrase.fill(0.toChar())
+        }
     }
 
     /**
