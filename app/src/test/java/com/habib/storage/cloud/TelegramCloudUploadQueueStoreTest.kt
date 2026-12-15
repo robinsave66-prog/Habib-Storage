@@ -107,4 +107,92 @@ class TelegramCloudUploadQueueStoreTest {
         assertTrue(file.exists())
         assertTrue(store.getAll().isEmpty())
     }
+
+    @Test
+    fun onlyOneStoreInstanceCanClaimAnUnexpiredLease() {
+        val file = stagedFile()
+        val first = TelegramCloudUploadQueueStore(context)
+        val second = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        first.save(queued)
+
+        val claimed = first.claim(queued.jobId, "foreground-a", 500L, 1_000L)
+        assertEquals("foreground-a", claimed?.leaseOwner)
+        assertEquals(1_500L, claimed?.leaseExpiresAtEpochMillis)
+        assertEquals(null, second.claim(queued.jobId, "worker-b", 500L, 1_200L))
+        assertEquals("foreground-a", second.get(queued.jobId)?.leaseOwner)
+    }
+
+    @Test
+    fun expiredLeaseCanBeClaimedByRecoveryWorker() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        store.save(queued)
+        store.claim(queued.jobId, "foreground-a", 500L, 1_000L)
+
+        val recovered = TelegramCloudUploadQueueStore(context)
+            .claim(queued.jobId, "worker-b", 500L, 1_500L)
+
+        assertEquals("worker-b", recovered?.leaseOwner)
+        assertEquals(2_000L, recovered?.leaseExpiresAtEpochMillis)
+    }
+
+    @Test
+    fun onlyLeaseOwnerCanRenewOrReleaseLease() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        store.save(queued)
+        store.claim(queued.jobId, "worker-a", 500L, 1_000L)
+
+        assertEquals(null, store.renewLease(queued.jobId, "worker-b", 500L, 1_100L))
+        assertFalse(store.release(queued.jobId, "worker-b"))
+        val renewed = store.renewLease(queued.jobId, "worker-a", 700L, 1_100L)
+        assertEquals(1_800L, renewed?.leaseExpiresAtEpochMillis)
+        assertTrue(store.release(queued.jobId, "worker-a"))
+        assertEquals(null, store.get(queued.jobId)?.leaseOwner)
+        assertEquals(null, store.get(queued.jobId)?.leaseExpiresAtEpochMillis)
+    }
+
+    @Test
+    fun verifiedAndCancelledJobsCannotBeClaimed() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val verified = job(file).copy(state = TelegramCloudUploadJobState.VERIFIED)
+        store.save(verified)
+        assertEquals(null, store.claim(verified.jobId, "worker", 500L, 1_000L))
+
+        val cancelledFile = stagedFile("fedcba9876543210fedcba9876543210.hsv")
+        val cancelled = job(cancelledFile).copy(state = TelegramCloudUploadJobState.CANCELLED)
+        store.save(cancelled)
+        assertEquals(null, store.claim(cancelled.jobId, "worker", 500L, 1_000L))
+    }
+
+    @Test
+    fun legacyQueueRecordsWithoutLeaseFieldsRemainReadable() {
+        val file = stagedFile()
+        val queued = job(file)
+        val legacyRecord = org.json.JSONObject().apply {
+            put("jobId", queued.jobId)
+            put("accountId", queued.accountId)
+            put("channelId", queued.channelId)
+            put("opaqueFileName", queued.opaqueFileName)
+            put("stagingPath", queued.stagingPath)
+            put("expectedSizeBytes", queued.expectedSizeBytes)
+            put("messageId", org.json.JSONObject.NULL)
+            put("uploadedBytes", 0L)
+            put("state", TelegramCloudUploadJobState.QUEUED.name)
+            put("lastError", org.json.JSONObject.NULL)
+            put("createdAtEpochMillis", queued.createdAtEpochMillis)
+            put("updatedAtEpochMillis", queued.updatedAtEpochMillis)
+        }
+        context.getSharedPreferences("telegram_cloud_upload_queue_v1", Context.MODE_PRIVATE)
+            .edit().putString("jobs_v1", org.json.JSONArray().put(legacyRecord).toString()).commit()
+
+        val restored = TelegramCloudUploadQueueStore(context).get(queued.jobId)
+        assertEquals(queued.jobId, restored?.jobId)
+        assertEquals(null, restored?.leaseOwner)
+        assertEquals(null, restored?.leaseExpiresAtEpochMillis)
+    }
 }
