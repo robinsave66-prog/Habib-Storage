@@ -24,6 +24,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.graphics.Bitmap
+import org.json.JSONArray
+import org.json.JSONObject
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
@@ -75,8 +77,36 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     var recoveryCandidates by remember(accountId) { mutableStateOf<List<TelegramVaultChannelCandidate>>(emptyList()) }
     var recoveryPassword by remember(accountId) { mutableStateOf("") }
     var recoveryMessage by remember(accountId) { mutableStateOf<String?>(null) }
+    var recoverySearchComplete by remember(accountId) { mutableStateOf(false) }
+    var recoverySearchInProgress by remember(accountId) { mutableStateOf(false) }
 
-    LaunchedEffect(client) {
+    val recoveryPreferences = remember(context) {
+        context.applicationContext.getSharedPreferences("telegram_vault_recovery_v1", android.content.Context.MODE_PRIVATE)
+    }
+    val recoveryCompleteKey = remember(accountId) { "scan_complete_$accountId" }
+    val recoveryCandidatesKey = remember(accountId) { "pending_candidates_$accountId" }
+
+    LaunchedEffect(client, accountId) {
+        val savedCandidates = withContext(Dispatchers.IO) {
+            runCatching {
+                val array = JSONArray(recoveryPreferences.getString(recoveryCandidatesKey, "[]"))
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.getJSONObject(index)
+                        add(
+                            TelegramVaultChannelCandidate(
+                                chatId = item.getLong("chatId"),
+                                title = item.getString("title"),
+                                manifestMessageId = item.getLong("messageId"),
+                                encryptedManifestSizeBytes = item.getLong("size")
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+        recoveryCandidates = savedCandidates
+        recoverySearchComplete = recoveryPreferences.getBoolean(recoveryCompleteKey, false)
         client.setAuthorizationStateListener { next ->
             Handler(Looper.getMainLooper()).post { authState = next }
         }
@@ -100,6 +130,47 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                 if (latest != null) repository.saveAccount(
                     latest.copy(connectionState = CloudConnectionState.CONNECTED, connectedAtEpochMillis = System.currentTimeMillis())
                 )
+                if (!recoverySearchComplete && !recoverySearchInProgress) {
+                    recoverySearchInProgress = true
+                    recoveryMessage = "Checking this Telegram account for an existing encrypted Habib Storage Vault backup…"
+                    try {
+                        val found = withContext(Dispatchers.IO) {
+                            client.discoverPrivateVaultManifestChannels()
+                        }
+                        val encoded = JSONArray().apply {
+                            found.forEach { candidate ->
+                                put(
+                                    JSONObject()
+                                        .put("chatId", candidate.chatId)
+                                        .put("title", candidate.title)
+                                        .put("messageId", candidate.manifestMessageId)
+                                        .put("size", candidate.encryptedManifestSizeBytes)
+                                )
+                            }
+                        }.toString()
+                        check(
+                            recoveryPreferences.edit()
+                                .putString(recoveryCandidatesKey, encoded)
+                                .putBoolean(recoveryCompleteKey, true)
+                                .commit()
+                        ) { "Could not save the Telegram Vault recovery check result." }
+                        recoveryCandidates = found
+                        recoverySearchComplete = true
+                        recoveryMessage = if (found.isEmpty()) {
+                            "No previous Vault backup was found in this Telegram account. This first check is saved; reconnecting this account will not search again."
+                        } else {
+                            "Found ${found.size} encrypted Vault backup(s). Your recovery choices are saved on this device; you can restore later with the original Vault password."
+                        }
+                    } catch (failure: Exception) {
+                        recoveryMessage = "Could not complete the first Vault backup check: ${failure.message ?: "Telegram search failed"}. It will retry the next time this account is connected."
+                    } finally {
+                        recoverySearchInProgress = false
+                    }
+                } else if (recoverySearchComplete && recoveryCandidates.isNotEmpty()) {
+                    recoveryMessage = "A previously found Vault backup is waiting. It was not searched again."
+                } else if (recoverySearchComplete) {
+                    recoveryMessage = "This Telegram account has already been checked for an old Vault backup. No new search is needed."
+                }
             }
             TelegramAuthorizationState.LoggingOut, TelegramAuthorizationState.WaitingForPhoneNumber -> {
                 val latest = repository.getAccounts().firstOrNull { it.id == accountId }
@@ -220,24 +291,13 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                 }
                 TelegramAuthorizationState.Ready -> {
                     Text("Your Telegram account is connected and its TDLib session is saved on this device.")
-                    Text("Recover an existing Vault from a private Telegram channel. Only encrypted manifest files are searched; channel titles are not treated as proof.")
-                    OutlinedButton(
-                        onClick = {
-                            perform {
-                                recoveryCandidates = withContext(Dispatchers.IO) {
-                                    client.discoverPrivateVaultManifestChannels()
-                                }
-                                recoveryMessage = if (recoveryCandidates.isEmpty()) {
-                                    "No private channel with a Habib Storage encrypted manifest was found."
-                                } else {
-                                    "Found ${recoveryCandidates.size} possible encrypted Vault backup channel(s)."
-                                }
-                            }
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Find Existing Vault Backup") }
-
+                    Text("When this account connects for the first time, Habib Storage automatically checks its private channels for an encrypted Vault backup. Other Telegram accounts do not need to be connected.")
+                    if (recoverySearchInProgress) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text("  Checking for an existing Vault backup…", fontSize = 12.sp)
+                        }
+                    }
                     if (recoveryCandidates.isNotEmpty()) {
                         OutlinedTextField(
                             value = recoveryPassword,
@@ -261,6 +321,12 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                                                     AndroidVaultImportServiceFactory(context)
                                                         .restoreTelegramVaultManifest(accountId, candidate, secret)
                                                 }
+                                                check(
+                                                    recoveryPreferences.edit()
+                                                        .putString(recoveryCandidatesKey, "[]")
+                                                        .putBoolean(recoveryCompleteKey, true)
+                                                        .commit()
+                                                ) { "Vault was restored, but the recovery status could not be saved." }
                                                 recoveryCandidates = emptyList()
                                                 recoveryMessage = "Vault recovery completed. Return to Habib Storage and unlock the restored Vault."
                                             }
