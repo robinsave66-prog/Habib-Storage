@@ -232,6 +232,44 @@ class AndroidVaultImportServiceFactory(context: Context) {
         }
     }
 
+    /**
+     * Manually uploads one Original Vault encrypted object to the selected Telegram
+     * private-channel destinations. The coordinator releases the local encrypted
+     * staging copy only after every selected Telegram copy is verified.
+     */
+    fun uploadFileToTelegram(
+        fileId: String,
+        vaultPassphrase: CharArray,
+        destinationAccountIds: Set<String>
+    ): VaultUploadOperationResult {
+        require(destinationAccountIds.isNotEmpty()) { "Select at least one connected Telegram account." }
+        val root = privateRoot()
+        val crypto = VaultFileCrypto()
+        val provider = TelegramVaultUploadProvider(
+            clients = RegisteredTelegramTdLibClientResolver(appContext),
+            channels = TelegramVaultChannelRepository(appContext),
+            cacheDirectory = appContext.cacheDir
+        )
+        val coordinator = VaultUploadOperationCoordinator(
+            catalog = EncryptedVaultUploadCatalogAccess(
+                EncryptedVaultCatalogStore(File(root, CATALOG_FILE), crypto)
+            ),
+            stagedFiles = EncryptedVaultUploadStagedFiles(
+                VaultEncryptedStagedFileStore(File(root, STAGED_DIRECTORY), crypto)
+            ),
+            accounts = SharedPreferencesCloudAccountRepository(appContext),
+            settingsProvider = BackupSettingsRepository(appContext)::getSettings,
+            automaticDestinationIdsProvider = BackupDestinationRepository(appContext)::getSelectedAccountIds,
+            providers = TelegramAwareVaultUploadProviderResolver(provider)
+        )
+        return coordinator.execute(
+            fileId = fileId,
+            mode = VaultUploadOperationMode.MANUAL,
+            manualDestinationIds = destinationAccountIds,
+            vaultPassphrase = vaultPassphrase
+        )
+    }
+
     fun deleteLocalEncryptedObject(objectId: String, kind: VaultKind = VaultKind.ORIGINAL) {
         VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
             .deleteObject(objectId)
