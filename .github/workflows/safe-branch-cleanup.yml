@@ -1,0 +1,130 @@
+name: Safe Branch Cleanup
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Preview first; choose delete only when ready"
+        required: true
+        type: choice
+        options:
+          - preview
+          - delete
+        default: preview
+      additional_branches:
+        description: "Optional: exact extra branch names to delete, one per line (only after reviewing)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  cleanup:
+    name: Review and safely clean branches
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout all branch history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Preview or delete reviewed branches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLEANUP_ACTION: ${{ inputs.action }}
+          EXTRA_BRANCHES: ${{ inputs.additional_branches }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*' --prune
+          git rev-parse --verify origin/main >/dev/null
+
+          # Never delete these branches: main, the explicitly preserved PR #67
+          # recovery reference, or the unfinished SAF migration/reference work.
+          protected_branches=(
+            "main"
+            "feature/telegram-remote-vault-recovery"
+            "feature/vault-saf-object-adapter"
+            "safety/baseline-main-5f96e48"
+            "test/vault-catalog-legacy-compatibility"
+          )
+
+          is_protected() {
+            local candidate="$1"
+            for protected in "${protected_branches[@]}"; do
+              [[ "$candidate" == "$protected" ]] && return 0
+            done
+            return 1
+          }
+
+          open_pr_heads="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json headRefName --jq '.[].headRefName')"
+
+          declare -a targets=()
+          declare -A seen=()
+
+          # Automatically include only branches whose current commit is already
+          # an ancestor of main. This excludes branches containing unmerged commits.
+          while IFS= read -r branch; do
+            [[ -z "$branch" || "$branch" == "HEAD" ]] && continue
+            is_protected "$branch" && continue
+            if grep -Fxq -- "$branch" <<< "$open_pr_heads"; then
+              echo "SKIP (open PR): $branch"
+              continue
+            fi
+            if git merge-base --is-ancestor "refs/remotes/origin/$branch" origin/main; then
+              targets+=("$branch")
+              seen["$branch"]=1
+            fi
+          done < <(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin)
+
+          # Optional manual additions are exact branch names supplied by the user.
+          # They are still blocked if protected, missing, or used by an open PR.
+          while IFS= read -r branch; do
+            branch="${branch//$'\\r'/}"
+            [[ -z "$branch" ]] && continue
+            if is_protected "$branch"; then
+              echo "BLOCKED protected branch: $branch"
+              exit 1
+            fi
+            if ! git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+              echo "ERROR branch does not exist: $branch"
+              exit 1
+            fi
+            if grep -Fxq -- "$branch" <<< "$open_pr_heads"; then
+              echo "ERROR branch has an open PR: $branch"
+              exit 1
+            fi
+            if [[ -z "${seen[$branch]+x}" ]]; then
+              targets+=("$branch")
+              seen["$branch"]=1
+            fi
+          done <<< "${EXTRA_BRANCHES:-}"
+
+          echo ""
+          echo "Action: $CLEANUP_ACTION"
+          echo "Protected branches: ${protected_branches[*]}"
+          echo "Branches selected (${#targets[@]}):"
+          if (("${#targets[@]}" == 0)); then
+            echo "  (none)"
+          else
+            printf '  - %s\\n' "${targets[@]}"
+          fi
+
+          if [[ "$CLEANUP_ACTION" == "preview" ]]; then
+            echo "Preview only. No branches were deleted."
+            exit 0
+          fi
+
+          if [[ "$CLEANUP_ACTION" != "delete" ]]; then
+            echo "Invalid action."
+            exit 1
+          fi
+
+          for branch in "${targets[@]}"; do
+            echo "Deleting branch: $branch"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch"
+          done
+
+          echo "Cleanup completed. Deleted ${#targets[@]} branch(es)."
