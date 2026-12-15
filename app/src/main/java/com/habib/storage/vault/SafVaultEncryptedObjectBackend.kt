@@ -28,7 +28,12 @@ import java.util.UUID
 internal class SafVaultEncryptedObjectBackend(
     context: Context,
     private val treeUri: Uri,
-    namespace: String
+    namespace: String,
+    private val hasPersistedReadWriteGrant: (ContentResolver, Uri) -> Boolean = { contentResolver, uri ->
+        contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission && it.isWritePermission
+        }
+    }
 ) : VaultEncryptedObjectBackend {
 
     private val resolver: ContentResolver = context.applicationContext.contentResolver
@@ -43,8 +48,7 @@ internal class SafVaultEncryptedObjectBackend(
         }
         namespaceDirectory = namespace
 
-        val permission = resolver.persistedUriPermissions.firstOrNull { it.uri == treeUri }
-        check(permission != null && permission.isReadPermission && permission.isWritePermission) {
+        check(hasPersistedReadWriteGrant(resolver, treeUri)) {
             "Vault folder permission is missing. Select the folder again."
         }
     }
