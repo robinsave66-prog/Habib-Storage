@@ -6,6 +6,7 @@ import com.habib.storage.telegram.TelegramTdLibSessionRegistry
 import com.habib.storage.telegram.TelegramApiCredentials
 import com.habib.storage.telegram.TelegramSessionLocation
 import com.habib.storage.telegram.TelegramRemoteDocument
+import com.habib.storage.telegram.TelegramVaultManifestLocator
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogCodec
@@ -234,7 +235,7 @@ class TelegramVaultManifestPublisher(
 
     companion object {
         /** Reserved opaque locator; it contains no Vault identity or user metadata. */
-        const val MANIFEST_OPAQUE_FILE_NAME = "00000000000000000000000000000000.hsv"
+        const val MANIFEST_OPAQUE_FILE_NAME = TelegramVaultManifestLocator.OPAQUE_FILE_NAME
     }
 }
 
