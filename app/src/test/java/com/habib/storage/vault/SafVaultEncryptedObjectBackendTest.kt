@@ -4,11 +4,12 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.content.pm.ProviderInfo
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.test.core.app.ApplicationProvider
-import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.UUID
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -105,7 +106,7 @@ class SafVaultEncryptedObjectBackendTest {
         val backend = backend("OriginalVault")
         val id = UUID.randomUUID().toString()
 
-        assertThrows(IllegalStateException::class.java) {
+        assertThrows(IOException::class.java) {
             backend.createEncryptedObject(id) { /* deliberately write no bytes */ }
         }
 
@@ -135,13 +136,7 @@ class SafVaultEncryptedObjectBackendTest {
                 treeUri,
                 DocumentsContract.getDocumentId(parent)
             )
-            val match = context.contentResolver.query(
-                children,
-                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null
-            )!!.use { cursor ->
+            val match = context.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, OpenableColumns.DISPLAY_NAME), Bundle.EMPTY, null)!!.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                 val nameColumn = cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)
                 var found: Uri? = null
@@ -162,13 +157,7 @@ class SafVaultEncryptedObjectBackendTest {
             treeUri,
             DocumentsContract.getDocumentId(parent)
         )
-        return context.contentResolver.query(
-            children,
-            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null
-        )!!.use { cursor ->
+        return context.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, OpenableColumns.DISPLAY_NAME), Bundle.EMPTY, null)!!.use { cursor ->
             val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
             val nameColumn = cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)
             buildList {
