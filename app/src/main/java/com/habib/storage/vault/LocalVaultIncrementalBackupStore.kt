@@ -184,6 +184,17 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                         "Local backup manifest integrity verification failed."
                     }
                 } finally { publishedManifest.fill(0) }
+                val verifiedGeneration = newestCompleteManifest(backupFolder)
+                try {
+                    require(verifiedGeneration.generation == catalogGeneration) {
+                        "The new local backup generation was not the newest fully verified generation."
+                    }
+                } finally {
+                    verifiedGeneration.catalogDigest.fill(0)
+                    verifiedGeneration.recoveryDigest.fill(0)
+                    verifiedGeneration.recoveryAuthDigest?.fill(0)
+                    verifiedGeneration.objects.forEach { it.digest.fill(0) }
+                }
             } finally {
                 recoveryDigest.fill(0)
                 recoveryAuthDigest.fill(0)
@@ -327,34 +338,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                     out.toByteArray()
                 } ?: throw IOException("Could not read a local backup manifest.")
                 val parsed = try { decodeManifest(bytes) } finally { bytes.fill(0) }
-                val catalog = folder.findFile(parsed.catalogName)
-                    ?: throw IOException("A committed catalogue snapshot is missing.")
-                require(catalog.length() == parsed.catalogSize) { "Committed catalogue size does not match." }
-                val catalogHash = sha256Document(catalog)
-                try { require(catalogHash.contentEquals(parsed.catalogDigest)) { "Committed catalogue integrity check failed." } }
-                finally { catalogHash.fill(0) }
-                val recovery = folder.findFile(parsed.recoveryName)
-                    ?: throw IOException("Recovery envelope is missing.")
-                val recoveryHash = sha256Document(recovery)
-                try { require(recoveryHash.contentEquals(parsed.recoveryDigest)) { "Recovery envelope integrity check failed." } }
-                finally { recoveryHash.fill(0) }
-                val recoveryAuth = folder.findFile(parsed.recoveryAuthName)
-                    ?: throw IOException("Recovery authentication file is missing.")
-                parsed.recoveryAuthDigest?.let { expected ->
-                    val authHash = sha256Document(recoveryAuth)
-                    try { require(authHash.contentEquals(expected)) { "Recovery authentication integrity check failed." } }
-                    finally { authHash.fill(0) }
-                }
-                val objects = folder.findFile("objects")
-                    ?: throw IOException("Encrypted backup object folder is missing.")
-                parsed.objects.forEach { item ->
-                    val objectDoc = objects.findFile(item.fileName)
-                        ?: throw IOException("A committed encrypted object is missing.")
-                    require(objectDoc.length() == item.size) { "Committed object size does not match." }
-                    val hash = sha256Document(objectDoc)
-                    try { require(hash.contentEquals(item.digest)) { "Committed object integrity check failed." } }
-                    finally { hash.fill(0) }
-                }
+                verifyManifestFiles(folder, parsed)
                 return parsed
             } catch (failure: Exception) {
                 lastFailure = failure
@@ -364,6 +348,40 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             "No complete, verified local Vault backup generation was found.",
             lastFailure
         )
+    }
+
+    private fun verifyManifestFiles(folder: DocumentFile, manifest: BackupManifest) {
+        val catalog = folder.findFile(manifest.catalogName)
+            ?: throw IOException("A committed catalogue snapshot is missing.")
+        require(catalog.length() == manifest.catalogSize) { "Committed catalogue size does not match." }
+        val catalogHash = sha256Document(catalog)
+        try { require(catalogHash.contentEquals(manifest.catalogDigest)) { "Committed catalogue integrity check failed." } }
+        finally { catalogHash.fill(0) }
+
+        val recovery = folder.findFile(manifest.recoveryName)
+            ?: throw IOException("Recovery envelope is missing.")
+        val recoveryHash = sha256Document(recovery)
+        try { require(recoveryHash.contentEquals(manifest.recoveryDigest)) { "Recovery envelope integrity check failed." } }
+        finally { recoveryHash.fill(0) }
+
+        val recoveryAuth = folder.findFile(manifest.recoveryAuthName)
+            ?: throw IOException("Recovery authentication file is missing.")
+        manifest.recoveryAuthDigest?.let { expected ->
+            val authHash = sha256Document(recoveryAuth)
+            try { require(authHash.contentEquals(expected)) { "Recovery authentication integrity check failed." } }
+            finally { authHash.fill(0) }
+        }
+
+        val objects = folder.findFile("objects")
+            ?: throw IOException("Encrypted backup object folder is missing.")
+        manifest.objects.forEach { item ->
+            val objectDoc = objects.findFile(item.fileName)
+                ?: throw IOException("A committed encrypted object is missing.")
+            require(objectDoc.length() == item.size) { "Committed object size does not match." }
+            val hash = sha256Document(objectDoc)
+            try { require(hash.contentEquals(item.digest)) { "Committed object integrity check failed." } }
+            finally { hash.fill(0) }
+        }
     }
 
     private fun cleanupCommittedGenerations(folder: DocumentFile, objectFolder: DocumentFile) {
@@ -386,6 +404,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                         out.toByteArray()
                     } ?: throw IOException("Manifest is unavailable.")
                     val manifest = try { decodeManifest(bytes) } finally { bytes.fill(0) }
+                    verifyManifestFiles(folder, manifest)
                     document to manifest
                 } catch (_: Exception) {
                     document.delete()
