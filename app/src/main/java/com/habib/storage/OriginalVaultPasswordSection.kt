@@ -85,7 +85,7 @@ internal fun OriginalVaultPasswordSection(
                                 if (backupWarning == null) {
                                     onMessage("Original Vault password changed. The encrypted catalogue and local files were re-encrypted and verified. Local backup refresh has been queued. Fake Vault remains unchanged.")
                                 } else {
-                                    onMessage("Original Vault password changed, but local backup needs attention: $backupWarning")
+                                    onMessage("Original Vault password changed. $backupWarning Fake Vault remains unchanged.")
                                 }
                             }.onFailure {
                                 newCredentialForSession.fill('\u0000')
