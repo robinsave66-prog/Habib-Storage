@@ -101,17 +101,22 @@ class TelegramCloudFileUploadService(context: Context) {
                 if (cursor.moveToFirst() && column >= 0) cursor.getString(column) else null
             }?.takeIf(String::isNotBlank) ?: "Selected file"
 
-            encryptedSource = File.createTempFile(
-                "habib-cloud-encrypted-",
-                ".hsc",
-                appContext.cacheDir
-            )
+            val stagingDirectory = File(appContext.filesDir, "telegram_cloud_upload_staging")
+            check(stagingDirectory.mkdirs() || stagingDirectory.isDirectory) {
+                "Could not create the private Telegram Cloud upload staging directory."
+            }
+            encryptedSource = File(stagingDirectory, "source-" + UUID.randomUUID().toString().replace("-", "") + ".hsc")
             onProgress("Encrypting a temporary copy of " + displayName + "…")
             val input = resolver.openInputStream(sourceUri)
                 ?: error("Android could not open the selected source file.")
             input.use { source ->
                 FileOutputStream(encryptedSource!!).use { output ->
-                    crypto.encrypt(source, output, password.copyOf())
+                    val encryptionPassword = password.copyOf()
+                    try {
+                        crypto.encrypt(source, output, encryptionPassword)
+                    } finally {
+                        encryptionPassword.fill('\\u0000')
+                    }
                     output.fd.sync()
                 }
             }
@@ -139,33 +144,44 @@ class TelegramCloudFileUploadService(context: Context) {
 
                     // TDLib consumes/renames its input file. Give each destination its own
                     // disposable copy so mirrored uploads remain independent.
-                    val destinationCopy = File.createTempFile(
-                        "habib-cloud-destination-",
-                        ".tmp",
-                        appContext.cacheDir
-                    )
-                    val remote = try {
+                    val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
+                    val destinationCopy = File(stagingDirectory, opaqueName)
+                    if (destinationCopy.exists()) {
+                        check(destinationCopy.isFile && destinationCopy.length() == encryptedSource!!.length()) {
+                            "An existing encrypted staging copy does not match the selected upload."
+                        }
+                    } else {
                         FileInputStream(encryptedSource!!).use { source ->
                             FileOutputStream(destinationCopy).use { output ->
                                 source.copyTo(output)
                                 output.fd.sync()
                             }
                         }
-                        check(destinationCopy.length() == encryptedSource!!.length()) {
-                            "The encrypted destination copy is incomplete."
-                        }
-                        val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
-                        onProgress("Uploading encrypted copy to " + account.displayName + "…")
-                        client.uploadEncryptedDocument(channelId, destinationCopy, opaqueName)
-                    } finally {
-                        destinationCopy.delete()
                     }
+                    check(destinationCopy.length() == encryptedSource!!.length()) {
+                        "The encrypted destination copy is incomplete."
+                    }
+                    onProgress("Uploading encrypted copy to " + account.displayName + "…")
+                    val remote = client.uploadEncryptedDocument(
+                        channelId,
+                        destinationCopy,
+                        opaqueName,
+                        onProgress = { uploaded, total ->
+                            val percent = if (total > 0L) (uploaded * 100L / total).coerceIn(0L, 100L) else 0L
+                            onProgress("Uploading to " + account.displayName + "… " + percent + "%")
+                        }
+                    )
 
                     check(remote.chatId == channelId && remote.sizeBytes == encryptedSource!!.length()) {
                         "Telegram upload verification did not match the encrypted source."
                     }
                     check(remote.remoteFileId.isNotBlank() && remote.messageId > 0L) {
                         "Telegram did not return a verified remote file reference."
+                    }
+                    // The staging file is released only after Telegram confirms the full
+                    // encrypted remote copy. Interrupted/failed sends keep their source.
+                    check(destinationCopy.delete() || !destinationCopy.exists()) {
+                        "The verified encrypted staging copy could not be cleaned up."
                     }
                     TelegramCloudUploadResult(
                         accountId = account.id,
