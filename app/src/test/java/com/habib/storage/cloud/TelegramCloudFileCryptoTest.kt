@@ -62,6 +62,24 @@ class TelegramCloudFileCryptoTest {
     }
 
     @Test
+    fun decryptsPreviouslyUploadedLegacyCloudObjects() {
+        val legacy = ByteArrayOutputStream()
+        VaultFileCrypto().encrypt(
+            ByteArrayInputStream(byteArrayOf(5, 4, 3, 2, 1)),
+            legacy,
+            "legacy cloud passphrase".toCharArray()
+        )
+
+        val restored = ByteArrayOutputStream()
+        TelegramCloudFileCrypto().decrypt(
+            ByteArrayInputStream(legacy.toByteArray()),
+            restored,
+            "legacy cloud passphrase".toCharArray()
+        )
+        assertArrayEquals(byteArrayOf(5, 4, 3, 2, 1), restored.toByteArray())
+    }
+
+    @Test
     fun rejectsWrongCloudPasswordAndDamagedCloudHeader() {
         val crypto = TelegramCloudFileCrypto()
         val encrypted = ByteArrayOutputStream()

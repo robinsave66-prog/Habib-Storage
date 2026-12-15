@@ -5,6 +5,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.PushbackInputStream
 import java.security.GeneralSecurityException
 
 /**
@@ -41,17 +42,30 @@ class TelegramCloudFileCrypto(
         var cloudPassword: CharArray? = null
         try {
             validatePassword(password)
+            // New Cloud files have a domain-specific marker. Older Cloud uploads
+            // used the original streaming container directly; keep them readable
+            // without weakening the new format's Cloud-specific key derivation.
+            val replay = PushbackInputStream(input, MAGIC.size)
             val header = ByteArray(MAGIC.size)
+            var headerBytesRead = 0
             try {
-                DataInputStream(input).readFully(header)
-                if (!header.contentEquals(MAGIC)) {
-                    throw GeneralSecurityException("Not a Telegram Cloud encrypted file.")
+                while (headerBytesRead < header.size) {
+                    val count = replay.read(header, headerBytesRead, header.size - headerBytesRead)
+                    if (count < 0) break
+                    headerBytesRead += count
+                }
+                if (headerBytesRead == MAGIC.size && header.contentEquals(MAGIC)) {
+                    cloudPassword = domainSeparatedPassword(password)
+                    fileCrypto.decrypt(replay, output, cloudPassword)
+                } else {
+                    if (headerBytesRead > 0) replay.unread(header, 0, headerBytesRead)
+                    // Legacy objects remain encrypted and authenticated by the same
+                    // streaming AES-GCM format and the passphrase used at upload time.
+                    fileCrypto.decrypt(replay, output, password)
                 }
             } finally {
                 header.fill(0)
             }
-            cloudPassword = domainSeparatedPassword(password)
-            fileCrypto.decrypt(input, output, cloudPassword)
         } finally {
             cloudPassword?.fill('\u0000')
             password.fill('\u0000')
