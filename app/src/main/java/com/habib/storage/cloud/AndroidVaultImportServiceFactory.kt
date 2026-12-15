@@ -661,28 +661,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
             val decoded = VaultCatalogCodec.decode(requireNotNull(plaintextManifest))
             plaintextManifest = null // VaultCatalogCodec.decode wipes its input on every exit path.
 
-            fun restoreFile(file: VaultCatalogFile): VaultCatalogFile? {
-                val validCopies = file.destinations.filter { copy ->
-                    val remoteId = copy.remoteObjectId ?: return@filter false
-                    val parts = remoteId.split(':')
-                    copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
-                        parts.size == 2 &&
-                        parts[0].toLongOrNull() == candidate.chatId &&
-                        (parts[1].toLongOrNull() ?: 0L) > 0L &&
-                        copy.actualRemoteSizeBytes == file.encryptedObjectSizeBytes
-                }.map { copy -> copy.copy(accountId = account.id) }
-                if (validCopies.isEmpty()) return null
-                return file.copy(
-                    destinations = validCopies,
-                    localEncryptedObjectId = null
-                )
-            }
-
-            val restored = decoded.copy(
-                files = decoded.files.mapNotNull(::restoreFile),
-                recycleBin = decoded.recycleBin.mapNotNull { entry ->
-                    restoreFile(entry.file)?.let { entry.copy(file = it) }
-                }
+            val restored = TelegramVaultManifestRecoveryMapper.forAccount(
+                decoded,
+                account.id,
+                candidate.chatId
             )
 
             EncryptedVaultCatalogStore(
