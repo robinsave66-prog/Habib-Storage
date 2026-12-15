@@ -107,6 +107,8 @@ fun VaultScreen() {
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var selectedFileForAction by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var fileToBackup by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var selectedTelegramBackupAccountIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var folderAction by remember { mutableStateOf("Move") }
     var showDestinationDialog by remember { mutableStateOf(false) }
     var fileToDelete by remember { mutableStateOf<VaultCatalogFile?>(null) }
@@ -1413,6 +1415,16 @@ fun VaultScreen() {
                             onMove = { selectedFileForAction = file; folderAction = "Move"; showDestinationDialog = true },
                             onCopy = { selectedFileForAction = file; folderAction = "Copy"; showDestinationDialog = true },
                             onMoveToGallery = { fileToMoveToGallery = file },
+                            onBackup = {
+                                if (sessionVaultKind != VaultKind.ORIGINAL) {
+                                    error = "Only the Original Vault can be backed up to Telegram."
+                                } else if (file.localEncryptedObjectId.isNullOrBlank()) {
+                                    error = "Download the encrypted file into this Vault before creating another remote copy."
+                                } else {
+                                    fileToBackup = file
+                                    selectedTelegramBackupAccountIds = emptySet()
+                                }
+                            },
                             onDelete = { fileToDelete = file },
                             onRename = { fileToRename = file; renamedFileName = file.encryptedName }
                         )
@@ -1768,6 +1780,7 @@ private fun VaultFileRow(
     onMove: () -> Unit,
     onCopy: () -> Unit,
     onMoveToGallery: () -> Unit,
+    onBackup: () -> Unit,
     onDelete: () -> Unit,
     onRename: () -> Unit
 ) {
@@ -1844,6 +1857,11 @@ private fun VaultFileRow(
                     }
                     TextButton(onClick = onMoveToGallery, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
                         Text("To Gallery", fontSize = 10.sp)
+                    }
+                    if (vaultKind == VaultKind.ORIGINAL && file.localEncryptedObjectId != null) {
+                        TextButton(onClick = onBackup, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                            Text("Telegram", fontSize = 10.sp)
+                        }
                     }
                     TextButton(onClick = onRename, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
                         Text("Rename", fontSize = 10.sp)
