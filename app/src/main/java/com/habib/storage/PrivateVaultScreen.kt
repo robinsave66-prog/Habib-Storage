@@ -840,7 +840,7 @@ fun VaultScreen() {
                         previewError = it.message ?: "Unable to download or decrypt this file preview."
                     }
                 } finally {
-                    entered.fill('\\u0000')
+                    entered.fill('\u0000')
                     previewing = false
                 }
             }
