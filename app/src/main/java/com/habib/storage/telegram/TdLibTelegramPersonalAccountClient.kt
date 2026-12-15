@@ -261,6 +261,14 @@ class TdLibTelegramPersonalAccountClient(
         val channelType = chat.type as? TdApi.ChatTypeSupergroup
             ?: error("The saved Telegram Vault destination is not a channel.")
         check(channelType.isChannel) { "The saved Telegram Vault destination is not a channel." }
+        val supergroup = sendRequest(TdApi.GetSupergroup(channelType.supergroupId)) as? TdApi.Supergroup
+            ?: error("Telegram could not verify the Vault channel privacy settings.")
+        val usernames = supergroup.usernames
+        check(
+            usernames.activeUsernames.isEmpty() &&
+                usernames.editableUsername.isBlank() &&
+                usernames.collectibleUsernames.isEmpty()
+        ) { "The Habib Storage Vault channel is public. Remove its public username before uploading backups." }
 
         val originalName = encryptedFile.name
         val uploadFile = if (originalName == opaqueFileName) encryptedFile else {
