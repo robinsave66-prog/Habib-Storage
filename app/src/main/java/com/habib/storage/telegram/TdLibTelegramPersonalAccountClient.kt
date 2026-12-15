@@ -361,11 +361,20 @@ class TdLibTelegramPersonalAccountClient(
             ?: error("Telegram message is not an encrypted Vault document.")
         val remoteFile = content.document.document
         check(remoteFile.remote.isUploadingCompleted) { "Telegram backup upload is not complete." }
-        val downloaded = sendRequest(
+        val requested = sendRequest(
             TdApi.DownloadFile(remoteFile.id, 32, 0L, 0L, true)
         ) as? TdApi.File ?: error("Telegram did not return the downloaded backup file.")
-        check(downloaded.local.isDownloadingCompleted && downloaded.local.path.isNotBlank()) {
-            "Telegram backup download did not complete."
+        val downloaded = withTimeout(120_000L) {
+            var current = requested
+            while (!current.local.isDownloadingCompleted) {
+                current = sendRequest(TdApi.GetFile(requested.id)) as? TdApi.File
+                    ?: error("Telegram could not report encrypted backup download progress.")
+                if (!current.local.isDownloadingCompleted) delay(300L)
+            }
+            current
+        }
+        check(downloaded.local.path.isNotBlank()) {
+            "Telegram completed the download without a local encrypted file."
         }
         val source = File(downloaded.local.path)
         check(source.isFile && source.length() == remoteFile.size) {
