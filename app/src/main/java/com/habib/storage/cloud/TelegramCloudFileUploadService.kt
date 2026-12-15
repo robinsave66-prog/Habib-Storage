@@ -120,8 +120,29 @@ class TelegramCloudFileUploadService(context: Context) {
                             .also { channels.saveChannelId(account.id, it) }
 
                         onProgress("Uploading encrypted copy to ${account.displayName}…")
-                        val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
-                        val remote = client.uploadEncryptedDocument(channelId, encryptedCopy, opaqueName)
+                        // TDLib renames and deletes the file handed to it after upload.
+                        // Give each destination its own disposable copy so mirrored
+                        // uploads can reuse the same encrypted staging object safely.
+                        val destinationCopy = File.createTempFile(
+                            "habib-cloud-destination-",
+                            ".tmp",
+                            appContext.cacheDir
+                        )
+                        val remote = try {
+                            java.io.FileInputStream(encryptedCopy).use { source ->
+                                FileOutputStream(destinationCopy).use { output ->
+                                    source.copyTo(output)
+                                    output.fd.sync()
+                                }
+                            }
+                            check(destinationCopy.length() == encryptedCopy.length()) {
+                                "The encrypted destination copy is incomplete."
+                            }
+                            val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
+                            client.uploadEncryptedDocument(channelId, destinationCopy, opaqueName)
+                        } finally {
+                            destinationCopy.delete()
+                        }
                         check(remote.chatId == channelId && remote.sizeBytes == encryptedCopy.length()) {
                             "Telegram upload verification did not match the encrypted source."
                         }
