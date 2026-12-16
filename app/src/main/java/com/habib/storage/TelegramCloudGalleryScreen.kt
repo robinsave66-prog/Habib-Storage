@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Refresh
@@ -90,6 +91,11 @@ internal fun TelegramCloudGalleryScreen() {
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
     var previewDisplayName by remember { mutableStateOf("") }
+    var renameEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
+    var renameName by remember { mutableStateOf("") }
+    var renamePassword by remember { mutableStateOf("") }
+    var renameBusy by remember { mutableStateOf(false) }
+    var renameError by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(previewService) {
         onDispose {
@@ -266,7 +272,11 @@ internal fun TelegramCloudGalleryScreen() {
                     }
                 }
                 items(visibleEntries, key = { it.entryId }) { entry ->
-                    CloudGalleryFileRow(entry, onClick = { previewEntry = entry; previewDisplayName = entry.displayName; previewPassword = ""; previewError = null })
+                    CloudGalleryFileRow(
+                        entry = entry,
+                        onClick = { previewEntry = entry; previewDisplayName = entry.displayName; previewPassword = ""; previewError = null },
+                        onRename = { renameEntry = entry; renameName = entry.displayName; renamePassword = ""; renameError = null }
+                    )
                 }
                 if (childFolders.isEmpty() && visibleEntries.isEmpty()) {
                     item {
@@ -333,6 +343,80 @@ internal fun TelegramCloudGalleryScreen() {
         )
     }
 
+    renameEntry?.let { selected ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!renameBusy) {
+                    renameEntry = null
+                    renameName = ""
+                    renamePassword = ""
+                    renameError = null
+                }
+            },
+            title = { Text("Rename Cloud file") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Only the encrypted catalogue display name will change. The Telegram file and its encrypted contents remain untouched.", fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = renameName,
+                        onValueChange = { renameName = it; renameError = null },
+                        label = { Text("New file name") },
+                        singleLine = true,
+                        enabled = !renameBusy
+                    )
+                    OutlinedTextField(
+                        value = renamePassword,
+                        onValueChange = { renamePassword = it; renameError = null },
+                        label = { Text("Telegram Cloud password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !renameBusy
+                    )
+                    renameError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !renameBusy && renameName.isNotBlank() && renamePassword.isNotBlank(),
+                    onClick = {
+                        renameBusy = true
+                        val secret = renamePassword.toCharArray()
+                        renamePassword = ""
+                        scope.launch {
+                            try {
+                                val result = accessService.renameAccountFile(
+                                    accountId = selectedAccountId,
+                                    expectedEntry = selected,
+                                    newDisplayName = renameName,
+                                    password = secret
+                                )
+                                catalog = result
+                                renameEntry = null
+                                renameName = ""
+                                renameError = null
+                            } catch (failure: Exception) {
+                                renameError = failure.message ?: "Could not rename this Telegram Cloud file."
+                            } finally {
+                                renameBusy = false
+                            }
+                        }
+                    }
+                ) {
+                    if (renameBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Text("Save name")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !renameBusy, onClick = {
+                    renameEntry = null
+                    renameName = ""
+                    renamePassword = ""
+                    renameError = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
     previewFile?.let { file ->
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.FileSource(file),
@@ -347,7 +431,11 @@ internal fun TelegramCloudGalleryScreen() {
 }
 
 @Composable
-private fun CloudGalleryFileRow(entry: TelegramCloudCatalogEntry, onClick: () -> Unit) {
+private fun CloudGalleryFileRow(
+    entry: TelegramCloudCatalogEntry,
+    onClick: () -> Unit,
+    onRename: () -> Unit
+) {
     Card(
         modifier = Modifier.clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -365,6 +453,9 @@ private fun CloudGalleryFileRow(entry: TelegramCloudCatalogEntry, onClick: () ->
                 if (entry.folderPath.isNotBlank()) {
                     Text(entry.folderPath, color = CloudGalleryMuted, fontSize = 10.sp)
                 }
+            }
+            IconButton(onClick = onRename) {
+                Icon(Icons.Default.Edit, contentDescription = "Rename Cloud file", tint = CloudGalleryBlue)
             }
         }
     }
