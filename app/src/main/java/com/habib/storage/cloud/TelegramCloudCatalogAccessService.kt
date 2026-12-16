@@ -1,0 +1,143 @@
+package com.habib.storage.cloud
+
+import android.content.Context
+import com.habib.storage.telegram.TelegramApiCredentials
+import com.habib.storage.telegram.TelegramSessionLocation
+import com.habib.storage.telegram.TelegramTdLibSessionRegistry
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** A decrypted ordinary Cloud catalogue and the Telegram account that owns it. */
+data class TelegramCloudAccountCatalog(
+    val accountId: String,
+    val accountName: String,
+    val snapshot: TelegramCloudCatalogSnapshot?
+)
+
+/**
+ * Authenticates a connected Telegram account, verifies the Cloud password against
+ * its private-channel marker, and reads that account's encrypted ordinary Cloud
+ * catalogue. Private Vault manifests/catalogues are never accessed here.
+ *
+ * No remote channel or message is created, changed, or deleted by this service.
+ */
+class TelegramCloudCatalogAccessService(context: Context) {
+    private val appContext = context.applicationContext
+    private val accounts = SharedPreferencesCloudAccountRepository(appContext)
+    private val catalogStore = TelegramCloudCatalogRemoteStore(
+        File(appContext.filesDir, "telegram_cloud_catalog_staging")
+    )
+    private val passwordManager = TelegramCloudPasswordManager(
+        File(appContext.noBackupFilesDir, "telegram_cloud_password")
+    )
+
+    /**
+     * Loads one account's catalogue. The supplied password is consumed and wiped,
+     * including when account/session discovery or catalogue decoding fails.
+     */
+    suspend fun loadAccountSnapshot(
+        accountId: String,
+        password: CharArray
+    ): TelegramCloudAccountCatalog = withContext(Dispatchers.IO) {
+        try {
+            require(accountId.isNotBlank()) { "Select a Telegram account." }
+            val account = accounts.getAccounts().singleOrNull { it.id == accountId }
+                ?: error("The selected Telegram account is no longer available.")
+            require(
+                account.provider == CloudProvider.TELEGRAM &&
+                    account.enabled &&
+                    account.connectionState == CloudConnectionState.CONNECTED
+            ) { "Connect and enable the selected Telegram account before opening Cloud Storage." }
+
+            val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
+            client.start(
+                TelegramApiCredentials.fromBuildConfig(),
+                TelegramSessionLocation.forAccount(account.id)
+            )
+            client.awaitReady()
+
+            val candidates = client.discoverPrivateCloudPasswordVerifierChannels()
+            check(candidates.isNotEmpty()) {
+                "No Habib Storage Cloud channel was found in this Telegram account."
+            }
+
+            ensureStagingDirectory()
+            val matching = mutableListOf<com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate>()
+            candidates.forEach { candidate ->
+                client.verifyPrivateCloudPasswordVerifierCandidate(candidate)
+                val markerFile = File(stagingDirectory, "verifier-" + UUID.randomUUID() + ".tmp")
+                try {
+                    val downloadedSize = client.downloadEncryptedDocument(
+                        candidate.chatId,
+                        candidate.verifierMessageId,
+                        markerFile
+                    )
+                    check(
+                        downloadedSize == candidate.encryptedVerifierSizeBytes &&
+                            markerFile.length() == candidate.encryptedVerifierSizeBytes &&
+                            downloadedSize in 1L..(128L * 1024L)
+                    ) { "Telegram Cloud password marker failed its size verification." }
+
+                    val verifier = markerFile.readBytes()
+                    try {
+                        if (passwordManager.verifyRemoteVerifier(verifier, password.copyOf())) {
+                            matching += candidate
+                        }
+                    } finally {
+                        verifier.fill(0)
+                    }
+                } finally {
+                    markerFile.delete()
+                }
+            }
+
+            check(matching.isNotEmpty()) {
+                "The Cloud password is incorrect, or no matching Cloud Storage channel exists."
+            }
+            check(matching.size == 1) {
+                "More than one Cloud Storage channel matches this password. Resolve the duplicate channels before continuing."
+            }
+
+            val selected = matching.single()
+            val snapshot = catalogStore.loadSnapshot(
+                client = client,
+                channelId = selected.chatId,
+                accountId = account.id,
+                password = password.copyOf()
+            )
+            TelegramCloudAccountCatalog(
+                accountId = account.id,
+                accountName = account.displayName,
+                snapshot = snapshot
+            )
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    /** Loads multiple selected Telegram accounts independently, preserving account scope. */
+    suspend fun loadSelectedAccountSnapshots(
+        accountIds: Set<String>,
+        password: CharArray
+    ): List<TelegramCloudAccountCatalog> = withContext(Dispatchers.IO) {
+        try {
+            require(accountIds.isNotEmpty()) { "Select at least one Telegram account." }
+            accountIds.sorted().map { accountId ->
+                loadAccountSnapshot(accountId, password.copyOf())
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    private val stagingDirectory: File
+        get() = File(appContext.cacheDir, "telegram_cloud_catalog_access")
+
+    private fun ensureStagingDirectory() {
+        check(stagingDirectory.mkdirs() || stagingDirectory.isDirectory) {
+            "Could not create private temporary storage for Telegram Cloud verification."
+        }
+    }
+}
