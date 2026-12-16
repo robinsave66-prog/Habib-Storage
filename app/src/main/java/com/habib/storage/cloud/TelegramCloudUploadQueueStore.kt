@@ -13,6 +13,7 @@ enum class TelegramCloudUploadJobState {
     PAUSED,
     FAILED,
     VERIFIED,
+    CATALOG_PENDING,
     CANCELLED
 }
 
@@ -33,6 +34,10 @@ data class TelegramCloudUploadJob(
     val lastError: String? = null,
     val leaseOwner: String? = null,
     val leaseExpiresAtEpochMillis: Long? = null,
+    val catalogMetadataPath: String? = null,
+    val remoteFileId: String? = null,
+    val remoteSizeBytes: Long? = null,
+    val uploadedAtEpochMillis: Long? = null,
     val createdAtEpochMillis: Long = System.currentTimeMillis(),
     val updatedAtEpochMillis: Long = createdAtEpochMillis
 ) {
@@ -46,6 +51,11 @@ data class TelegramCloudUploadJob(
         require(uploadedBytes in 0L..expectedSizeBytes)
         require((leaseOwner == null) == (leaseExpiresAtEpochMillis == null))
         require(leaseOwner == null || leaseOwner.isNotBlank())
+        require(remoteSizeBytes == null || remoteSizeBytes > 0L)
+        require(uploadedAtEpochMillis == null || uploadedAtEpochMillis > 0L)
+        require(remoteFileId == null || remoteFileId.isNotBlank())
+        require(state != TelegramCloudUploadJobState.CATALOG_PENDING ||
+            (messageId != null && remoteFileId != null && remoteSizeBytes != null && uploadedAtEpochMillis != null && catalogMetadataPath != null))
     }
 }
 
@@ -131,6 +141,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
             if (index < 0) return@synchronized null
             val current = jobs[index]
             if (current.state == TelegramCloudUploadJobState.VERIFIED ||
+                current.state == TelegramCloudUploadJobState.CATALOG_PENDING ||
                 current.state == TelegramCloudUploadJobState.CANCELLED) return@synchronized null
             if (current.leaseOwner != null &&
                 (current.leaseExpiresAtEpochMillis ?: 0L) > nowEpochMillis &&
@@ -198,6 +209,10 @@ class TelegramCloudUploadQueueStore(context: Context) {
         put("lastError", lastError ?: JSONObject.NULL)
         put("leaseOwner", leaseOwner ?: JSONObject.NULL)
         put("leaseExpiresAtEpochMillis", leaseExpiresAtEpochMillis ?: JSONObject.NULL)
+        put("catalogMetadataPath", catalogMetadataPath ?: JSONObject.NULL)
+        put("remoteFileId", remoteFileId ?: JSONObject.NULL)
+        put("remoteSizeBytes", remoteSizeBytes ?: JSONObject.NULL)
+        put("uploadedAtEpochMillis", uploadedAtEpochMillis ?: JSONObject.NULL)
         put("createdAtEpochMillis", createdAtEpochMillis)
         put("updatedAtEpochMillis", updatedAtEpochMillis)
     }
@@ -215,6 +230,10 @@ class TelegramCloudUploadQueueStore(context: Context) {
         lastError = if (isNull("lastError")) null else getString("lastError"),
         leaseOwner = if (!has("leaseOwner") || isNull("leaseOwner")) null else getString("leaseOwner"),
         leaseExpiresAtEpochMillis = if (!has("leaseExpiresAtEpochMillis") || isNull("leaseExpiresAtEpochMillis")) null else getLong("leaseExpiresAtEpochMillis"),
+        catalogMetadataPath = if (!has("catalogMetadataPath") || isNull("catalogMetadataPath")) null else getString("catalogMetadataPath"),
+        remoteFileId = if (!has("remoteFileId") || isNull("remoteFileId")) null else getString("remoteFileId"),
+        remoteSizeBytes = if (!has("remoteSizeBytes") || isNull("remoteSizeBytes")) null else getLong("remoteSizeBytes"),
+        uploadedAtEpochMillis = if (!has("uploadedAtEpochMillis") || isNull("uploadedAtEpochMillis")) null else getLong("uploadedAtEpochMillis"),
         createdAtEpochMillis = getLong("createdAtEpochMillis"),
         updatedAtEpochMillis = getLong("updatedAtEpochMillis")
     )
