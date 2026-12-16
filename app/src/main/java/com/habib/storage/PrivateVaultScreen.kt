@@ -913,9 +913,10 @@ fun VaultScreen() {
         if (selected != null && previewContentFile == null && !previewing) {
             val isImage = selected.encryptedMimeType?.startsWith("image/") == true
             val isVideo = selected.encryptedMimeType?.startsWith("video/") == true
+            val isAudio = selected.encryptedMimeType?.startsWith("audio/") == true
             val isPdf = selected.encryptedMimeType?.equals("application/pdf", ignoreCase = true) == true
-            if (!isImage && !isVideo && !isPdf) {
-                previewError = "Preview is available for image, video, and PDF files."
+            if (!isImage && !isVideo && !isAudio && !isPdf) {
+                previewError = "Preview is available for image, video, audio, and PDF files."
             } else if (activePassphrase == null) {
                 previewError = "Unlock the Vault to preview this file."
             } else {
@@ -935,6 +936,7 @@ fun VaultScreen() {
                                 val extension = when {
                                     isPdf -> "pdf"
                                     isVideo -> previewVideoExtensionForMime(selected.encryptedMimeType)
+                                    isAudio -> previewAudioExtensionForMime(selected.encryptedMimeType, selected.encryptedName)
                                     else -> previewExtensionForMime(selected.encryptedMimeType)
                                 }
                                 factory.decryptTelegramPreview(selected, extension, entered.copyOf())
@@ -945,6 +947,12 @@ fun VaultScreen() {
                                     isVideo -> factory.decryptVideoPreview(
                                         objectId,
                                         previewVideoExtensionForMime(selected.encryptedMimeType),
+                                        entered.copyOf(),
+                                        activeKind
+                                    )
+                                    isAudio -> factory.decryptAudioPreview(
+                                        objectId,
+                                        previewAudioExtensionForMime(selected.encryptedMimeType, selected.encryptedName),
                                         entered.copyOf(),
                                         activeKind
                                     )
@@ -2394,6 +2402,23 @@ private fun previewVideoExtensionForMime(mimeType: String?): String = when (mime
     "video/x-matroska" -> "mkv"
     "video/quicktime" -> "mov"
     else -> "mp4"
+}
+
+private fun previewAudioExtensionForMime(mimeType: String?, displayName: String): String {
+    val supported = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")
+    val namedExtension = displayName.substringAfterLast('.', "").lowercase()
+    if (namedExtension in supported) return namedExtension
+    return when (mimeType?.lowercase()) {
+        "audio/mpeg" -> "mp3"
+        "audio/mp4", "audio/x-m4a" -> "m4a"
+        "audio/aac" -> "aac"
+        "audio/wav", "audio/x-wav" -> "wav"
+        "audio/ogg", "application/ogg" -> "ogg"
+        "audio/flac", "audio/x-flac" -> "flac"
+        "audio/opus" -> "opus"
+        "audio/amr" -> "amr"
+        else -> throw IllegalArgumentException("This audio format cannot be previewed in Private Vault.")
+    }
 }
 
 private fun previewExtensionForMime(mimeType: String?): String = when (mimeType?.lowercase()) {
