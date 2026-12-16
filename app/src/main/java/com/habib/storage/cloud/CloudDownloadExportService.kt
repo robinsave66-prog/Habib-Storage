@@ -151,7 +151,7 @@ class CloudDownloadExportService(context: Context) {
 object CloudDownloadFileNamePolicy {
     fun safeName(value: String): String {
         val cleaned = value
-            .replace(Regex("[\\u0000-\\u001F\\u007F/\\\\:*?\\"<>|]"), "_")
+            .replace(Regex("[\\u0000-\\u001F\\u007F/\\\\:*?\"<>|]"), "_")
             .trim()
             .trim('.')
         require(cleaned.isNotBlank() && cleaned != "." && cleaned != "..") {
