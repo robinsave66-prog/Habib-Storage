@@ -755,6 +755,42 @@ class TdLibTelegramPersonalAccountClient(
     }
 
     /**
+     * Deletes one ordinary Cloud document only after all authenticated remote metadata
+     * matches the selected catalogue entry. This affects only this account's channel.
+     */
+    suspend fun deleteVerifiedCloudDocument(
+        channelId: Long,
+        messageId: Long,
+        expectedOpaqueFileName: String,
+        expectedRemoteFileId: String,
+        expectedEncryptedSizeBytes: Long
+    ) {
+        awaitReady()
+        require(channelId != 0L && messageId != 0L)
+        require(expectedOpaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\\\.hsv$")))
+        require(expectedRemoteFileId.isNotBlank() && expectedEncryptedSizeBytes > 0L)
+        requirePrivateChannel(channelId)
+
+        val message = sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
+            ?: error("The selected Telegram Cloud file message was not found.")
+        val document = (message.content as? TdApi.MessageDocument)?.document
+            ?: error("The selected Telegram Cloud message is not a document.")
+        check(document.fileName == expectedOpaqueFileName) {
+            "Telegram Cloud file name does not match its authenticated catalogue entry."
+        }
+        check(document.document.remote.isUploadingCompleted &&
+            document.document.remote.id == expectedRemoteFileId &&
+            document.document.size == expectedEncryptedSizeBytes) {
+            "Telegram Cloud file reference or size changed after the gallery was loaded."
+        }
+
+        val result = sendRequest(TdApi.DeleteMessages(channelId, longArrayOf(messageId), true))
+        check(result is TdApi.Ok) {
+            "Telegram did not confirm deletion of the selected Cloud file."
+        }
+    }
+
+    /**
      * Downloads one ordinary Cloud document only when every authenticated catalogue
      * reference matches the current Telegram message metadata.
      */
