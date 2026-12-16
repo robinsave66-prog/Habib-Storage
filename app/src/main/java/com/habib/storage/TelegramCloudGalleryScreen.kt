@@ -89,10 +89,10 @@ internal fun TelegramCloudGalleryScreen() {
     var previewBusy by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
+    var previewDisplayName by remember { mutableStateOf("") }
 
     DisposableEffect(previewService) {
         onDispose {
-            previewFile?.delete()
             previewService.clearPreviewCache()
         }
     }
@@ -266,7 +266,7 @@ internal fun TelegramCloudGalleryScreen() {
                     }
                 }
                 items(visibleEntries, key = { it.entryId }) { entry ->
-                    CloudGalleryFileRow(entry, onClick = { previewEntry = entry; previewPassword = ""; previewError = null })
+                    CloudGalleryFileRow(entry, onClick = { previewEntry = entry; previewDisplayName = entry.displayName; previewPassword = ""; previewError = null })
                 }
                 if (childFolders.isEmpty() && visibleEntries.isEmpty()) {
                     item {
@@ -336,7 +336,7 @@ internal fun TelegramCloudGalleryScreen() {
     previewFile?.let { file ->
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.FileSource(file),
-            displayName = previewEntry?.displayName ?: file.name,
+            displayName = previewDisplayName,
             onDismiss = {
                 file.delete()
                 previewFile = null
