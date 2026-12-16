@@ -486,6 +486,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     )
                     page == "Cloud Download Location" -> CloudDownloadLocationScreen()
                     page == "Upload Manager" -> TelegramCloudUploadScreen()
+                    page == "Telegram Cloud Gallery" -> TelegramCloudGalleryScreen()
                     page == "Private Vault" -> VaultScreen()
                     else -> HomeScreen { navigateTo(it) }
                 }
@@ -542,6 +543,7 @@ private fun HomeScreen(navigate: (String) -> Unit) {
             Spacer(Modifier.height(15.dp))
             val shortcuts = listOf(
                 Triple("Gallery", "Browse device media", Icons.Default.Photo),
+                Triple("Telegram Cloud Gallery", "Browse Telegram cloud files", Icons.Default.Cloud),
                 Triple("Folders", "Browse local files", Icons.Default.Folder),
                 Triple("Backup", "Not configured", Icons.Default.VerifiedUser),
                 Triple("Private Vault", "Setup pending", Icons.Default.Lock)
