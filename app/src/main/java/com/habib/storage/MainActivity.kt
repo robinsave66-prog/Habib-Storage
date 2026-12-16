@@ -438,23 +438,27 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
         Scaffold(
             containerColor = Color(0xFFF7F9FE),
             bottomBar = {
-                NavigationBar(containerColor = Color.White, tonalElevation = 5.dp) {
-                    val names = listOf("Home", "Gallery", "Folders", "Backup", "Settings")
-                    val icons = listOf(Icons.Default.Home, Icons.Default.Photo, Icons.Default.Folder, Icons.Default.CloudUpload, Icons.Default.Settings)
-                    names.forEachIndexed { i, name ->
-                        NavigationBarItem(
-                            selected = if (i == 0) page == "Home" else tab == i,
-                            onClick = { navigateTo(name) },
-                            icon = { Icon(icons[i], contentDescription = name) },
-                            label = { Text(name, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Blue,
-                                selectedTextColor = Blue,
-                                indicatorColor = Blue.copy(alpha = 0.12f),
-                                unselectedIconColor = Muted,
-                                unselectedTextColor = Muted
+                // Private Vault is a secure full-screen area. Do not expose the
+                // app-wide navigation while the user is inside the Vault.
+                if (page != "Private Vault") {
+                    NavigationBar(containerColor = Color.White, tonalElevation = 5.dp) {
+                        val names = listOf("Home", "Gallery", "Folders", "Backup", "Settings")
+                        val icons = listOf(Icons.Default.Home, Icons.Default.Photo, Icons.Default.Folder, Icons.Default.CloudUpload, Icons.Default.Settings)
+                        names.forEachIndexed { i, name ->
+                            NavigationBarItem(
+                                selected = if (i == 0) page == "Home" else tab == i,
+                                onClick = { navigateTo(name) },
+                                icon = { Icon(icons[i], contentDescription = name) },
+                                label = { Text(name, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Blue,
+                                    selectedTextColor = Blue,
+                                    indicatorColor = Blue.copy(alpha = 0.12f),
+                                    unselectedIconColor = Muted,
+                                    unselectedTextColor = Muted
+                                )
                             )
-                        )
+                        }
                     }
                 }
             },
