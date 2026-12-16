@@ -125,13 +125,6 @@ fun VaultScreen() {
     }
     var currentFolder by remember { mutableStateOf<String?>(null) }
     var selectedCloudGalleryAccountId by remember { mutableStateOf<String?>(null) }
-    // The account-level Telegram gallery belongs only to the Original Vault.
-    // Clear any stale selection whenever the Fake Vault (or locked state) is active.
-    LaunchedEffect(sessionVaultKind) {
-        if (sessionVaultKind != VaultKind.ORIGINAL) {
-            selectedCloudGalleryAccountId = null
-        }
-    }
     // System Back first returns from an account's cloud gallery to the Vault.
     BackHandler(enabled = selectedCloudGalleryAccountId != null) {
         selectedCloudGalleryAccountId = null
@@ -184,6 +177,13 @@ fun VaultScreen() {
     // The Vault credential exists only in memory for the current unlocked session.
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
+    // The account-level Telegram gallery belongs only to the Original Vault.
+    // Clear any stale selection whenever the Fake Vault (or locked state) is active.
+    LaunchedEffect(sessionVaultKind) {
+        if (sessionVaultKind != VaultKind.ORIGINAL) {
+            selectedCloudGalleryAccountId = null
+        }
+    }
     var showFakeVaultSetup by remember { mutableStateOf(false) }
     var fakePassword by remember { mutableStateOf("") }
     var fakePasswordConfirmation by remember { mutableStateOf("") }
