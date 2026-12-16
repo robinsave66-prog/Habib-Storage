@@ -6,8 +6,11 @@ import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import java.io.IOException
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -721,34 +724,54 @@ class TdLibTelegramPersonalAccountClient(
             ?: error("Telegram message is not an encrypted Vault document.")
         val remoteFile = content.document.document
         check(remoteFile.remote.isUploadingCompleted) { "Telegram backup upload is not complete." }
-        val requested = sendRequest(
-            TdApi.DownloadFile(remoteFile.id, 32, 0L, 0L, true)
-        ) as? TdApi.File ?: error("Telegram did not return the downloaded backup file.")
-        val downloaded = withTimeout(120_000L) {
-            var current = requested
-            while (!current.local.isDownloadingCompleted) {
-                current = sendRequest(TdApi.GetFile(requested.id)) as? TdApi.File
-                    ?: error("Telegram could not report encrypted backup download progress.")
-                if (!current.local.isDownloadingCompleted) delay(300L)
+        var lastFailure: Exception? = null
+        for (attempt in 1..TelegramDownloadRetryPolicy.MAX_ATTEMPTS) {
+            try {
+                // TDLib retains its managed partial download; requesting the same file again
+                // lets it continue rather than creating a second remote transfer.
+                val requested = sendRequest(
+                    TdApi.DownloadFile(remoteFile.id, 32, 0L, 0L, true)
+                ) as? TdApi.File ?: error("Telegram did not return the downloaded backup file.")
+                val downloaded = withTimeout(120_000L) {
+                    var current = requested
+                    while (!current.local.isDownloadingCompleted) {
+                        current = sendRequest(TdApi.GetFile(requested.id)) as? TdApi.File
+                            ?: error("Telegram could not report encrypted backup download progress.")
+                        if (!current.local.isDownloadingCompleted) delay(300L)
+                    }
+                    current
+                }
+                check(downloaded.local.path.isNotBlank()) {
+                    "Telegram completed the download without a local encrypted file."
+                }
+                val source = File(downloaded.local.path)
+                check(source.isFile && source.length() == remoteFile.size) {
+                    "Downloaded encrypted backup failed its size check."
+                }
+                FileOutputStream(destination).use { output ->
+                    source.inputStream().use { input -> input.copyTo(output) }
+                    output.fd.sync()
+                }
+                check(destination.length() == remoteFile.size) {
+                    "Downloaded encrypted backup size verification failed."
+                }
+                return destination.length()
+            } catch (timeout: TimeoutCancellationException) {
+                destination.delete()
+                lastFailure = timeout
+                if (attempt == TelegramDownloadRetryPolicy.MAX_ATTEMPTS) throw timeout
+                delay(TelegramDownloadRetryPolicy.delayMillis(attempt))
+            } catch (cancelled: CancellationException) {
+                destination.delete()
+                throw cancelled
+            } catch (failure: Exception) {
+                destination.delete()
+                if (!TelegramDownloadRetryPolicy.shouldRetry(attempt, failure)) throw failure
+                lastFailure = failure
+                delay(TelegramDownloadRetryPolicy.delayMillis(attempt))
             }
-            current
         }
-        check(downloaded.local.path.isNotBlank()) {
-            "Telegram completed the download without a local encrypted file."
-        }
-        val source = File(downloaded.local.path)
-        check(source.isFile && source.length() == remoteFile.size) {
-            "Downloaded encrypted backup failed its size check."
-        }
-        FileOutputStream(destination).use { output ->
-            source.inputStream().use { input -> input.copyTo(output) }
-            output.fd.sync()
-        }
-        check(destination.length() == remoteFile.size) {
-            destination.delete()
-            "Downloaded encrypted backup size verification failed."
-        }
-        return destination.length()
+        throw lastFailure ?: IOException("Telegram download failed after retrying.")
     }
 
     private suspend fun requirePrivateChannel(channelId: Long) {
