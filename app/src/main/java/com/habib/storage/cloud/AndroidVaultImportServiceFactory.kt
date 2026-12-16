@@ -519,11 +519,16 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 "Downloaded Telegram backup does not match the Vault catalogue size."
             }
 
+            val exportMimeType = VaultGalleryExportPolicy.resolveMimeType(
+                entry.encryptedMimeType,
+                entry.encryptedName
+            )
             return CloudDownloadExportService(appContext).exportGenerated(
                 treeUri = treeUri,
                 displayName = entry.encryptedName,
-                mimeType = VaultGalleryExportPolicy.resolveMimeType(entry.encryptedMimeType, entry.encryptedName),
-                expectedSizeBytes = entry.originalSizeBytes
+                mimeType = exportMimeType,
+                expectedSizeBytes = entry.originalSizeBytes,
+                subfolderName = CloudDownloadFolderPolicy.folderNameFor(exportMimeType)
             ) { destination ->
                 FileInputStream(temporary!!).use { encrypted ->
                     crypto.decrypt(encrypted, destination, vaultPassphrase.copyOf())
