@@ -24,14 +24,12 @@ class EncryptedVaultUploadCatalogAccess(
 interface VaultUploadStagedFiles {
     /** Read-only access for upload. */
     fun openEncrypted(objectId: String): InputStream
-
 }
 
 class EncryptedVaultUploadStagedFiles(
     private val store: com.habib.storage.vault.VaultEncryptedStagedFileStore
 ) : VaultUploadStagedFiles {
     override fun openEncrypted(objectId: String): InputStream = store.openEncrypted(objectId)
-
 }
 
 /**
