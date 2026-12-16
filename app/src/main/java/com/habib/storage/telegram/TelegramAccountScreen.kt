@@ -32,7 +32,10 @@ import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.CloudConnectionState
 import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -72,6 +75,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var qrStatusMessage by remember(accountId) { mutableStateOf<String?>(null) }
     var recoveryCandidates by remember(accountId) { mutableStateOf<List<TelegramVaultChannelCandidate>>(emptyList()) }
     var recoveryPassword by remember(accountId) { mutableStateOf("") }
     var recoveryMessage by remember(accountId) { mutableStateOf<String?>(null) }
@@ -166,6 +170,29 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
         }
     }
 
+    LaunchedEffect(client, authState) {
+        if (authState !is TelegramAuthorizationState.WaitingForQrCode) {
+            qrStatusMessage = null
+            return@LaunchedEffect
+        }
+        qrStatusMessage = "Waiting for approval. Telegram status is checked automatically."
+        while (isActive) {
+            delay(2_000L)
+            try {
+                withContext(Dispatchers.IO) {
+                    client.refreshAuthorizationState()
+                }
+                qrStatusMessage = "Waiting for approval. Keep this QR screen open."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep polling through temporary network failures; TDLib updates may
+                // still complete the login while a state refresh is being retried.
+                qrStatusMessage = "Connection interrupted. Retrying the Telegram status check…"
+            }
+        }
+    }
+
     val displayedState = if (authState is TelegramAuthorizationState.Failed) lastInteractiveState ?: authState else authState
     val stateTitle = when (displayedState) {
         TelegramAuthorizationState.WaitingForPhoneNumber -> "Enter your phone number"
@@ -230,6 +257,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                     val bitmap = remember(state.loginLink) { createTelegramQrBitmap(state.loginLink) }
                     if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = "Telegram login QR code", modifier = Modifier.size(240.dp).align(Alignment.CenterHorizontally))
                     Text("On another device, open Telegram → Settings → Devices → Link Desktop Device, then scan this code.", fontSize = 13.sp)
+                    qrStatusMessage?.let { Text(it, color = Color(0xFF176B3A), fontSize = 12.sp) }
                     TextButton(onClick = {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.loginLink))) }
                             .onFailure { error = "Could not open the Telegram login link on this device." }
