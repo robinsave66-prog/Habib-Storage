@@ -67,7 +67,10 @@ private val CloudGalleryInk = Color(0xFF17243A)
 private val CloudGalleryMuted = Color(0xFF718096)
 
 @Composable
-internal fun TelegramCloudGalleryScreen() {
+internal fun TelegramCloudGalleryScreen(
+    accountId: String? = null,
+    onBack: (() -> Unit)? = null
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
@@ -77,9 +80,12 @@ internal fun TelegramCloudGalleryScreen() {
     val connectedAccounts = accounts.filter {
         it.provider == CloudProvider.TELEGRAM &&
             it.enabled &&
-            it.connectionState == CloudConnectionState.CONNECTED
+            it.connectionState == CloudConnectionState.CONNECTED &&
+            (accountId == null || it.id == accountId)
     }
-    var selectedAccountId by remember { mutableStateOf(connectedAccounts.firstOrNull()?.id.orEmpty()) }
+    var selectedAccountId by remember(accountId) {
+        mutableStateOf(accountId ?: connectedAccounts.firstOrNull()?.id.orEmpty())
+    }
     var password by remember { mutableStateOf("") }
     var catalog by remember { mutableStateOf<TelegramCloudAccountCatalog?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -143,15 +149,26 @@ internal fun TelegramCloudGalleryScreen() {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(30.dp))
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back to Private Vault", tint = CloudGalleryBlue)
+                    }
+                } else {
+                    Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(30.dp))
+                }
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     Text("Telegram Cloud Gallery", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = CloudGalleryInk)
-                    Text("Browse encrypted files in your Telegram accounts", fontSize = 12.sp, color = CloudGalleryMuted)
+                    Text(
+                        if (accountId != null) "Browse encrypted files in this Telegram account"
+                        else "Browse encrypted files in your Telegram accounts",
+                        fontSize = 12.sp,
+                        color = CloudGalleryMuted
+                    )
                 }
                 IconButton(onClick = {
                     accounts = repository.getAccounts()
                     if (accounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
-                        selectedAccountId = accounts.firstOrNull {
+                        selectedAccountId = accountId ?: accounts.firstOrNull {
                             it.provider == CloudProvider.TELEGRAM && it.enabled &&
                                 it.connectionState == CloudConnectionState.CONNECTED
                         }?.id.orEmpty()
@@ -168,30 +185,32 @@ internal fun TelegramCloudGalleryScreen() {
                     }
                 }
             } else {
-                Text("Telegram account", fontWeight = FontWeight.SemiBold, color = CloudGalleryInk)
-                connectedAccounts.forEach { account ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable {
-                            if (selectedAccountId != account.id) {
+                if (accountId == null) {
+                    Text("Telegram account", fontWeight = FontWeight.SemiBold, color = CloudGalleryInk)
+                    connectedAccounts.forEach { account ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                if (selectedAccountId != account.id) {
+                                    selectedAccountId = account.id
+                                    catalog = null
+                                    currentFolder = ""
+                                    selectedEntryIds = emptySet()
+                                    selectionMode = false
+                                    error = null
+                                }
+                            }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = selectedAccountId == account.id, onClick = {
                                 selectedAccountId = account.id
                                 catalog = null
                                 currentFolder = ""
                                 selectedEntryIds = emptySet()
                                 selectionMode = false
                                 error = null
-                            }
-                        }.padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = selectedAccountId == account.id, onClick = {
-                            selectedAccountId = account.id
-                            catalog = null
-                            currentFolder = ""
-                            selectedEntryIds = emptySet()
-                            selectionMode = false
-                            error = null
-                        })
-                        Text(account.displayName, color = CloudGalleryInk, fontSize = 14.sp)
+                            })
+                            Text(account.displayName, color = CloudGalleryInk, fontSize = 14.sp)
+                        }
                     }
                 }
                 if (catalog == null) {

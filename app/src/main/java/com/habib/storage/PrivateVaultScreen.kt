@@ -124,6 +124,11 @@ fun VaultScreen() {
         catalog?.let { buildVaultDestinationSections(connectedCloudAccounts, it) }.orEmpty()
     }
     var currentFolder by remember { mutableStateOf<String?>(null) }
+    var selectedCloudGalleryAccountId by remember { mutableStateOf<String?>(null) }
+    // System Back first returns from an account's cloud gallery to the Vault.
+    BackHandler(enabled = selectedCloudGalleryAccountId != null) {
+        selectedCloudGalleryAccountId = null
+    }
     // System Back inside a Vault folder navigates to its parent instead of
     // triggering the app-level BackHandler and leaving the unlocked Vault.
     BackHandler(enabled = catalog != null && currentFolder != null) {
@@ -1534,17 +1539,24 @@ fun VaultScreen() {
             Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))
         ).padding(18.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("Private Vault", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("Encrypted files stored privately on this phone", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
+        if (selectedCloudGalleryAccountId == null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text("Private Vault", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text("Encrypted files stored privately on this phone", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
+                }
             }
+            Spacer(Modifier.height(18.dp))
         }
-        Spacer(Modifier.height(18.dp))
 
-        if (catalog == null) {
+        if (selectedCloudGalleryAccountId != null) {
+            TelegramCloudGalleryScreen(
+                accountId = selectedCloudGalleryAccountId,
+                onBack = { selectedCloudGalleryAccountId = null }
+            )
+        } else if (catalog == null) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -1752,7 +1764,9 @@ fun VaultScreen() {
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(destinationSections, key = { "destination-${it.account.id}" }) { section ->
-                            VaultDestinationSectionCard(section)
+                            VaultDestinationSectionCard(section) { accountId ->
+                                selectedCloudGalleryAccountId = accountId
+                            }
                         }
                     }
                 }
@@ -2186,8 +2200,12 @@ fun VaultScreen() {
 
 
 @Composable
-private fun VaultDestinationSectionCard(section: VaultDestinationSection) {
+private fun VaultDestinationSectionCard(
+    section: VaultDestinationSection,
+    onOpenTelegramGallery: (String) -> Unit
+) {
     var expanded by remember(section.account.id) { mutableStateOf(false) }
+    val isTelegram = section.account.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM
     val providerLabel = when (section.account.provider) {
         com.habib.storage.cloud.CloudProvider.TELEGRAM -> "Telegram"
         com.habib.storage.cloud.CloudProvider.GOOGLE_DRIVE -> "Google Drive"
@@ -2201,7 +2219,9 @@ private fun VaultDestinationSectionCard(section: VaultDestinationSection) {
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                modifier = Modifier.fillMaxWidth().clickable {
+                    if (isTelegram) onOpenTelegramGallery(section.account.id) else expanded = !expanded
+                },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Default.FolderOpen, null, tint = VaultBlue, modifier = Modifier.size(26.dp))
@@ -2215,10 +2235,17 @@ private fun VaultDestinationSectionCard(section: VaultDestinationSection) {
                         fontSize = 11.sp
                     )
                 }
-                Text(if (expanded) "Hide" else "View", color = VaultBlue, fontSize = 11.sp)
+                Text(if (isTelegram) "Open gallery" else if (expanded) "Hide" else "View", color = VaultBlue, fontSize = 11.sp)
             }
             if (expanded) {
                 Spacer(Modifier.height(8.dp))
+                if (!isTelegram) {
+                    Text(
+                        "Cloud gallery browsing is not available for this provider yet. Only verified Vault backup records are shown here.",
+                        color = VaultMuted,
+                        fontSize = 11.sp
+                    )
+                }
                 if (section.files.isEmpty()) {
                     Text(
                         "No verified files stored in this destination yet.",
