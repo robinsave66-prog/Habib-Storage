@@ -16,6 +16,13 @@ data class TelegramCloudAccountCatalog(
     val snapshot: TelegramCloudCatalogSnapshot?
 )
 
+/** Result of a best-effort batch delete within exactly one Telegram account. */
+data class TelegramCloudBatchDeleteResult(
+    val catalog: TelegramCloudAccountCatalog,
+    val deletedEntryIds: Set<String>,
+    val failures: List<String>
+)
+
 /**
  * Authenticates a connected Telegram account, verifies the Cloud password against
  * its private-channel marker, and reads that account's encrypted ordinary Cloud
@@ -282,6 +289,47 @@ class TelegramCloudCatalogAccessService(context: Context) {
                 accountId = account.id,
                 accountName = account.displayName,
                 snapshot = updated
+            )
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    /**
+     * Deletes selected ordinary Cloud files sequentially from one Telegram account.
+     * Each item is independently re-authenticated and verified against the latest
+     * catalogue. Successful items remain committed if a later item fails.
+     */
+    suspend fun deleteAccountFiles(
+        currentCatalog: TelegramCloudAccountCatalog,
+        expectedEntries: List<TelegramCloudCatalogEntry>,
+        password: CharArray
+    ): TelegramCloudBatchDeleteResult = withContext(Dispatchers.IO) {
+        try {
+            require(expectedEntries.isNotEmpty()) { "Select at least one Cloud file." }
+            require(currentCatalog.accountId.isNotBlank()) { "Select a Telegram account." }
+            require(expectedEntries.map { it.entryId }.distinct().size == expectedEntries.size) {
+                "The selection contains duplicate Cloud file references."
+            }
+            val deleted = linkedSetOf<String>()
+            val failures = mutableListOf<String>()
+            var latestCatalog = currentCatalog
+            expectedEntries.forEach { entry ->
+                try {
+                    latestCatalog = deleteAccountFile(
+                        accountId = currentCatalog.accountId,
+                        expectedEntry = entry,
+                        password = password.copyOf()
+                    )
+                    deleted += entry.entryId
+                } catch (failure: Exception) {
+                    failures += "${entry.displayName}: ${failure.message ?: "Delete failed."}"
+                }
+            }
+            TelegramCloudBatchDeleteResult(
+                catalog = latestCatalog,
+                deletedEntryIds = deleted,
+                failures = failures
             )
         } finally {
             password.fill('\u0000')
