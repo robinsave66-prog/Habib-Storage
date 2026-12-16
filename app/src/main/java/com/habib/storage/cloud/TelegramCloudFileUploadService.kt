@@ -126,15 +126,20 @@ class TelegramCloudFileUploadService(context: Context) {
             val input = resolver.openInputStream(sourceUri)
                 ?: error("Android could not open the selected source file.")
             input.use { source ->
+                val countedSource = CountingInputStream(source)
                 FileOutputStream(encryptedSource!!).use { output ->
                     val encryptionPassword = password.copyOf()
                     try {
-                        crypto.encrypt(source, output, encryptionPassword)
+                        crypto.encrypt(countedSource, output, encryptionPassword)
                     } finally {
                         encryptionPassword.fill('\u0000')
                     }
                     output.fd.sync()
                 }
+                originalSizeBytes = countedSource.bytesRead
+            }
+            check(originalSizeBytes > 0L) {
+                "Empty files cannot be added to Telegram Cloud Storage."
             }
             check(encryptedSource!!.isFile && encryptedSource!!.length() > 0L) {
                 "The encrypted temporary copy could not be created."

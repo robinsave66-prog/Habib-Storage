@@ -39,7 +39,6 @@ class TelegramCloudCatalogRemoteStore(
                         "The Telegram Cloud catalogue already contains a conflicting reference for this uploaded file."
                     }
                     return@withLock current
-                        ?: error("The Telegram Cloud catalogue state is unavailable.")
                 }
 
                 check((current?.revision ?: 0L) < Long.MAX_VALUE) {
@@ -70,24 +69,27 @@ class TelegramCloudCatalogRemoteStore(
         channelId: Long,
         password: CharArray
     ): TelegramCloudCatalogSnapshot? {
-        val latest = client.findPrivateCloudCatalogDocuments(channelId)
-            .maxByOrNull { it.messageId } ?: return null
-        ensureStagingDirectory()
-        val downloaded = File(stagingDirectory, "catalog-read-" + UUID.randomUUID() + ".tmp")
         try {
-            val actualSize = client.downloadEncryptedDocument(channelId, latest.messageId, downloaded)
-            check(actualSize == latest.sizeBytes && downloaded.length() == latest.sizeBytes) {
-                "Downloaded Telegram Cloud catalogue failed its remote size check."
-            }
-            val encrypted = downloaded.readBytes()
+            val latest = client.findPrivateCloudCatalogDocuments(channelId)
+                .maxByOrNull { it.messageId } ?: return null
+            ensureStagingDirectory()
+            val downloaded = File(stagingDirectory, "catalog-read-" + UUID.randomUUID() + ".tmp")
             try {
-                return codec.decode(encrypted, password.copyOf())
+                val actualSize = client.downloadEncryptedDocument(channelId, latest.messageId, downloaded)
+                check(actualSize == latest.sizeBytes && downloaded.length() == latest.sizeBytes) {
+                    "Downloaded Telegram Cloud catalogue failed its remote size check."
+                }
+                val encrypted = downloaded.readBytes()
+                try {
+                    return codec.decode(encrypted, password.copyOf())
+                } finally {
+                    encrypted.fill(0)
+                }
             } finally {
-                encrypted.fill(0)
+                downloaded.delete()
             }
         } finally {
             password.fill('\u0000')
-            downloaded.delete()
         }
     }
 
@@ -97,15 +99,16 @@ class TelegramCloudCatalogRemoteStore(
         snapshot: TelegramCloudCatalogSnapshot,
         password: CharArray
     ) {
-        ensureStagingDirectory()
-        val encrypted = codec.encode(snapshot, password.copyOf())
-        val staged = File(stagingDirectory, TelegramCloudCatalogLocator.newOpaqueFileName())
+        var encrypted: ByteArray? = null
+        var staged: File? = null
         try {
+            ensureStagingDirectory()
+            encrypted = codec.encode(snapshot, password.copyOf())
+            staged = File(stagingDirectory, TelegramCloudCatalogLocator.newOpaqueFileName())
             FileOutputStream(staged).use { output ->
                 output.write(encrypted)
                 output.fd.sync()
             }
-            encrypted.fill(0)
             check(staged.length() in 1L..(12L * 1024L * 1024L)) {
                 "Encrypted Telegram Cloud catalogue has an invalid size."
             }
@@ -140,8 +143,8 @@ class TelegramCloudCatalogRemoteStore(
             }
         } finally {
             password.fill('\u0000')
-            encrypted.fill(0)
-            staged.delete()
+            encrypted?.fill(0)
+            staged?.delete()
         }
     }
 
