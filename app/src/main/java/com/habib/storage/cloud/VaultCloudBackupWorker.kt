@@ -1,0 +1,143 @@
+package com.habib.storage.cloud
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Uploads enrolled Original Vault files using the opt-in Keystore-protected password. */
+internal class VaultCloudBackupWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val settings = BackupSettingsRepository(applicationContext).getSettings()
+        if (!settings.automaticBackupEnabled) return@withContext Result.success()
+
+        val credentials = try {
+            VaultCloudBackupCredentialStore(applicationContext).loadOriginalVaultPassword()
+        } catch (failure: Exception) {
+            return@withContext Result.failure()
+        } ?: return@withContext Result.failure()
+
+        try {
+            ensureNotificationChannel()
+            setForeground(createForegroundInfo())
+            val results = AndroidVaultImportServiceFactory(applicationContext)
+                .uploadAutomaticVaultFiles(credentials)
+            val failed = results.sumOf { it.failedDestinationIds.size }
+            val attempted = results.sumOf { it.selectedDestinationIds.size }
+            if (failed > 0) {
+                if (runAttemptCount < MAX_RETRIES) Result.retry()
+                else Result.failure()
+            } else {
+                setProgress(androidx.work.workDataOf(KEY_ATTEMPTED to attempted))
+                Result.success()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: SecurityException) {
+            Result.failure()
+        } catch (failure: Exception) {
+            if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
+        } finally {
+            credentials.fill('\u0000')
+        }
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = applicationContext.getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(NOTIFICATION_CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    NOTIFICATION_CHANNEL_ID,
+                    "Private Vault automatic backup",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply { description = "Progress of encrypted Original Vault cloud backups." }
+            )
+        }
+    }
+
+    private fun createForegroundInfo(): ForegroundInfo {
+        val notification = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("Habib Storage · Private Vault")
+            .setContentText("Backing up encrypted Vault files to Telegram…")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            ForegroundInfo(NOTIFICATION_ID, notification)
+        }
+    }
+
+    companion object {
+        const val UNIQUE_WORK_NAME = "habib_storage_original_vault_automatic_cloud_backup"
+        const val KEY_ATTEMPTED = "attempted_upload_destinations"
+        private const val NOTIFICATION_CHANNEL_ID = "original_vault_cloud_backup"
+        private const val NOTIFICATION_ID = 7319
+        private const val MAX_RETRIES = 8
+    }
+}
+
+/** Coalesces Vault changes into one durable, network-connected automatic upload job. */
+internal object VaultCloudBackupScheduler {
+    @Synchronized
+    fun enqueue(context: Context) {
+        val app = context.applicationContext
+        if (!BackupSettingsRepository(app).getSettings().automaticBackupEnabled) return
+        if (!VaultCloudBackupCredentialStore(app).hasCredential()) return
+
+        val selected = BackupDestinationRepository(app).getSelectedAccountIds()
+        val telegramAvailable = SharedPreferencesCloudAccountRepository(app).getAccounts().any {
+            it.id in selected && it.provider == CloudProvider.TELEGRAM &&
+                it.enabled && it.connectionState == CloudConnectionState.CONNECTED
+        }
+        if (!telegramAvailable) return
+
+        val request = OneTimeWorkRequestBuilder<VaultCloudBackupWorker>()
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            )
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(app).enqueueUniqueWork(
+            VaultCloudBackupWorker.UNIQUE_WORK_NAME,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            request
+        )
+    }
+
+    @Synchronized
+    fun disable(context: Context) {
+        val app = context.applicationContext
+        VaultCloudBackupCredentialStore(app).clear()
+        WorkManager.getInstance(app).cancelUniqueWork(VaultCloudBackupWorker.UNIQUE_WORK_NAME)
+    }
+}
