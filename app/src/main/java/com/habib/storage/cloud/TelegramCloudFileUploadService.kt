@@ -9,6 +9,8 @@ import com.habib.storage.telegram.TelegramTdLibSessionRegistry
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +65,9 @@ class TelegramCloudFileUploadService(context: Context) {
         File(appContext.noBackupFilesDir, "telegram_cloud_password")
     )
     private val crypto = TelegramCloudFileCrypto()
+    private val catalogStore = TelegramCloudCatalogRemoteStore(
+        File(appContext.filesDir, "telegram_cloud_catalog_staging")
+    )
 
     suspend fun upload(
         sourceUri: Uri,
@@ -72,6 +77,7 @@ class TelegramCloudFileUploadService(context: Context) {
     ): List<TelegramCloudUploadResult> = withContext(Dispatchers.IO) {
         var encryptedSource: File? = null
         var remoteVerifier: ByteArray? = null
+        var originalSizeBytes = 0L
         try {
             require(password.size in 6..128) {
                 "Enter the Telegram Cloud Storage encryption password (at least 6 characters)."
@@ -108,6 +114,8 @@ class TelegramCloudFileUploadService(context: Context) {
                 val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (cursor.moveToFirst() && column >= 0) cursor.getString(column) else null
             }?.takeIf(String::isNotBlank) ?: "Selected file"
+            val catalogDisplayName = safeCatalogDisplayName(displayName)
+            val catalogMimeType = safeCatalogMimeType(runCatching { resolver.getType(sourceUri) }.getOrNull())
 
             val stagingDirectory = File(appContext.filesDir, "telegram_cloud_upload_staging")
             check(stagingDirectory.mkdirs() || stagingDirectory.isDirectory) {
@@ -235,7 +243,32 @@ class TelegramCloudFileUploadService(context: Context) {
                     check(remote.remoteFileId.isNotBlank() && remote.messageId > 0L) {
                         "Telegram did not return a verified remote file reference."
                     }
-                    // The staging file is released only after Telegram confirms the full
+                    // Publish the account-scoped encrypted catalogue only after the file copy
+                    // is confirmed by Telegram. If this fails, keep the durable upload job and
+                    // encrypted staging copy so a retry can reconcile the same remote message.
+                    val catalogEntry = TelegramCloudCatalogEntry(
+                        entryId = UUID.nameUUIDFromBytes(
+                            (account.id + ":" + opaqueName).toByteArray(Charsets.UTF_8)
+                        ).toString(),
+                        displayName = catalogDisplayName,
+                        mimeType = catalogMimeType,
+                        folderPath = "",
+                        originalSizeBytes = originalSizeBytes,
+                        encryptedSizeBytes = remote.sizeBytes,
+                        opaqueFileName = opaqueName,
+                        messageId = remote.messageId,
+                        remoteFileId = remote.remoteFileId,
+                        uploadedAtEpochMillis = System.currentTimeMillis()
+                    )
+                    catalogStore.appendEntry(
+                        client = client,
+                        channelId = channelId,
+                        accountId = account.id,
+                        entry = catalogEntry,
+                        password = password.copyOf()
+                    )
+                    // The staging file is released only after both the remote file and
+                    // its encrypted catalogue entry have been verified.
                     // encrypted remote copy. Interrupted/failed sends keep their source.
                     queuedJob?.let { job ->
                         uploadQueue.save(job.copy(
@@ -293,4 +326,39 @@ class TelegramCloudFileUploadService(context: Context) {
             password.fill('\u0000')
         }
     }
+}
+
+
+private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
+    var bytesRead: Long = 0L
+        private set
+
+    override fun read(): Int {
+        val value = super.read()
+        if (value >= 0) bytesRead += 1L
+        return value
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val count = super.read(buffer, offset, length)
+        if (count > 0) bytesRead += count.toLong()
+        return count
+    }
+}
+
+private fun safeCatalogDisplayName(value: String): String {
+    val cleaned = value
+        .replace('/', '_')
+        .replace('\\', '_')
+        .filterNot { it.code < 0x20 || it.code == 0x7f }
+        .trim()
+        .take(255)
+    return cleaned.ifBlank { "Selected file" }
+}
+
+private fun safeCatalogMimeType(value: String?): String {
+    val cleaned = value?.trim()?.take(255)
+    return cleaned?.takeIf {
+        it.isNotBlank() && it.none { character -> character.code < 0x20 || character.code == 0x7f }
+    } ?: "application/octet-stream"
 }

@@ -1,0 +1,157 @@
+package com.habib.storage.cloud
+
+import com.habib.storage.telegram.TelegramCloudCatalogLocator
+import com.habib.storage.telegram.TdLibTelegramPersonalAccountClient
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Append-only remote persistence for one encrypted ordinary Telegram Cloud catalogue.
+ *
+ * Each snapshot is a new opaque Telegram document. Previous snapshots are retained so a
+ * failed or interrupted publication never destroys the last readable catalogue.
+ */
+class TelegramCloudCatalogRemoteStore(
+    private val stagingDirectory: File,
+    private val codec: TelegramCloudCatalogCodec = TelegramCloudCatalogCodec()
+) {
+    suspend fun appendEntry(
+        client: TdLibTelegramPersonalAccountClient,
+        channelId: Long,
+        accountId: String,
+        entry: TelegramCloudCatalogEntry,
+        password: CharArray
+    ): TelegramCloudCatalogSnapshot {
+        require(channelId != 0L && accountId.isNotBlank())
+        try {
+            val accountLock = accountLocks.computeIfAbsent(accountId) { Mutex() }
+            return accountLock.withLock {
+                val current = loadLatestSnapshot(client, channelId, password.copyOf())
+                val duplicate = current?.entries?.firstOrNull {
+                    it.messageId == entry.messageId || it.opaqueFileName == entry.opaqueFileName
+                }
+                if (duplicate != null) {
+                    check(duplicate.copy(uploadedAtEpochMillis = entry.uploadedAtEpochMillis) == entry) {
+                        "The Telegram Cloud catalogue already contains a conflicting reference for this uploaded file."
+                    }
+                    return@withLock current
+                        ?: error("The Telegram Cloud catalogue state is unavailable.")
+                }
+
+                check((current?.revision ?: 0L) < Long.MAX_VALUE) {
+                    "Telegram Cloud catalogue revision is exhausted."
+                }
+                check((current?.updatedAtEpochMillis ?: 0L) < Long.MAX_VALUE) {
+                    "Telegram Cloud catalogue timestamp is exhausted."
+                }
+                val updated = TelegramCloudCatalogSnapshot(
+                    revision = (current?.revision ?: 0L) + 1L,
+                    updatedAtEpochMillis = maxOf(
+                        System.currentTimeMillis(),
+                        entry.uploadedAtEpochMillis,
+                        (current?.updatedAtEpochMillis ?: 0L) + 1L
+                    ),
+                    entries = current?.entries.orEmpty() + entry
+                )
+                publishSnapshot(client, channelId, updated, password.copyOf())
+                updated
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    private suspend fun loadLatestSnapshot(
+        client: TdLibTelegramPersonalAccountClient,
+        channelId: Long,
+        password: CharArray
+    ): TelegramCloudCatalogSnapshot? {
+        val latest = client.findPrivateCloudCatalogDocuments(channelId)
+            .maxByOrNull { it.messageId } ?: return null
+        ensureStagingDirectory()
+        val downloaded = File(stagingDirectory, "catalog-read-" + UUID.randomUUID() + ".tmp")
+        try {
+            val actualSize = client.downloadEncryptedDocument(channelId, latest.messageId, downloaded)
+            check(actualSize == latest.sizeBytes && downloaded.length() == latest.sizeBytes) {
+                "Downloaded Telegram Cloud catalogue failed its remote size check."
+            }
+            val encrypted = downloaded.readBytes()
+            try {
+                return codec.decode(encrypted, password.copyOf())
+            } finally {
+                encrypted.fill(0)
+            }
+        } finally {
+            password.fill('\u0000')
+            downloaded.delete()
+        }
+    }
+
+    private suspend fun publishSnapshot(
+        client: TdLibTelegramPersonalAccountClient,
+        channelId: Long,
+        snapshot: TelegramCloudCatalogSnapshot,
+        password: CharArray
+    ) {
+        ensureStagingDirectory()
+        val encrypted = codec.encode(snapshot, password.copyOf())
+        val staged = File(stagingDirectory, TelegramCloudCatalogLocator.newOpaqueFileName())
+        try {
+            FileOutputStream(staged).use { output ->
+                output.write(encrypted)
+                output.fd.sync()
+            }
+            encrypted.fill(0)
+            check(staged.length() in 1L..(12L * 1024L * 1024L)) {
+                "Encrypted Telegram Cloud catalogue has an invalid size."
+            }
+            val uploaded = client.uploadEncryptedDocument(channelId, staged, staged.name)
+            check(
+                uploaded.chatId == channelId &&
+                    uploaded.opaqueFileName == staged.name &&
+                    uploaded.sizeBytes == staged.length()
+            ) { "Telegram did not confirm the encrypted Cloud catalogue upload." }
+
+            val verificationFile = File(stagingDirectory, "catalog-verify-" + UUID.randomUUID() + ".tmp")
+            try {
+                val downloadedSize = client.downloadEncryptedDocument(
+                    channelId,
+                    uploaded.messageId,
+                    verificationFile
+                )
+                check(downloadedSize == uploaded.sizeBytes) {
+                    "Telegram Cloud catalogue read-back size verification failed."
+                }
+                val readBack = verificationFile.readBytes()
+                try {
+                    val verified = codec.decode(readBack, password.copyOf())
+                    check(verified == snapshot) {
+                        "Telegram Cloud catalogue read-back did not match the committed snapshot."
+                    }
+                } finally {
+                    readBack.fill(0)
+                }
+            } finally {
+                verificationFile.delete()
+            }
+        } finally {
+            password.fill('\u0000')
+            encrypted.fill(0)
+            staged.delete()
+        }
+    }
+
+    private fun ensureStagingDirectory() {
+        check(stagingDirectory.mkdirs() || stagingDirectory.isDirectory) {
+            "Could not create private Telegram Cloud catalogue staging storage."
+        }
+    }
+
+    private companion object {
+        val accountLocks = ConcurrentHashMap<String, Mutex>()
+    }
+}
