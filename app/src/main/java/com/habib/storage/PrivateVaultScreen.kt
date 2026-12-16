@@ -119,7 +119,7 @@ fun VaultScreen() {
             it.connectionState == com.habib.storage.cloud.CloudConnectionState.CONNECTED
     }
     val destinationSections = remember(catalog, connectedCloudAccounts) {
-        catalog?.let { buildVaultDestinationSections(connectedCloudAccounts, it.files) }.orEmpty()
+        catalog?.let { buildVaultDestinationSections(connectedCloudAccounts, it) }.orEmpty()
     }
     var currentFolder by remember { mutableStateOf<String?>(null) }
     // System Back inside a Vault folder navigates to its parent instead of
