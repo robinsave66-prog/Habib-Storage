@@ -587,6 +587,13 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 directory.canonicalFile.parentFile == appContext.cacheDir.canonicalFile) {
                 "Preview cache is not a safe app-private directory."
             }
+            directory.listFiles().orEmpty().forEach { stale ->
+                if (
+                    stale.isFile &&
+                    !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
+                    stale.canonicalPath !in activePreviewPaths
+                ) stale.delete()
+            }
 
             encryptedTemporary = File.createTempFile("hsv-remote-", ".encrypted", appContext.cacheDir)
             val client = RegisteredTelegramTdLibClientResolver(appContext).resolve(account.id)
