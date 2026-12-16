@@ -43,4 +43,13 @@ class CloudDownloadFileNamePolicyTest {
     fun boundsLongNamesAndCollisionSearch() {
         assertEquals(180, CloudDownloadFileNamePolicy.safeName("a".repeat(240)).length)
     }
+    @Test
+    fun mapsTelegramDownloadsIntoMediaSpecificFolders() {
+        assertEquals("Pictures", CloudDownloadFolderPolicy.folderNameFor("image/jpeg"))
+        assertEquals("Videos", CloudDownloadFolderPolicy.folderNameFor("video/mp4"))
+        assertEquals("Audio", CloudDownloadFolderPolicy.folderNameFor("audio/mpeg"))
+        assertEquals("Files", CloudDownloadFolderPolicy.folderNameFor("application/pdf"))
+        assertEquals("Files", CloudDownloadFolderPolicy.folderNameFor(null))
+    }
+
 }
