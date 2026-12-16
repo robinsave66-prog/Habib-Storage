@@ -1785,8 +1785,8 @@ fun VaultScreen() {
                                     val downloadCredential = sessionPassphrase?.copyOf()
                                     val refreshCredential = sessionPassphrase?.copyOf()
                                     if (downloadCredential == null || refreshCredential == null) {
-                                        downloadCredential?.fill('\\u0000')
-                                        refreshCredential?.fill('\\u0000')
+                                        downloadCredential?.fill('\u0000')
+                                        refreshCredential?.fill('\u0000')
                                         error = "Unlock the Vault before downloading this file."
                                     } else {
                                         scope.launch {
@@ -1801,12 +1801,12 @@ fun VaultScreen() {
                                                 catalog = refreshed
                                                 message = "Encrypted Telegram copy downloaded and verified in this Vault."
                                             } catch (failure: Exception) {
-                                                downloadCredential.fill('\\u0000')
-                                                refreshCredential.fill('\\u0000')
+                                                downloadCredential.fill('\u0000')
+                                                refreshCredential.fill('\u0000')
                                                 error = failure.message ?: "Could not download this Telegram file."
                                             } finally {
-                                                downloadCredential.fill('\\u0000')
-                                                refreshCredential.fill('\\u0000')
+                                                downloadCredential.fill('\u0000')
+                                                refreshCredential.fill('\u0000')
                                                 busy = false
                                             }
                                         }
