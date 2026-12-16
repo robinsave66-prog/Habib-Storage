@@ -63,6 +63,7 @@ import androidx.lifecycle.Observer
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
+import com.habib.storage.cloud.CloudDownloadLocationRepository
 import com.habib.storage.cloud.BackupSettingsRepository
 import com.habib.storage.cloud.VaultCloudBackupCredentialStore
 import com.habib.storage.cloud.VaultCloudBackupScheduler
@@ -131,6 +132,9 @@ fun VaultScreen() {
     var newFolderName by remember { mutableStateOf("") }
     var selectedFileForAction by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var fileToBackup by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var fileToDownload by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    val downloadLocationRepository = remember(context) { CloudDownloadLocationRepository(context) }
+    var savedDownloadLocation by remember(context) { mutableStateOf(downloadLocationRepository.getLocation()) }
     var selectedTelegramBackupAccountIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var folderAction by remember { mutableStateOf("Move") }
     var showDestinationDialog by remember { mutableStateOf(false) }
@@ -1079,6 +1083,88 @@ fun VaultScreen() {
         )
     }
 
+    fun performTelegramDownload(target: VaultCatalogFile, saveOutsideVault: Boolean) {
+        val downloadCredential = sessionPassphrase?.copyOf()
+        val refreshCredential = if (saveOutsideVault) null else sessionPassphrase?.copyOf()
+        val destination = if (saveOutsideVault) downloadLocationRepository.getLocation() else null
+        if (downloadCredential == null || (!saveOutsideVault && refreshCredential == null) ||
+            (saveOutsideVault && destination == null)
+        ) {
+            downloadCredential?.fill('\u0000')
+            refreshCredential?.fill('\u0000')
+            error = when {
+                sessionPassphrase == null -> "Unlock the Vault before downloading this file."
+                saveOutsideVault && destination == null -> "Choose a folder in Cloud Download Location before saving outside the Vault."
+                else -> "Could not prepare the download. Please try again."
+            }
+            return
+        }
+        fileToDownload = null
+        scope.launch {
+            busy = true
+            try {
+                if (saveOutsideVault) {
+                    withContext(Dispatchers.IO) {
+                        factory.exportFileFromTelegram(target.fileId, downloadCredential, destination!!.treeUri)
+                    }
+                    message = "File saved to ${destination!!.displayName}. The Telegram copy was not changed."
+                } else {
+                    withContext(Dispatchers.IO) {
+                        factory.downloadFileFromTelegram(target.fileId, downloadCredential)
+                    }
+                    val refreshed = withContext(Dispatchers.IO) {
+                        factory.verifyOriginalVaultPassword(refreshCredential!!)
+                    }
+                    catalog = refreshed
+                    message = "Encrypted Telegram copy downloaded and verified in this Vault."
+                }
+            } catch (failure: Exception) {
+                downloadCredential.fill('\u0000')
+                refreshCredential?.fill('\u0000')
+                error = failure.message ?: "Could not download this Telegram file."
+            } finally {
+                downloadCredential.fill('\u0000')
+                refreshCredential?.fill('\u0000')
+                busy = false
+            }
+        }
+    }
+
+    if (fileToDownload != null) {
+        val downloadFile = fileToDownload!!
+        AlertDialog(
+            onDismissRequest = { if (!busy) fileToDownload = null },
+            title = { Text("Download Telegram File") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Choose where to save this verified Telegram file.", color = VaultInk, fontSize = 13.sp)
+                    Text("Download to Vault keeps an encrypted copy inside Private Vault.", color = VaultMuted, fontSize = 12.sp)
+                    Text(
+                        savedDownloadLocation?.let { "Phone folder: ${it.displayName}" }
+                            ?: "To save outside the Vault, first choose a folder in Cloud Download Location.",
+                        color = VaultMuted,
+                        fontSize = 12.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { performTelegramDownload(downloadFile, saveOutsideVault = false) }
+                ) { Text("Download to Vault") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(enabled = !busy, onClick = { fileToDownload = null }) { Text("Cancel") }
+                    TextButton(
+                        enabled = !busy && savedDownloadLocation != null,
+                        onClick = { performTelegramDownload(downloadFile, saveOutsideVault = true) }
+                    ) { Text("Save to Phone") }
+                }
+            }
+        )
+    }
+
     if (fileToBackup != null) {
         val backupFile = fileToBackup!!
         AlertDialog(
@@ -1782,35 +1868,8 @@ fun VaultScreen() {
                             },
                             onDownload = {
                                 if (!busy) {
-                                    val downloadCredential = sessionPassphrase?.copyOf()
-                                    val refreshCredential = sessionPassphrase?.copyOf()
-                                    if (downloadCredential == null || refreshCredential == null) {
-                                        downloadCredential?.fill('\u0000')
-                                        refreshCredential?.fill('\u0000')
-                                        error = "Unlock the Vault before downloading this file."
-                                    } else {
-                                        scope.launch {
-                                            busy = true
-                                            try {
-                                                withContext(Dispatchers.IO) {
-                                                    factory.downloadFileFromTelegram(file.fileId, downloadCredential)
-                                                }
-                                                val refreshed = withContext(Dispatchers.IO) {
-                                                    factory.verifyOriginalVaultPassword(refreshCredential)
-                                                }
-                                                catalog = refreshed
-                                                message = "Encrypted Telegram copy downloaded and verified in this Vault."
-                                            } catch (failure: Exception) {
-                                                downloadCredential.fill('\u0000')
-                                                refreshCredential.fill('\u0000')
-                                                error = failure.message ?: "Could not download this Telegram file."
-                                            } finally {
-                                                downloadCredential.fill('\u0000')
-                                                refreshCredential.fill('\u0000')
-                                                busy = false
-                                            }
-                                        }
-                                    }
+                                    savedDownloadLocation = downloadLocationRepository.getLocation()
+                                    fileToDownload = file
                                 }
                             },
                             onDelete = { fileToDelete = file },
