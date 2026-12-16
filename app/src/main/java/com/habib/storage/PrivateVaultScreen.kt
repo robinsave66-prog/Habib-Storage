@@ -1796,7 +1796,7 @@ fun VaultScreen() {
                                                     factory.downloadFileFromTelegram(file.fileId, downloadCredential)
                                                 }
                                                 val refreshed = withContext(Dispatchers.IO) {
-                                                    factory.openCatalog(refreshCredential)
+                                                    factory.verifyOriginalVaultPassword(refreshCredential)
                                                 }
                                                 catalog = refreshed
                                                 message = "Encrypted Telegram copy downloaded and verified in this Vault."
