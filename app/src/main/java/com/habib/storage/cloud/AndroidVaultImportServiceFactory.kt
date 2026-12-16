@@ -994,6 +994,59 @@ class AndroidVaultImportServiceFactory(context: Context) {
 
 
     /**
+     * Decrypts an audio file only into app-private cache for in-app playback.
+     * The caller must stop playback and delete the returned file.
+     */
+    fun decryptAudioPreview(
+        objectId: String,
+        previewExtension: String,
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
+    ): File {
+        check(previewExtension in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")) {
+            "Unsupported private audio preview format."
+        }
+        val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
+        try {
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw IllegalStateException("Unable to create private preview cache.")
+            }
+            check(directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath())) {
+                "Preview cache is not a safe directory."
+            }
+            check(directory.canonicalFile.parentFile == appContext.cacheDir.canonicalFile) {
+                "Preview cache escaped app-private storage."
+            }
+            directory.listFiles().orEmpty().forEach { stale ->
+                if (
+                    stale.isFile &&
+                    !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
+                    stale.canonicalPath !in activePreviewPaths
+                ) stale.delete()
+            }
+            val preview = File.createTempFile("vault-audio-preview-", ".$previewExtension", directory)
+            try {
+                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
+                staged.openEncrypted(objectId).use { encrypted ->
+                    FileOutputStream(preview).use { output ->
+                        VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                        output.fd.sync()
+                    }
+                }
+                check(preview.isFile && preview.length() > 0L) { "The encrypted audio file is empty." }
+                activePreviewPaths.add(preview.canonicalPath)
+                return preview
+            } catch (failure: Exception) {
+                preview.delete()
+                throw failure
+            }
+        } finally {
+            vaultPassphrase.fill('\u0000')
+        }
+    }
+
+
+    /**
      * Decrypts a PDF only into app-private cache for in-app rendering.
      * The caller must close its PdfRenderer and delete the returned file.
      */
