@@ -709,6 +709,51 @@ class TdLibTelegramPersonalAccountClient(
         }
     }
 
+
+    /**
+     * Lists completed encrypted Cloud catalog snapshots in this verified private channel.
+     * Catalog documents use a reserved opaque filename namespace and are never confused
+     * with ordinary user files or the separate Private Vault manifest.
+     */
+    suspend fun findPrivateCloudCatalogDocuments(channelId: Long): List<TelegramRemoteDocument> {
+        awaitReady()
+        require(channelId != 0L)
+        requirePrivateChannel(channelId)
+        val found = mutableListOf<TelegramRemoteDocument>()
+        var fromMessageId = 0L
+        var pageCount = 0
+        while (true) {
+            val history = sendRequest(
+                TdApi.GetChatHistory(channelId, fromMessageId, 0, 100, false)
+            ) as? TdApi.Messages ?: error("Telegram did not return Cloud channel history.")
+            if (history.messages.isEmpty()) break
+            history.messages.forEach { message ->
+                val document = (message.content as? TdApi.MessageDocument)?.document ?: return@forEach
+                if (!TelegramCloudCatalogLocator.isCatalogFileName(document.fileName)) return@forEach
+                val remote = document.document
+                if (!remote.remote.isUploadingCompleted || remote.remote.id.isBlank() || remote.size <= 0L) {
+                    return@forEach
+                }
+                found += TelegramRemoteDocument(
+                    chatId = channelId,
+                    messageId = message.id,
+                    remoteFileId = remote.remote.id,
+                    sizeBytes = remote.size,
+                    opaqueFileName = document.fileName
+                )
+            }
+            val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
+            if (oldestMessageId <= 0L ||
+                (fromMessageId != 0L && oldestMessageId >= fromMessageId)) break
+            fromMessageId = oldestMessageId
+            pageCount += 1
+            check(pageCount <= 10_000) {
+                "Telegram Cloud catalog discovery exceeded the safety page limit."
+            }
+        }
+        return found.sortedByDescending { it.messageId }
+    }
+
     /** Downloads a channel document to a caller-owned temporary destination. */
     suspend fun downloadEncryptedDocument(
         channelId: Long,
