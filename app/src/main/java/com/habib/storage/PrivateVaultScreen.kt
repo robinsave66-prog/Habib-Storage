@@ -125,6 +125,13 @@ fun VaultScreen() {
     }
     var currentFolder by remember { mutableStateOf<String?>(null) }
     var selectedCloudGalleryAccountId by remember { mutableStateOf<String?>(null) }
+    // The account-level Telegram gallery belongs only to the Original Vault.
+    // Clear any stale selection whenever the Fake Vault (or locked state) is active.
+    LaunchedEffect(sessionVaultKind) {
+        if (sessionVaultKind != VaultKind.ORIGINAL) {
+            selectedCloudGalleryAccountId = null
+        }
+    }
     // System Back first returns from an account's cloud gallery to the Vault.
     BackHandler(enabled = selectedCloudGalleryAccountId != null) {
         selectedCloudGalleryAccountId = null
@@ -1551,7 +1558,7 @@ fun VaultScreen() {
             Spacer(Modifier.height(18.dp))
         }
 
-        if (selectedCloudGalleryAccountId != null) {
+        if (selectedCloudGalleryAccountId != null && sessionVaultKind == VaultKind.ORIGINAL) {
             TelegramCloudGalleryScreen(
                 accountId = selectedCloudGalleryAccountId,
                 onBack = { selectedCloudGalleryAccountId = null }
@@ -1751,26 +1758,28 @@ fun VaultScreen() {
                     }
                 }
             } else if (currentFolder == null) {
-                Text("Connected drives", color = Color.White, fontWeight = FontWeight.SemiBold)
-                if (destinationSections.isEmpty()) {
-                    Text(
-                        "No connected cloud drives yet. Connect a destination account to see its verified Vault copies here.",
-                        color = Color.White.copy(alpha = .72f),
-                        fontSize = 11.sp
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 260.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(destinationSections, key = { "destination-${it.account.id}" }) { section ->
-                            VaultDestinationSectionCard(section) { accountId ->
-                                selectedCloudGalleryAccountId = accountId
+                if (sessionVaultKind == VaultKind.ORIGINAL) {
+                    Text("Connected drives", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    if (destinationSections.isEmpty()) {
+                        Text(
+                            "No connected cloud drives yet. Connect a destination account to see its verified Vault copies here.",
+                            color = Color.White.copy(alpha = .72f),
+                            fontSize = 11.sp
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(destinationSections, key = { "destination-${it.account.id}" }) { section ->
+                                VaultDestinationSectionCard(section) { accountId ->
+                                    selectedCloudGalleryAccountId = accountId
+                                }
                             }
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
                 }
-                Spacer(Modifier.height(10.dp))
                 Text("Vault folders", color = Color.White, fontWeight = FontWeight.SemiBold)
                 // Keep the five standard folders visible in their intended order,
                 // even when older catalogues contain only custom folder entries.
