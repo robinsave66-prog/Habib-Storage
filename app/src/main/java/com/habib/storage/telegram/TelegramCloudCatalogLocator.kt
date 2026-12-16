@@ -10,7 +10,7 @@ import java.util.UUID
 object TelegramCloudCatalogLocator {
     private const val RESERVED_PREFIX = "00000000-"
     private val pattern = Regex(
-        "^00000000-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\\\\.hsv$"
+        "^00000000-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\\.hsv$"
     )
 
     fun newOpaqueFileName(): String = RESERVED_PREFIX + UUID.randomUUID().toString() + ".hsv"
