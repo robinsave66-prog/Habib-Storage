@@ -1381,6 +1381,8 @@ private fun BackupScreen(navigate: (String) -> Unit) {
                 Text(
                     if (mode == BackupSettings.MODE_MANUAL_ONLY) {
                         "Backup mode and destinations saved. Automatic backup is off."
+                    } else if (!wifi && !mobile) {
+                        "Settings saved. Automatic backup is paused until Wi-Fi or Mobile Data is enabled."
                     } else if (VaultCloudBackupCredentialStore(context).hasCredential()) {
                         "Backup mode and destinations saved. Automatic backup is queued when network is available."
                     } else {
