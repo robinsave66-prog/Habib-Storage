@@ -1261,7 +1261,11 @@ fun VaultScreen() {
                             uploadResult.onSuccess { result ->
                                 val allSelectedVerified = selectedIds.all { it in result.verifiedDestinationIds }
                                 if (allSelectedVerified && result.failedDestinationIds.isEmpty()) {
-                                    message = "Encrypted Telegram backup uploaded and verified. You can view remote-only files inside Habib Storage."
+                                    message = if (result.localStorageReleased) {
+                                        "Encrypted Telegram backup verified. The local encrypted copy was released to free phone storage; the file remains available in Private Vault."
+                                    } else {
+                                        "Encrypted Telegram backup verified. The local encrypted object was retained because another Vault entry still uses it."
+                                    }
                                 } else {
                                     error = "Some Telegram backups could not be verified. The local encrypted original was kept where required."
                                 }
