@@ -1,5 +1,7 @@
 package com.habib.storage.cloud
 
+import com.habib.storage.vault.VaultCatalog
+import com.habib.storage.vault.VaultRecycleBinEntry
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultDestinationCopy
 import com.habib.storage.vault.VaultRemoteCopyStatus
@@ -72,6 +74,21 @@ class VaultDestinationProjectionTest {
 
         assertEquals(0, sections.single().verifiedFileCount)
         assertEquals(0L, sections.single().storedBytes)
+    }
+
+    @Test
+    fun verifiedRemoteCopiesInRecycleBinRemainIncludedInDestinationUsage() {
+        val recycled = file("recycled", verified("tg-1", 240L))
+        val catalog = VaultCatalog(
+            files = emptyList(),
+            recycleBin = listOf(VaultRecycleBinEntry(recycled, "Pictures", 50L))
+        )
+
+        val sections = buildVaultDestinationSections(listOf(account("tg-1")), catalog)
+
+        assertEquals(1, sections.single().verifiedFileCount)
+        assertEquals(240L, sections.single().storedBytes)
+        assertEquals("recycled", sections.single().files.single().fileId)
     }
 
     @Test
