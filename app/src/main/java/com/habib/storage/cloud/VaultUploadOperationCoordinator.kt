@@ -3,7 +3,6 @@ package com.habib.storage.cloud
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultDestinationCopy
-import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultRemoteCopyStatus
 import java.io.InputStream
 
@@ -23,24 +22,14 @@ class EncryptedVaultUploadCatalogAccess(
 
 /** Encrypted staged-file operations required by the upload worker. */
 interface VaultUploadStagedFiles {
+    /** Read-only access for upload; this interface deliberately exposes no delete operation. */
     fun openEncrypted(objectId: String): InputStream
-    fun releaseAfterVerifiedCopies(
-        objectId: String,
-        selectedDestinationIds: Set<String>,
-        verifiedCopies: List<VaultDestinationCopy>
-    ): VaultEncryptedStagedFileStore.ReleaseResult
 }
 
 class EncryptedVaultUploadStagedFiles(
-    private val store: VaultEncryptedStagedFileStore
+    private val store: com.habib.storage.vault.VaultEncryptedStagedFileStore
 ) : VaultUploadStagedFiles {
     override fun openEncrypted(objectId: String): InputStream = store.openEncrypted(objectId)
-
-    override fun releaseAfterVerifiedCopies(
-        objectId: String,
-        selectedDestinationIds: Set<String>,
-        verifiedCopies: List<VaultDestinationCopy>
-    ) = store.releaseAfterVerifiedCopies(objectId, selectedDestinationIds, verifiedCopies)
 }
 
 /**
