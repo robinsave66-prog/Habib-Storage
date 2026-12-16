@@ -60,6 +60,7 @@ internal class LocalVaultBackupConfiguration(context: Context) {
                 .putString(KEY_PASSWORD, encryptedPass)
                 .putString(KEY_RECOVERY, encryptedCode)
                 .putBoolean(KEY_ENABLED, true)
+                .putBoolean(KEY_FORCE_RECOVERY_REFRESH, true)
                 .commit()) { "Could not save local backup settings." }
             return recoveryCode
         } finally {
@@ -88,6 +89,7 @@ internal class LocalVaultBackupConfiguration(context: Context) {
                 .putString(KEY_PASSWORD, encrypt(passBytes))
                 .putString(KEY_RECOVERY, encrypt(codeBytes))
                 .putBoolean(KEY_ENABLED, true)
+                .putBoolean(KEY_FORCE_RECOVERY_REFRESH, false)
                 .commit()) { "Could not save local backup settings." }
         } finally {
             passBytes.fill(0)
@@ -174,6 +176,17 @@ internal class LocalVaultBackupConfiguration(context: Context) {
     fun isConfigured(): Boolean =
         prefs.getBoolean(KEY_ENABLED, false) && treeUri() != null
 
+    /** True after a fresh setup until a generation containing its new recovery envelope is committed. */
+    fun requiresRecoveryRefresh(): Boolean =
+        prefs.getBoolean(KEY_FORCE_RECOVERY_REFRESH, false)
+
+    @Synchronized
+    fun markRecoveryRefreshComplete() {
+        check(prefs.edit().putBoolean(KEY_FORCE_RECOVERY_REFRESH, false).commit()) {
+            "Could not finalize local backup recovery credentials."
+        }
+    }
+
     @Synchronized
     fun clear() {
         check(prefs.edit().clear().commit()) { "Could not clear local backup settings." }
@@ -236,6 +249,7 @@ internal class LocalVaultBackupConfiguration(context: Context) {
         const val KEY_PASSWORD = "encrypted_vault_password"
         const val KEY_RECOVERY = "encrypted_recovery_code"
         const val KEY_ENABLED = "enabled"
+        const val KEY_FORCE_RECOVERY_REFRESH = "force_recovery_refresh"
         const val KEY_ALIAS = "habib_storage_local_vault_backup_key_v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_BYTES = 12
