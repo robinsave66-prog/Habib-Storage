@@ -471,6 +471,71 @@ class AndroidVaultImportServiceFactory(context: Context) {
     }
 
     /**
+     * Exports one verified Telegram replica as authenticated plaintext directly
+     * into the user's selected SAF folder. No plaintext cache file is created.
+     * The remote Telegram message and every cloud copy remain unchanged.
+     */
+    fun exportFileFromTelegram(
+        fileId: String,
+        vaultPassphrase: CharArray,
+        treeUri: Uri
+    ): Uri {
+        var temporary: File? = null
+        try {
+            require(fileId.isNotBlank())
+            val root = privateRoot()
+            val crypto = VaultFileCrypto()
+            val catalogStore = EncryptedVaultCatalogStore(File(root, CATALOG_FILE), crypto)
+            val catalog = catalogStore.load(vaultPassphrase.copyOf())
+            val entry = catalog.files.firstOrNull { it.fileId == fileId }
+                ?: throw IllegalArgumentException("Vault file was not found.")
+            val accounts = SharedPreferencesCloudAccountRepository(appContext)
+            val telegramCopy = entry.destinations.firstOrNull { copy ->
+                copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
+                    !copy.remoteObjectId.isNullOrBlank() &&
+                    accounts.getAccounts().any {
+                        it.id == copy.accountId &&
+                            it.provider == CloudProvider.TELEGRAM &&
+                            it.enabled &&
+                            it.connectionState == CloudConnectionState.CONNECTED
+                    }
+            } ?: throw IllegalStateException("No connected, verified Telegram backup is available for this file.")
+
+            val account = accounts.getAccounts().first { it.id == telegramCopy.accountId }
+            val parts = requireNotNull(telegramCopy.remoteObjectId).split(':')
+            require(parts.size == 2)
+            val chatId = parts[0].toLongOrNull()?.takeIf { it != 0L }
+                ?: throw IllegalStateException("Saved Telegram backup reference is invalid.")
+            val messageId = parts[1].toLongOrNull()?.takeIf { it != 0L }
+                ?: throw IllegalStateException("Saved Telegram backup reference is invalid.")
+
+            temporary = File.createTempFile("hsv-export-", ".encrypted", appContext.cacheDir)
+            val client = RegisteredTelegramTdLibClientResolver(appContext).resolve(account.id)
+            runBlocking(Dispatchers.IO) {
+                client.awaitReady()
+                client.downloadEncryptedDocument(chatId, messageId, temporary!!)
+            }
+            check(temporary!!.length() == entry.encryptedObjectSizeBytes) {
+                "Downloaded Telegram backup does not match the Vault catalogue size."
+            }
+
+            return CloudDownloadExportService(appContext).exportGenerated(
+                treeUri = treeUri,
+                displayName = entry.encryptedName,
+                mimeType = VaultGalleryExportPolicy.resolveMimeType(entry.encryptedMimeType, entry.encryptedName),
+                expectedSizeBytes = entry.originalSizeBytes
+            ) { destination ->
+                FileInputStream(temporary!!).use { encrypted ->
+                    crypto.decrypt(encrypted, destination, vaultPassphrase.copyOf())
+                }
+            }
+        } finally {
+            temporary?.delete()
+            vaultPassphrase.fill('\u0000')
+        }
+    }
+
+    /**
      * Decrypts a Telegram-only file directly into the existing app-private preview
      * cache. The encrypted download is temporary and is deleted after preview
      * creation; no permanent plaintext or staged local copy is created.

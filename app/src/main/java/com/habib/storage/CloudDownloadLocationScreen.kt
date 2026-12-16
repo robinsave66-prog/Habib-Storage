@@ -122,7 +122,7 @@ internal fun CloudDownloadLocationScreen() {
                     Icon(Icons.Default.Info, null, tint = DownloadBlue)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "This folder is the default destination for future user-requested cloud downloads. It does not move or delete cloud originals. Provider download and preview connections are not active yet, so selecting a folder does not start a download.",
+                        "This folder is used when you choose Save to Phone for a verified Telegram Vault download. Files are decrypted on your device and saved here. The original Telegram message and other cloud copies are never changed.",
                         color = DownloadDeepBlue,
                         fontSize = 12.sp
                     )

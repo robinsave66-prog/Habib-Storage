@@ -25,17 +25,32 @@ class CloudDownloadExportService(context: Context) {
         mimeType: String?,
         expectedSizeBytes: Long
     ): Uri = try {
-        exportInternal(treeUri, source, displayName, mimeType, expectedSizeBytes)
+        exportInternal(treeUri, displayName, mimeType, expectedSizeBytes) { destination ->
+            source.use { input -> input.copyTo(destination, DEFAULT_BUFFER_SIZE) }
+        }
     } finally {
         runCatching { source.close() }
     }
 
-    private fun exportInternal(
+    /**
+     * Streams generated content (for example, authenticated decryption) directly
+     * into the selected SAF document without creating a plaintext cache file.
+     * A failed writer or size check removes the incomplete destination document.
+     */
+    fun exportGenerated(
         treeUri: Uri,
-        source: InputStream,
         displayName: String,
         mimeType: String?,
-        expectedSizeBytes: Long
+        expectedSizeBytes: Long,
+        writeContent: (OutputStream) -> Unit
+    ): Uri = exportInternal(treeUri, displayName, mimeType, expectedSizeBytes, writeContent)
+
+    private fun exportInternal(
+        treeUri: Uri,
+        displayName: String,
+        mimeType: String?,
+        expectedSizeBytes: Long,
+        writeContent: (OutputStream) -> Unit
     ): Uri {
         require(expectedSizeBytes >= 0L) { "The expected file size is invalid." }
         require(DocumentsTree.isTreeUri(treeUri)) { "Choose a valid download folder first." }
@@ -69,9 +84,7 @@ class CloudDownloadExportService(context: Context) {
             val output = resolver.openOutputStream(destinationUri, "w")
                 ?: throw IOException("Android could not open the selected download destination.")
             val counter = CountingOutputStream(output)
-            source.use { input ->
-                counter.use { destination -> input.copyTo(destination, DEFAULT_BUFFER_SIZE) }
-            }
+            counter.use(writeContent)
             if (counter.count != expectedSizeBytes) {
                 throw IOException("Downloaded file size did not match the verified cloud file size.")
             }
