@@ -119,7 +119,7 @@ fun VaultScreen() {
             it.connectionState == com.habib.storage.cloud.CloudConnectionState.CONNECTED
     }
     val destinationSections = remember(catalog, connectedCloudAccounts) {
-        catalog?.let { buildVaultDestinationSections(connectedCloudAccounts, it.files) }.orEmpty()
+        catalog?.let { buildVaultDestinationSections(connectedCloudAccounts, it) }.orEmpty()
     }
     var currentFolder by remember { mutableStateOf<String?>(null) }
     // System Back inside a Vault folder navigates to its parent instead of
@@ -623,6 +623,11 @@ fun VaultScreen() {
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 sessionVaultKind = opened.kind
+                // Every successful unlock must start at the Vault root. The same screen
+                // instance is reused when switching between Original and Fake Vaults;
+                // stale folder/Recycle Bin navigation can otherwise hide the root folders.
+                currentFolder = null
+                showRecycleBin = false
                 if (opened.kind == VaultKind.ORIGINAL) {
                     runCatching {
                         val cloudCredential = VaultCloudBackupCredentialStore(context)
@@ -906,11 +911,17 @@ fun VaultScreen() {
         val selected = previewFile
         val activePassphrase = sessionPassphrase
         if (selected != null && previewContentFile == null && !previewing) {
-            val isImage = selected.encryptedMimeType?.startsWith("image/") == true
-            val isVideo = selected.encryptedMimeType?.startsWith("video/") == true
-            val isPdf = selected.encryptedMimeType?.equals("application/pdf", ignoreCase = true) == true
-            if (!isImage && !isVideo && !isPdf) {
-                previewError = "Preview is available for image, video, and PDF files."
+            val fileExtension = selected.encryptedName.substringAfterLast('.', "").lowercase()
+            val isImage = selected.encryptedMimeType?.startsWith("image/") == true ||
+                fileExtension in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
+            val isVideo = selected.encryptedMimeType?.startsWith("video/") == true ||
+                fileExtension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")
+            val isAudio = selected.encryptedMimeType?.startsWith("audio/") == true ||
+                fileExtension in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")
+            val isPdf = selected.encryptedMimeType?.equals("application/pdf", ignoreCase = true) == true ||
+                fileExtension == "pdf"
+            if (!isImage && !isVideo && !isAudio && !isPdf) {
+                previewError = "Preview is available for image, video, audio, and PDF files."
             } else if (activePassphrase == null) {
                 previewError = "Unlock the Vault to preview this file."
             } else {
@@ -929,8 +940,9 @@ fun VaultScreen() {
                                 }
                                 val extension = when {
                                     isPdf -> "pdf"
-                                    isVideo -> previewVideoExtensionForMime(selected.encryptedMimeType)
-                                    else -> previewExtensionForMime(selected.encryptedMimeType)
+                                    isVideo -> previewVideoExtensionForMime(selected.encryptedMimeType, selected.encryptedName)
+                                    isAudio -> previewAudioExtensionForMime(selected.encryptedMimeType, selected.encryptedName)
+                                    else -> previewExtensionForMime(selected.encryptedMimeType, selected.encryptedName)
                                 }
                                 factory.decryptTelegramPreview(selected, extension, entered.copyOf())
                             } else {
@@ -939,13 +951,19 @@ fun VaultScreen() {
                                     isPdf -> factory.decryptPdfPreview(objectId, entered.copyOf(), activeKind)
                                     isVideo -> factory.decryptVideoPreview(
                                         objectId,
-                                        previewVideoExtensionForMime(selected.encryptedMimeType),
+                                        previewVideoExtensionForMime(selected.encryptedMimeType, selected.encryptedName),
+                                        entered.copyOf(),
+                                        activeKind
+                                    )
+                                    isAudio -> factory.decryptAudioPreview(
+                                        objectId,
+                                        previewAudioExtensionForMime(selected.encryptedMimeType, selected.encryptedName),
                                         entered.copyOf(),
                                         activeKind
                                     )
                                     else -> factory.decryptImagePreview(
                                         objectId,
-                                        previewExtensionForMime(selected.encryptedMimeType),
+                                        previewExtensionForMime(selected.encryptedMimeType, selected.encryptedName),
                                         entered.copyOf(),
                                         activeKind
                                     )
@@ -1248,7 +1266,11 @@ fun VaultScreen() {
                             uploadResult.onSuccess { result ->
                                 val allSelectedVerified = selectedIds.all { it in result.verifiedDestinationIds }
                                 if (allSelectedVerified && result.failedDestinationIds.isEmpty()) {
-                                    message = "Encrypted Telegram backup uploaded and verified. You can view remote-only files inside Habib Storage."
+                                    message = if (result.localStorageReleased) {
+                                        "Encrypted Telegram backup verified. The local encrypted copy was released to free phone storage; the file remains available in Private Vault."
+                                    } else {
+                                        "Encrypted Telegram backup verified. The local encrypted object was retained because another Vault entry still uses it."
+                                    }
                                 } else {
                                     error = "Some Telegram backups could not be verified. The local encrypted original was kept where required."
                                 }
@@ -2260,7 +2282,7 @@ private fun VaultFileRow(
                         runCatching {
                             factory.decryptImagePreview(
                                 objectId,
-                                previewExtensionForMime(file.encryptedMimeType),
+                                previewExtensionForMime(file.encryptedMimeType, file.encryptedName),
                                 credential.copyOf(),
                                 vaultKind
                             )
@@ -2381,20 +2403,47 @@ private fun formatVaultSize(bytes: Long): String {
     return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
 }
 
-private fun previewVideoExtensionForMime(mimeType: String?): String = when (mimeType?.lowercase()) {
-    "video/mp4" -> "mp4"
-    "video/x-m4v" -> "m4v"
-    "video/3gpp" -> "3gp"
-    "video/webm" -> "webm"
-    "video/x-matroska" -> "mkv"
-    "video/quicktime" -> "mov"
-    else -> "mp4"
+private fun previewVideoExtensionForMime(mimeType: String?, displayName: String? = null): String {
+    val supported = setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")
+    val namedExtension = displayName?.substringAfterLast('.', "")?.lowercase()
+    if (namedExtension != null && namedExtension in supported) return namedExtension
+    return when (mimeType?.lowercase()) {
+        "video/mp4" -> "mp4"
+        "video/x-m4v" -> "m4v"
+        "video/3gpp" -> "3gp"
+        "video/webm" -> "webm"
+        "video/x-matroska" -> "mkv"
+        "video/quicktime" -> "mov"
+        else -> "mp4"
+    }
 }
 
-private fun previewExtensionForMime(mimeType: String?): String = when (mimeType?.lowercase()) {
-    "image/jpeg" -> "jpg"
-    "image/png" -> "png"
-    "image/webp" -> "webp"
-    "image/gif" -> "gif"
-    else -> "img"
+private fun previewAudioExtensionForMime(mimeType: String?, displayName: String): String {
+    val supported = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")
+    val namedExtension = displayName.substringAfterLast('.', "").lowercase()
+    if (namedExtension in supported) return namedExtension
+    return when (mimeType?.lowercase()) {
+        "audio/mpeg" -> "mp3"
+        "audio/mp4", "audio/x-m4a" -> "m4a"
+        "audio/aac" -> "aac"
+        "audio/wav", "audio/x-wav" -> "wav"
+        "audio/ogg", "application/ogg" -> "ogg"
+        "audio/flac", "audio/x-flac" -> "flac"
+        "audio/opus" -> "opus"
+        "audio/amr" -> "amr"
+        else -> throw IllegalArgumentException("This audio format cannot be previewed in Private Vault.")
+    }
+}
+
+private fun previewExtensionForMime(mimeType: String?, displayName: String? = null): String {
+    val supported = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
+    val namedExtension = displayName?.substringAfterLast('.', "")?.lowercase()
+    if (namedExtension != null && namedExtension in supported) return namedExtension
+    return when (mimeType?.lowercase()) {
+        "image/jpeg" -> "jpg"
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        "image/gif" -> "gif"
+        else -> "img"
+    }
 }

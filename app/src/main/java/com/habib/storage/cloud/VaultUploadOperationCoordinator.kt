@@ -22,14 +22,21 @@ class EncryptedVaultUploadCatalogAccess(
 
 /** Encrypted staged-file operations required by the upload worker. */
 interface VaultUploadStagedFiles {
-    /** Read-only access for upload; this interface deliberately exposes no delete operation. */
+    /** Read-only access for upload. */
     fun openEncrypted(objectId: String): InputStream
+
+    /** Remove an encrypted local object only after the catalogue no longer references it. */
+    fun deleteObject(objectId: String)
 }
 
 class EncryptedVaultUploadStagedFiles(
     private val store: com.habib.storage.vault.VaultEncryptedStagedFileStore
 ) : VaultUploadStagedFiles {
     override fun openEncrypted(objectId: String): InputStream = store.openEncrypted(objectId)
+
+    override fun deleteObject(objectId: String) {
+        store.deleteObject(objectId)
+    }
 }
 
 /**
@@ -61,8 +68,9 @@ data class VaultUploadOperationResult(
 
 /**
  * Executes one file's explicitly selected destination set as a single operation.
- * The original remains staged unless every selected destination has a verified
- * receipt. No provider implementation is supplied by this class.
+ * The local encrypted object is released only after every selected destination has
+ * a verified receipt and no other active or recycled Vault entry references it.
+ * No provider implementation is supplied by this class.
  */
 class VaultUploadOperationCoordinator(
     private val catalog: VaultUploadCatalogAccess,
@@ -115,7 +123,11 @@ class VaultUploadOperationCoordinator(
 
             // Existing verified copies count as complete for this selected operation.
             selectedFile.destinations.filter {
-                it.accountId in selectedDestinations && it.status == VaultRemoteCopyStatus.VERIFIED
+                it.accountId in selectedDestinations &&
+                    it.status == VaultRemoteCopyStatus.VERIFIED &&
+                    !it.remoteObjectId.isNullOrBlank() &&
+                    it.actualRemoteSizeBytes == selectedFile.encryptedObjectSizeBytes &&
+                    it.lastVerifiedAtEpochMillis != null
             }.forEach { verified += it.accountId }
 
             tasks.forEach { task ->
@@ -197,16 +209,59 @@ class VaultUploadOperationCoordinator(
                 }
             }
 
-            // Cloud uploads are copy-only. Never release or remove the local
-            // encrypted object, even after every selected destination verifies.
-            // This keeps the Original Vault available offline and preserves its
-            // local copy independently of every remote provider.
+            var localStorageReleased = false
+            if (failed.isEmpty()) {
+                val latest = catalog.load(vaultPassphrase.copyOf())
+                val latestFile = latest.files.singleOrNull { it.fileId == fileId }
+                val localObjectId = latestFile?.localEncryptedObjectId
+                val everySelectedCopyVerified = latestFile != null && selectedDestinations.all { destinationId ->
+                    latestFile.destinations.any { copy ->
+                        copy.accountId == destinationId &&
+                            copy.status == VaultRemoteCopyStatus.VERIFIED &&
+                            !copy.remoteObjectId.isNullOrBlank() &&
+                            copy.actualRemoteSizeBytes == latestFile.encryptedObjectSizeBytes &&
+                            copy.lastVerifiedAtEpochMillis != null
+                    }
+                }
+                if (everySelectedCopyVerified && !localObjectId.isNullOrBlank()) {
+                    val sharedElsewhere = latest.files.any { other ->
+                        other.fileId != fileId && other.localEncryptedObjectId == localObjectId
+                    } || latest.recycleBin.any { entry ->
+                        entry.file.localEncryptedObjectId == localObjectId
+                    }
+                    // Mark this entry remote-only first. Shared encrypted objects
+                    // remain available to every other active or recycled entry.
+                    catalog.putFile(
+                        latestFile.copy(localEncryptedObjectId = null),
+                        vaultPassphrase.copyOf()
+                    )
+                    if (!sharedElsewhere) {
+                        // Delete only after the final catalogue reference is gone.
+                        // If cleanup fails, restore this entry's local reference.
+                        try {
+                            stagedFiles.deleteObject(localObjectId)
+                            localStorageReleased = true
+                        } catch (cleanupFailure: Exception) {
+                            try {
+                                catalog.putFile(latestFile, vaultPassphrase.copyOf())
+                            } catch (restoreFailure: Exception) {
+                                cleanupFailure.addSuppressed(restoreFailure)
+                                throw IllegalStateException(
+                                    "Remote copies were verified, but local Vault cleanup could not be finalized safely.",
+                                    cleanupFailure
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             return VaultUploadOperationResult(
                 selectedDestinationIds = selectedDestinations,
                 verifiedDestinationIds = verified,
                 failedDestinationIds = failed,
                 skippedDestinationIds = skipped,
-                localStorageReleased = false
+                localStorageReleased = localStorageReleased
             )
         } finally {
             vaultPassphrase.fill('\u0000')

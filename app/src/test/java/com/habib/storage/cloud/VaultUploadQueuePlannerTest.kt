@@ -116,6 +116,28 @@ class VaultUploadQueuePlannerTest {
     }
 
     @Test
+    fun verifiedCopyWithWrongRemoteSizeIsQueuedForReupload() {
+        val wrongSize = VaultDestinationCopy(
+            accountId = "telegram-1",
+            remoteObjectId = "remote-old",
+            status = VaultRemoteCopyStatus.VERIFIED,
+            uploadedBytes = 139L,
+            actualRemoteSizeBytes = 139L,
+            lastVerifiedAtEpochMillis = 10L
+        )
+        val catalog = VaultCatalog(listOf(file("one", 4L, copies = listOf(wrongSize))))
+
+        val plan = VaultUploadQueuePlanner.createPlan(
+            catalog = catalog,
+            settings = BackupSettings(mode = BackupSettings.MODE_MANUAL_ONLY),
+            manualSelections = mapOf("one" to setOf("telegram-1"))
+        )
+
+        assertEquals(setOf("telegram-1"), plan.tasks.map { it.destinationAccountId }.toSet())
+        assertTrue(plan.skipped.isEmpty())
+    }
+
+    @Test
     fun remoteOnlyEntryCannotBeUsedAsUploadSource() {
         val catalog = VaultCatalog(listOf(file("remote-only", 4L, localId = null)))
 

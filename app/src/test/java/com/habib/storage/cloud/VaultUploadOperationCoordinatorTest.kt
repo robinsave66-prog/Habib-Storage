@@ -6,6 +6,7 @@ import com.habib.storage.vault.VaultDestinationCopy
 import com.habib.storage.vault.VaultRemoteCopyStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -21,8 +22,8 @@ class VaultUploadOperationCoordinatorTest {
         }
         override fun putFile(file: VaultCatalogFile, passphrase: CharArray) {
             passphrase.fill('\u0000')
-            value = VaultCatalog(
-                value.files.filterNot { it.fileId == file.fileId } + file
+            value = value.copy(
+                files = value.files.filterNot { it.fileId == file.fileId } + file
             )
         }
     }
@@ -32,6 +33,10 @@ class VaultUploadOperationCoordinatorTest {
 
         override fun openEncrypted(objectId: String): InputStream =
             ByteArrayInputStream(bytes[objectId] ?: error("Missing local object"))
+
+        override fun deleteObject(objectId: String) {
+            checkNotNull(bytes.remove(objectId)) { "Missing local object" }
+        }
     }
 
     private class FakeAccounts(private val values: List<CloudAccount>) : CloudAccountRepository {
@@ -92,7 +97,7 @@ class VaultUploadOperationCoordinatorTest {
     )
 
     @Test
-    fun keepsLocalObjectEvenAfterEverySelectedDestinationVerified() {
+    fun releasesLocalObjectAfterEverySelectedDestinationIsVerified() {
         val catalog = FakeCatalog(initialCatalog())
         val staged = FakeStagedFiles()
 
@@ -104,9 +109,76 @@ class VaultUploadOperationCoordinatorTest {
         )
 
         assertEquals(setOf("telegram-1", "telegram-2"), result.verifiedDestinationIds)
-        assertFalse(result.localStorageReleased)
+        assertTrue(result.localStorageReleased)
+        assertFalse(staged.bytes.containsKey("local-object"))
+        assertNull(catalog.value.files.single().localEncryptedObjectId)
+    }
+
+    @Test
+    fun reuploadsVerifiedCopyWhenItsRecordedSizeDoesNotMatchTheEncryptedObject() {
+        val original = initialCatalog().files.single().copy(
+            destinations = listOf(
+                VaultDestinationCopy(
+                    accountId = "telegram-1",
+                    remoteObjectId = "remote-old",
+                    status = VaultRemoteCopyStatus.VERIFIED,
+                    uploadedBytes = 4,
+                    actualRemoteSizeBytes = 4,
+                    lastVerifiedAtEpochMillis = 50
+                )
+            )
+        )
+        val catalog = FakeCatalog(VaultCatalog(files = listOf(original)))
+        val staged = FakeStagedFiles()
+
+        val result = coordinator(catalog, staged).execute(
+            fileId = "file-1",
+            mode = VaultUploadOperationMode.MANUAL,
+            manualDestinationIds = setOf("telegram-1", "telegram-2"),
+            vaultPassphrase = charArrayOf('v', 'a', 'u', 'l', 't')
+        )
+
+        assertEquals(setOf("telegram-1", "telegram-2"), result.verifiedDestinationIds)
+        assertTrue(result.localStorageReleased)
+        assertEquals(
+            "remote-telegram-1",
+            catalog.value.files.single().destinations.first { it.accountId == "telegram-1" }.remoteObjectId
+        )
+    }
+
+    @Test
+    fun keepsSharedLocalObjectWhenAnotherVaultEntryStillReferencesIt() {
+        val original = initialCatalog().files.single()
+        val catalog = FakeCatalog(
+            initialCatalog().copy(
+                files = listOf(original, original.copy(fileId = "file-2", encryptedName = "second.jpg"))
+            )
+        )
+        val staged = FakeStagedFiles()
+        val upload = coordinator(catalog, staged)
+
+        val firstResult = upload.execute(
+            fileId = "file-1",
+            mode = VaultUploadOperationMode.MANUAL,
+            manualDestinationIds = setOf("telegram-1", "telegram-2"),
+            vaultPassphrase = charArrayOf('v', 'a', 'u', 'l', 't')
+        )
+
+        assertFalse(firstResult.localStorageReleased)
         assertTrue(staged.bytes.containsKey("local-object"))
-        assertEquals("local-object", catalog.value.files.single().localEncryptedObjectId)
+        assertNull(catalog.value.files.first { it.fileId == "file-1" }.localEncryptedObjectId)
+        assertEquals("local-object", catalog.value.files.first { it.fileId == "file-2" }.localEncryptedObjectId)
+
+        val secondResult = upload.execute(
+            fileId = "file-2",
+            mode = VaultUploadOperationMode.MANUAL,
+            manualDestinationIds = setOf("telegram-1", "telegram-2"),
+            vaultPassphrase = charArrayOf('v', 'a', 'u', 'l', 't')
+        )
+
+        assertTrue(secondResult.localStorageReleased)
+        assertFalse(staged.bytes.containsKey("local-object"))
+        assertNull(catalog.value.files.first { it.fileId == "file-2" }.localEncryptedObjectId)
     }
 
     @Test

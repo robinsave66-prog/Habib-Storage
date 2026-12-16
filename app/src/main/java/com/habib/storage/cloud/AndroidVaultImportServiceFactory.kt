@@ -342,6 +342,9 @@ class AndroidVaultImportServiceFactory(context: Context) {
                     vaultPassphrase = vaultPassphrase.copyOf()
                 )
             }
+            if (results.any { it.localStorageReleased }) {
+                LocalVaultBackupScheduler.enqueue(appContext)
+            }
             if (results.any { it.verifiedDestinationIds.isNotEmpty() }) {
                 val latestCatalog = catalogStore.load(vaultPassphrase.copyOf())
                 publishTelegramManifestsForCatalog(latestCatalog, vaultPassphrase.copyOf())
@@ -389,6 +392,9 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 manualDestinationIds = destinationAccountIds,
                 vaultPassphrase = vaultPassphrase.copyOf()
             )
+            if (result.localStorageReleased) {
+                LocalVaultBackupScheduler.enqueue(appContext)
+            }
             if (result.verifiedDestinationIds.isNotEmpty()) {
                 val latestCatalog = EncryptedVaultCatalogStore(
                     File(root, CATALOG_FILE),
@@ -580,6 +586,14 @@ class AndroidVaultImportServiceFactory(context: Context) {
             check(directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath()) &&
                 directory.canonicalFile.parentFile == appContext.cacheDir.canonicalFile) {
                 "Preview cache is not a safe app-private directory."
+            }
+            directory.listFiles().orEmpty().forEach { stale ->
+                if (
+                    stale.isFile &&
+                    !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
+                    stale.canonicalPath !in activePreviewPaths &&
+                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
+                ) stale.delete()
             }
 
             encryptedTemporary = File.createTempFile("hsv-remote-", ".encrypted", appContext.cacheDir)
@@ -977,6 +991,60 @@ class AndroidVaultImportServiceFactory(context: Context) {
                     }
                 }
                 check(preview.isFile && preview.length() > 0L) { "The encrypted video is empty." }
+                activePreviewPaths.add(preview.canonicalPath)
+                return preview
+            } catch (failure: Exception) {
+                preview.delete()
+                throw failure
+            }
+        } finally {
+            vaultPassphrase.fill('\u0000')
+        }
+    }
+
+
+    /**
+     * Decrypts an audio file only into app-private cache for in-app playback.
+     * The caller must stop playback and delete the returned file.
+     */
+    fun decryptAudioPreview(
+        objectId: String,
+        previewExtension: String,
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
+    ): File {
+        check(previewExtension in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")) {
+            "Unsupported private audio preview format."
+        }
+        val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
+        try {
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw IllegalStateException("Unable to create private preview cache.")
+            }
+            check(directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath())) {
+                "Preview cache is not a safe directory."
+            }
+            check(directory.canonicalFile.parentFile == appContext.cacheDir.canonicalFile) {
+                "Preview cache escaped app-private storage."
+            }
+            directory.listFiles().orEmpty().forEach { stale ->
+                if (
+                    stale.isFile &&
+                    !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
+                    stale.canonicalPath !in activePreviewPaths &&
+                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
+                ) stale.delete()
+            }
+            val preview = File.createTempFile("vault-audio-preview-", ".$previewExtension", directory)
+            try {
+                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
+                staged.openEncrypted(objectId).use { encrypted ->
+                    FileOutputStream(preview).use { output ->
+                        VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                        output.fd.sync()
+                    }
+                }
+                check(preview.isFile && preview.length() > 0L) { "The encrypted audio file is empty." }
                 activePreviewPaths.add(preview.canonicalPath)
                 return preview
             } catch (failure: Exception) {

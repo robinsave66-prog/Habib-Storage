@@ -364,7 +364,7 @@ object VaultCatalogMutations {
 object VaultCatalogUsage {
     fun byDestination(catalog: VaultCatalog): List<VaultDestinationUsage> {
         val totals = linkedMapOf<String, Pair<Int, Long>>()
-        catalog.files.forEach { file ->
+        (catalog.files + catalog.recycleBin.map { it.file }).forEach { file ->
             file.destinations.filter { it.status == VaultRemoteCopyStatus.VERIFIED }.forEach { copy ->
                 val size = requireNotNull(copy.actualRemoteSizeBytes)
                 val previous = totals[copy.accountId] ?: (0 to 0L)
