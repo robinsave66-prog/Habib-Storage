@@ -5,7 +5,6 @@ import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultDestinationCopy
 import com.habib.storage.vault.VaultRemoteCopyStatus
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -153,14 +152,13 @@ class VaultUploadOperationCoordinatorTest {
         val staged = FakeStagedFiles()
         val upload = coordinator(catalog, staged)
 
-        val firstResult = upload.execute(
+        upload.execute(
             fileId = "file-1",
             mode = VaultUploadOperationMode.MANUAL,
             manualDestinationIds = setOf("telegram-1", "telegram-2"),
             vaultPassphrase = charArrayOf('v', 'a', 'u', 'l', 't')
         )
 
-        assertTrue(staged.bytes.containsKey("local-object"))
         assertTrue(staged.bytes.containsKey("local-object"))
         assertEquals("local-object", catalog.value.files.first { it.fileId == "file-1" }.localEncryptedObjectId)
         assertEquals("local-object", catalog.value.files.first { it.fileId == "file-2" }.localEncryptedObjectId)
