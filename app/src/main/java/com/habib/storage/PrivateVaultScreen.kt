@@ -1751,6 +1751,17 @@ fun VaultScreen() {
                             file = file, factory = factory, sessionPassphrase = sessionPassphrase,
                             vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL,
                             cachedThumbnail = thumbnailCache[file.fileId],
+                            canDownload = sessionVaultKind == VaultKind.ORIGINAL &&
+                                file.localEncryptedObjectId.isNullOrBlank() &&
+                                file.destinations.any { copy ->
+                                    copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
+                                        !copy.remoteObjectId.isNullOrBlank() &&
+                                        connectedCloudAccounts.any { account ->
+                                            account.id == copy.accountId &&
+                                                account.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM &&
+                                                account.enabled
+                                        }
+                                },
                             onThumbnailReady = { thumbnail ->
                                 if (thumbnailCache.containsKey(file.fileId)) factory.releasePreviewFile(thumbnail)
                                 else thumbnailCache[file.fileId] = thumbnail
@@ -1767,6 +1778,39 @@ fun VaultScreen() {
                                 } else {
                                     fileToBackup = file
                                     selectedTelegramBackupAccountIds = emptySet()
+                                }
+                            },
+                            onDownload = {
+                                if (!busy) {
+                                    val downloadCredential = sessionPassphrase?.copyOf()
+                                    val refreshCredential = sessionPassphrase?.copyOf()
+                                    if (downloadCredential == null || refreshCredential == null) {
+                                        downloadCredential?.fill('\u0000')
+                                        refreshCredential?.fill('\u0000')
+                                        error = "Unlock the Vault before downloading this file."
+                                    } else {
+                                        scope.launch {
+                                            busy = true
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    factory.downloadFileFromTelegram(file.fileId, downloadCredential)
+                                                }
+                                                val refreshed = withContext(Dispatchers.IO) {
+                                                    factory.verifyOriginalVaultPassword(refreshCredential)
+                                                }
+                                                catalog = refreshed
+                                                message = "Encrypted Telegram copy downloaded and verified in this Vault."
+                                            } catch (failure: Exception) {
+                                                downloadCredential.fill('\u0000')
+                                                refreshCredential.fill('\u0000')
+                                                error = failure.message ?: "Could not download this Telegram file."
+                                            } finally {
+                                                downloadCredential.fill('\u0000')
+                                                refreshCredential.fill('\u0000')
+                                                busy = false
+                                            }
+                                        }
+                                    }
                                 }
                             },
                             onDelete = { fileToDelete = file },
@@ -2119,12 +2163,14 @@ private fun VaultFileRow(
     sessionPassphrase: CharArray?,
     vaultKind: VaultKind,
     cachedThumbnail: java.io.File?,
+    canDownload: Boolean,
     onThumbnailReady: (java.io.File) -> Unit,
     onPreview: () -> Unit,
     onMove: () -> Unit,
     onCopy: () -> Unit,
     onMoveToGallery: () -> Unit,
     onBackup: () -> Unit,
+    onDownload: () -> Unit,
     onDelete: () -> Unit,
     onRename: () -> Unit
 ) {
@@ -2205,6 +2251,11 @@ private fun VaultFileRow(
                     if (vaultKind == VaultKind.ORIGINAL && file.localEncryptedObjectId != null) {
                         TextButton(onClick = onBackup, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
                             Text("Telegram", fontSize = 10.sp)
+                        }
+                    }
+                    if (canDownload) {
+                        TextButton(onClick = onDownload, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                            Text("Download", fontSize = 10.sp)
                         }
                     }
                     TextButton(onClick = onRename, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
