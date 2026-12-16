@@ -30,6 +30,7 @@ import android.graphics.Bitmap
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.util.zip.ZipInputStream
 import android.graphics.pdf.PdfRenderer
 import androidx.compose.foundation.Image
@@ -83,6 +84,7 @@ import com.habib.storage.cloud.VaultCloudBackupCredentialStore
 import com.habib.storage.cloud.VaultCloudBackupScheduler
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudUploadScheduler
+import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.telegram.TelegramAccountScreen
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -518,7 +520,37 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
 private fun HomeScreen(navigate: (String) -> Unit) {
     val context = LocalContext.current
     val accountRepository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
-    val accounts = remember(context) { accountRepository.getAccounts() }
+    val backupSettingsRepository = remember(context) { BackupSettingsRepository(context) }
+    val backupDestinationRepository = remember(context) { BackupDestinationRepository(context) }
+    var accounts by remember { mutableStateOf(emptyList<CloudAccount>()) }
+    var storageBytes by remember { mutableStateOf<Long?>(null) }
+    var backupStatus by remember { mutableStateOf("Checking backup settings…") }
+    var vaultStatus by remember { mutableStateOf("Checking Vault…") }
+
+    LaunchedEffect(context) {
+        val snapshot = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val currentAccounts = accountRepository.getAccounts()
+            val settings = backupSettingsRepository.getSettings()
+            val selectedIds = backupDestinationRepository.getSelectedAccountIds()
+            val selectedConnected = currentAccounts.filter {
+                it.id in selectedIds && it.enabled && it.connectionState == CloudConnectionState.CONNECTED
+            }
+            val status = when {
+                !settings.automaticBackupEnabled -> "Manual backup only"
+                selectedIds.isEmpty() -> "Select backup destination"
+                selectedConnected.isEmpty() -> "Connect backup destination"
+                !VaultCloudBackupCredentialStore(context).hasCredential() -> "Unlock Vault to enable"
+                else -> "Automatic backup enabled"
+            }
+            val vaultReady = AndroidVaultImportServiceFactory(context).hasVault()
+            val appBytes = calculateAppDataBytes(context)
+            Triple(currentAccounts, status to vaultReady, appBytes)
+        }
+        accounts = snapshot.first
+        backupStatus = snapshot.second.first
+        vaultStatus = if (snapshot.second.second) "Vault ready" else "Create Vault"
+        storageBytes = snapshot.third
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Blue, DeepBlue))).padding(20.dp)) {
@@ -545,9 +577,15 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                         Spacer(Modifier.width(15.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Storage Overview", color = Muted, fontSize = 12.sp)
-                            Text("Usage not available yet", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                storageBytes?.let { "App data: ${formatFileSize(it)}" } ?: "Checking app storage…",
+                                color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold
+                            )
                             Spacer(Modifier.height(4.dp))
-                            Text("Connect a cloud account to view storage usage.", color = Muted, fontSize = 11.sp)
+                            Text(
+                                "Local app data on this phone. Cloud-provider quota is not currently available through the connected integrations.",
+                                color = Muted, fontSize = 11.sp
+                            )
                             Spacer(Modifier.height(8.dp))
                             Button(onClick = { navigate("Cloud Accounts") }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                                 Text("Manage Accounts", fontSize = 11.sp)
@@ -563,8 +601,8 @@ private fun HomeScreen(navigate: (String) -> Unit) {
             val shortcuts = listOf(
                 Triple("Gallery", "Browse device media", Icons.Default.Photo),
                 Triple("Folders", "Browse local files", Icons.Default.Folder),
-                Triple("Backup", "Not configured", Icons.Default.VerifiedUser),
-                Triple("Private Vault", "Setup pending", Icons.Default.Lock)
+                Triple("Backup", backupStatus, Icons.Default.VerifiedUser),
+                Triple("Private Vault", vaultStatus, Icons.Default.Lock)
             )
             shortcuts.chunked(2).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -574,7 +612,7 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                                 Icon(item.third, null, tint = if (item.first == "Private Vault") Color(0xFFFF9C25) else Blue, modifier = Modifier.size(28.dp))
                                 Spacer(Modifier.height(7.dp))
                                 Text(item.first, color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Text(item.second, color = Muted, fontSize = 11.sp)
+                                Text(item.second, color = Muted, fontSize = 11.sp, textAlign = TextAlign.Center)
                             }
                         }
                     }
@@ -619,6 +657,21 @@ private fun HomeScreen(navigate: (String) -> Unit) {
             }
             Spacer(Modifier.height(20.dp))
         }
+    }
+}
+
+private fun calculateAppDataBytes(context: Context): Long {
+    val roots = listOfNotNull(
+        context.filesDir,
+        context.cacheDir,
+        context.noBackupFilesDir,
+        context.getExternalFilesDir(null)
+    ).distinctBy { it.absolutePath }
+    return roots.sumOf { root ->
+        runCatching {
+            if (root.isFile) root.length()
+            else root.walkTopDown().filter { it.isFile }.sumOf(File::length)
+        }.getOrDefault(0L)
     }
 }
 
