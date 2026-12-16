@@ -118,7 +118,9 @@ class TelegramVaultUploadProvider(
             client.createPrivateVaultChannel()
         }.also { channels.saveChannelId(account.id, it) }
 
-        val temporary = File.createTempFile("hsv-encrypted-", ".upload", cacheDirectory)
+        val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
+        val (stagingDirectory, temporary) =
+            createTelegramUploadStagingFile(cacheDirectory, opaqueName)
         try {
             FileOutputStream(temporary).use { output ->
                 encryptedBytes.copyTo(output, DEFAULT_BUFFER_SIZE)
@@ -128,7 +130,6 @@ class TelegramVaultUploadProvider(
                 "Encrypted staged object size does not match the Vault catalogue."
             }
 
-            val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
             val uploaded = runBlocking(Dispatchers.IO) {
                 client.awaitReady()
                 client.uploadEncryptedDocument(channelId, temporary, opaqueName)
@@ -147,12 +148,32 @@ class TelegramVaultUploadProvider(
             )
         } finally {
             temporary.delete()
+            stagingDirectory.delete()
         }
     }
 
     companion object {
         private const val DEFAULT_BUFFER_SIZE = 128 * 1024
     }
+}
+
+/**
+ * Creates an isolated temporary directory containing a file whose local name is
+ * exactly the opaque name TDLib will publish. TDLib rejects uploads when these differ.
+ */
+internal fun createTelegramUploadStagingFile(
+    cacheDirectory: File,
+    opaqueFileName: String
+): Pair<File, File> {
+    require(opaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$"))) {
+        "Telegram backup filename must be an opaque generated identifier."
+    }
+    check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
+        "Could not prepare temporary encrypted upload storage."
+    }
+    val directory = File(cacheDirectory, "telegram-upload-${UUID.randomUUID()}")
+    check(directory.mkdir()) { "Could not create isolated Telegram upload staging storage." }
+    return directory to File(directory, opaqueFileName)
 }
 
 /** Adds the Telegram adapter without changing other provider registrations. */
@@ -200,7 +221,8 @@ class TelegramVaultManifestPublisher(
             check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
                 "Could not prepare temporary encrypted manifest storage."
             }
-            val temporary = File.createTempFile("hsv-manifest-", ".upload", cacheDirectory)
+            val (stagingDirectory, temporary) =
+                createTelegramUploadStagingFile(cacheDirectory, MANIFEST_OPAQUE_FILE_NAME)
             try {
                 FileOutputStream(temporary).use { output ->
                     crypto.encrypt(
@@ -226,6 +248,7 @@ class TelegramVaultManifestPublisher(
                 return uploaded
             } finally {
                 temporary.delete()
+                stagingDirectory.delete()
             }
         } finally {
             manifestPlaintext?.fill(0)
