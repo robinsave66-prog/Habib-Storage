@@ -31,11 +31,14 @@ internal class LocalVaultIncrementalBackupWorker(
         val credentials = setup.credentials
         LocalVaultBackupStatus(applicationContext).markRunning()
         return try {
+            val forceRecoveryRefresh = configuration.requiresRecoveryRefresh()
             val result = LocalVaultIncrementalBackupStore(applicationContext).backup(
                 uri,
                 credentials.vaultPassphrase,
-                credentials.recoveryCode
+                credentials.recoveryCode,
+                forceRecoveryRefresh
             )
+            if (forceRecoveryRefresh) configuration.markRecoveryRefreshComplete()
             val status = LocalVaultBackupStatus(applicationContext)
             status.markSuccess(
                 result.generation,
