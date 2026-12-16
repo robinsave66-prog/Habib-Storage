@@ -123,18 +123,30 @@ class VaultUploadOperationCoordinatorTest {
             )
         )
         val staged = FakeStagedFiles()
+        val upload = coordinator(catalog, staged)
 
-        val result = coordinator(catalog, staged).execute(
+        val firstResult = upload.execute(
             fileId = "file-1",
             mode = VaultUploadOperationMode.MANUAL,
             manualDestinationIds = setOf("telegram-1", "telegram-2"),
             vaultPassphrase = charArrayOf('v', 'a', 'u', 'l', 't')
         )
 
-        assertFalse(result.localStorageReleased)
+        assertFalse(firstResult.localStorageReleased)
         assertTrue(staged.bytes.containsKey("local-object"))
-        assertEquals("local-object", catalog.value.files.first { it.fileId == "file-1" }.localEncryptedObjectId)
+        assertNull(catalog.value.files.first { it.fileId == "file-1" }.localEncryptedObjectId)
         assertEquals("local-object", catalog.value.files.first { it.fileId == "file-2" }.localEncryptedObjectId)
+
+        val secondResult = upload.execute(
+            fileId = "file-2",
+            mode = VaultUploadOperationMode.MANUAL,
+            manualDestinationIds = setOf("telegram-1", "telegram-2"),
+            vaultPassphrase = charArrayOf('v', 'a', 'u', 'l', 't')
+        )
+
+        assertTrue(secondResult.localStorageReleased)
+        assertFalse(staged.bytes.containsKey("local-object"))
+        assertNull(catalog.value.files.first { it.fileId == "file-2" }.localEncryptedObjectId)
     }
 
     @Test
