@@ -83,7 +83,7 @@ internal fun TelegramCloudGalleryScreen() {
     val entries = catalog?.snapshot?.entries.orEmpty()
     val normalizedSearch = search.trim().lowercase()
     val visibleEntries = entries.filter { entry ->
-        val inFolder = recentOnly || entry.folderPath == currentFolder
+        val inFolder = recentOnly || normalizedSearch.isNotEmpty() || entry.folderPath == currentFolder
         val matchesSearch = normalizedSearch.isEmpty() ||
             entry.displayName.lowercase().contains(normalizedSearch) ||
             entry.folderPath.lowercase().contains(normalizedSearch)
