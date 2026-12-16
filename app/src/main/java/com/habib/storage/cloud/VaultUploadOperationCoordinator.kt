@@ -220,16 +220,18 @@ class VaultUploadOperationCoordinator(
                     }
                 }
                 if (everySelectedCopyVerified && !localObjectId.isNullOrBlank()) {
+                    val sharedElsewhere = latest.files.any { other ->
+                        other.fileId != fileId && other.localEncryptedObjectId == localObjectId
+                    } || latest.recycleBin.any { entry ->
+                        entry.file.localEncryptedObjectId == localObjectId
+                    }
                     // Mark this entry remote-only first. Shared encrypted objects
                     // remain available to every other active or recycled entry.
                     catalog.putFile(
                         latestFile.copy(localEncryptedObjectId = null),
                         vaultPassphrase.copyOf()
                     )
-                    val afterDetach = catalog.load(vaultPassphrase.copyOf())
-                    val stillReferenced = afterDetach.files.any { it.localEncryptedObjectId == localObjectId } ||
-                        afterDetach.recycleBin.any { it.file.localEncryptedObjectId == localObjectId }
-                    if (!stillReferenced) {
+                    if (!sharedElsewhere) {
                         // Delete only after the final catalogue reference is gone.
                         // If cleanup fails, restore this entry's local reference.
                         try {
