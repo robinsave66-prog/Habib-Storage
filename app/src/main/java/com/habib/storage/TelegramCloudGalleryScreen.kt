@@ -168,7 +168,7 @@ internal fun TelegramCloudGalleryScreen(
                 IconButton(onClick = {
                     accounts = repository.getAccounts()
                     if (accounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
-                        selectedAccountId = accounts.firstOrNull {
+                        selectedAccountId = accountId ?: accounts.firstOrNull {
                             it.provider == CloudProvider.TELEGRAM && it.enabled &&
                                 it.connectionState == CloudConnectionState.CONNECTED
                         }?.id.orEmpty()
