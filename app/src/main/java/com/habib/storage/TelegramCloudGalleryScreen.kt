@@ -25,6 +25,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -101,6 +102,12 @@ internal fun TelegramCloudGalleryScreen() {
     var deletePassword by remember { mutableStateOf("") }
     var deleteBusy by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedEntryIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var batchDeleteDialog by remember { mutableStateOf(false) }
+    var batchDeletePassword by remember { mutableStateOf("") }
+    var batchDeleteBusy by remember { mutableStateOf(false) }
+    var batchDeleteError by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(previewService) {
         onDispose {
@@ -120,6 +127,7 @@ internal fun TelegramCloudGalleryScreen() {
         if (recentOnly || newestFirst) filtered.sortedByDescending { it.uploadedAtEpochMillis }
         else filtered.sortedBy { it.displayName.lowercase() }
     }
+    val selectedEntries = entries.filter { it.entryId in selectedEntryIds }
     val childFolders = if (recentOnly || normalizedSearch.isNotEmpty()) emptyList() else {
         entries.mapNotNull { entry ->
             val prefix = if (currentFolder.isEmpty()) "" else "$currentFolder/"
@@ -167,6 +175,8 @@ internal fun TelegramCloudGalleryScreen() {
                                 selectedAccountId = account.id
                                 catalog = null
                                 currentFolder = ""
+                                selectedEntryIds = emptySet()
+                                selectionMode = false
                                 error = null
                             }
                         }.padding(vertical = 2.dp),
@@ -176,6 +186,8 @@ internal fun TelegramCloudGalleryScreen() {
                             selectedAccountId = account.id
                             catalog = null
                             currentFolder = ""
+                            selectedEntryIds = emptySet()
+                            selectionMode = false
                             error = null
                         })
                         Text(account.displayName, color = CloudGalleryInk, fontSize = 14.sp)
@@ -239,6 +251,19 @@ internal fun TelegramCloudGalleryScreen() {
                     Text(catalog?.accountName.orEmpty(), fontWeight = FontWeight.Bold, color = CloudGalleryInk)
                     Text(if (recentOnly) "Recent files" else if (currentFolder.isBlank()) "All files" else currentFolder, fontSize = 11.sp, color = CloudGalleryMuted)
                 }
+                TextButton(onClick = {
+                    selectionMode = !selectionMode
+                    selectedEntryIds = emptySet()
+                }) { Text(if (selectionMode) "Cancel" else "Select") }
+                if (selectionMode) {
+                    TextButton(onClick = { selectedEntryIds = selectedEntryIds + visibleEntries.map { it.entryId } }) {
+                        Text("Select visible")
+                    }
+                    TextButton(
+                        enabled = selectedEntryIds.isNotEmpty(),
+                        onClick = { batchDeletePassword = ""; batchDeleteError = null; batchDeleteDialog = true }
+                    ) { Text("Delete (${selectedEntryIds.size})") }
+                }
                 TextButton(onClick = { recentOnly = !recentOnly; currentFolder = "" }) {
                     Text(if (recentOnly) "Browse" else "Recent")
                 }
@@ -248,6 +273,8 @@ internal fun TelegramCloudGalleryScreen() {
                 IconButton(onClick = {
                     catalog = null
                     password = ""
+                    selectedEntryIds = emptySet()
+                    selectionMode = false
                     error = "Enter your Cloud password again to securely refresh this account."
                 }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh catalogue") }
             }
@@ -279,7 +306,23 @@ internal fun TelegramCloudGalleryScreen() {
                 items(visibleEntries, key = { it.entryId }) { entry ->
                     CloudGalleryFileRow(
                         entry = entry,
-                        onClick = { previewEntry = entry; previewDisplayName = entry.displayName; previewPassword = ""; previewError = null },
+                        selectionMode = selectionMode,
+                        selected = entry.entryId in selectedEntryIds,
+                        onClick = {
+                            if (selectionMode) {
+                                selectedEntryIds = if (entry.entryId in selectedEntryIds) selectedEntryIds - entry.entryId
+                                else selectedEntryIds + entry.entryId
+                            } else {
+                                previewEntry = entry
+                                previewDisplayName = entry.displayName
+                                previewPassword = ""
+                                previewError = null
+                            }
+                        },
+                        onToggleSelection = { checked ->
+                            selectedEntryIds = if (checked) selectedEntryIds + entry.entryId
+                            else selectedEntryIds - entry.entryId
+                        },
                         onRename = { renameEntry = entry; renameName = entry.displayName; renamePassword = ""; renameError = null },
                         onDelete = { deleteEntry = entry; deletePassword = ""; deleteError = null }
                     )
@@ -295,6 +338,72 @@ internal fun TelegramCloudGalleryScreen() {
                 }
             }
         }
+    }
+
+    if (batchDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!batchDeleteBusy) { batchDeleteDialog = false; batchDeletePassword = ""; batchDeleteError = null } },
+            title = { Text("Delete selected Cloud files?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Permanently delete ${selectedEntries.size} selected file(s) from this Telegram account only. Mirrored copies in other accounts, phone originals, and Private Vault files remain untouched.", fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = batchDeletePassword,
+                        onValueChange = { batchDeletePassword = it; batchDeleteError = null },
+                        label = { Text("Telegram Cloud password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !batchDeleteBusy
+                    )
+                    batchDeleteError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !batchDeleteBusy && batchDeletePassword.isNotBlank() && selectedEntries.isNotEmpty(),
+                    onClick = {
+                        val activeCatalog = catalog
+                        val targets = activeCatalog?.snapshot?.entries.orEmpty().filter { it.entryId in selectedEntryIds }
+                        if (activeCatalog == null || targets.isEmpty()) {
+                            batchDeleteError = "No selected Cloud files remain. Refresh the gallery."
+                        } else {
+                            batchDeleteBusy = true
+                            val secret = batchDeletePassword.toCharArray()
+                            batchDeletePassword = ""
+                            scope.launch {
+                                try {
+                                    val result = accessService.deleteAccountFiles(activeCatalog, targets, secret)
+                                    catalog = result.catalog
+                                    selectedEntryIds = selectedEntryIds - result.deletedEntryIds
+                                    if (result.failures.isEmpty()) {
+                                        batchDeleteDialog = false
+                                        batchDeleteError = null
+                                        selectionMode = false
+                                        selectedEntryIds = emptySet()
+                                    } else {
+                                        batchDeleteError = "Deleted ${result.deletedEntryIds.size} of ${targets.size}. Remaining items were not confirmed deleted. Re-enter the password to retry. " + result.failures.joinToString("; ")
+                                    }
+                                } catch (failure: Exception) {
+                                    batchDeleteError = failure.message ?: "Could not delete the selected Cloud files."
+                                } finally {
+                                    batchDeleteBusy = false
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    if (batchDeleteBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Text("Delete selected")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !batchDeleteBusy, onClick = {
+                    batchDeleteDialog = false
+                    batchDeletePassword = ""
+                    batchDeleteError = null
+                }) { Text("Cancel") }
+            }
+        )
     }
 
     previewEntry?.let { selected ->
@@ -502,7 +611,10 @@ internal fun TelegramCloudGalleryScreen() {
 @Composable
 private fun CloudGalleryFileRow(
     entry: TelegramCloudCatalogEntry,
+    selectionMode: Boolean,
+    selected: Boolean,
     onClick: () -> Unit,
+    onToggleSelection: (Boolean) -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -512,7 +624,11 @@ private fun CloudGalleryFileRow(
         shape = RoundedCornerShape(14.dp)
     ) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(28.dp))
+            if (selectionMode) {
+                Checkbox(checked = selected, onCheckedChange = onToggleSelection)
+            } else {
+                Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(28.dp))
+            }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(entry.displayName, color = CloudGalleryInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Text(
@@ -524,11 +640,13 @@ private fun CloudGalleryFileRow(
                     Text(entry.folderPath, color = CloudGalleryMuted, fontSize = 10.sp)
                 }
             }
-            IconButton(onClick = onRename) {
-                Icon(Icons.Default.Edit, contentDescription = "Rename Cloud file", tint = CloudGalleryBlue)
-            }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete Cloud file", tint = MaterialTheme.colorScheme.error)
+            if (!selectionMode) {
+                IconButton(onClick = onRename) {
+                    Icon(Icons.Default.Edit, contentDescription = "Rename Cloud file", tint = CloudGalleryBlue)
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, contentDescription = "Delete Cloud file", tint = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }
