@@ -135,7 +135,14 @@ internal object VaultCloudBackupScheduler {
         val request = OneTimeWorkRequestBuilder<VaultCloudBackupWorker>()
             .setConstraints(
                 Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .setRequiredNetworkType(
+                        when {
+                            settings.wifiEnabled && settings.mobileDataEnabled -> NetworkType.CONNECTED
+                            settings.wifiEnabled -> NetworkType.UNMETERED
+                            settings.mobileDataEnabled -> NetworkType.METERED
+                            else -> NetworkType.NOT_REQUIRED
+                        }
+                    )
                     .setRequiresCharging(settings.chargingRequired)
                     .build()
             )
