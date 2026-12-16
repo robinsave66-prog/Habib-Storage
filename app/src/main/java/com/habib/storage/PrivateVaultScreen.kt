@@ -940,9 +940,9 @@ fun VaultScreen() {
                                 }
                                 val extension = when {
                                     isPdf -> "pdf"
-                                    isVideo -> previewVideoExtensionForMime(selected.encryptedMimeType)
+                                    isVideo -> previewVideoExtensionForMime(selected.encryptedMimeType, selected.encryptedName)
                                     isAudio -> previewAudioExtensionForMime(selected.encryptedMimeType, selected.encryptedName)
-                                    else -> previewExtensionForMime(selected.encryptedMimeType)
+                                    else -> previewExtensionForMime(selected.encryptedMimeType, selected.encryptedName)
                                 }
                                 factory.decryptTelegramPreview(selected, extension, entered.copyOf())
                             } else {
@@ -951,7 +951,7 @@ fun VaultScreen() {
                                     isPdf -> factory.decryptPdfPreview(objectId, entered.copyOf(), activeKind)
                                     isVideo -> factory.decryptVideoPreview(
                                         objectId,
-                                        previewVideoExtensionForMime(selected.encryptedMimeType),
+                                        previewVideoExtensionForMime(selected.encryptedMimeType, selected.encryptedName),
                                         entered.copyOf(),
                                         activeKind
                                     )
@@ -963,7 +963,7 @@ fun VaultScreen() {
                                     )
                                     else -> factory.decryptImagePreview(
                                         objectId,
-                                        previewExtensionForMime(selected.encryptedMimeType),
+                                        previewExtensionForMime(selected.encryptedMimeType, selected.encryptedName),
                                         entered.copyOf(),
                                         activeKind
                                     )
@@ -2282,7 +2282,7 @@ private fun VaultFileRow(
                         runCatching {
                             factory.decryptImagePreview(
                                 objectId,
-                                previewExtensionForMime(file.encryptedMimeType),
+                                previewExtensionForMime(file.encryptedMimeType, file.encryptedName),
                                 credential.copyOf(),
                                 vaultKind
                             )
@@ -2403,14 +2403,19 @@ private fun formatVaultSize(bytes: Long): String {
     return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
 }
 
-private fun previewVideoExtensionForMime(mimeType: String?): String = when (mimeType?.lowercase()) {
-    "video/mp4" -> "mp4"
-    "video/x-m4v" -> "m4v"
-    "video/3gpp" -> "3gp"
-    "video/webm" -> "webm"
-    "video/x-matroska" -> "mkv"
-    "video/quicktime" -> "mov"
-    else -> "mp4"
+private fun previewVideoExtensionForMime(mimeType: String?, displayName: String? = null): String {
+    val supported = setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")
+    val namedExtension = displayName?.substringAfterLast('.', "")?.lowercase()
+    if (namedExtension in supported) return namedExtension!!
+    return when (mimeType?.lowercase()) {
+        "video/mp4" -> "mp4"
+        "video/x-m4v" -> "m4v"
+        "video/3gpp" -> "3gp"
+        "video/webm" -> "webm"
+        "video/x-matroska" -> "mkv"
+        "video/quicktime" -> "mov"
+        else -> "mp4"
+    }
 }
 
 private fun previewAudioExtensionForMime(mimeType: String?, displayName: String): String {
@@ -2430,10 +2435,15 @@ private fun previewAudioExtensionForMime(mimeType: String?, displayName: String)
     }
 }
 
-private fun previewExtensionForMime(mimeType: String?): String = when (mimeType?.lowercase()) {
-    "image/jpeg" -> "jpg"
-    "image/png" -> "png"
-    "image/webp" -> "webp"
-    "image/gif" -> "gif"
-    else -> "img"
+private fun previewExtensionForMime(mimeType: String?, displayName: String? = null): String {
+    val supported = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
+    val namedExtension = displayName?.substringAfterLast('.', "")?.lowercase()
+    if (namedExtension in supported) return namedExtension!!
+    return when (mimeType?.lowercase()) {
+        "image/jpeg" -> "jpg"
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        "image/gif" -> "gif"
+        else -> "img"
+    }
 }
