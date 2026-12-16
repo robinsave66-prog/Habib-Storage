@@ -225,30 +225,16 @@ class VaultUploadOperationCoordinator(
                 }
             }
 
-            var released = false
-            if (allVerified) {
-                val localId = latestFile.localEncryptedObjectId
-                if (!localId.isNullOrBlank()) {
-                    val result = stagedFiles.releaseAfterVerifiedCopies(
-                        localId,
-                        selectedDestinations,
-                        selectedReceipts
-                    )
-                    if (result == VaultEncryptedStagedFileStore.ReleaseResult.DELETED) {
-                        catalog.putFile(
-                            latestFile.copy(localEncryptedObjectId = null),
-                            vaultPassphrase.copyOf()
-                        )
-                        released = true
-                    }
-                }
-            }
+            // Cloud uploads are copy-only. Never release or remove the local
+            // encrypted object, even after every selected destination verifies.
+            // This keeps the Original Vault available offline and preserves its
+            // local copy independently of every remote provider.
             return VaultUploadOperationResult(
                 selectedDestinationIds = selectedDestinations,
                 verifiedDestinationIds = verified,
                 failedDestinationIds = failed,
                 skippedDestinationIds = skipped,
-                localStorageReleased = released
+                localStorageReleased = false
             )
         } finally {
             vaultPassphrase.fill('\u0000')
