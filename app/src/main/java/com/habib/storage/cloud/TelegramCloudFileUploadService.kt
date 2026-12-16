@@ -344,6 +344,63 @@ class TelegramCloudFileUploadService(context: Context) {
             password.fill('\u0000')
         }
     }
+
+    private suspend fun reconcilePendingCatalogEntries(
+        accounts: List<CloudAccount>,
+        remoteVerifier: ByteArray,
+        password: CharArray
+    ) {
+        val accountById = accounts.associateBy { it.id }
+        val pending = uploadQueue.getAll().filter {
+            it.state == TelegramCloudUploadJobState.CATALOG_PENDING && it.accountId in accountById
+        }
+        pending.forEach { job ->
+            val account = accountById[job.accountId] ?: error("Telegram account for pending catalogue entry is unavailable.")
+            require(account.provider == CloudProvider.TELEGRAM && account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
+                "Reconnect ${account.displayName} to finish its pending Cloud catalogue sync."
+            }
+            val metadataPath = job.catalogMetadataPath ?: error("Encrypted metadata for a pending Telegram upload is missing.")
+            val metadata = catalogMetadataStore.read(metadataPath, job.jobId, password.copyOf())
+            val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
+            client.start(TelegramApiCredentials.fromBuildConfig(), TelegramSessionLocation.forAccount(account.id))
+            client.awaitReady()
+            val storedVerifier = client.loadOrCreateCloudPasswordVerifier(job.channelId, remoteVerifier.copyOf())
+            try {
+                check(passwordManager.verifyRemoteVerifier(storedVerifier, password.copyOf())) {
+                    "The Telegram Cloud password for ${account.displayName} does not match. Pending catalogue data was retained."
+                }
+            } finally {
+                storedVerifier.fill(0)
+            }
+            val messageId = job.messageId ?: error("Pending Telegram upload has no verified message reference.")
+            val remoteFileId = job.remoteFileId ?: error("Pending Telegram upload has no verified file reference.")
+            val remoteSize = job.remoteSizeBytes ?: error("Pending Telegram upload has no verified size.")
+            val uploadedAt = job.uploadedAtEpochMillis ?: error("Pending Telegram upload timestamp is missing.")
+            val entry = TelegramCloudCatalogEntry(
+                entryId = UUID.nameUUIDFromBytes((account.id + ":" + job.opaqueFileName).toByteArray(Charsets.UTF_8)).toString(),
+                displayName = metadata.displayName,
+                mimeType = metadata.mimeType,
+                folderPath = "",
+                originalSizeBytes = metadata.originalSizeBytes,
+                encryptedSizeBytes = remoteSize,
+                opaqueFileName = job.opaqueFileName,
+                messageId = messageId,
+                remoteFileId = remoteFileId,
+                uploadedAtEpochMillis = uploadedAt
+            )
+            catalogStore.appendEntry(client, job.channelId, account.id, entry, password.copyOf())
+            val staged = File(job.stagingPath).canonicalFile
+            val stagingRoot = File(appContext.filesDir, "telegram_cloud_upload_staging").canonicalFile
+            check(staged.parentFile == stagingRoot && staged.name == job.opaqueFileName) {
+                "Pending encrypted upload staging path failed validation."
+            }
+            check(staged.delete() || !staged.exists()) {
+                "Catalogue was synced, but encrypted staging cleanup failed. Retry to finish cleanup."
+            }
+            catalogMetadataStore.delete(metadataPath, job.jobId)
+            uploadQueue.remove(job.jobId)
+        }
+    }
 }
 
 
