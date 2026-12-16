@@ -101,6 +101,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
 
     fun save(job: TelegramCloudUploadJob) = synchronized(processLock) {
         validateStagingPath(job.stagingPath)
+        validateCatalogMetadataPath(job.catalogMetadataPath, job.jobId)
         val jobs = getAll().toMutableList()
         require(jobs.none {
             it.jobId != job.jobId &&
@@ -185,6 +186,16 @@ class TelegramCloudUploadQueueStore(context: Context) {
         require(candidate.path.startsWith(prefix) &&
             candidate.name.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$"))) {
             "Upload queue accepts only opaque encrypted files inside private Cloud staging."
+        }
+    }
+
+    private fun validateCatalogMetadataPath(path: String?, jobId: String) {
+        if (path == null) return
+        val candidate = File(path).canonicalFile
+        require(candidate.parentFile == stagingDirectory &&
+            candidate.name == "catalog-meta-" +
+                UUID.nameUUIDFromBytes(jobId.toByteArray()).toString() + ".hsc") {
+            "Upload queue accepts only encrypted catalog metadata inside private Cloud staging."
         }
     }
 
