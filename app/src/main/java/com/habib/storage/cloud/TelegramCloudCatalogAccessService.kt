@@ -204,6 +204,90 @@ class TelegramCloudCatalogAccessService(context: Context) {
         }
     }
 
+    /**
+     * Authenticates one Telegram account and deletes only the selected, verified
+     * ordinary Cloud document. Other Telegram accounts and Vault data are untouched.
+     */
+    suspend fun deleteAccountFile(
+        accountId: String,
+        expectedEntry: TelegramCloudCatalogEntry,
+        password: CharArray
+    ): TelegramCloudAccountCatalog = withContext(Dispatchers.IO) {
+        try {
+            require(accountId.isNotBlank()) { "Select a Telegram account." }
+            val account = accounts.getAccounts().singleOrNull { it.id == accountId }
+                ?: error("The selected Telegram account is no longer available.")
+            require(
+                account.provider == CloudProvider.TELEGRAM &&
+                    account.enabled &&
+                    account.connectionState == CloudConnectionState.CONNECTED
+            ) { "Connect and enable the selected Telegram account before deleting Cloud files." }
+
+            val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
+            client.start(
+                TelegramApiCredentials.fromBuildConfig(),
+                TelegramSessionLocation.forAccount(account.id)
+            )
+            client.awaitReady()
+
+            val candidates = client.discoverPrivateCloudPasswordVerifierChannels()
+            check(candidates.isNotEmpty()) {
+                "No Habib Storage Cloud channel was found in this Telegram account."
+            }
+            ensureStagingDirectory()
+            val matching = mutableListOf<com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate>()
+            candidates.forEach { candidate ->
+                client.verifyPrivateCloudPasswordVerifierCandidate(candidate)
+                val markerFile = File(stagingDirectory, "verifier-" + UUID.randomUUID() + ".tmp")
+                try {
+                    val downloadedSize = client.downloadEncryptedDocument(
+                        candidate.chatId,
+                        candidate.verifierMessageId,
+                        markerFile
+                    )
+                    check(
+                        downloadedSize == candidate.encryptedVerifierSizeBytes &&
+                            markerFile.length() == candidate.encryptedVerifierSizeBytes &&
+                            downloadedSize in 1L..(128L * 1024L)
+                    ) { "Telegram Cloud password marker failed its size verification." }
+
+                    val verifier = markerFile.readBytes()
+                    try {
+                        if (passwordManager.verifyRemoteVerifier(verifier, password.copyOf())) {
+                            matching += candidate
+                        }
+                    } finally {
+                        verifier.fill(0)
+                    }
+                } finally {
+                    markerFile.delete()
+                }
+            }
+            check(matching.isNotEmpty()) {
+                "The Cloud password is incorrect, or no matching Cloud Storage channel exists."
+            }
+            check(matching.size == 1) {
+                "More than one Cloud Storage channel matches this password. Resolve the duplicate channels before continuing."
+            }
+
+            val selected = matching.single()
+            val updated = catalogStore.deleteEntry(
+                client = client,
+                channelId = selected.chatId,
+                accountId = account.id,
+                expectedEntry = expectedEntry,
+                password = password.copyOf()
+            )
+            TelegramCloudAccountCatalog(
+                accountId = account.id,
+                accountName = account.displayName,
+                snapshot = updated
+            )
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
     /** Loads multiple selected Telegram accounts independently, preserving account scope. */
     suspend fun loadSelectedAccountSnapshots(
         accountIds: Set<String>,
