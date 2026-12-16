@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
@@ -96,6 +97,10 @@ internal fun TelegramCloudGalleryScreen() {
     var renamePassword by remember { mutableStateOf("") }
     var renameBusy by remember { mutableStateOf(false) }
     var renameError by remember { mutableStateOf<String?>(null) }
+    var deleteEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
+    var deletePassword by remember { mutableStateOf("") }
+    var deleteBusy by remember { mutableStateOf(false) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(previewService) {
         onDispose {
@@ -275,7 +280,8 @@ internal fun TelegramCloudGalleryScreen() {
                     CloudGalleryFileRow(
                         entry = entry,
                         onClick = { previewEntry = entry; previewDisplayName = entry.displayName; previewPassword = ""; previewError = null },
-                        onRename = { renameEntry = entry; renameName = entry.displayName; renamePassword = ""; renameError = null }
+                        onRename = { renameEntry = entry; renameName = entry.displayName; renamePassword = ""; renameError = null },
+                        onDelete = { deleteEntry = entry; deletePassword = ""; deleteError = null }
                     )
                 }
                 if (childFolders.isEmpty() && visibleEntries.isEmpty()) {
@@ -417,6 +423,69 @@ internal fun TelegramCloudGalleryScreen() {
         )
     }
 
+    deleteEntry?.let { selected ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!deleteBusy) {
+                    deleteEntry = null
+                    deletePassword = ""
+                    deleteError = null
+                }
+            },
+            title = { Text("Delete Telegram Cloud file?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This permanently deletes the selected encrypted file message from this Telegram account and removes its catalogue entry. Copies in other Telegram accounts are not affected.", fontSize = 12.sp)
+                    Text(selected.displayName, fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(
+                        value = deletePassword,
+                        onValueChange = { deletePassword = it; deleteError = null },
+                        label = { Text("Telegram Cloud password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !deleteBusy
+                    )
+                    deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !deleteBusy && deletePassword.isNotBlank(),
+                    onClick = {
+                        deleteBusy = true
+                        val secret = deletePassword.toCharArray()
+                        deletePassword = ""
+                        scope.launch {
+                            try {
+                                catalog = accessService.deleteAccountFile(
+                                    accountId = selectedAccountId,
+                                    expectedEntry = selected,
+                                    password = secret
+                                )
+                                deleteEntry = null
+                                deleteError = null
+                            } catch (failure: Exception) {
+                                deleteError = failure.message ?: "Could not delete this Telegram Cloud file."
+                            } finally {
+                                deleteBusy = false
+                            }
+                        }
+                    }
+                ) {
+                    if (deleteBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Text("Delete permanently")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !deleteBusy, onClick = {
+                    deleteEntry = null
+                    deletePassword = ""
+                    deleteError = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
     previewFile?.let { file ->
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.FileSource(file),
@@ -434,7 +503,8 @@ internal fun TelegramCloudGalleryScreen() {
 private fun CloudGalleryFileRow(
     entry: TelegramCloudCatalogEntry,
     onClick: () -> Unit,
-    onRename: () -> Unit
+    onRename: () -> Unit,
+    onDelete: () -> Unit
 ) {
     Card(
         modifier = Modifier.clickable(onClick = onClick),
@@ -456,6 +526,9 @@ private fun CloudGalleryFileRow(
             }
             IconButton(onClick = onRename) {
                 Icon(Icons.Default.Edit, contentDescription = "Rename Cloud file", tint = CloudGalleryBlue)
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete Cloud file", tint = MaterialTheme.colorScheme.error)
             }
         }
     }
