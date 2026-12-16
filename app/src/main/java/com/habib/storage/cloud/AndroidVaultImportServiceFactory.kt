@@ -291,7 +291,11 @@ class AndroidVaultImportServiceFactory(context: Context) {
         try {
             val root = privateRoot()
             val crypto = VaultFileCrypto()
-            val catalogStore = EncryptedVaultCatalogStore(File(root, CATALOG_FILE), crypto)
+            val catalogStore = EncryptedVaultCatalogStore(
+                File(root, CATALOG_FILE),
+                crypto,
+                uploadsAllowedIfNew = true
+            )
             val catalog = catalogStore.load(vaultPassphrase.copyOf())
             require(catalog.uploadsAllowed) { "Uploads are disabled for this Vault." }
 
