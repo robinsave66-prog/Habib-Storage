@@ -492,6 +492,18 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     )
                     page == "Backup" -> BackupScreen { navigateTo(it) }
                     page == "Settings" -> SettingsScreen { navigateTo(it) }
+                    page == "Storage Management" -> SettingsInfoScreen(
+                        title = "Storage Management",
+                        description = "Your on-device Habib Storage app-data usage is available on the Home dashboard. Cloud provider quota details are not currently available through connected integrations."
+                    )
+                    page == "Notifications" -> SettingsInfoScreen(
+                        title = "Notifications",
+                        description = "Notification preferences are not configurable in this version. Android and the app continue to manage required upload and backup status notifications."
+                    )
+                    page == "Appearance" -> SettingsInfoScreen(
+                        title = "Appearance",
+                        description = "Appearance customization is not available yet. Habib Storage currently uses its standard blue and white theme."
+                    )
                     page == "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
                     page == "Cloud Accounts" -> CloudAccountsScreen(onOpenTelegram = { accountId -> navigateTo("Telegram Account:$accountId") })
                     page.startsWith("Telegram Account:") -> TelegramAccountScreen(
@@ -1649,6 +1661,24 @@ private fun VaultPlaceholderScreen() {
 }
 
 @Composable
+private fun SettingsInfoScreen(title: String, description: String) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PageHeader(title, "Habib Storage settings")
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                Text(title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Spacer(Modifier.height(8.dp))
+                Text(description, color = Muted, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsScreen(navigate: (String) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Settings", "Personalize your Habib Storage app")
@@ -1674,11 +1704,15 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
             rows.forEach { item ->
                 Card(Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
                     navigate(when (item.first) {
-                        "Cloud Accounts" -> "Cloud Accounts"
+                        "Storage Management" -> "Storage Management"
                         "Cloud Download Location" -> "Cloud Download Location"
-                        "Private Vault" -> "Private Vault"
+                        "Backup & Sync" -> "Backup"
+                        "Cloud Accounts" -> "Cloud Accounts"
                         "Security & Privacy" -> "Security & Privacy"
-                        else -> "Backup"
+                        "Notifications" -> "Notifications"
+                        "Appearance" -> "Appearance"
+                        "Private Vault" -> "Private Vault"
+                        else -> "Settings"
                     })
                 }, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
                     Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1689,7 +1723,7 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text("About Habib Storage • Version 1.0.0", color = Muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("About Habib Storage • Version ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
     }
 }
