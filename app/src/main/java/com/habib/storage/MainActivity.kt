@@ -397,6 +397,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     val backStack = remember { mutableStateListOf("Home") }
     var page by remember { mutableStateOf("Home") }
     var tab by remember { mutableIntStateOf(0) }
+    var pendingUploadUris by remember { mutableStateOf(emptyList<Uri>()) }
     val activityContext = LocalContext.current
     val navigateTo: (String) -> Unit = { destination ->
         if (destination == "Home") {
@@ -473,8 +474,20 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when {
                     page == "Home" -> HomeScreen { navigateTo(it) }
-                    page == "Gallery" -> GalleryScreen(isAppLocked)
-                    page == "Folders" -> FoldersScreen(isAppLocked)
+                    page == "Gallery" -> GalleryScreen(
+                        isAppLocked = isAppLocked,
+                        onUploadSelected = { uris ->
+                            pendingUploadUris = uris
+                            navigateTo("Upload Manager")
+                        }
+                    )
+                    page == "Folders" -> FoldersScreen(
+                        isAppLocked = isAppLocked,
+                        onUploadSelected = { uris ->
+                            pendingUploadUris = uris
+                            navigateTo("Upload Manager")
+                        }
+                    )
                     page == "Backup" -> BackupScreen { navigateTo(it) }
                     page == "Settings" -> SettingsScreen { navigateTo(it) }
                     page == "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
@@ -489,7 +502,10 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         }
                     )
                     page == "Cloud Download Location" -> CloudDownloadLocationScreen()
-                    page == "Upload Manager" -> TelegramCloudUploadScreen()
+                    page == "Upload Manager" -> TelegramCloudUploadScreen(
+                        initialFileUris = pendingUploadUris,
+                        onInitialFilesConsumed = { pendingUploadUris = emptyList() }
+                    )
                     page == "Private Vault" -> VaultScreen()
                     else -> HomeScreen { navigateTo(it) }
                 }
@@ -615,10 +631,19 @@ private fun PageHeader(title: String, subtitle: String) {
 }
 
 @Composable
-private fun GalleryScreen(isAppLocked: Boolean = false) = DeviceGalleryScreen(isAppLocked = isAppLocked)
+private fun GalleryScreen(
+    isAppLocked: Boolean = false,
+    onUploadSelected: ((List<Uri>) -> Unit)? = null
+) = DeviceGalleryScreen(
+    isAppLocked = isAppLocked,
+    onUploadSelected = onUploadSelected
+)
 
 @Composable
-private fun FoldersScreen(isAppLocked: Boolean = false) {
+private fun FoldersScreen(
+    isAppLocked: Boolean = false,
+    onUploadSelected: ((List<Uri>) -> Unit)? = null
+) {
     var showManualFolders by remember { mutableStateOf(false) }
     if (showManualFolders) {
         Column(Modifier.fillMaxSize()) {
@@ -634,7 +659,12 @@ private fun FoldersScreen(isAppLocked: Boolean = false) {
             ManualFoldersScreen()
         }
     } else {
-        DeviceGalleryScreen(startInAlbums = true, onBrowseStorage = { showManualFolders = true }, isAppLocked = isAppLocked)
+        DeviceGalleryScreen(
+            startInAlbums = true,
+            onBrowseStorage = { showManualFolders = true },
+            isAppLocked = isAppLocked,
+            onUploadSelected = onUploadSelected
+        )
     }
 }
 
