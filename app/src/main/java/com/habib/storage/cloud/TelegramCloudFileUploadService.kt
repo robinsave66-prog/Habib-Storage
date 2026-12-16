@@ -284,7 +284,6 @@ class TelegramCloudFileUploadService(context: Context) {
                         entry = catalogEntry,
                         password = password.copyOf()
                     )
-                    queuedJob?.let { catalogMetadataStore.delete(it.catalogMetadataPath, it.jobId) }
                     // The staging file is released only after both the remote file and
                     // its encrypted catalogue entry have been verified.
                     // encrypted remote copy. Interrupted/failed sends keep their source.
@@ -302,6 +301,7 @@ class TelegramCloudFileUploadService(context: Context) {
                     queuedJob?.let { job ->
                         uploadQueue.release(job.jobId, leaseOwner)
                         uploadQueue.remove(job.jobId)
+                        catalogMetadataStore.delete(job.catalogMetadataPath, job.jobId)
                     }
                     TelegramCloudUploadResult(
                         accountId = account.id,
@@ -350,7 +350,10 @@ class TelegramCloudFileUploadService(context: Context) {
         remoteVerifier: ByteArray,
         password: CharArray
     ) {
-        val accountById = accounts.associateBy { it.id }
+        val accountById = accounts.filter {
+            it.provider == CloudProvider.TELEGRAM && it.enabled &&
+                it.connectionState == CloudConnectionState.CONNECTED
+        }.associateBy { it.id }
         val pending = uploadQueue.getAll().filter {
             it.state == TelegramCloudUploadJobState.CATALOG_PENDING && it.accountId in accountById
         }
@@ -397,8 +400,8 @@ class TelegramCloudFileUploadService(context: Context) {
             check(staged.delete() || !staged.exists()) {
                 "Catalogue was synced, but encrypted staging cleanup failed. Retry to finish cleanup."
             }
-            catalogMetadataStore.delete(metadataPath, job.jobId)
             uploadQueue.remove(job.jobId)
+            catalogMetadataStore.delete(metadataPath, job.jobId)
         }
     }
 }
