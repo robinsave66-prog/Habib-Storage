@@ -38,7 +38,7 @@ class TelegramCloudCatalogRemoteStore(
                     check(duplicate.copy(uploadedAtEpochMillis = entry.uploadedAtEpochMillis) == entry) {
                         "The Telegram Cloud catalogue already contains a conflicting reference for this uploaded file."
                     }
-                    return@withLock current
+                    return@withLock current ?: error("The Telegram Cloud catalogue state is unavailable.")
                 }
 
                 check((current?.revision ?: 0L) < Long.MAX_VALUE) {
@@ -103,20 +103,22 @@ class TelegramCloudCatalogRemoteStore(
         var staged: File? = null
         try {
             ensureStagingDirectory()
-            encrypted = codec.encode(snapshot, password.copyOf())
-            staged = File(stagingDirectory, TelegramCloudCatalogLocator.newOpaqueFileName())
-            FileOutputStream(staged).use { output ->
-                output.write(encrypted)
+            val encoded = codec.encode(snapshot, password.copyOf())
+            encrypted = encoded
+            val stagedFile = File(stagingDirectory, TelegramCloudCatalogLocator.newOpaqueFileName())
+            staged = stagedFile
+            FileOutputStream(stagedFile).use { output ->
+                output.write(encoded)
                 output.fd.sync()
             }
-            check(staged.length() in 1L..(12L * 1024L * 1024L)) {
+            check(stagedFile.length() in 1L..(12L * 1024L * 1024L)) {
                 "Encrypted Telegram Cloud catalogue has an invalid size."
             }
-            val uploaded = client.uploadEncryptedDocument(channelId, staged, staged.name)
+            val uploaded = client.uploadEncryptedDocument(channelId, stagedFile, stagedFile.name)
             check(
                 uploaded.chatId == channelId &&
-                    uploaded.opaqueFileName == staged.name &&
-                    uploaded.sizeBytes == staged.length()
+                    uploaded.opaqueFileName == stagedFile.name &&
+                    uploaded.sizeBytes == stagedFile.length()
             ) { "Telegram did not confirm the encrypted Cloud catalogue upload." }
 
             val verificationFile = File(stagingDirectory, "catalog-verify-" + UUID.randomUUID() + ".tmp")
