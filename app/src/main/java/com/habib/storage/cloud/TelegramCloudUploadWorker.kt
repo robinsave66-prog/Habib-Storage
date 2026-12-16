@@ -43,6 +43,11 @@ internal class TelegramCloudUploadWorker(
             return@withContext Result.failure(workDataOf(KEY_ERROR to (failure.message ?: "Upload queue is unreadable.")))
         } ?: return@withContext Result.success()
 
+        if (queued.state == TelegramCloudUploadJobState.CATALOG_PENDING) {
+            // The remote file is complete. Only an unlocked foreground session can publish
+            // its encrypted catalogue entry using the Cloud password.
+            return@withContext Result.success()
+        }
         if (queued.state == TelegramCloudUploadJobState.VERIFIED) {
             store.remove(jobId)
             return@withContext Result.success()
@@ -132,17 +137,19 @@ internal class TelegramCloudUploadWorker(
             val current = store.get(jobId)
                 ?: error("Upload job disappeared before completion could be saved.")
             check(current.leaseOwner == owner) { "The upload recovery lease was lost before verification." }
+            val uploadedAt = System.currentTimeMillis()
             store.save(current.copy(
                 uploadedBytes = current.expectedSizeBytes,
-                state = TelegramCloudUploadJobState.VERIFIED,
+                state = TelegramCloudUploadJobState.CATALOG_PENDING,
+                remoteFileId = remote.remoteFileId,
+                remoteSizeBytes = remote.sizeBytes,
+                uploadedAtEpochMillis = uploadedAt,
                 lastError = null,
-                updatedAtEpochMillis = System.currentTimeMillis()
+                updatedAtEpochMillis = uploadedAt
             ))
-            check(stagedFile.delete() || !stagedFile.exists()) {
-                "The verified encrypted staging file could not be removed; it will be checked again."
-            }
+            // Keep both opaque encrypted staging and Cloud-password-encrypted metadata until
+            // the foreground app publishes and verifies the encrypted catalogue snapshot.
             store.release(jobId, owner)
-            store.remove(jobId)
             updateNotification(account.displayName, 100, completed = true)
             Result.success()
         } catch (timeout: TimeoutCancellationException) {
@@ -238,7 +245,7 @@ internal class TelegramCloudUploadWorker(
         .setSmallIcon(android.R.drawable.stat_sys_upload)
         .setContentTitle(if (completed) "Telegram upload complete" else "Habib Storage · Telegram Cloud")
         .setContentText(
-            if (completed) "Encrypted file uploaded and verified."
+            if (completed) "Encrypted file uploaded. Catalogue sync will finish when Habib Storage is unlocked."
             else "Uploading to $accountName · $percent%"
         )
         .setProgress(100, percent.coerceIn(0, 100), false)
