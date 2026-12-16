@@ -1266,13 +1266,9 @@ fun VaultScreen() {
                             uploadResult.onSuccess { result ->
                                 val allSelectedVerified = selectedIds.all { it in result.verifiedDestinationIds }
                                 if (allSelectedVerified && result.failedDestinationIds.isEmpty()) {
-                                    message = if (result.localStorageReleased) {
-                                        "Encrypted Telegram backup verified. The local encrypted copy was released to free phone storage; the file remains available in Private Vault."
-                                    } else {
-                                        "Encrypted Telegram backup verified. The local encrypted object was retained because another Vault entry still uses it."
-                                    }
+                                    message = "Encrypted Telegram backup verified. The Original Vault copy remains safely stored on this phone and available offline."
                                 } else {
-                                    error = "Some Telegram backups could not be verified. The local encrypted original was kept where required."
+                                    error = "Some Telegram backups could not be verified. The Original Vault local copy remains safely stored on this phone."
                                 }
                             }.onFailure {
                                 error = it.message ?: "Telegram backup failed. The local encrypted original was kept."

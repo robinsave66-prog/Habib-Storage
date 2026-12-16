@@ -342,9 +342,6 @@ class AndroidVaultImportServiceFactory(context: Context) {
                     vaultPassphrase = vaultPassphrase.copyOf()
                 )
             }
-            if (results.any { it.localStorageReleased }) {
-                LocalVaultBackupScheduler.enqueue(appContext)
-            }
             if (results.any { it.verifiedDestinationIds.isNotEmpty() }) {
                 val latestCatalog = catalogStore.load(vaultPassphrase.copyOf())
                 publishTelegramManifestsForCatalog(latestCatalog, vaultPassphrase.copyOf())
@@ -357,8 +354,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
 
     /**
      * Manually uploads one Original Vault encrypted object to the selected Telegram
-     * private-channel destinations. The coordinator releases the local encrypted
-     * staging copy only after every selected Telegram copy is verified.
+     * private-channel destinations. The encrypted local Vault object and catalogue
+     * reference remain untouched so the Original Vault stays fully available offline.
      */
     fun uploadFileToTelegram(
         fileId: String,
@@ -392,9 +389,6 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 manualDestinationIds = destinationAccountIds,
                 vaultPassphrase = vaultPassphrase.copyOf()
             )
-            if (result.localStorageReleased) {
-                LocalVaultBackupScheduler.enqueue(appContext)
-            }
             if (result.verifiedDestinationIds.isNotEmpty()) {
                 val latestCatalog = EncryptedVaultCatalogStore(
                     File(root, CATALOG_FILE),
