@@ -61,6 +61,24 @@ class TelegramCloudCatalogMutationsTest {
         assertEquals(5L, updated.revision)
     }
 
+
+    @Test
+    fun deletingFromOneAccountSnapshotDoesNotChangeMirroredAccountSnapshot() {
+        val accountOne = snapshot()
+        val accountTwo = snapshot()
+
+        val updatedAccountOne = TelegramCloudCatalogMutations.removeDeletedFile(
+            accountOne,
+            accountOne.entries.first().entryId,
+            accountOne.updatedAtEpochMillis + 1L
+        )
+
+        assertEquals(1, updatedAccountOne.entries.size)
+        assertEquals(accountTwo, snapshot())
+        assertEquals(2, accountTwo.entries.size)
+        assertEquals(accountOne.entries, accountTwo.entries)
+    }
+
     @Test
     fun renameFolderKeepsNestedPathsAndFileReferences() {
         val original = snapshot()

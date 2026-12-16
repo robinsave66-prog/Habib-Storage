@@ -56,6 +56,7 @@ import com.habib.storage.cloud.TelegramCloudAccountCatalog
 import com.habib.storage.cloud.TelegramCloudCatalogAccessService
 import com.habib.storage.cloud.TelegramCloudFilePreviewService
 import com.habib.storage.cloud.TelegramCloudCatalogEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.DateFormat
@@ -383,6 +384,9 @@ internal fun TelegramCloudGalleryScreen() {
                                     } else {
                                         batchDeleteError = "Deleted ${result.deletedEntryIds.size} of ${targets.size}. Remaining items were not confirmed deleted. Re-enter the password to retry. " + result.failures.joinToString("; ")
                                     }
+                                } catch (cancelled: CancellationException) {
+                                    // Preserve structured coroutine cancellation; do not turn it into a UI error.
+                                    throw cancelled
                                 } catch (failure: Exception) {
                                     batchDeleteError = failure.message ?: "Could not delete the selected Cloud files."
                                 } finally {
