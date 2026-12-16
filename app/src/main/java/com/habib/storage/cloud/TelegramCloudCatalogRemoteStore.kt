@@ -39,7 +39,7 @@ class TelegramCloudCatalogRemoteStore(
                 loadLatestSnapshot(client, channelId, password.copyOf())
             }
         } finally {
-            password.fill('\\u0000')
+            password.fill('\u0000')
         }
     }
 
