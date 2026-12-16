@@ -6,6 +6,7 @@ import com.habib.storage.telegram.TelegramSessionLocation
 import com.habib.storage.telegram.TelegramTdLibSessionRegistry
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -322,6 +323,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
                         password = password.copyOf()
                     )
                     deleted += entry.entryId
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (failure: Exception) {
                     failures += "${entry.displayName}: ${failure.message ?: "Delete failed."}"
                 }
