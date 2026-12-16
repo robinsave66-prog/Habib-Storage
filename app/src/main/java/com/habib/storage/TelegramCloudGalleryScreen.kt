@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -31,6 +32,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,8 +51,10 @@ import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudAccountCatalog
 import com.habib.storage.cloud.TelegramCloudCatalogAccessService
+import com.habib.storage.cloud.TelegramCloudFilePreviewService
 import com.habib.storage.cloud.TelegramCloudCatalogEntry
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
@@ -64,6 +68,7 @@ internal fun TelegramCloudGalleryScreen() {
     val scope = rememberCoroutineScope()
     val repository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     val accessService = remember(context) { TelegramCloudCatalogAccessService(context) }
+    val previewService = remember(context) { TelegramCloudFilePreviewService(context) }
     var accounts by remember { mutableStateOf(repository.getAccounts()) }
     val connectedAccounts = accounts.filter {
         it.provider == CloudProvider.TELEGRAM &&
@@ -79,6 +84,18 @@ internal fun TelegramCloudGalleryScreen() {
     var currentFolder by remember { mutableStateOf("") }
     var recentOnly by remember { mutableStateOf(false) }
     var newestFirst by remember { mutableStateOf(true) }
+    var previewEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
+    var previewPassword by remember { mutableStateOf("") }
+    var previewBusy by remember { mutableStateOf(false) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+    var previewFile by remember { mutableStateOf<File?>(null) }
+    var previewDisplayName by remember { mutableStateOf("") }
+
+    DisposableEffect(previewService) {
+        onDispose {
+            previewService.clearPreviewCache()
+        }
+    }
 
     val entries = catalog?.snapshot?.entries.orEmpty()
     val normalizedSearch = search.trim().lowercase()
@@ -249,7 +266,7 @@ internal fun TelegramCloudGalleryScreen() {
                     }
                 }
                 items(visibleEntries, key = { it.entryId }) { entry ->
-                    CloudGalleryFileRow(entry)
+                    CloudGalleryFileRow(entry, onClick = { previewEntry = entry; previewDisplayName = entry.displayName; previewPassword = ""; previewError = null })
                 }
                 if (childFolders.isEmpty() && visibleEntries.isEmpty()) {
                     item {
@@ -263,11 +280,79 @@ internal fun TelegramCloudGalleryScreen() {
             }
         }
     }
+
+    previewEntry?.let { selected ->
+        AlertDialog(
+            onDismissRequest = { if (!previewBusy) { previewEntry = null; previewPassword = ""; previewError = null } },
+            title = { Text("Preview Cloud file") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(selected.displayName)
+                    Text("Enter your Telegram Cloud password to securely download and decrypt this file for preview. The temporary plaintext copy stays inside app-private storage and is deleted when the preview closes.", fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = previewPassword,
+                        onValueChange = { previewPassword = it; previewError = null },
+                        label = { Text("Telegram Cloud password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !previewBusy
+                    )
+                    previewError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !previewBusy && previewPassword.isNotBlank(),
+                    onClick = {
+                        previewBusy = true
+                        val secret = previewPassword.toCharArray()
+                        previewPassword = ""
+                        scope.launch {
+                            try {
+                                previewFile = previewService.downloadForPreview(selectedAccountId, selected, secret)
+                                previewEntry = null
+                            } catch (failure: Exception) {
+                                previewError = failure.message ?: "Could not securely preview this Cloud file."
+                            } finally {
+                                previewBusy = false
+                            }
+                        }
+                    }
+                ) {
+                    if (previewBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Text("Preview")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !previewBusy, onClick = {
+                    previewEntry = null
+                    previewPassword = ""
+                    previewError = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
+    previewFile?.let { file ->
+        SharedMediaPreviewDialog(
+            source = PreviewMediaSource.FileSource(file),
+            displayName = previewDisplayName,
+            onDismiss = {
+                file.delete()
+                previewFile = null
+                previewEntry = null
+            }
+        )
+    }
 }
 
 @Composable
-private fun CloudGalleryFileRow(entry: TelegramCloudCatalogEntry) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+private fun CloudGalleryFileRow(entry: TelegramCloudCatalogEntry, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(14.dp)
+    ) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(28.dp))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {

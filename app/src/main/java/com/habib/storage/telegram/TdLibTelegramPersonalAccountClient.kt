@@ -754,6 +754,39 @@ class TdLibTelegramPersonalAccountClient(
         return found.sortedByDescending { it.messageId }
     }
 
+    /**
+     * Downloads one ordinary Cloud document only when every authenticated catalogue
+     * reference matches the current Telegram message metadata.
+     */
+    suspend fun downloadVerifiedCloudDocument(
+        channelId: Long,
+        messageId: Long,
+        expectedOpaqueFileName: String,
+        expectedRemoteFileId: String,
+        expectedEncryptedSizeBytes: Long,
+        destination: File
+    ): Long {
+        require(expectedOpaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$")))
+        require(expectedRemoteFileId.isNotBlank() && expectedEncryptedSizeBytes > 0L)
+        val message = sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
+            ?: error("The selected Telegram Cloud file message was not found.")
+        val document = (message.content as? TdApi.MessageDocument)?.document
+            ?: error("The selected Telegram Cloud message is not a document.")
+        check(document.fileName == expectedOpaqueFileName) {
+            "Telegram Cloud file name does not match its authenticated catalogue entry."
+        }
+        check(document.document.remote.isUploadingCompleted &&
+            document.document.remote.id == expectedRemoteFileId &&
+            document.document.size == expectedEncryptedSizeBytes) {
+            "Telegram Cloud file reference or size changed after the gallery was loaded."
+        }
+        return downloadEncryptedDocument(channelId, messageId, destination).also { downloaded ->
+            check(downloaded == expectedEncryptedSizeBytes) {
+                "Downloaded Telegram Cloud file size does not match its authenticated catalogue entry."
+            }
+        }
+    }
+
     /** Downloads a channel document to a caller-owned temporary destination. */
     suspend fun downloadEncryptedDocument(
         channelId: Long,
