@@ -42,14 +42,16 @@ class CloudDownloadExportService(context: Context) {
         displayName: String,
         mimeType: String?,
         expectedSizeBytes: Long,
+        subfolderName: String? = null,
         writeContent: (OutputStream) -> Unit
-    ): Uri = exportInternal(treeUri, displayName, mimeType, expectedSizeBytes, writeContent)
+    ): Uri = exportInternal(treeUri, displayName, mimeType, expectedSizeBytes, subfolderName, writeContent)
 
     private fun exportInternal(
         treeUri: Uri,
         displayName: String,
         mimeType: String?,
         expectedSizeBytes: Long,
+        subfolderName: String? = null,
         writeContent: (OutputStream) -> Unit
     ): Uri {
         require(expectedSizeBytes >= 0L) { "The expected file size is invalid." }
@@ -73,11 +75,19 @@ class CloudDownloadExportService(context: Context) {
             "The selected download location is no longer an accessible folder."
         }
 
+        val destinationParentUri = subfolderName?.let { name ->
+            require(name in CloudDownloadFolderPolicy.ALLOWED_FOLDER_NAMES) {
+                "The download media folder is not supported."
+            }
+            resolveOrCreateFolder(treeUri, treeDocumentId, rootUri, name)
+        } ?: rootUri
+        val destinationParentId = if (destinationParentUri == rootUri) treeDocumentId
+            else DocumentsContract.getDocumentId(destinationParentUri)
         val safeName = CloudDownloadFileNamePolicy.safeName(displayName)
         val mime = mimeType?.takeIf(String::isNotBlank) ?: "application/octet-stream"
-        val existingNames = queryChildNames(treeUri, treeDocumentId)
+        val existingNames = queryChildNames(treeUri, destinationParentId)
         val uniqueName = CloudDownloadFileNamePolicy.uniqueName(safeName, existingNames)
-        val destinationUri = DocumentsContract.createDocument(resolver, rootUri, mime, uniqueName)
+        val destinationUri = DocumentsContract.createDocument(resolver, destinationParentUri, mime, uniqueName)
             ?: throw IOException("Android could not create the download in the selected folder.")
 
         try {
@@ -107,6 +117,47 @@ class CloudDownloadExportService(context: Context) {
             runCatching { DocumentsContract.deleteDocument(resolver, destinationUri) }
             throw failure
         }
+    }
+
+    private fun resolveOrCreateFolder(
+        treeUri: Uri,
+        parentDocumentId: String,
+        parentUri: Uri,
+        folderName: String
+    ): Uri {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
+        var conflictingFile = false
+        resolver.query(
+            children,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            ),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            if (idColumn >= 0 && nameColumn >= 0 && mimeColumn >= 0) {
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(nameColumn) == folderName) {
+                        if (cursor.getString(mimeColumn) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            return DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(idColumn))
+                        }
+                        conflictingFile = true
+                    }
+                }
+            }
+        }
+        if (conflictingFile) throw IOException(
+            "A file named $folderName already exists in the selected download folder. Rename it and try again."
+        )
+        return DocumentsContract.createDocument(
+            resolver, parentUri, DocumentsContract.Document.MIME_TYPE_DIR, folderName
+        ) ?: throw IOException("Android could not create the $folderName download folder.")
     }
 
     private fun queryChildNames(treeUri: Uri, parentDocumentId: String): Set<String> {
@@ -144,6 +195,18 @@ class CloudDownloadExportService(context: Context) {
 
     companion object {
         private const val DEFAULT_BUFFER_SIZE = 64 * 1024
+    }
+}
+
+/** Maps Telegram plaintext exports into predictable media folders under the chosen SAF root. */
+object CloudDownloadFolderPolicy {
+    val ALLOWED_FOLDER_NAMES = setOf("Pictures", "Videos", "Audio", "Files")
+
+    fun folderNameFor(mimeType: String?): String = when {
+        mimeType?.startsWith("image/", ignoreCase = true) == true -> "Pictures"
+        mimeType?.startsWith("video/", ignoreCase = true) == true -> "Videos"
+        mimeType?.startsWith("audio/", ignoreCase = true) == true -> "Audio"
+        else -> "Files"
     }
 }
 
