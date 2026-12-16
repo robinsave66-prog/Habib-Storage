@@ -1731,8 +1731,18 @@ fun VaultScreen() {
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("Vault folders", color = Color.White, fontWeight = FontWeight.SemiBold)
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(catalog!!.folders.filter { !it.contains('/') }.sorted(), key = { it }) { folder ->
+                // Keep the five standard folders visible in their intended order,
+                // even when older catalogues contain only custom folder entries.
+                // "Pictures" remains the encrypted legacy path; show the user-facing
+                // name "Photos" without moving or rewriting any existing file records.
+                val visibleRootFolders = (VaultCatalog.DEFAULT_FOLDERS + catalog!!.folders)
+                    .distinct()
+                    .filter { !it.contains('/') && it in catalog!!.folders }
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(visibleRootFolders, key = { it }) { folder ->
                         val count = catalog!!.files.count { file ->
                             file.encryptedFolder == folder ||
                                 (folder == "Pictures" && file.encryptedFolder == "Photos") ||
@@ -1743,7 +1753,7 @@ fun VaultScreen() {
                                 Icon(Icons.Default.FolderOpen, null, tint = VaultBlue, modifier = Modifier.size(28.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f).clickable { currentFolder = folder }) {
-                                    Text(folder, color = VaultInk, fontWeight = FontWeight.SemiBold)
+                                    Text(if (folder == "Pictures") "Photos" else folder, color = VaultInk, fontWeight = FontWeight.SemiBold)
                                     Text("$count item(s)", color = VaultMuted, fontSize = 11.sp)
                                 }
                                 TextButton(onClick = { launchVaultGallery(folder) }, enabled = !busy) {
