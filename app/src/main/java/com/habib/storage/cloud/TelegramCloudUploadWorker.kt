@@ -138,18 +138,33 @@ internal class TelegramCloudUploadWorker(
                 ?: error("Upload job disappeared before completion could be saved.")
             check(current.leaseOwner == owner) { "The upload recovery lease was lost before verification." }
             val uploadedAt = System.currentTimeMillis()
-            store.save(current.copy(
-                uploadedBytes = current.expectedSizeBytes,
-                state = TelegramCloudUploadJobState.CATALOG_PENDING,
-                remoteFileId = remote.remoteFileId,
-                remoteSizeBytes = remote.sizeBytes,
-                uploadedAtEpochMillis = uploadedAt,
-                lastError = null,
-                updatedAtEpochMillis = uploadedAt
-            ))
-            // Keep both opaque encrypted staging and Cloud-password-encrypted metadata until
-            // the foreground app publishes and verifies the encrypted catalogue snapshot.
-            store.release(jobId, owner)
+            if (current.catalogMetadataPath != null) {
+                store.save(current.copy(
+                    uploadedBytes = current.expectedSizeBytes,
+                    state = TelegramCloudUploadJobState.CATALOG_PENDING,
+                    remoteFileId = remote.remoteFileId,
+                    remoteSizeBytes = remote.sizeBytes,
+                    uploadedAtEpochMillis = uploadedAt,
+                    lastError = null,
+                    updatedAtEpochMillis = uploadedAt
+                ))
+                // Keep encrypted staging and password-encrypted metadata until foreground
+                // catalogue publication has been verified.
+                store.release(jobId, owner)
+            } else {
+                // Upgrade compatibility for queue records created by older app versions.
+                store.save(current.copy(
+                    uploadedBytes = current.expectedSizeBytes,
+                    state = TelegramCloudUploadJobState.VERIFIED,
+                    lastError = null,
+                    updatedAtEpochMillis = uploadedAt
+                ))
+                check(stagedFile.delete() || !stagedFile.exists()) {
+                    "The verified encrypted staging file could not be removed; it will be checked again."
+                }
+                store.release(jobId, owner)
+                store.remove(jobId)
+            }
             updateNotification(account.displayName, 100, completed = true)
             Result.success()
         } catch (timeout: TimeoutCancellationException) {
@@ -291,6 +306,7 @@ internal object TelegramCloudUploadScheduler {
             TelegramCloudUploadQueueStore(app).getAll()
                 .filter {
                     it.state != TelegramCloudUploadJobState.VERIFIED &&
+                        it.state != TelegramCloudUploadJobState.CATALOG_PENDING &&
                         it.state != TelegramCloudUploadJobState.CANCELLED
                 }
                 .forEach { job -> runCatching { enqueue(app, job.jobId) } }
