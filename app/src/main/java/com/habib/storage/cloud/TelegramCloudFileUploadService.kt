@@ -68,6 +68,9 @@ class TelegramCloudFileUploadService(context: Context) {
     private val catalogStore = TelegramCloudCatalogRemoteStore(
         File(appContext.filesDir, "telegram_cloud_catalog_staging")
     )
+    private val catalogMetadataStore = TelegramCloudUploadCatalogMetadataStore(
+        File(appContext.filesDir, "telegram_cloud_upload_staging")
+    )
 
     suspend fun upload(
         sourceUri: Uri,
@@ -102,6 +105,7 @@ class TelegramCloudFileUploadService(context: Context) {
                 "Every selected Telegram account must be enabled and connected."
             }
 
+            reconcilePendingCatalogEntries(configuredAccounts, remoteVerifier!!, password)
             currentCoroutineContext().ensureActive()
             val resolver = appContext.contentResolver
             val displayName = resolver.query(
@@ -198,13 +202,21 @@ class TelegramCloudFileUploadService(context: Context) {
                     check(destinationCopy!!.length() == encryptedSource!!.length()) {
                         "The encrypted destination copy is incomplete."
                     }
-                    val initialJob = TelegramCloudUploadJob(
+                    val jobIdentity = TelegramCloudUploadJob(
                         accountId = account.id,
                         channelId = channelId,
                         opaqueFileName = opaqueName,
                         stagingPath = accountStagingFile.canonicalPath,
                         expectedSizeBytes = accountStagingFile.length()
                     )
+                    val encryptedMetadataPath = catalogMetadataStore.write(
+                        jobId = jobIdentity.jobId,
+                        displayName = catalogDisplayName,
+                        mimeType = catalogMimeType,
+                        originalSizeBytes = originalSizeBytes,
+                        password = password.copyOf()
+                    )
+                    val initialJob = jobIdentity.copy(catalogMetadataPath = encryptedMetadataPath)
                     uploadQueue.save(initialJob)
                     queuedJob = uploadQueue.claim(initialJob.jobId, leaseOwner)
                         ?: error("This upload is already being processed by another task.")
@@ -272,6 +284,7 @@ class TelegramCloudFileUploadService(context: Context) {
                         entry = catalogEntry,
                         password = password.copyOf()
                     )
+                    queuedJob?.let { catalogMetadataStore.delete(it.catalogMetadataPath, it.jobId) }
                     // The staging file is released only after both the remote file and
                     // its encrypted catalogue entry have been verified.
                     // encrypted remote copy. Interrupted/failed sends keep their source.
