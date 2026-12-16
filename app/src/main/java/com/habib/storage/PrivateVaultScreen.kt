@@ -1751,6 +1751,17 @@ fun VaultScreen() {
                             file = file, factory = factory, sessionPassphrase = sessionPassphrase,
                             vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL,
                             cachedThumbnail = thumbnailCache[file.fileId],
+                            canDownload = sessionVaultKind == VaultKind.ORIGINAL &&
+                                file.localEncryptedObjectId.isNullOrBlank() &&
+                                file.destinations.any { copy ->
+                                    copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
+                                        !copy.remoteObjectId.isNullOrBlank() &&
+                                        connectedCloudAccounts.any { account ->
+                                            account.id == copy.accountId &&
+                                                account.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM &&
+                                                account.enabled
+                                        }
+                                },
                             onThumbnailReady = { thumbnail ->
                                 if (thumbnailCache.containsKey(file.fileId)) factory.releasePreviewFile(thumbnail)
                                 else thumbnailCache[file.fileId] = thumbnail
@@ -2152,6 +2163,7 @@ private fun VaultFileRow(
     sessionPassphrase: CharArray?,
     vaultKind: VaultKind,
     cachedThumbnail: java.io.File?,
+    canDownload: Boolean,
     onThumbnailReady: (java.io.File) -> Unit,
     onPreview: () -> Unit,
     onMove: () -> Unit,
@@ -2241,17 +2253,7 @@ private fun VaultFileRow(
                             Text("Telegram", fontSize = 10.sp)
                         }
                     }
-                    if (
-                        vaultKind == VaultKind.ORIGINAL &&
-                        file.localEncryptedObjectId.isNullOrBlank() &&
-                        file.destinations.any { copy ->
-                            copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
-                                !copy.remoteObjectId.isNullOrBlank() &&
-                                copy.accountId in file.destinations
-                                    .filter { it.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED }
-                                    .map { it.accountId }
-                        }
-                    ) {
+                    if (canDownload) {
                         TextButton(onClick = onDownload, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
                             Text("Download", fontSize = 10.sp)
                         }
