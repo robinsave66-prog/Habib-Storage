@@ -4,6 +4,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.os.BatteryManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
@@ -29,6 +30,16 @@ internal class VaultCloudBackupWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val settings = BackupSettingsRepository(applicationContext).getSettings()
         if (!settings.automaticBackupEnabled) return@withContext Result.success()
+        if (!settings.wifiEnabled && !settings.mobileDataEnabled) return@withContext Result.success()
+
+        // Re-check live conditions as settings can change while an older request is queued.
+        if (!VaultBackupNetworkPolicy.isAllowed(applicationContext, settings)) {
+            return@withContext Result.retry()
+        }
+        if (settings.chargingRequired) {
+            val battery = applicationContext.getSystemService(BatteryManager::class.java)
+            if (battery?.isCharging != true) return@withContext Result.retry()
+        }
 
         val credentials = try {
             VaultCloudBackupCredentialStore(applicationContext).loadOriginalVaultPassword()
@@ -57,7 +68,7 @@ internal class VaultCloudBackupWorker(
         } catch (failure: Exception) {
             if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
         } finally {
-            credentials.fill('\u0000')
+            credentials.fill('\\u0000')
         }
     }
 
@@ -104,12 +115,14 @@ internal class VaultCloudBackupWorker(
     }
 }
 
-/** Coalesces Vault changes into one durable, network-connected automatic upload job. */
+/** Coalesces Vault changes into one durable, condition-aware automatic upload job. */
 internal object VaultCloudBackupScheduler {
     @Synchronized
     fun enqueue(context: Context) {
         val app = context.applicationContext
-        if (!BackupSettingsRepository(app).getSettings().automaticBackupEnabled) return
+        val settings = BackupSettingsRepository(app).getSettings()
+        if (!settings.automaticBackupEnabled) return
+        if (!settings.wifiEnabled && !settings.mobileDataEnabled) return
         if (!VaultCloudBackupCredentialStore(app).hasCredential()) return
 
         val selected = BackupDestinationRepository(app).getSelectedAccountIds()
@@ -123,6 +136,7 @@ internal object VaultCloudBackupScheduler {
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .setRequiresCharging(settings.chargingRequired)
                     .build()
             )
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
