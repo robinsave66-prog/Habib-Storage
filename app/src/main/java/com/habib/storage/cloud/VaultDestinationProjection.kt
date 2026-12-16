@@ -1,5 +1,6 @@
 package com.habib.storage.cloud
 
+import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultRemoteCopyStatus
 
@@ -13,6 +14,15 @@ data class VaultDestinationSection(
     val verifiedFileCount: Int,
     val storedBytes: Long
 )
+
+fun buildVaultDestinationSections(
+    accounts: List<CloudAccount>,
+    catalog: VaultCatalog
+): List<VaultDestinationSection> =
+    buildVaultDestinationSections(
+        accounts,
+        catalog.files + catalog.recycleBin.map { it.file }
+    )
 
 fun buildVaultDestinationSections(
     accounts: List<CloudAccount>,
