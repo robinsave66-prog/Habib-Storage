@@ -84,6 +84,57 @@ class TelegramCloudCatalogRemoteStore(
         }
     }
 
+    /**
+     * Deletes the verified Telegram document first, then removes its account-local
+     * catalogue entry. The caller must authenticate the account and password marker.
+     */
+    suspend fun deleteEntry(
+        client: TdLibTelegramPersonalAccountClient,
+        channelId: Long,
+        accountId: String,
+        expectedEntry: TelegramCloudCatalogEntry,
+        password: CharArray
+    ): TelegramCloudCatalogSnapshot {
+        require(channelId != 0L && accountId.isNotBlank())
+        try {
+            val accountLock = accountLocks.computeIfAbsent(accountId) { Mutex() }
+            return accountLock.withLock {
+                val current = loadLatestSnapshot(client, channelId, password.copyOf())
+                    ?: error("The Telegram Cloud catalogue is empty.")
+                val latestEntry = current.entries.singleOrNull { it.entryId == expectedEntry.entryId }
+                    ?: error("This Cloud file is no longer present. Refresh and try again.")
+                check(latestEntry == expectedEntry) {
+                    "This Cloud file changed after the gallery was loaded. Refresh before deleting it."
+                }
+                check(current.entries.count {
+                    it.messageId == expectedEntry.messageId ||
+                        it.opaqueFileName == expectedEntry.opaqueFileName
+                } == 1) {
+                    "The catalogue contains a duplicate remote reference. Deletion was stopped for safety."
+                }
+                client.deleteVerifiedCloudDocument(
+                    channelId = channelId,
+                    messageId = expectedEntry.messageId,
+                    expectedOpaqueFileName = expectedEntry.opaqueFileName,
+                    expectedRemoteFileId = expectedEntry.remoteFileId,
+                    expectedEncryptedSizeBytes = expectedEntry.encryptedSizeBytes
+                )
+                check(current.revision < Long.MAX_VALUE && current.updatedAtEpochMillis < Long.MAX_VALUE) {
+                    "Telegram Cloud catalogue revision or timestamp is exhausted."
+                }
+                val updated = TelegramCloudCatalogMutations.removeDeletedFile(
+                    current,
+                    expectedEntry.entryId,
+                    maxOf(System.currentTimeMillis(), current.updatedAtEpochMillis + 1L)
+                )
+                publishSnapshot(client, channelId, updated, password.copyOf())
+                updated
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
     suspend fun appendEntry(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
