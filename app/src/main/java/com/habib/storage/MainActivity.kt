@@ -79,6 +79,8 @@ import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.BackupDestinationRepository
 import com.habib.storage.cloud.BackupSettings
 import com.habib.storage.cloud.BackupSettingsRepository
+import com.habib.storage.cloud.VaultCloudBackupCredentialStore
+import com.habib.storage.cloud.VaultCloudBackupScheduler
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudUploadScheduler
 import com.habib.storage.telegram.TelegramAccountScreen
@@ -1359,20 +1361,34 @@ private fun BackupScreen(navigate: (String) -> Unit) {
                             accounts.any { it.id == id && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }
                         }.toSet()
                     )
-                    settingsRepository.saveSettings(
-                        BackupSettings(
-                            mode = mode,
-                            wifiEnabled = wifi,
-                            chargingRequired = charging,
-                            mobileDataEnabled = mobile
-                        )
+                    val updatedSettings = BackupSettings(
+                        mode = mode,
+                        wifiEnabled = wifi,
+                        chargingRequired = charging,
+                        mobileDataEnabled = mobile
                     )
+                    settingsRepository.saveSettings(updatedSettings)
+                    if (updatedSettings.automaticBackupEnabled) {
+                        VaultCloudBackupScheduler.enqueue(context)
+                    } else {
+                        VaultCloudBackupScheduler.disable(context)
+                    }
                     saved = true
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Save Settings") }
             if (saved) {
-                Text("Backup mode and automatic destinations saved.", color = Green, fontSize = 12.sp)
+                Text(
+                    if (mode == BackupSettings.MODE_MANUAL_ONLY) {
+                        "Backup mode and destinations saved. Automatic backup is off."
+                    } else if (VaultCloudBackupCredentialStore(context).hasCredential()) {
+                        "Backup mode and destinations saved. Automatic backup is queued when network is available."
+                    } else {
+                        "Settings saved. Unlock the Original Vault once to securely enable background uploads."
+                    },
+                    color = Green,
+                    fontSize = 12.sp
+                )
             }
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = { navigate("Cloud Accounts") }, modifier = Modifier.fillMaxWidth()) {
