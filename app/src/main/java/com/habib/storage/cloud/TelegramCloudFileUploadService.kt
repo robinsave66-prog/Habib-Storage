@@ -68,6 +68,9 @@ class TelegramCloudFileUploadService(context: Context) {
     private val catalogStore = TelegramCloudCatalogRemoteStore(
         File(appContext.filesDir, "telegram_cloud_catalog_staging")
     )
+    private val catalogMetadataStore = TelegramCloudUploadCatalogMetadataStore(
+        File(appContext.filesDir, "telegram_cloud_upload_staging")
+    )
 
     suspend fun upload(
         sourceUri: Uri,
@@ -102,6 +105,7 @@ class TelegramCloudFileUploadService(context: Context) {
                 "Every selected Telegram account must be enabled and connected."
             }
 
+            reconcilePendingCatalogEntries(configuredAccounts, remoteVerifier!!, password)
             currentCoroutineContext().ensureActive()
             val resolver = appContext.contentResolver
             val displayName = resolver.query(
@@ -198,13 +202,21 @@ class TelegramCloudFileUploadService(context: Context) {
                     check(destinationCopy!!.length() == encryptedSource!!.length()) {
                         "The encrypted destination copy is incomplete."
                     }
-                    val initialJob = TelegramCloudUploadJob(
+                    val jobIdentity = TelegramCloudUploadJob(
                         accountId = account.id,
                         channelId = channelId,
                         opaqueFileName = opaqueName,
                         stagingPath = accountStagingFile.canonicalPath,
                         expectedSizeBytes = accountStagingFile.length()
                     )
+                    val encryptedMetadataPath = catalogMetadataStore.write(
+                        jobId = jobIdentity.jobId,
+                        displayName = catalogDisplayName,
+                        mimeType = catalogMimeType,
+                        originalSizeBytes = originalSizeBytes,
+                        password = password.copyOf()
+                    )
+                    val initialJob = jobIdentity.copy(catalogMetadataPath = encryptedMetadataPath)
                     uploadQueue.save(initialJob)
                     queuedJob = uploadQueue.claim(initialJob.jobId, leaseOwner)
                         ?: error("This upload is already being processed by another task.")
@@ -289,6 +301,7 @@ class TelegramCloudFileUploadService(context: Context) {
                     queuedJob?.let { job ->
                         uploadQueue.release(job.jobId, leaseOwner)
                         uploadQueue.remove(job.jobId)
+                        catalogMetadataStore.delete(job.catalogMetadataPath, job.jobId)
                     }
                     TelegramCloudUploadResult(
                         accountId = account.id,
@@ -329,6 +342,66 @@ class TelegramCloudFileUploadService(context: Context) {
             encryptedSource?.delete()
             remoteVerifier?.fill(0)
             password.fill('\u0000')
+        }
+    }
+
+    private suspend fun reconcilePendingCatalogEntries(
+        accounts: List<CloudAccount>,
+        remoteVerifier: ByteArray,
+        password: CharArray
+    ) {
+        val accountById = accounts.filter {
+            it.provider == CloudProvider.TELEGRAM && it.enabled &&
+                it.connectionState == CloudConnectionState.CONNECTED
+        }.associateBy { it.id }
+        val pending = uploadQueue.getAll().filter {
+            it.state == TelegramCloudUploadJobState.CATALOG_PENDING && it.accountId in accountById
+        }
+        pending.forEach { job ->
+            val account = accountById[job.accountId] ?: error("Telegram account for pending catalogue entry is unavailable.")
+            require(account.provider == CloudProvider.TELEGRAM && account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
+                "Reconnect ${account.displayName} to finish its pending Cloud catalogue sync."
+            }
+            val metadataPath = job.catalogMetadataPath ?: error("Encrypted metadata for a pending Telegram upload is missing.")
+            val metadata = catalogMetadataStore.read(metadataPath, job.jobId, password.copyOf())
+            val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
+            client.start(TelegramApiCredentials.fromBuildConfig(), TelegramSessionLocation.forAccount(account.id))
+            client.awaitReady()
+            val storedVerifier = client.loadOrCreateCloudPasswordVerifier(job.channelId, remoteVerifier.copyOf())
+            try {
+                check(passwordManager.verifyRemoteVerifier(storedVerifier, password.copyOf())) {
+                    "The Telegram Cloud password for ${account.displayName} does not match. Pending catalogue data was retained."
+                }
+            } finally {
+                storedVerifier.fill(0)
+            }
+            val messageId = job.messageId ?: error("Pending Telegram upload has no verified message reference.")
+            val remoteFileId = job.remoteFileId ?: error("Pending Telegram upload has no verified file reference.")
+            val remoteSize = job.remoteSizeBytes ?: error("Pending Telegram upload has no verified size.")
+            val uploadedAt = job.uploadedAtEpochMillis ?: error("Pending Telegram upload timestamp is missing.")
+            val entry = TelegramCloudCatalogEntry(
+                entryId = UUID.nameUUIDFromBytes((account.id + ":" + job.opaqueFileName).toByteArray(Charsets.UTF_8)).toString(),
+                displayName = metadata.displayName,
+                mimeType = metadata.mimeType,
+                folderPath = "",
+                originalSizeBytes = metadata.originalSizeBytes,
+                encryptedSizeBytes = remoteSize,
+                opaqueFileName = job.opaqueFileName,
+                messageId = messageId,
+                remoteFileId = remoteFileId,
+                uploadedAtEpochMillis = uploadedAt
+            )
+            catalogStore.appendEntry(client, job.channelId, account.id, entry, password.copyOf())
+            val staged = File(job.stagingPath).canonicalFile
+            val stagingRoot = File(appContext.filesDir, "telegram_cloud_upload_staging").canonicalFile
+            check(staged.parentFile == stagingRoot && staged.name == job.opaqueFileName) {
+                "Pending encrypted upload staging path failed validation."
+            }
+            check(staged.delete() || !staged.exists()) {
+                "Catalogue was synced, but encrypted staging cleanup failed. Retry to finish cleanup."
+            }
+            uploadQueue.remove(job.jobId)
+            catalogMetadataStore.delete(metadataPath, job.jobId)
         }
     }
 }
