@@ -170,6 +170,34 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
     @Test
+    fun catalogPendingJobPersistsRemoteReferencesAndCannotBeReuploaded() {
+        val file = stagedFile()
+        val metadata = File(file.parentFile, "catalog-meta-" +
+            java.util.UUID.nameUUIDFromBytes("pending-job".toByteArray()).toString() + ".hsc")
+            .apply { writeBytes(byteArrayOf(9, 8, 7)) }
+        val pending = job(file).copy(
+            jobId = "pending-job",
+            catalogMetadataPath = metadata.absolutePath,
+            messageId = 456L,
+            remoteFileId = "remote-file-456",
+            remoteSizeBytes = file.length(),
+            uploadedAtEpochMillis = 1_700_000_000_000L,
+            state = TelegramCloudUploadJobState.CATALOG_PENDING
+        )
+        val store = TelegramCloudUploadQueueStore(context)
+        store.save(pending)
+
+        val restored = TelegramCloudUploadQueueStore(context).get(pending.jobId)
+        assertEquals(TelegramCloudUploadJobState.CATALOG_PENDING, restored?.state)
+        assertEquals(456L, restored?.messageId)
+        assertEquals("remote-file-456", restored?.remoteFileId)
+        assertEquals(metadata.absolutePath, restored?.catalogMetadataPath)
+        assertEquals(null, store.claim(pending.jobId, "worker", 500L, 1_800_000_000_000L))
+        assertTrue(file.exists())
+        assertTrue(metadata.exists())
+    }
+
+    @Test
     fun legacyQueueRecordsWithoutLeaseFieldsRemainReadable() {
         val file = stagedFile()
         val queued = job(file)
