@@ -1539,15 +1539,17 @@ fun VaultScreen() {
             Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))
         ).padding(18.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("Private Vault", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("Encrypted files stored privately on this phone", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
+        if (selectedCloudGalleryAccountId == null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text("Private Vault", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text("Encrypted files stored privately on this phone", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
+                }
             }
+            Spacer(Modifier.height(18.dp))
         }
-        Spacer(Modifier.height(18.dp))
 
         if (selectedCloudGalleryAccountId != null) {
             TelegramCloudGalleryScreen(
