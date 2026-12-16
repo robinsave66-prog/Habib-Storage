@@ -2406,7 +2406,7 @@ private fun formatVaultSize(bytes: Long): String {
 private fun previewVideoExtensionForMime(mimeType: String?, displayName: String? = null): String {
     val supported = setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")
     val namedExtension = displayName?.substringAfterLast('.', "")?.lowercase()
-    if (namedExtension in supported) return namedExtension!!
+    if (namedExtension != null && namedExtension in supported) return namedExtension
     return when (mimeType?.lowercase()) {
         "video/mp4" -> "mp4"
         "video/x-m4v" -> "m4v"
@@ -2438,7 +2438,7 @@ private fun previewAudioExtensionForMime(mimeType: String?, displayName: String)
 private fun previewExtensionForMime(mimeType: String?, displayName: String? = null): String {
     val supported = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
     val namedExtension = displayName?.substringAfterLast('.', "")?.lowercase()
-    if (namedExtension in supported) return namedExtension!!
+    if (namedExtension != null && namedExtension in supported) return namedExtension
     return when (mimeType?.lowercase()) {
         "image/jpeg" -> "jpg"
         "image/png" -> "png"
