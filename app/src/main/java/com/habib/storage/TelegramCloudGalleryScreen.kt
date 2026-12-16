@@ -1,0 +1,299 @@
+package com.habib.storage
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import com.habib.storage.cloud.CloudConnectionState
+import com.habib.storage.cloud.CloudProvider
+import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
+import com.habib.storage.cloud.TelegramCloudAccountCatalog
+import com.habib.storage.cloud.TelegramCloudCatalogAccessService
+import com.habib.storage.cloud.TelegramCloudCatalogEntry
+import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
+
+private val CloudGalleryBlue = Color(0xFF0866E8)
+private val CloudGalleryInk = Color(0xFF17243A)
+private val CloudGalleryMuted = Color(0xFF718096)
+
+@Composable
+internal fun TelegramCloudGalleryScreen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
+    val accessService = remember(context) { TelegramCloudCatalogAccessService(context) }
+    var accounts by remember { mutableStateOf(repository.getAccounts()) }
+    val connectedAccounts = accounts.filter {
+        it.provider == CloudProvider.TELEGRAM &&
+            it.enabled &&
+            it.connectionState == CloudConnectionState.CONNECTED
+    }
+    var selectedAccountId by remember { mutableStateOf(connectedAccounts.firstOrNull()?.id.orEmpty()) }
+    var password by remember { mutableStateOf("") }
+    var catalog by remember { mutableStateOf<TelegramCloudAccountCatalog?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var search by remember { mutableStateOf("") }
+    var currentFolder by remember { mutableStateOf("") }
+    var recentOnly by remember { mutableStateOf(false) }
+    var newestFirst by remember { mutableStateOf(true) }
+
+    val entries = catalog?.snapshot?.entries.orEmpty()
+    val normalizedSearch = search.trim().lowercase()
+    val visibleEntries = entries.filter { entry ->
+        val inFolder = recentOnly || normalizedSearch.isNotEmpty() || entry.folderPath == currentFolder
+        val matchesSearch = normalizedSearch.isEmpty() ||
+            entry.displayName.lowercase().contains(normalizedSearch) ||
+            entry.folderPath.lowercase().contains(normalizedSearch)
+        inFolder && matchesSearch
+    }.let { filtered ->
+        if (recentOnly || newestFirst) filtered.sortedByDescending { it.uploadedAtEpochMillis }
+        else filtered.sortedBy { it.displayName.lowercase() }
+    }
+    val childFolders = if (recentOnly || normalizedSearch.isNotEmpty()) emptyList() else {
+        entries.mapNotNull { entry ->
+            val prefix = if (currentFolder.isEmpty()) "" else "$currentFolder/"
+            if (!entry.folderPath.startsWith(prefix) || entry.folderPath == currentFolder) null
+            else entry.folderPath.removePrefix(prefix).substringBefore('/').takeIf { it.isNotBlank() }
+        }.distinct().sorted()
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(30.dp))
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text("Telegram Cloud Gallery", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = CloudGalleryInk)
+                    Text("Browse encrypted files in your Telegram accounts", fontSize = 12.sp, color = CloudGalleryMuted)
+                }
+                IconButton(onClick = {
+                    accounts = repository.getAccounts()
+                    if (accounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
+                        selectedAccountId = accounts.firstOrNull {
+                            it.provider == CloudProvider.TELEGRAM && it.enabled &&
+                                it.connectionState == CloudConnectionState.CONNECTED
+                        }?.id.orEmpty()
+                        catalog = null
+                    }
+                }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh accounts") }
+            }
+
+            if (connectedAccounts.isEmpty()) {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("No connected Telegram accounts", fontWeight = FontWeight.Bold, color = CloudGalleryInk)
+                        Text("Connect and enable a Telegram account in Cloud Accounts before opening its Cloud Gallery.", color = CloudGalleryMuted, fontSize = 13.sp)
+                    }
+                }
+            } else {
+                Text("Telegram account", fontWeight = FontWeight.SemiBold, color = CloudGalleryInk)
+                connectedAccounts.forEach { account ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            if (selectedAccountId != account.id) {
+                                selectedAccountId = account.id
+                                catalog = null
+                                currentFolder = ""
+                                error = null
+                            }
+                        }.padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = selectedAccountId == account.id, onClick = {
+                            selectedAccountId = account.id
+                            catalog = null
+                            currentFolder = ""
+                            error = null
+                        })
+                        Text(account.displayName, color = CloudGalleryInk, fontSize = 14.sp)
+                    }
+                }
+                if (catalog == null) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; error = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Telegram Cloud password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !busy
+                    )
+                    Button(
+                        onClick = {
+                            if (selectedAccountId.isBlank() || password.isBlank()) {
+                                error = "Select an account and enter your Cloud password."
+                            } else {
+                                busy = true
+                                error = null
+                                val secret = password.toCharArray()
+                                password = ""
+                                scope.launch {
+                                    try {
+                                        catalog = accessService.loadAccountSnapshot(selectedAccountId, secret)
+                                        currentFolder = ""
+                                    } catch (failure: Exception) {
+                                        error = failure.message ?: "Could not load this Telegram Cloud catalogue."
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !busy && password.isNotBlank() && selectedAccountId.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Text("Unlock Cloud Gallery")
+                    }
+                }
+            }
+
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+        }
+
+        if (catalog != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (currentFolder.isNotEmpty() || recentOnly) {
+                    IconButton(onClick = {
+                        if (recentOnly) recentOnly = false
+                        else currentFolder = currentFolder.substringBeforeLast('/', "")
+                    }) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(catalog?.accountName.orEmpty(), fontWeight = FontWeight.Bold, color = CloudGalleryInk)
+                    Text(if (recentOnly) "Recent files" else if (currentFolder.isBlank()) "All files" else currentFolder, fontSize = 11.sp, color = CloudGalleryMuted)
+                }
+                TextButton(onClick = { recentOnly = !recentOnly; currentFolder = "" }) {
+                    Text(if (recentOnly) "Browse" else "Recent")
+                }
+                IconButton(onClick = { newestFirst = !newestFirst }) {
+                    Icon(Icons.Default.Sort, contentDescription = "Change sort order")
+                }
+                IconButton(onClick = {
+                    catalog = null
+                    password = ""
+                    error = "Enter your Cloud password again to securely refresh this account."
+                }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh catalogue") }
+            }
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it; recentOnly = false },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                label = { Text("Search cloud files and folders") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true
+            )
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                items(childFolders, key = { "folder:$it" }) { folder ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            currentFolder = if (currentFolder.isBlank()) folder else "$currentFolder/$folder"
+                            search = ""
+                            recentOnly = false
+                        }.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Folder, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(28.dp))
+                        Text(folder, Modifier.padding(start = 12.dp), color = CloudGalleryInk, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                items(visibleEntries, key = { it.entryId }) { entry ->
+                    CloudGalleryFileRow(entry)
+                }
+                if (childFolders.isEmpty() && visibleEntries.isEmpty()) {
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryMuted, modifier = Modifier.size(38.dp))
+                            Text(if (entries.isEmpty()) "No files uploaded yet" else "No matching files", color = CloudGalleryInk, fontWeight = FontWeight.SemiBold)
+                            Text("Uploads to this Telegram account will appear here after catalogue sync.", color = CloudGalleryMuted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudGalleryFileRow(entry: TelegramCloudCatalogEntry) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(28.dp))
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(entry.displayName, color = CloudGalleryInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(
+                    "${entry.mimeType} • ${formatCloudBytes(entry.originalSizeBytes)} • ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.uploadedAtEpochMillis))}",
+                    color = CloudGalleryMuted,
+                    fontSize = 10.sp
+                )
+                if (entry.folderPath.isNotBlank()) {
+                    Text(entry.folderPath, color = CloudGalleryMuted, fontSize = 10.sp)
+                }
+            }
+        }
+    }
+}
+
+private fun formatCloudBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = "B"
+    for (candidate in units) {
+        value /= 1024.0
+        unit = candidate
+        if (value < 1024.0 || candidate == units.last()) break
+    }
+    return String.format(java.util.Locale.US, "%.1f %s", value, unit)
+}
