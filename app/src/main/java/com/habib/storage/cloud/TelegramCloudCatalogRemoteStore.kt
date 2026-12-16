@@ -43,6 +43,47 @@ class TelegramCloudCatalogRemoteStore(
         }
     }
 
+    /**
+     * Renames only the authenticated display name in the encrypted catalogue.
+     * The Telegram document/message and its opaque identifiers remain unchanged.
+     * The new snapshot is append-only and must pass read-back verification.
+     */
+    suspend fun renameEntry(
+        client: TdLibTelegramPersonalAccountClient,
+        channelId: Long,
+        accountId: String,
+        expectedEntry: TelegramCloudCatalogEntry,
+        newDisplayName: String,
+        password: CharArray
+    ): TelegramCloudCatalogSnapshot {
+        require(channelId != 0L && accountId.isNotBlank())
+        try {
+            val accountLock = accountLocks.computeIfAbsent(accountId) { Mutex() }
+            return accountLock.withLock {
+                val current = loadLatestSnapshot(client, channelId, password.copyOf())
+                    ?: error("The Telegram Cloud catalogue is empty.")
+                val latestEntry = current.entries.singleOrNull { it.entryId == expectedEntry.entryId }
+                    ?: error("This Cloud file is no longer present. Refresh and try again.")
+                check(latestEntry == expectedEntry) {
+                    "This Cloud file changed after the gallery was loaded. Refresh before renaming it."
+                }
+                check(current.revision < Long.MAX_VALUE && current.updatedAtEpochMillis < Long.MAX_VALUE) {
+                    "Telegram Cloud catalogue revision or timestamp is exhausted."
+                }
+                val updated = TelegramCloudCatalogMutations.renameFile(
+                    current,
+                    expectedEntry.entryId,
+                    newDisplayName,
+                    maxOf(System.currentTimeMillis(), current.updatedAtEpochMillis + 1L)
+                )
+                publishSnapshot(client, channelId, updated, password.copyOf())
+                updated
+            }
+        } finally {
+            password.fill('\\u0000')
+        }
+    }
+
     suspend fun appendEntry(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
