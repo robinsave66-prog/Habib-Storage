@@ -208,23 +208,6 @@ class VaultUploadOperationCoordinator(
                 }
             }
 
-            val latest = catalog.load(vaultPassphrase.copyOf())
-            check(latest.files.any { it.fileId == fileId }) {
-                "Vault catalogue entry disappeared."
-            }
-            val latestFile = latest.files.firstOrNull { it.fileId == fileId }
-                ?: throw IllegalStateException("Vault catalogue entry disappeared.")
-            val selectedReceipts = latestFile.destinations.filter { it.accountId in selectedDestinations }
-            val allVerified = selectedDestinations.all { destination ->
-                selectedReceipts.any {
-                    it.accountId == destination &&
-                        it.status == VaultRemoteCopyStatus.VERIFIED &&
-                        !it.remoteObjectId.isNullOrBlank() &&
-                        it.actualRemoteSizeBytes == latestFile.encryptedObjectSizeBytes &&
-                        it.lastVerifiedAtEpochMillis != null
-                }
-            }
-
             // Cloud uploads are copy-only. Never release or remove the local
             // encrypted object, even after every selected destination verifies.
             // This keeps the Original Vault available offline and preserves its
