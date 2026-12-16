@@ -31,6 +31,14 @@ import java.util.zip.ZipOutputStream
  * Incomplete generations are ignored by recovery because the manifest is the
  * commit record. The source Vault is never modified or pruned by this class.
  */
+internal object LocalVaultBackupRefreshPolicy {
+    fun canReuseLatestGeneration(
+        forceRecoveryRefresh: Boolean,
+        sameObjectSet: Boolean,
+        catalogDigestMatches: Boolean
+    ): Boolean = !forceRecoveryRefresh && sameObjectSet && catalogDigestMatches
+}
+
 internal class LocalVaultIncrementalBackupStore(private val context: Context) {
     data class Result(val fileCount: Int, val copiedObjects: Int, val copiedBytes: Long, val generation: Long)
 
@@ -53,7 +61,12 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
     )
     private data class RecoveryPair(val envelope: DocumentFile, val auth: DocumentFile)
 
-    fun backup(treeUri: Uri, passphrase: CharArray, recoveryCode: CharArray): Result {
+    fun backup(
+        treeUri: Uri,
+        passphrase: CharArray,
+        recoveryCode: CharArray,
+        forceRecoveryRefresh: Boolean = false
+    ): Result {
         require(treeUri.scheme == "content" &&
             treeUri.authority == "com.android.externalstorage.documents" &&
             treeUri.path?.contains("/tree/") == true) {
@@ -105,7 +118,11 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 val currentCatalogDigest = sha256(snapshotCatalog)
                 try {
                     val sameObjectSet = latest.objects.map { it.id }.toSet() == ids
-                    if (sameObjectSet && latest.catalogDigest.contentEquals(currentCatalogDigest)) {
+                    if (LocalVaultBackupRefreshPolicy.canReuseLatestGeneration(
+                            forceRecoveryRefresh = forceRecoveryRefresh,
+                            sameObjectSet = sameObjectSet,
+                            catalogDigestMatches = latest.catalogDigest.contentEquals(currentCatalogDigest)
+                        )) {
                         runCatching { cleanupCommittedGenerations(backupFolder, objectFolder) }
                         return Result(ids.size, 0, 0L, latest.generation)
                     }
