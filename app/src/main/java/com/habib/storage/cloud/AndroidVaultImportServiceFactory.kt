@@ -64,6 +64,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 val registered = registrar.registerStagedFile(entry, stagedObject, passphrase)
                 if (kind == VaultKind.ORIGINAL) {
                     LocalVaultBackupScheduler.enqueue(appContext)
+                    VaultCloudBackupScheduler.enqueue(appContext)
                 }
                 registered
             }
@@ -278,6 +279,72 @@ class AndroidVaultImportServiceFactory(context: Context) {
         )
         connectedAccounts.forEach { account ->
             publisher.publish(catalog, account, vaultPassphrase.copyOf())
+        }
+    }
+
+    /**
+     * Uploads every currently enrolled Original Vault file with a local encrypted
+     * staged object to the selected, connected Telegram destinations. Fake Vault
+     * is never opened by this worker entry point.
+     */
+    fun uploadAutomaticVaultFiles(vaultPassphrase: CharArray): List<VaultUploadOperationResult> {
+        try {
+            val root = privateRoot()
+            val crypto = VaultFileCrypto()
+            val catalogStore = EncryptedVaultCatalogStore(File(root, CATALOG_FILE), crypto)
+            val catalog = catalogStore.load(vaultPassphrase.copyOf())
+            require(catalog.uploadsAllowed) { "Uploads are disabled for this Vault." }
+
+            val settings = BackupSettingsRepository(appContext).getSettings()
+            require(settings.automaticBackupEnabled) { "Automatic Vault backup is disabled." }
+            val accounts = SharedPreferencesCloudAccountRepository(appContext)
+            val selectedTelegramIds = BackupDestinationRepository(appContext)
+                .getSelectedAccountIds()
+                .intersect(accounts.getAccounts().filter {
+                    it.provider == CloudProvider.TELEGRAM &&
+                        it.enabled &&
+                        it.connectionState == CloudConnectionState.CONNECTED
+                }.map { it.id }.toSet())
+            if (selectedTelegramIds.isEmpty()) return emptyList()
+
+            val plan = VaultUploadQueuePlanner.createPlan(
+                catalog = catalog,
+                settings = settings,
+                automaticDestinationIds = selectedTelegramIds
+            )
+            val fileIds = plan.tasks.map { it.fileId }.distinct()
+            if (fileIds.isEmpty()) return emptyList()
+
+            val telegramProvider = TelegramVaultUploadProvider(
+                clients = RegisteredTelegramTdLibClientResolver(appContext),
+                channels = TelegramVaultChannelRepository(appContext),
+                cacheDirectory = appContext.cacheDir
+            )
+            val coordinator = VaultUploadOperationCoordinator(
+                catalog = EncryptedVaultUploadCatalogAccess(catalogStore),
+                stagedFiles = EncryptedVaultUploadStagedFiles(
+                    VaultEncryptedStagedFileStore(File(root, STAGED_DIRECTORY), crypto)
+                ),
+                accounts = accounts,
+                settingsProvider = BackupSettingsRepository(appContext)::getSettings,
+                automaticDestinationIdsProvider = { selectedTelegramIds },
+                providers = TelegramAwareVaultUploadProviderResolver(telegramProvider)
+            )
+
+            val results = fileIds.map { fileId ->
+                coordinator.execute(
+                    fileId = fileId,
+                    mode = VaultUploadOperationMode.AUTOMATIC,
+                    vaultPassphrase = vaultPassphrase.copyOf()
+                )
+            }
+            if (results.any { it.verifiedDestinationIds.isNotEmpty() }) {
+                val latestCatalog = catalogStore.load(vaultPassphrase.copyOf())
+                publishTelegramManifestsForCatalog(latestCatalog, vaultPassphrase.copyOf())
+            }
+            return results
+        } finally {
+            vaultPassphrase.fill(0.toChar())
         }
     }
 
