@@ -10,6 +10,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.concurrent.atomic.AtomicBoolean
 import java.io.IOException
 import java.util.Locale
 import kotlin.coroutines.resume
@@ -179,7 +181,30 @@ class TdLibTelegramPersonalAccountClient(
     }
 
     override suspend fun requestQrCodeAuthentication() {
-        sendRequest(TdApi.RequestQrCodeAuthentication())
+        try {
+            withTimeout(20_000L) {
+                sendRequest(TdApi.RequestQrCodeAuthentication())
+                refreshAuthorizationState()
+            }
+        } catch (timeout: TimeoutCancellationException) {
+            throw IllegalStateException(
+                "Telegram did not return a QR login link in time. Check the internet connection and try again.",
+                timeout
+            )
+        }
+    }
+
+    /**
+     * Reads TDLib's authoritative authorization state. QR approval is also delivered
+     * through updates, but polling this state while the QR is visible prevents the UI
+     * from remaining stuck if an update is delayed or missed.
+     */
+    suspend fun refreshAuthorizationState() {
+        val state = withTimeout(8_000L) {
+            sendRequest(TdApi.GetAuthorizationState())
+        } as? TdApi.AuthorizationState
+            ?: error("Telegram did not return its current authorization state.")
+        handleAuthorizationUpdate(state)
     }
 
     override suspend fun submitTwoStepVerificationPassword(password: CharArray) {
@@ -907,8 +932,13 @@ class TdLibTelegramPersonalAccountClient(
 
     private suspend fun sendRequest(function: TdApi.Function<*>): TdApi.Object {
         val active = tdClient ?: error("Telegram TDLib session has not been started.")
-        return suspendCoroutine<TdApi.Object> { continuation ->
+        return suspendCancellableCoroutine<TdApi.Object> { continuation ->
+            val completed = AtomicBoolean(false)
+            continuation.invokeOnCancellation {
+                completed.compareAndSet(false, true)
+            }
             active.send(function, Client.ResultHandler { result ->
+                if (!completed.compareAndSet(false, true)) return@ResultHandler
                 if (result is TdApi.Error) {
                     // A failed request is not proof that the Telegram account logged out.
                     // Keep authorization state intact across transient network interruptions.
