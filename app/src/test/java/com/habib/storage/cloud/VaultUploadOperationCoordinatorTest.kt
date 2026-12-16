@@ -115,6 +115,38 @@ class VaultUploadOperationCoordinatorTest {
     }
 
     @Test
+    fun reuploadsVerifiedCopyWhenItsRecordedSizeDoesNotMatchTheEncryptedObject() {
+        val original = initialCatalog().files.single().copy(
+            destinations = listOf(
+                VaultDestinationCopy(
+                    accountId = "telegram-1",
+                    remoteObjectId = "remote-old",
+                    status = VaultRemoteCopyStatus.VERIFIED,
+                    uploadedBytes = 4,
+                    actualRemoteSizeBytes = 4,
+                    lastVerifiedAtEpochMillis = 50
+                )
+            )
+        )
+        val catalog = FakeCatalog(VaultCatalog(files = listOf(original)))
+        val staged = FakeStagedFiles()
+
+        val result = coordinator(catalog, staged).execute(
+            fileId = "file-1",
+            mode = VaultUploadOperationMode.MANUAL,
+            manualDestinationIds = setOf("telegram-1", "telegram-2"),
+            vaultPassphrase = charArrayOf('v', 'a', 'u', 'l', 't')
+        )
+
+        assertEquals(setOf("telegram-1", "telegram-2"), result.verifiedDestinationIds)
+        assertTrue(result.localStorageReleased)
+        assertEquals(
+            "remote-telegram-1",
+            catalog.value.files.single().destinations.first { it.accountId == "telegram-1" }.remoteObjectId
+        )
+    }
+
+    @Test
     fun keepsSharedLocalObjectWhenAnotherVaultEntryStillReferencesIt() {
         val original = initialCatalog().files.single()
         val catalog = FakeCatalog(

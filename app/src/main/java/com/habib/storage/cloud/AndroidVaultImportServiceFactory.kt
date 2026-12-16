@@ -591,7 +591,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 if (
                     stale.isFile &&
                     !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
-                    stale.canonicalPath !in activePreviewPaths
+                    stale.canonicalPath !in activePreviewPaths &&
+                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
                 ) stale.delete()
             }
 
@@ -922,7 +923,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 if (
                     stale.isFile &&
                     !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
-                    stale.canonicalPath !in activePreviewPaths
+                    stale.canonicalPath !in activePreviewPaths &&
+                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
                 ) stale.delete()
             }
             val preview = File.createTempFile("vault-preview-", ".$previewExtension", directory)
@@ -975,7 +977,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 if (
                     stale.isFile &&
                     !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
-                    stale.canonicalPath !in activePreviewPaths
+                    stale.canonicalPath !in activePreviewPaths &&
+                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
                 ) stale.delete()
             }
             val preview = File.createTempFile("vault-video-preview-", ".$previewExtension", directory)
@@ -1028,7 +1031,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 if (
                     stale.isFile &&
                     !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
-                    stale.canonicalPath !in activePreviewPaths
+                    stale.canonicalPath !in activePreviewPaths &&
+                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
                 ) stale.delete()
             }
             val preview = File.createTempFile("vault-audio-preview-", ".$previewExtension", directory)
@@ -1077,7 +1081,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 if (
                     stale.isFile &&
                     !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
-                    stale.canonicalPath !in activePreviewPaths
+                    stale.canonicalPath !in activePreviewPaths &&
+                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
                 ) stale.delete()
             }
             val preview = File.createTempFile("vault-pdf-preview-", ".pdf", directory)
@@ -1130,6 +1135,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
         const val FAKE_STAGED_DIRECTORY = "decoy_staged"
         const val FAKE_RECOVERY_FILE = "decoy_recovery.enc"
         const val PREVIEW_DIRECTORY = "private_vault_previews"
+        const val ABANDONED_PREVIEW_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         private val activePreviewPaths: MutableSet<String> =
             java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     }

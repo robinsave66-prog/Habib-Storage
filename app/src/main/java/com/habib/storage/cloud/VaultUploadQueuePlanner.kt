@@ -88,7 +88,10 @@ object VaultUploadQueuePlanner {
             selectedForOperation.forEach { destination ->
                 val existing = file.destinations.firstOrNull { it.accountId == destination }
                 val reason = when {
-                    existing?.status == VaultRemoteCopyStatus.VERIFIED ->
+                    existing?.status == VaultRemoteCopyStatus.VERIFIED &&
+                        !existing.remoteObjectId.isNullOrBlank() &&
+                        existing.actualRemoteSizeBytes == file.encryptedObjectSizeBytes &&
+                        existing.lastVerifiedAtEpochMillis != null ->
                         SkipReason.ALREADY_VERIFIED
                     existing?.status == VaultRemoteCopyStatus.QUEUED ||
                         existing?.status == VaultRemoteCopyStatus.UPLOADING ->

@@ -123,7 +123,11 @@ class VaultUploadOperationCoordinator(
 
             // Existing verified copies count as complete for this selected operation.
             selectedFile.destinations.filter {
-                it.accountId in selectedDestinations && it.status == VaultRemoteCopyStatus.VERIFIED
+                it.accountId in selectedDestinations &&
+                    it.status == VaultRemoteCopyStatus.VERIFIED &&
+                    !it.remoteObjectId.isNullOrBlank() &&
+                    it.actualRemoteSizeBytes == selectedFile.encryptedObjectSizeBytes &&
+                    it.lastVerifiedAtEpochMillis != null
             }.forEach { verified += it.accountId }
 
             tasks.forEach { task ->
@@ -215,7 +219,7 @@ class VaultUploadOperationCoordinator(
                         copy.accountId == destinationId &&
                             copy.status == VaultRemoteCopyStatus.VERIFIED &&
                             !copy.remoteObjectId.isNullOrBlank() &&
-                            copy.actualRemoteSizeBytes != null &&
+                            copy.actualRemoteSizeBytes == latestFile.encryptedObjectSizeBytes &&
                             copy.lastVerifiedAtEpochMillis != null
                     }
                 }
