@@ -623,6 +623,11 @@ fun VaultScreen() {
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 sessionVaultKind = opened.kind
+                // Every successful unlock must start at the Vault root. The same screen
+                // instance is reused when switching between Original and Fake Vaults;
+                // stale folder/Recycle Bin navigation can otherwise hide the root folders.
+                currentFolder = null
+                showRecycleBin = false
                 if (opened.kind == VaultKind.ORIGINAL) {
                     runCatching {
                         val cloudCredential = VaultCloudBackupCredentialStore(context)
