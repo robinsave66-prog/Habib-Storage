@@ -141,7 +141,7 @@ class TelegramCloudFilePreviewService(context: Context) {
             throw failure
         } finally {
             encryptedFile?.delete()
-            password.fill('\\u0000')
+            password.fill('\u0000')
         }
     }
 
