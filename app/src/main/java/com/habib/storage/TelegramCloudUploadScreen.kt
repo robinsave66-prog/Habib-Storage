@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,7 +87,10 @@ private data class TelegramUploadSelection(
 )
 
 @Composable
-internal fun TelegramCloudUploadScreen() {
+internal fun TelegramCloudUploadScreen(
+    initialFileUris: List<Uri> = emptyList(),
+    onInitialFilesConsumed: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val accountRepository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
@@ -136,6 +140,19 @@ internal fun TelegramCloudUploadScreen() {
         selectedFiles = (selectedFiles + newlySelected).distinctBy { it.uri }
         message = null
         results = emptyList()
+    }
+
+    LaunchedEffect(initialFileUris) {
+        if (initialFileUris.isNotEmpty()) {
+            val importedFiles = initialFileUris.distinct().map { uri ->
+                val (name, size) = queryUploadFileMetadata(context, uri)
+                TelegramUploadSelection(uri, name, size)
+            }
+            selectedFiles = (selectedFiles + importedFiles).distinctBy { it.uri }
+            message = null
+            results = emptyList()
+            onInitialFilesConsumed()
+        }
     }
 
     val recoveryPackageExporter = rememberLauncherForActivityResult(

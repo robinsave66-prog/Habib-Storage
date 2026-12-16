@@ -121,6 +121,7 @@ internal fun DeviceGalleryScreen(
     startInAlbums: Boolean = false,
     onBrowseStorage: (() -> Unit)? = null,
     isAppLocked: Boolean = false,
+    onUploadSelected: ((List<Uri>) -> Unit)? = null,
     vaultImportTargetFolder: String? = null,
     onVaultImportSelected: ((List<Uri>, String) -> Unit)? = null,
     onCancelVaultImport: (() -> Unit)? = null
@@ -149,7 +150,6 @@ internal fun DeviceGalleryScreen(
             selectedMediaKeys = emptySet()
         }
     }
-    var showUploadNotice by remember { mutableStateOf(false) }
     var showDeleteUnavailable by remember { mutableStateOf(false) }
     var pendingDeleteConfirmationTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     var pendingDeleteConfirmationAction by remember { mutableStateOf<String?>(null) }
@@ -635,8 +635,16 @@ internal fun DeviceGalleryScreen(
                                 Text("Delete", color = Color(0xFFB42318), maxLines = 1)
                             }
                             Button(
-                                onClick = { showUploadNotice = true },
-                                enabled = selectedMediaKeys.isNotEmpty(),
+                                onClick = {
+                                    val selectedUploadUris = media
+                                        .filter { it.mediaKey in selectedMediaKeys }
+                                        .map { it.uri }
+                                        .distinct()
+                                    if (selectedUploadUris.isNotEmpty()) {
+                                        onUploadSelected?.invoke(selectedUploadUris)
+                                    }
+                                },
+                                enabled = selectedMediaKeys.isNotEmpty() && onUploadSelected != null,
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text("Upload (${selectedMediaKeys.size})", maxLines = 1, softWrap = false, fontSize = 12.sp)
@@ -960,14 +968,6 @@ internal fun DeviceGalleryScreen(
             title = { Text("Recycle Bin is not available") },
             text = { Text("Moving items to Recycle Bin and restoring them requires Android 11 or newer. Your files have not been deleted.") },
             confirmButton = { TextButton(onClick = { showDeleteUnavailable = false }) { Text("OK") } }
-        )
-    }
-    if (showUploadNotice) {
-        AlertDialog(
-            onDismissRequest = { showUploadNotice = false },
-            title = { Text("Selected files are ready") },
-            text = { Text("You selected ${selectedMediaKeys.size} file(s). Secure encrypted cloud upload is not connected yet, so nothing has been uploaded. Your files remain on this device.") },
-            confirmButton = { TextButton(onClick = { showUploadNotice = false }) { Text("OK") } }
         )
     }
     if (!isAppLocked) previewItem?.let { item ->
