@@ -3,7 +3,6 @@ package com.habib.storage.cloud
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultDestinationCopy
-import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultRemoteCopyStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,28 +29,9 @@ class VaultUploadOperationCoordinatorTest {
 
     private class FakeStagedFiles : VaultUploadStagedFiles {
         val bytes = mutableMapOf("local-object" to byteArrayOf(1, 2, 3, 4, 5))
-        var releaseCalls = 0
 
         override fun openEncrypted(objectId: String): InputStream =
             ByteArrayInputStream(bytes[objectId] ?: error("Missing local object"))
-
-        override fun releaseAfterVerifiedCopies(
-            objectId: String,
-            selectedDestinationIds: Set<String>,
-            verifiedCopies: List<VaultDestinationCopy>
-        ): VaultEncryptedStagedFileStore.ReleaseResult {
-            releaseCalls++
-            val valid = verifiedCopies.filter {
-                it.status == VaultRemoteCopyStatus.VERIFIED &&
-                    !it.remoteObjectId.isNullOrBlank() &&
-                    it.actualRemoteSizeBytes == 5L &&
-                    it.lastVerifiedAtEpochMillis != null
-            }.map { it.accountId }.toSet()
-            check(valid.containsAll(selectedDestinationIds))
-            return if (bytes.remove(objectId) != null) {
-                VaultEncryptedStagedFileStore.ReleaseResult.DELETED
-            } else VaultEncryptedStagedFileStore.ReleaseResult.NOT_FOUND
-        }
     }
 
     private class FakeAccounts(private val values: List<CloudAccount>) : CloudAccountRepository {
@@ -112,7 +92,7 @@ class VaultUploadOperationCoordinatorTest {
     )
 
     @Test
-    fun releasesLocalObjectOnlyAfterEverySelectedDestinationVerified() {
+    fun keepsLocalObjectEvenAfterEverySelectedDestinationVerified() {
         val catalog = FakeCatalog(initialCatalog())
         val staged = FakeStagedFiles()
 
@@ -124,10 +104,9 @@ class VaultUploadOperationCoordinatorTest {
         )
 
         assertEquals(setOf("telegram-1", "telegram-2"), result.verifiedDestinationIds)
-        assertTrue(result.localStorageReleased)
-        assertEquals(1, staged.releaseCalls)
-        assertFalse(staged.bytes.containsKey("local-object"))
-        assertEquals(null, catalog.value.files.single().localEncryptedObjectId)
+        assertFalse(result.localStorageReleased)
+        assertTrue(staged.bytes.containsKey("local-object"))
+        assertEquals("local-object", catalog.value.files.single().localEncryptedObjectId)
     }
 
     @Test

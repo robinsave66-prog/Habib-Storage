@@ -3,7 +3,6 @@ package com.habib.storage.cloud
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultDestinationCopy
-import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultRemoteCopyStatus
 import java.io.InputStream
 
@@ -23,24 +22,14 @@ class EncryptedVaultUploadCatalogAccess(
 
 /** Encrypted staged-file operations required by the upload worker. */
 interface VaultUploadStagedFiles {
+    /** Read-only access for upload; this interface deliberately exposes no delete operation. */
     fun openEncrypted(objectId: String): InputStream
-    fun releaseAfterVerifiedCopies(
-        objectId: String,
-        selectedDestinationIds: Set<String>,
-        verifiedCopies: List<VaultDestinationCopy>
-    ): VaultEncryptedStagedFileStore.ReleaseResult
 }
 
 class EncryptedVaultUploadStagedFiles(
-    private val store: VaultEncryptedStagedFileStore
+    private val store: com.habib.storage.vault.VaultEncryptedStagedFileStore
 ) : VaultUploadStagedFiles {
     override fun openEncrypted(objectId: String): InputStream = store.openEncrypted(objectId)
-
-    override fun releaseAfterVerifiedCopies(
-        objectId: String,
-        selectedDestinationIds: Set<String>,
-        verifiedCopies: List<VaultDestinationCopy>
-    ) = store.releaseAfterVerifiedCopies(objectId, selectedDestinationIds, verifiedCopies)
 }
 
 /**
@@ -208,47 +197,16 @@ class VaultUploadOperationCoordinator(
                 }
             }
 
-            val latest = catalog.load(vaultPassphrase.copyOf())
-            check(latest.files.any { it.fileId == fileId }) {
-                "Vault catalogue entry disappeared."
-            }
-            val latestFile = latest.files.firstOrNull { it.fileId == fileId }
-                ?: throw IllegalStateException("Vault catalogue entry disappeared.")
-            val selectedReceipts = latestFile.destinations.filter { it.accountId in selectedDestinations }
-            val allVerified = selectedDestinations.all { destination ->
-                selectedReceipts.any {
-                    it.accountId == destination &&
-                        it.status == VaultRemoteCopyStatus.VERIFIED &&
-                        !it.remoteObjectId.isNullOrBlank() &&
-                        it.actualRemoteSizeBytes == latestFile.encryptedObjectSizeBytes &&
-                        it.lastVerifiedAtEpochMillis != null
-                }
-            }
-
-            var released = false
-            if (allVerified) {
-                val localId = latestFile.localEncryptedObjectId
-                if (!localId.isNullOrBlank()) {
-                    val result = stagedFiles.releaseAfterVerifiedCopies(
-                        localId,
-                        selectedDestinations,
-                        selectedReceipts
-                    )
-                    if (result == VaultEncryptedStagedFileStore.ReleaseResult.DELETED) {
-                        catalog.putFile(
-                            latestFile.copy(localEncryptedObjectId = null),
-                            vaultPassphrase.copyOf()
-                        )
-                        released = true
-                    }
-                }
-            }
+            // Cloud uploads are copy-only. Never release or remove the local
+            // encrypted object, even after every selected destination verifies.
+            // This keeps the Original Vault available offline and preserves its
+            // local copy independently of every remote provider.
             return VaultUploadOperationResult(
                 selectedDestinationIds = selectedDestinations,
                 verifiedDestinationIds = verified,
                 failedDestinationIds = failed,
                 skippedDestinationIds = skipped,
-                localStorageReleased = released
+                localStorageReleased = false
             )
         } finally {
             vaultPassphrase.fill('\u0000')

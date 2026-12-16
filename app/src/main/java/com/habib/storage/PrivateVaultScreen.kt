@@ -63,6 +63,9 @@ import androidx.lifecycle.Observer
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
+import com.habib.storage.cloud.BackupSettingsRepository
+import com.habib.storage.cloud.VaultCloudBackupCredentialStore
+import com.habib.storage.cloud.VaultCloudBackupScheduler
 import com.habib.storage.cloud.CloudAccount
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.VaultDestinationSection
@@ -616,6 +619,19 @@ fun VaultScreen() {
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 sessionVaultKind = opened.kind
+                if (opened.kind == VaultKind.ORIGINAL) {
+                    runCatching {
+                        val cloudCredential = VaultCloudBackupCredentialStore(context)
+                        if (BackupSettingsRepository(context).getSettings().automaticBackupEnabled) {
+                            cloudCredential.saveOriginalVaultPassword(passphrase.copyOf())
+                            VaultCloudBackupScheduler.enqueue(context)
+                        } else {
+                            cloudCredential.clear()
+                        }
+                    }.onFailure {
+                        error = "Vault unlocked, but automatic cloud-backup credentials could not be secured: ${it.message ?: "Unknown error"}"
+                    }
+                }
                 if (opened.kind == VaultKind.ORIGINAL && LocalVaultBackupConfiguration(context).isConfigured()) {
                     // Reconcile any catalogue commit that may have happened immediately before process death.
                     LocalVaultBackupScheduler.enqueue(context)
@@ -1679,6 +1695,17 @@ fun VaultScreen() {
                                 onPasswordChanged = { updated ->
                                     sessionPassphrase?.fill('\u0000')
                                     sessionPassphrase = updated.copyOf()
+                                    runCatching {
+                                        val cloudCredential = VaultCloudBackupCredentialStore(context)
+                                        if (BackupSettingsRepository(context).getSettings().automaticBackupEnabled) {
+                                            cloudCredential.saveOriginalVaultPassword(updated.copyOf())
+                                            VaultCloudBackupScheduler.enqueue(context)
+                                        } else {
+                                            cloudCredential.clear()
+                                        }
+                                    }.onFailure {
+                                        error = "Vault password changed, but automatic cloud-backup credentials could not be refreshed: ${it.message ?: "Unknown error"}"
+                                    }
                                     updated.fill('\u0000')
                                 },
                                 onMessage = { message = it },
