@@ -911,10 +911,15 @@ fun VaultScreen() {
         val selected = previewFile
         val activePassphrase = sessionPassphrase
         if (selected != null && previewContentFile == null && !previewing) {
-            val isImage = selected.encryptedMimeType?.startsWith("image/") == true
-            val isVideo = selected.encryptedMimeType?.startsWith("video/") == true
-            val isAudio = selected.encryptedMimeType?.startsWith("audio/") == true
-            val isPdf = selected.encryptedMimeType?.equals("application/pdf", ignoreCase = true) == true
+            val fileExtension = selected.encryptedName.substringAfterLast('.', "").lowercase()
+            val isImage = selected.encryptedMimeType?.startsWith("image/") == true ||
+                fileExtension in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
+            val isVideo = selected.encryptedMimeType?.startsWith("video/") == true ||
+                fileExtension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")
+            val isAudio = selected.encryptedMimeType?.startsWith("audio/") == true ||
+                fileExtension in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")
+            val isPdf = selected.encryptedMimeType?.equals("application/pdf", ignoreCase = true) == true ||
+                fileExtension == "pdf"
             if (!isImage && !isVideo && !isAudio && !isPdf) {
                 previewError = "Preview is available for image, video, audio, and PDF files."
             } else if (activePassphrase == null) {
