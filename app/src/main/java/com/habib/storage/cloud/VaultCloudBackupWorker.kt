@@ -68,7 +68,7 @@ internal class VaultCloudBackupWorker(
         } catch (failure: Exception) {
             if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
         } finally {
-            credentials.fill('\\u0000')
+            credentials.fill('\u0000')
         }
     }
 
