@@ -18,7 +18,7 @@ class VaultCloudBackupCredentialStore(context: Context) {
     fun saveOriginalVaultPassword(passphrase: CharArray) {
         require(passphrase.size in 6..128) { "Original Vault password is invalid." }
         val encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(passphrase))
-        val bytes = ByteArray(encoded.remaining()).also(encoded::get)
+        val bytes = ByteArray(encoded.remaining()).also { encoded.get(it) }
         try {
             store.save(CREDENTIAL_ID, bytes)
         } finally {
@@ -36,8 +36,8 @@ class VaultCloudBackupCredentialStore(context: Context) {
             val buffer = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes))
             decoded = CharArray(buffer.remaining()).also(buffer::get)
             if (buffer.hasArray()) buffer.array().fill('\u0000')
-            require(decoded.size in 6..128) { "Saved Original Vault password is invalid." }
-            val result = decoded
+            val result = requireNotNull(decoded)
+            require(result.size in 6..128) { "Saved Original Vault password is invalid." }
             decoded = null
             return result
         } finally {
@@ -47,10 +47,12 @@ class VaultCloudBackupCredentialStore(context: Context) {
     }
 
     @Synchronized
-    fun hasCredential(): Boolean = store.get(CREDENTIAL_ID)?.let { bytes ->
-        bytes.fill(0)
-        true
-    } ?: false
+    fun hasCredential(): Boolean = runCatching {
+        store.get(CREDENTIAL_ID)?.let { bytes ->
+            bytes.fill(0)
+            true
+        } ?: false
+    }.getOrDefault(false)
 
     @Synchronized
     fun clear() {
