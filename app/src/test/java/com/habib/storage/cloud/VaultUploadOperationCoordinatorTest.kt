@@ -4,6 +4,7 @@ import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultDestinationCopy
 import com.habib.storage.vault.VaultRemoteCopyStatus
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,7 +32,6 @@ class VaultUploadOperationCoordinatorTest {
 
         override fun openEncrypted(objectId: String): InputStream =
             ByteArrayInputStream(bytes[objectId] ?: error("Missing local object"))
-
     }
 
     private class FakeAccounts(private val values: List<CloudAccount>) : CloudAccountRepository {
