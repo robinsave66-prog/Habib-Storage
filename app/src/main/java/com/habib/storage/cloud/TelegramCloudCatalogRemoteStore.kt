@@ -19,6 +19,30 @@ class TelegramCloudCatalogRemoteStore(
     private val stagingDirectory: File,
     private val codec: TelegramCloudCatalogCodec = TelegramCloudCatalogCodec()
 ) {
+    /**
+     * Reads the latest verified encrypted catalogue snapshot for one Telegram account.
+     *
+     * The caller must already have authenticated the Telegram account and verified its
+     * Cloud password marker. This method only reads the private channel; it never creates
+     * a channel, uploads metadata, or changes any remote message.
+     */
+    suspend fun loadSnapshot(
+        client: TdLibTelegramPersonalAccountClient,
+        channelId: Long,
+        accountId: String,
+        password: CharArray
+    ): TelegramCloudCatalogSnapshot? {
+        require(channelId != 0L && accountId.isNotBlank())
+        try {
+            val accountLock = accountLocks.computeIfAbsent(accountId) { Mutex() }
+            return accountLock.withLock {
+                loadLatestSnapshot(client, channelId, password.copyOf())
+            }
+        } finally {
+            password.fill('\\u0000')
+        }
+    }
+
     suspend fun appendEntry(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
