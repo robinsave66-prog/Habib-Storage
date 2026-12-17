@@ -14,6 +14,9 @@ import java.util.UUID
  * the authoritative fallback.
  */
 internal class TelegramCloudChannelCache(context: Context) {
+    private class WipingByteArrayOutputStream : ByteArrayOutputStream() {
+        fun wipe() { buf.fill(0); reset() }
+    }
     private val root = File(context.applicationContext.noBackupFilesDir, "telegram_cloud_channel_cache")
     private val crypto = TelegramCloudFileCrypto()
 
@@ -23,16 +26,15 @@ internal class TelegramCloudChannelCache(context: Context) {
             password.fill('\u0000')
             return null
         }
-        val plaintext = ByteArrayOutputStream()
+        val plaintext = WipingByteArrayOutputStream()
         return try {
-            crypto.decrypt(file.inputStream(), plaintext, password)
+            file.inputStream().use { input -> crypto.decrypt(input, plaintext, password) }
             plaintext.toString(Charsets.UTF_8.name()).toLongOrNull()?.takeIf { it != 0L }
         } catch (_: Exception) {
             password.fill('\u0000')
             null
         } finally {
-            plaintext.toByteArray().fill(0)
-            plaintext.reset()
+            plaintext.wipe()
         }
     }
 
