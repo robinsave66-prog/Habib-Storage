@@ -403,6 +403,7 @@ internal fun TelegramCloudGalleryScreen(
                         Icon(Icons.Default.Sort, contentDescription = "Change sort order")
                     }
                     Text(
+                        // Keep the visible label synchronized with the existing sort state.
                         if (recentOnly || newestFirst) "Newest first" else "Name A–Z",
                         color = CloudGalleryMuted,
                         fontSize = 11.sp,
