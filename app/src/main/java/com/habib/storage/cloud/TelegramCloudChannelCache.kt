@@ -1,0 +1,67 @@
+package com.habib.storage.cloud
+
+import android.content.Context
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+
+/**
+ * Stores only the last password-verified Telegram Cloud channel ID.
+ * The ID is encrypted with the Cloud password and never persisted as plaintext.
+ * A stale/corrupt cache is treated as a cache miss; Telegram discovery remains
+ * the authoritative fallback.
+ */
+internal class TelegramCloudChannelCache(context: Context) {
+    private val root = File(context.applicationContext.noBackupFilesDir, "telegram_cloud_channel_cache")
+    private val crypto = TelegramCloudFileCrypto()
+
+    fun load(accountId: String, password: CharArray): Long? {
+        val file = fileFor(accountId)
+        if (!file.isFile) {
+            password.fill('\u0000')
+            return null
+        }
+        val plaintext = ByteArrayOutputStream()
+        return try {
+            crypto.decrypt(file.inputStream(), plaintext, password)
+            plaintext.toString(Charsets.UTF_8.name()).toLongOrNull()?.takeIf { it != 0L }
+        } catch (_: Exception) {
+            password.fill('\u0000')
+            null
+        } finally {
+            plaintext.toByteArray().fill(0)
+            plaintext.reset()
+        }
+    }
+
+    fun save(accountId: String, channelId: Long, password: CharArray) {
+        require(channelId != 0L)
+        check(root.mkdirs() || root.isDirectory) {
+            "Could not create private Telegram Cloud channel cache storage."
+        }
+        val destination = fileFor(accountId)
+        val temporary = File(root, destination.name + ".tmp")
+        val bytes = channelId.toString().toByteArray(Charsets.UTF_8)
+        try {
+            FileOutputStream(temporary).use { output ->
+                crypto.encrypt(ByteArrayInputStream(bytes), output, password)
+                output.fd.sync()
+            }
+            check(temporary.renameTo(destination)) {
+                "Could not safely save the encrypted Telegram Cloud channel reference."
+            }
+        } finally {
+            bytes.fill(0)
+            if (temporary.exists()) temporary.delete()
+        }
+    }
+
+    private fun fileFor(accountId: String): File {
+        require(runCatching { UUID.fromString(accountId) }.isSuccess) {
+            "Telegram Cloud channel cache requires a valid account ID."
+        }
+        return File(root, "$accountId.channel")
+    }
+}
