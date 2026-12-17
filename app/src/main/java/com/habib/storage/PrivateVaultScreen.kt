@@ -1689,7 +1689,7 @@ fun VaultScreen() {
                         onClick = { showRecycleBin = !showRecycleBin; currentFolder = null },
                         enabled = !busy
                     ) {
-                        Text(if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})")
+                        Text(if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})", color = Color.White)
                     }
                     if (!showRecycleBin) {
                         TextButton(
