@@ -40,6 +40,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
     private val passwordManager = TelegramCloudPasswordManager(
         File(appContext.noBackupFilesDir, "telegram_cloud_password")
     )
+    private val channelCache = TelegramCloudChannelCache(appContext)
 
     /**
      * Loads one account's catalogue. The supplied password is consumed and wiped,
@@ -66,7 +67,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
             )
             client.awaitReady()
 
-            val candidates = client.discoverPrivateCloudPasswordVerifierChannels()
+            val cachedChannelId = channelCache.load(account.id, password.copyOf())
+            val candidates = client.discoverPrivateCloudPasswordVerifierChannels(cachedChannelId)
             check(candidates.isNotEmpty()) {
                 "No Habib Storage Cloud channel was found in this Telegram account."
             }
@@ -109,6 +111,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
             }
 
             val selected = matching.single()
+            runCatching { channelCache.save(account.id, selected.chatId, password.copyOf()) }
             val snapshot = catalogStore.loadSnapshot(
                 client = client,
                 channelId = selected.chatId,
@@ -153,7 +156,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
             )
             client.awaitReady()
 
-            val candidates = client.discoverPrivateCloudPasswordVerifierChannels()
+            val cachedChannelId = channelCache.load(account.id, password.copyOf())
+            val candidates = client.discoverPrivateCloudPasswordVerifierChannels(cachedChannelId)
             check(candidates.isNotEmpty()) {
                 "No Habib Storage Cloud channel was found in this Telegram account."
             }
@@ -194,6 +198,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
             }
 
             val selected = matching.single()
+            channelCache.save(account.id, selected.chatId, password.copyOf())
             val updated = catalogStore.renameEntry(
                 client = client,
                 channelId = selected.chatId,
@@ -238,7 +243,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
             )
             client.awaitReady()
 
-            val candidates = client.discoverPrivateCloudPasswordVerifierChannels()
+            val cachedChannelId = channelCache.load(account.id, password.copyOf())
+            val candidates = client.discoverPrivateCloudPasswordVerifierChannels(cachedChannelId)
             check(candidates.isNotEmpty()) {
                 "No Habib Storage Cloud channel was found in this Telegram account."
             }
@@ -279,6 +285,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
             }
 
             val selected = matching.single()
+            channelCache.save(account.id, selected.chatId, password.copyOf())
             val updated = catalogStore.deleteEntry(
                 client = client,
                 channelId = selected.chatId,
