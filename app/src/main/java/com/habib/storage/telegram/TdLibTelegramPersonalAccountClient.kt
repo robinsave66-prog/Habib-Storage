@@ -691,6 +691,7 @@ class TdLibTelegramPersonalAccountClient(
                 }
 
                 val key = UploadMessageKey(channelId, messageId)
+                val sendFailure = uploadMessageFailures[key]
                 val replacementId = uploadMessageIdMappings[key]
                 if (replacementId != null && replacementId > 0L && replacementId != messageId) {
                     messageId = replacementId
@@ -703,8 +704,11 @@ class TdLibTelegramPersonalAccountClient(
                 // Telegram file identity are both valid.
                 val recovered = findRecentEncryptedMessage(channelId, opaqueFileName)
                     ?: throw IllegalStateException(
-                        "Telegram upload verification failed: temporary message ID returned 404, " +
-                            "and no matching encrypted document was found in the destination channel.",
+                        buildString {
+                            append("Telegram upload verification failed: temporary message ID returned 404, ")
+                            append("and no matching encrypted document was found in the destination channel.")
+                            if (!sendFailure.isNullOrBlank()) append(" TDLib send status: ").append(sendFailure)
+                        },
                         lookupFailure
                     )
                 val recoveredDocument = (recovered.content as? TdApi.MessageDocument)?.document
