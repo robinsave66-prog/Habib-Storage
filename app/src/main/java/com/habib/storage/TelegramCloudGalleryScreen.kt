@@ -183,9 +183,17 @@ internal fun TelegramCloudGalleryScreen(
     // System Back navigates within the Cloud Gallery before allowing the parent screen to close.
     BackHandler(
         enabled = catalog != null &&
-            (recentOnly || currentFolder.isNotEmpty() || mediaCategory != null)
+            (selectionMode || normalizedSearch.isNotEmpty() ||
+                recentOnly || currentFolder.isNotEmpty() || mediaCategory != null)
     ) {
         when {
+            selectionMode -> {
+                selectionMode = false
+                selectedEntryIds = emptySet()
+            }
+            normalizedSearch.isNotEmpty() -> {
+                search = ""
+            }
             recentOnly -> {
                 recentOnly = false
                 search = ""
