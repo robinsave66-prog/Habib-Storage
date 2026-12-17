@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
 import java.io.IOException
 import java.util.Locale
 import kotlin.coroutines.resume
@@ -53,6 +54,9 @@ class TdLibTelegramPersonalAccountClient(
 
     // Populated from TDLib updates while loadChats walks each chat list.
     private val discoveredChatIds = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
+    // TDLib replaces temporary outgoing message IDs after a send succeeds.
+    private val uploadMessageIdMappings = ConcurrentHashMap<UploadMessageKey, Long>()
+    private val uploadMessageFailures = ConcurrentHashMap<UploadMessageKey, String>()
 
     override fun setAuthorizationStateListener(listener: (TelegramAuthorizationState) -> Unit) {
         stateListener = listener
@@ -82,6 +86,8 @@ class TdLibTelegramPersonalAccountClient(
             parametersSubmitted = false
             termsOfServiceRequired = false
             lastAuthorizationState = null
+            uploadMessageIdMappings.clear()
+            uploadMessageFailures.clear()
 
             val root = appContext.filesDir.canonicalFile
             val databaseDirectory = safeSessionDirectory(root, location.databaseDirectoryName)
@@ -97,6 +103,17 @@ class TdLibTelegramPersonalAccountClient(
                 Client.ResultHandler { result ->
                     when (result) {
                         is TdApi.UpdateAuthorizationState -> handleAuthorizationUpdate(result.authorizationState)
+                        is TdApi.UpdateMessageSendSucceeded -> {
+                            val key = UploadMessageKey(result.message.chatId, result.oldMessageId)
+                            uploadMessageIdMappings[key] = result.message.id
+                            uploadMessageFailures.remove(key)
+                        }
+                        is TdApi.UpdateMessageSendFailed -> {
+                            val key = UploadMessageKey(result.message.chatId, result.oldMessageId)
+                            uploadMessageIdMappings[key] = result.message.id
+                            uploadMessageFailures[key] =
+                                "TDLib reported send failure: ${result.error.code} ${result.error.message}".take(240)
+                        }
                         is TdApi.UpdateNewChat -> discoveredChatIds.add(result.chat.id)
                         is TdApi.UpdateChatPosition -> discoveredChatIds.add(result.chatId)
                     }
@@ -662,10 +679,53 @@ class TdLibTelegramPersonalAccountClient(
         onMessageQueued(messageId)
 
         while (true) {
-            val latest = sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
-                ?: error("Telegram could not verify the encrypted upload message.")
+            val latest = try {
+                sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
+                    ?: error("Telegram upload verification returned no message (message lookup stage).")
+            } catch (lookupFailure: Exception) {
+                if (!isTelegramMessageNotFound(lookupFailure)) {
+                    throw IllegalStateException(
+                        "Telegram upload verification failed while reading message $messageId.",
+                        lookupFailure
+                    )
+                }
+
+                val key = UploadMessageKey(channelId, messageId)
+                val replacementId = uploadMessageIdMappings[key]
+                if (replacementId != null && replacementId > 0L && replacementId != messageId) {
+                    messageId = replacementId
+                    onMessageQueued(messageId)
+                    continue
+                }
+
+                // Update delivery can race the poller. Recover by opaque filename from
+                // channel history, but accept it only when the source size and remote
+                // Telegram file identity are both valid.
+                val recovered = findRecentEncryptedMessage(channelId, opaqueFileName)
+                    ?: throw IllegalStateException(
+                        "Telegram upload verification failed: temporary message ID returned 404, " +
+                            "and no matching encrypted document was found in the destination channel.",
+                        lookupFailure
+                    )
+                val recoveredDocument = (recovered.content as? TdApi.MessageDocument)?.document
+                    ?: error("Telegram recovery found the opaque filename but it is not a document.")
+                check(recoveredDocument.fileName == opaqueFileName) {
+                    "Telegram recovery found a document with a different opaque filename."
+                }
+                check(recoveredDocument.document.size == expectedEncryptedSizeBytes) {
+                    "Telegram recovery size mismatch: channel file differs from the encrypted source."
+                }
+                if (recovered.id != messageId) {
+                    messageId = recovered.id
+                    onMessageQueued(messageId)
+                }
+                recovered
+            }
             val content = latest.content as? TdApi.MessageDocument
-                ?: error("Telegram message does not contain the expected encrypted document.")
+                ?: error("Telegram upload content verification failed: message is not the expected encrypted document.")
+            check(content.document.fileName == opaqueFileName) {
+                "Telegram upload content verification failed: opaque filename mismatch."
+            }
             val file = content.document.document
             val uploaded = file.remote.uploadedSize.coerceIn(0L, expectedEncryptedSizeBytes)
             onProgress(uploaded, expectedEncryptedSizeBytes)
@@ -673,10 +733,10 @@ class TdLibTelegramPersonalAccountClient(
             if (file.remote.isUploadingCompleted) {
                 val actualSize = file.remote.uploadedSize.takeIf { it > 0L } ?: file.size
                 check(actualSize == expectedEncryptedSizeBytes) {
-                    "Telegram remote file size does not match the encrypted source."
+                    "Telegram upload completion verification failed: remote size differs from encrypted source."
                 }
                 check(file.remote.id.isNotBlank()) {
-                    "Telegram did not return a remote encrypted file identifier."
+                    "Telegram upload completion verification failed: remote file identifier is blank."
                 }
                 return TelegramRemoteDocument(
                     chatId = channelId,
@@ -708,6 +768,12 @@ class TdLibTelegramPersonalAccountClient(
             // TDLib continues/retries the pending send; the durable source remains available.
             delay(500L)
         }
+    }
+
+    private fun isTelegramMessageNotFound(failure: Exception): Boolean {
+        val message = failure.message.orEmpty()
+        return Regex("""(?:request failed\s*\(404\)|\b404\b.*not found|not found.*\b404\b)""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(message)
     }
 
     private suspend fun findRecentEncryptedMessage(
@@ -974,6 +1040,8 @@ class TdLibTelegramPersonalAccountClient(
         runCatching { stateListener?.invoke(state) }
     }
 }
+
+private data class UploadMessageKey(val chatId: Long, val messageId: Long)
 
 /** Metadata returned only after TDLib reports the encrypted document fully uploaded. */
 data class TelegramRemoteDocument(
