@@ -101,6 +101,8 @@ internal fun TelegramCloudGalleryScreen(
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
     var previewDisplayName by remember { mutableStateOf("") }
+    // Kept only in memory for this unlocked Cloud Gallery composition; never persisted.
+    var previewSessionPassword by remember { mutableStateOf<CharArray?>(null) }
     var renameEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
     var renameName by remember { mutableStateOf("") }
     var renamePassword by remember { mutableStateOf("") }
@@ -119,7 +121,27 @@ internal fun TelegramCloudGalleryScreen(
 
     DisposableEffect(previewService) {
         onDispose {
+            previewSessionPassword?.fill('\u0000')
+            previewSessionPassword = null
             previewService.clearPreviewCache()
+        }
+    }
+
+    val startPreview: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
+        previewBusy = true
+        previewError = null
+        scope.launch {
+            try {
+                previewFile = previewService.downloadForPreview(selectedAccountId, entry, secret)
+                previewEntry = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                previewError = failure.message ?: "Could not securely preview this Cloud file."
+            } finally {
+                secret.fill('\u0000')
+                previewBusy = false
+            }
         }
     }
 
@@ -169,6 +191,8 @@ internal fun TelegramCloudGalleryScreen(
                 IconButton(onClick = {
                     accounts = repository.getAccounts()
                     if (accounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
+                        previewSessionPassword?.fill('\u0000')
+                        previewSessionPassword = null
                         selectedAccountId = accountId ?: accounts.firstOrNull {
                             it.provider == CloudProvider.TELEGRAM && it.enabled &&
                                 it.connectionState == CloudConnectionState.CONNECTED
@@ -192,6 +216,8 @@ internal fun TelegramCloudGalleryScreen(
                         Row(
                             Modifier.fillMaxWidth().clickable {
                                 if (selectedAccountId != account.id) {
+                                    previewSessionPassword?.fill('\u0000')
+                                    previewSessionPassword = null
                                     selectedAccountId = account.id
                                     catalog = null
                                     currentFolder = ""
@@ -203,6 +229,10 @@ internal fun TelegramCloudGalleryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(selected = selectedAccountId == account.id, onClick = {
+                                if (selectedAccountId != account.id) {
+                                    previewSessionPassword?.fill('\u0000')
+                                    previewSessionPassword = null
+                                }
                                 selectedAccountId = account.id
                                 catalog = null
                                 currentFolder = ""
@@ -233,6 +263,8 @@ internal fun TelegramCloudGalleryScreen(
                                 unlockProgress = "Connecting to Telegram…"
                                 error = null
                                 val secret = password.toCharArray()
+                                val sessionSecret = secret.copyOf()
+                                var keepSessionSecret = false
                                 password = ""
                                 scope.launch {
                                     try {
@@ -241,6 +273,9 @@ internal fun TelegramCloudGalleryScreen(
                                             secret,
                                             onProgress = { stage -> unlockProgress = stage }
                                         )
+                                        previewSessionPassword?.fill('\u0000')
+                                        previewSessionPassword = sessionSecret
+                                        keepSessionSecret = true
                                         currentFolder = ""
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
@@ -250,6 +285,7 @@ internal fun TelegramCloudGalleryScreen(
                                     } catch (failure: Exception) {
                                         error = failure.message ?: "Could not load this Telegram Cloud catalogue."
                                     } finally {
+                                        if (!keepSessionSecret) sessionSecret.fill('\u0000')
                                         unlockProgress = null
                                         busy = false
                                     }
@@ -310,6 +346,8 @@ internal fun TelegramCloudGalleryScreen(
                     Icon(Icons.Default.Sort, contentDescription = "Change sort order")
                 }
                 IconButton(onClick = {
+                    previewSessionPassword?.fill('\u0000')
+                    previewSessionPassword = null
                     catalog = null
                     password = ""
                     selectedEntryIds = emptySet()
@@ -356,6 +394,9 @@ internal fun TelegramCloudGalleryScreen(
                                 previewDisplayName = entry.displayName
                                 previewPassword = ""
                                 previewError = null
+                                previewSessionPassword?.let { activeSecret ->
+                                    startPreview(entry, activeSecret.copyOf())
+                                }
                             }
                         },
                         onToggleSelection = { checked ->
@@ -449,45 +490,45 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     previewEntry?.let { selected ->
+        val sessionSecret = previewSessionPassword
         AlertDialog(
             onDismissRequest = { if (!previewBusy) { previewEntry = null; previewPassword = ""; previewError = null } },
             title = { Text("Preview Cloud file") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(selected.displayName)
-                    Text("Enter your Telegram Cloud password to securely download and decrypt this file for preview. The temporary plaintext copy stays inside app-private storage and is deleted when the preview closes.", fontSize = 12.sp)
-                    OutlinedTextField(
-                        value = previewPassword,
-                        onValueChange = { previewPassword = it; previewError = null },
-                        label = { Text("Telegram Cloud password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        enabled = !previewBusy
-                    )
+                    if (sessionSecret == null) {
+                        Text("Enter your Telegram Cloud password to securely download and decrypt this file for preview. The temporary plaintext copy stays inside app-private storage and is deleted when the preview closes.", fontSize = 12.sp)
+                        OutlinedTextField(
+                            value = previewPassword,
+                            onValueChange = { previewPassword = it; previewError = null },
+                            label = { Text("Telegram Cloud password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            enabled = !previewBusy
+                        )
+                    } else {
+                        Text("This Cloud Gallery session is already unlocked. Preview uses the current session authentication; no password is needed again.", fontSize = 12.sp)
+                        if (previewBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
                     previewError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !previewBusy && previewPassword.isNotBlank(),
+                    enabled = !previewBusy && (sessionSecret != null || previewPassword.isNotBlank()),
                     onClick = {
-                        previewBusy = true
-                        val secret = previewPassword.toCharArray()
-                        previewPassword = ""
-                        scope.launch {
-                            try {
-                                previewFile = previewService.downloadForPreview(selectedAccountId, selected, secret)
-                                previewEntry = null
-                            } catch (failure: Exception) {
-                                previewError = failure.message ?: "Could not securely preview this Cloud file."
-                            } finally {
-                                previewBusy = false
-                            }
+                        if (sessionSecret != null) {
+                            startPreview(selected, sessionSecret.copyOf())
+                        } else {
+                            val secret = previewPassword.toCharArray()
+                            previewPassword = ""
+                            startPreview(selected, secret)
                         }
                     }
                 ) {
                     if (previewBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    else Text("Preview")
+                    else Text(if (sessionSecret != null) "Retry Preview" else "Preview")
                 }
             },
             dismissButton = {
