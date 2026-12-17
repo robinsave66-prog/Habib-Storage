@@ -119,6 +119,20 @@ class VaultFileManagerMutationTest {
     }
 
     @Test
+    fun renamingFolderPreservesUnicodeAndReplacementSymbolsInEveryNestedPath() {
+        val root = VaultCatalogMutations.createFolder(VaultCatalog(), "Pictures", "Family")
+        val nested = VaultCatalogMutations.createFolder(root, "Pictures/Family", "2026")
+        val file = sampleCatalog().files.single().copy(encryptedFolder = "Pictures/Family/2026")
+        val catalog = nested.copy(files = listOf(file))
+
+        val renamed = VaultCatalogMutations.renameFolder(catalog, "Pictures/Family", "স্মৃতি $1")
+
+        assertTrue("Pictures/স্মৃতি $1" in renamed.folders)
+        assertTrue("Pictures/স্মৃতি $1/2026" in renamed.folders)
+        assertEquals("Pictures/স্মৃতি $1/2026", renamed.files.single().encryptedFolder)
+    }
+
+    @Test
     fun renamingFolderRejectsRequiredFoldersMissingFoldersAndSiblingDuplicates() {
         val root = VaultCatalogMutations.createFolder(VaultCatalog(), "Pictures", "Family")
         val withSibling = VaultCatalogMutations.createFolder(root, "Pictures", "Friends")
