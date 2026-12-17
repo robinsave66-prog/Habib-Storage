@@ -158,7 +158,7 @@ internal fun TelegramCloudGalleryScreen(
         else -> entries
     }
     val visibleEntries = categoryEntries.filter { entry ->
-        val inFolder = recentOnly || normalizedSearch.isNotEmpty() || entry.folderPath == currentFolder
+        val inFolder = mediaCategory != null || recentOnly || normalizedSearch.isNotEmpty() || entry.folderPath == currentFolder
         val matchesSearch = normalizedSearch.isEmpty() ||
             entry.displayName.lowercase().contains(normalizedSearch) ||
             entry.folderPath.lowercase().contains(normalizedSearch)
@@ -168,7 +168,7 @@ internal fun TelegramCloudGalleryScreen(
         else filtered.sortedBy { it.displayName.lowercase() }
     }
     val selectedEntries = entries.filter { it.entryId in selectedEntryIds }
-    val childFolders = if (recentOnly || normalizedSearch.isNotEmpty()) emptyList() else {
+    val childFolders = if (mediaCategory != null || recentOnly || normalizedSearch.isNotEmpty()) emptyList() else {
         categoryEntries.mapNotNull { entry ->
             val prefix = if (currentFolder.isEmpty()) "" else "$currentFolder/"
             if (!entry.folderPath.startsWith(prefix) || entry.folderPath == currentFolder) null
@@ -406,6 +406,9 @@ internal fun TelegramCloudGalleryScreen(
                         isVideo = false,
                         modifier = Modifier.weight(1f),
                         onClick = {
+                            currentFolder = ""
+                            recentOnly = false
+                            search = ""
                             mediaCategory = "Photos"
                             selectedEntryIds = emptySet()
                         }
@@ -416,6 +419,9 @@ internal fun TelegramCloudGalleryScreen(
                         isVideo = true,
                         modifier = Modifier.weight(1f),
                         onClick = {
+                            currentFolder = ""
+                            recentOnly = false
+                            search = ""
                             mediaCategory = "Videos"
                             selectedEntryIds = emptySet()
                         }
