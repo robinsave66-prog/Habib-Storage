@@ -601,26 +601,31 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     if (batchDeleteDialog) {
+        val sessionSecret = previewSessionPassword
         AlertDialog(
             onDismissRequest = { if (!batchDeleteBusy) { batchDeleteDialog = false; batchDeletePassword = ""; batchDeleteError = null } },
             title = { Text("Delete selected Cloud files?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Permanently delete ${selectedEntries.size} selected file(s) from this Telegram account only. Mirrored copies in other accounts, phone originals, and Private Vault files remain untouched.", fontSize = 12.sp)
-                    OutlinedTextField(
-                        value = batchDeletePassword,
-                        onValueChange = { batchDeletePassword = it; batchDeleteError = null },
-                        label = { Text("Telegram Cloud password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        enabled = !batchDeleteBusy
-                    )
+                    if (sessionSecret == null) {
+                        OutlinedTextField(
+                            value = batchDeletePassword,
+                            onValueChange = { batchDeletePassword = it; batchDeleteError = null },
+                            label = { Text("Telegram Cloud password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            enabled = !batchDeleteBusy
+                        )
+                    } else {
+                        Text("This Cloud Gallery session is unlocked. The current session authentication will be used; no password is needed again.", fontSize = 12.sp)
+                    }
                     batchDeleteError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !batchDeleteBusy && batchDeletePassword.isNotBlank() && selectedEntries.isNotEmpty(),
+                    enabled = !batchDeleteBusy && (sessionSecret != null || batchDeletePassword.isNotBlank()) && selectedEntries.isNotEmpty(),
                     onClick = {
                         val activeCatalog = catalog
                         val targets = activeCatalog?.snapshot?.entries.orEmpty().filter { it.entryId in selectedEntryIds }
@@ -628,7 +633,7 @@ internal fun TelegramCloudGalleryScreen(
                             batchDeleteError = "No selected Cloud files remain. Refresh the gallery."
                         } else {
                             batchDeleteBusy = true
-                            val secret = batchDeletePassword.toCharArray()
+                            val secret = sessionSecret?.copyOf() ?: batchDeletePassword.toCharArray()
                             batchDeletePassword = ""
                             scope.launch {
                                 try {
@@ -641,7 +646,7 @@ internal fun TelegramCloudGalleryScreen(
                                         selectionMode = false
                                         selectedEntryIds = emptySet()
                                     } else {
-                                        batchDeleteError = "Deleted ${result.deletedEntryIds.size} of ${targets.size}. Remaining items were not confirmed deleted. Re-enter the password to retry. " + result.failures.joinToString("; ")
+                                        batchDeleteError = "Deleted ${result.deletedEntryIds.size} of ${targets.size}. Remaining items were not confirmed deleted. Retry after checking the connection. " + result.failures.joinToString("; ")
                                     }
                                 } catch (cancelled: CancellationException) {
                                     // Preserve structured coroutine cancellation; do not turn it into a UI error.
@@ -722,6 +727,7 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     renameEntry?.let { selected ->
+        val sessionSecret = previewSessionPassword
         AlertDialog(
             onDismissRequest = {
                 if (!renameBusy) {
@@ -742,23 +748,27 @@ internal fun TelegramCloudGalleryScreen(
                         singleLine = true,
                         enabled = !renameBusy
                     )
-                    OutlinedTextField(
-                        value = renamePassword,
-                        onValueChange = { renamePassword = it; renameError = null },
-                        label = { Text("Telegram Cloud password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        enabled = !renameBusy
-                    )
+                    if (sessionSecret == null) {
+                        OutlinedTextField(
+                            value = renamePassword,
+                            onValueChange = { renamePassword = it; renameError = null },
+                            label = { Text("Telegram Cloud password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            enabled = !renameBusy
+                        )
+                    } else {
+                        Text("This Cloud Gallery session is unlocked. The current session authentication will be used; no password is needed again.", fontSize = 12.sp)
+                    }
                     renameError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !renameBusy && renameName.isNotBlank() && renamePassword.isNotBlank(),
+                    enabled = !renameBusy && renameName.isNotBlank() && (sessionSecret != null || renamePassword.isNotBlank()),
                     onClick = {
                         renameBusy = true
-                        val secret = renamePassword.toCharArray()
+                        val secret = sessionSecret?.copyOf() ?: renamePassword.toCharArray()
                         renamePassword = ""
                         scope.launch {
                             try {
@@ -772,6 +782,8 @@ internal fun TelegramCloudGalleryScreen(
                                 renameEntry = null
                                 renameName = ""
                                 renameError = null
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
                             } catch (failure: Exception) {
                                 renameError = failure.message ?: "Could not rename this Telegram Cloud file."
                             } finally {
@@ -796,6 +808,7 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     deleteEntry?.let { selected ->
+        val sessionSecret = previewSessionPassword
         AlertDialog(
             onDismissRequest = {
                 if (!deleteBusy) {
@@ -809,23 +822,27 @@ internal fun TelegramCloudGalleryScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("This permanently deletes the selected encrypted file message from this Telegram account and removes its catalogue entry. Copies in other Telegram accounts are not affected.", fontSize = 12.sp)
                     Text(selected.displayName, fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(
-                        value = deletePassword,
-                        onValueChange = { deletePassword = it; deleteError = null },
-                        label = { Text("Telegram Cloud password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        enabled = !deleteBusy
-                    )
+                    if (sessionSecret == null) {
+                        OutlinedTextField(
+                            value = deletePassword,
+                            onValueChange = { deletePassword = it; deleteError = null },
+                            label = { Text("Telegram Cloud password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            enabled = !deleteBusy
+                        )
+                    } else {
+                        Text("This Cloud Gallery session is unlocked. The current session authentication will be used; no password is needed again.", fontSize = 12.sp)
+                    }
                     deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !deleteBusy && deletePassword.isNotBlank(),
+                    enabled = !deleteBusy && (sessionSecret != null || deletePassword.isNotBlank()),
                     onClick = {
                         deleteBusy = true
-                        val secret = deletePassword.toCharArray()
+                        val secret = sessionSecret?.copyOf() ?: deletePassword.toCharArray()
                         deletePassword = ""
                         scope.launch {
                             try {
@@ -836,6 +853,8 @@ internal fun TelegramCloudGalleryScreen(
                                 )
                                 deleteEntry = null
                                 deleteError = null
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
                             } catch (failure: Exception) {
                                 deleteError = failure.message ?: "Could not delete this Telegram Cloud file."
                             } finally {
