@@ -1560,7 +1560,7 @@ fun VaultScreen() {
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))
         ).padding(18.dp).then(
-            if (catalog != null && currentFolder == null) Modifier.verticalScroll(rememberScrollState())
+            if (catalog != null && currentFolder == null && selectedCloudGalleryAccountId == null) Modifier.verticalScroll(rememberScrollState())
             else Modifier
         )
     ) {
