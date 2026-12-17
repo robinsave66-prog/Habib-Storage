@@ -1735,10 +1735,62 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             Text("About Habib Storage • Version ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Spacer(Modifier.height(18.dp))
+            CrashReportSettingsSection()
         }
     }
 }
 
+@Composable
+private fun CrashReportSettingsSection() {
+    val context = LocalContext.current
+    val logFile = remember(context) { File(context.noBackupFilesDir, "diagnostics.log") }
+    var shareError by remember { mutableStateOf<String?>(null) }
+    val hasReport = remember(logFile) { logFile.isFile && logFile.length() > 0L }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(15.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.BugReport, contentDescription = null, tint = Blue)
+                Spacer(Modifier.width(10.dp))
+                Text("Crash Report", color = Ink, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (hasReport) "A diagnostic report is saved on this device. You can share it with support."
+                else "No crash report is saved yet. If the app crashes, a diagnostic report will be saved automatically.",
+                color = Muted,
+                fontSize = 12.sp
+            )
+            TextButton(
+                enabled = hasReport,
+                onClick = {
+                    runCatching {
+                        val report = logFile.readText().takeLast(512 * 1024)
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Habib Storage Crash Report")
+                            putExtra(Intent.EXTRA_TEXT, report)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share Crash Report"))
+                        shareError = null
+                    }.onFailure { failure ->
+                        shareError = failure.message ?: "Could not share the crash report."
+                    }
+                }
+            ) {
+                Icon(Icons.Default.Share, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Share Crash Report")
+            }
+            shareError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
+        }
+    }
+}
 
 @Composable
 private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
