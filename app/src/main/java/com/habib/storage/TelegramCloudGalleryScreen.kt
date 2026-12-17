@@ -429,8 +429,7 @@ internal fun TelegramCloudGalleryScreen(
                                         )
                                         if (selectedAccountId == refreshAccountId) {
                                             catalog = refreshedCatalog
-                                            val availableIds = refreshedCatalog.snapshot.entries.map { it.entryId }.toSet()
-                                            selectedEntryIds = selectedEntryIds.intersect(availableIds)
+                                            selectedEntryIds = emptySet()
                                         }
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
