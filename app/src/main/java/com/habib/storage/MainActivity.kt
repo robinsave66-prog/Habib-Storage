@@ -172,7 +172,36 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
     var issuedRecoveryCode by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var biometricPromptStarted by remember { mutableStateOf(false) }
+    val biometricEnabled = remember(repository) { repository.isBiometricEnabled() }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(configured, recoveryMode, biometricEnabled) {
+        if (configured && biometricEnabled && activity != null && !recoveryMode && !biometricPromptStarted) {
+            biometricPromptStarted = true
+            val status = BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            if (status != BiometricManager.BIOMETRIC_SUCCESS) {
+                error = "Fingerprint authentication is unavailable. Use your App Lock password."
+            } else {
+                val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(context),
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            onUnlocked()
+                        }
+                        override fun onAuthenticationError(code: Int, errString: CharSequence) {
+                            error = errString.toString()
+                        }
+                    })
+                val info = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Unlock Habib Storage")
+                    .setSubtitle("Authenticate to enter the app. Private Vault still requires its own password.")
+                    .setNegativeButtonText("Use App Password")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .build()
+                prompt.authenticate(info)
+            }
+        }
+    }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold)) {
         Box(
@@ -349,7 +378,7 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
                                 )
                             }
                         }
-                        if (configured && repository.isBiometricEnabled() && activity != null && !recoveryMode) {
+                        if (configured && biometricEnabled && activity != null && !recoveryMode) {
                             TextButton(enabled = !busy, onClick = {
                                 val status = BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                                 if (status != BiometricManager.BIOMETRIC_SUCCESS) {
