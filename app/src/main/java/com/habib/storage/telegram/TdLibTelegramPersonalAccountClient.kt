@@ -324,7 +324,6 @@ class TdLibTelegramPersonalAccountClient(
      */
     suspend fun discoverPrivateVaultManifestChannels(): List<TelegramVaultChannelCandidate> {
         awaitReady()
-        onProgress("Saved channel unavailable; searching connected Telegram chats…")
         val chatIds = linkedSetOf<Long>()
         discoveredChatIds.clear()
         listOf<TdApi.ChatList>(TdApi.ChatListMain(), TdApi.ChatListArchive()).forEach { list ->
@@ -395,6 +394,7 @@ class TdLibTelegramPersonalAccountClient(
         onProgress: (String) -> Unit = {}
     ): List<TelegramCloudPasswordVerifierCandidate> {
         awaitReady()
+        onProgress("Saved channel unavailable; searching connected Telegram chats…")
         // Validate a previously verified channel directly before scanning all chats.
         preferredChatId?.takeIf { it != 0L }?.let { cachedId ->
             discoverPrivateCloudPasswordVerifierInChat(cachedId)?.let { return listOf(it) }
