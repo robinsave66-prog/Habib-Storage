@@ -18,6 +18,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
@@ -93,6 +95,7 @@ internal fun TelegramCloudGalleryScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf("") }
     var currentFolder by remember { mutableStateOf("") }
+    var mediaCategory by remember { mutableStateOf<String?>(null) }
     var recentOnly by remember { mutableStateOf(false) }
     var newestFirst by remember { mutableStateOf(true) }
     var previewEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
@@ -147,8 +150,15 @@ internal fun TelegramCloudGalleryScreen(
 
     val entries = catalog?.snapshot?.entries.orEmpty()
     val normalizedSearch = search.trim().lowercase()
-    val visibleEntries = entries.filter { entry ->
-        val inFolder = recentOnly || normalizedSearch.isNotEmpty() || entry.folderPath == currentFolder
+    val photoEntries = entries.filter { it.mimeType.substringBefore(';').startsWith("image/", ignoreCase = true) }
+    val videoEntries = entries.filter { it.mimeType.substringBefore(';').startsWith("video/", ignoreCase = true) }
+    val categoryEntries = when (mediaCategory) {
+        "Photos" -> photoEntries
+        "Videos" -> videoEntries
+        else -> entries
+    }
+    val visibleEntries = categoryEntries.filter { entry ->
+        val inFolder = mediaCategory != null || recentOnly || normalizedSearch.isNotEmpty() || entry.folderPath == currentFolder
         val matchesSearch = normalizedSearch.isEmpty() ||
             entry.displayName.lowercase().contains(normalizedSearch) ||
             entry.folderPath.lowercase().contains(normalizedSearch)
@@ -158,8 +168,8 @@ internal fun TelegramCloudGalleryScreen(
         else filtered.sortedBy { it.displayName.lowercase() }
     }
     val selectedEntries = entries.filter { it.entryId in selectedEntryIds }
-    val childFolders = if (recentOnly || normalizedSearch.isNotEmpty()) emptyList() else {
-        entries.mapNotNull { entry ->
+    val childFolders = if (mediaCategory != null || recentOnly || normalizedSearch.isNotEmpty()) emptyList() else {
+        categoryEntries.mapNotNull { entry ->
             val prefix = if (currentFolder.isEmpty()) "" else "$currentFolder/"
             if (!entry.folderPath.startsWith(prefix) || entry.folderPath == currentFolder) null
             else entry.folderPath.removePrefix(prefix).substringBefore('/').takeIf { it.isNotBlank() }
@@ -221,6 +231,9 @@ internal fun TelegramCloudGalleryScreen(
                                     selectedAccountId = account.id
                                     catalog = null
                                     currentFolder = ""
+                                    mediaCategory = null
+                                    recentOnly = false
+                                    search = ""
                                     selectedEntryIds = emptySet()
                                     selectionMode = false
                                     error = null
@@ -236,6 +249,9 @@ internal fun TelegramCloudGalleryScreen(
                                 selectedAccountId = account.id
                                 catalog = null
                                 currentFolder = ""
+                                mediaCategory = null
+                                recentOnly = false
+                                search = ""
                                 selectedEntryIds = emptySet()
                                 selectionMode = false
                                 error = null
@@ -316,15 +332,27 @@ internal fun TelegramCloudGalleryScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (currentFolder.isNotEmpty() || recentOnly) {
+                if (currentFolder.isNotEmpty() || recentOnly || mediaCategory != null) {
                     IconButton(onClick = {
-                        if (recentOnly) recentOnly = false
-                        else currentFolder = currentFolder.substringBeforeLast('/', "")
+                        when {
+                            recentOnly -> recentOnly = false
+                            currentFolder.isNotEmpty() -> currentFolder = currentFolder.substringBeforeLast('/', "")
+                            else -> mediaCategory = null
+                        }
                     }) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
                 }
                 Column(Modifier.weight(1f)) {
                     Text(catalog?.accountName.orEmpty(), fontWeight = FontWeight.Bold, color = CloudGalleryInk)
-                    Text(if (recentOnly) "Recent files" else if (currentFolder.isBlank()) "All files" else currentFolder, fontSize = 11.sp, color = CloudGalleryMuted)
+                    Text(
+                        when {
+                            recentOnly -> "Recent files"
+                            currentFolder.isNotBlank() -> currentFolder
+                            mediaCategory != null -> mediaCategory!!
+                            else -> "All files"
+                        },
+                        fontSize = 11.sp,
+                        color = CloudGalleryMuted
+                    )
                 }
                 TextButton(onClick = {
                     selectionMode = !selectionMode
@@ -339,7 +367,11 @@ internal fun TelegramCloudGalleryScreen(
                         onClick = { batchDeletePassword = ""; batchDeleteError = null; batchDeleteDialog = true }
                     ) { Text("Delete (${selectedEntryIds.size})") }
                 }
-                TextButton(onClick = { recentOnly = !recentOnly; currentFolder = "" }) {
+                TextButton(onClick = {
+                    recentOnly = !recentOnly
+                    currentFolder = ""
+                    mediaCategory = null
+                }) {
                     Text(if (recentOnly) "Browse" else "Recent")
                 }
                 IconButton(onClick = { newestFirst = !newestFirst }) {
@@ -363,6 +395,39 @@ internal fun TelegramCloudGalleryScreen(
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true
             )
+            if (mediaCategory == null && currentFolder.isBlank() && !recentOnly && normalizedSearch.isEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CloudGalleryCategoryCard(
+                        title = "Photos",
+                        count = photoEntries.size,
+                        isVideo = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            currentFolder = ""
+                            recentOnly = false
+                            search = ""
+                            mediaCategory = "Photos"
+                            selectedEntryIds = emptySet()
+                        }
+                    )
+                    CloudGalleryCategoryCard(
+                        title = "Videos",
+                        count = videoEntries.size,
+                        isVideo = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            currentFolder = ""
+                            recentOnly = false
+                            search = ""
+                            mediaCategory = "Videos"
+                            selectedEntryIds = emptySet()
+                        }
+                    )
+                }
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
@@ -688,6 +753,36 @@ internal fun TelegramCloudGalleryScreen(
                 previewEntry = null
             }
         )
+    }
+}
+
+@Composable
+private fun CloudGalleryCategoryCard(
+    title: String,
+    count: Int,
+    isVideo: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = modifier.clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                if (isVideo) Icons.Default.VideoLibrary else Icons.Default.Image,
+                contentDescription = null,
+                tint = CloudGalleryBlue,
+                modifier = Modifier.size(30.dp)
+            )
+            Text(title, color = CloudGalleryInk, fontWeight = FontWeight.SemiBold)
+            Text("$count items across folders", color = CloudGalleryMuted, fontSize = 11.sp)
+        }
     }
 }
 
