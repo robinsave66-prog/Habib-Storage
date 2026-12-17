@@ -467,7 +467,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             },
             floatingActionButton = {
                 if (page == "Home" || page == "Gallery" || page == "Folders") {
-                    FloatingActionButton(onClick = { navigateTo("Upload Manager") }, containerColor = Blue, contentColor = Color.White) {
+                    FloatingActionButton(onClick = { navigateTo(if (page == "Home") "Upload Gallery" else "Upload Manager") }, containerColor = Blue, contentColor = Color.White) {
                         Icon(Icons.Default.Add, contentDescription = "Upload")
                     }
                 }
@@ -476,6 +476,14 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when {
                     page == "Home" -> HomeScreen { navigateTo(it) }
+                    page == "Upload Gallery" -> GalleryScreen(
+                        startInSelectionMode = true,
+                        isAppLocked = isAppLocked,
+                        onUploadSelected = { uris ->
+                            pendingUploadUris = uris
+                            navigateTo("Upload Manager")
+                        }
+                    )
                     page == "Gallery" -> GalleryScreen(
                         isAppLocked = isAppLocked,
                         onUploadSelected = { uris ->
@@ -697,9 +705,11 @@ private fun PageHeader(title: String, subtitle: String) {
 
 @Composable
 private fun GalleryScreen(
+    startInSelectionMode: Boolean = false,
     isAppLocked: Boolean = false,
     onUploadSelected: ((List<Uri>) -> Unit)? = null
 ) = DeviceGalleryScreen(
+    startInSelectionMode = startInSelectionMode,
     isAppLocked = isAppLocked,
     onUploadSelected = onUploadSelected
 )

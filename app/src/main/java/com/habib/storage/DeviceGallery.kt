@@ -119,6 +119,7 @@ private data class DeviceMediaItem(
 @Composable
 internal fun DeviceGalleryScreen(
     startInAlbums: Boolean = false,
+    startInSelectionMode: Boolean = false,
     onBrowseStorage: (() -> Unit)? = null,
     isAppLocked: Boolean = false,
     onUploadSelected: ((List<Uri>) -> Unit)? = null,
@@ -138,7 +139,9 @@ internal fun DeviceGalleryScreen(
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var previewItems by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     val vaultImportMode = vaultImportTargetFolder != null && onVaultImportSelected != null
-    var selectionMode by remember(vaultImportMode) { mutableStateOf(vaultImportMode) }
+    var selectionMode by remember(vaultImportMode, startInSelectionMode) {
+        mutableStateOf(vaultImportMode || startInSelectionMode)
+    }
     var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     BackHandler(enabled = vaultImportMode || (selectedTab == "Albums" && selectedAlbum != null)) {
