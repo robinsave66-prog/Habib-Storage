@@ -47,7 +47,43 @@ class VaultCatalogLegacyCompatibilityTest {
         }
     }
 
-    private fun encodeLegacyCatalogue(version: Int): ByteArray {
+    @Test
+    fun restoresRequiredFoldersForFormatFourCataloguesWithoutDroppingCustomFoldersOrFiles() {
+        val directory = Files.createTempDirectory("habib-catalog-v4-partial-folders").toFile()
+        try {
+            val file = File(directory, "catalog-v4-partial.enc")
+            val password = "legacy partial folders compatibility password".toCharArray()
+            val customFolders = listOf("Trips", "Trips/Family")
+            val plaintext = encodeLegacyCatalogue(
+                version = 4,
+                folders = customFolders,
+                encryptedFolder = "Trips/Family"
+            )
+            try {
+                FileOutputStream(file).use { output ->
+                    VaultFileCrypto().encrypt(ByteArrayInputStream(plaintext), output, password)
+                }
+            } finally {
+                plaintext.fill(0)
+                password.fill('\\u0000')
+            }
+
+            val restored = EncryptedVaultCatalogStore(file)
+                .load("legacy partial folders compatibility password".toCharArray())
+
+            assertEquals("legacy-id", restored.files.single().fileId)
+            assertEquals("Trips/Family", restored.files.single().encryptedFolder)
+            assertEquals(customFolders + VaultCatalog.DEFAULT_FOLDERS, restored.folders)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun encodeLegacyCatalogue(
+        version: Int,
+        folders: List<String> = VaultCatalog.DEFAULT_FOLDERS,
+        encryptedFolder: String? = null
+    ): ByteArray {
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { output ->
             output.writeInt(0x48424331) // HBC1
@@ -55,7 +91,7 @@ class VaultCatalogLegacyCompatibilityTest {
             output.writeInt(1)
             output.writeString("legacy-id")
             output.writeString("legacy-encrypted-name")
-            output.writeNullableString(null)
+            output.writeNullableString(encryptedFolder)
             output.writeNullableString(null)
             output.writeLong(123L)
             output.writeLong(10L)
@@ -65,8 +101,8 @@ class VaultCatalogLegacyCompatibilityTest {
             if (version >= 2) output.writeBoolean(false) // no automatic enrollment generation
             if (version >= 3) output.writeBoolean(false) // no local encrypted object ID
             if (version >= 4) {
-                output.writeInt(VaultCatalog.DEFAULT_FOLDERS.size)
-                VaultCatalog.DEFAULT_FOLDERS.forEach { folder -> output.writeString(folder) }
+                output.writeInt(folders.size)
+                folders.forEach { folder -> output.writeString(folder) }
             }
             if (version >= 5) output.writeBoolean(true)
         }
