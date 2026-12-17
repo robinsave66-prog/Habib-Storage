@@ -488,9 +488,11 @@ class TdLibTelegramPersonalAccountClient(
             if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) return null
             var fromMessageId = 0L
             var marker: TdApi.Message? = null
-            while (marker == null) {
+            var historyPages = 0
+            while (marker == null && historyPages < MAX_CLOUD_VERIFIER_HISTORY_PAGES) {
                 val history = sendRequest(TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)) as? TdApi.Messages ?: break
                 if (history.messages.isEmpty()) break
+                historyPages += 1
                 marker = history.messages.firstOrNull { message ->
                     (message.content as? TdApi.MessageDocument)?.document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
                 }
