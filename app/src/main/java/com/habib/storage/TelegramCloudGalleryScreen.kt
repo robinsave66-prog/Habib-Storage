@@ -89,6 +89,7 @@ internal fun TelegramCloudGalleryScreen(
     var password by remember { mutableStateOf("") }
     var catalog by remember { mutableStateOf<TelegramCloudAccountCatalog?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var unlockProgress by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf("") }
     var currentFolder by remember { mutableStateOf("") }
@@ -229,16 +230,27 @@ internal fun TelegramCloudGalleryScreen(
                                 error = "Select an account and enter your Cloud password."
                             } else {
                                 busy = true
+                                unlockProgress = "Connecting to Telegram…"
                                 error = null
                                 val secret = password.toCharArray()
                                 password = ""
                                 scope.launch {
                                     try {
-                                        catalog = accessService.loadAccountSnapshot(selectedAccountId, secret)
+                                        catalog = accessService.loadAccountSnapshot(
+                                            selectedAccountId,
+                                            secret,
+                                            onProgress = { stage -> unlockProgress = stage }
+                                        )
                                         currentFolder = ""
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (failure: OutOfMemoryError) {
+                                        CloudGalleryCrashLog.record(context, "Cloud Gallery unlock ran out of memory", failure)
+                                        error = "Cloud Gallery ran out of available memory while scanning Telegram. Close other apps and try again. Diagnostic log saved inside Habib Storage."
                                     } catch (failure: Exception) {
                                         error = failure.message ?: "Could not load this Telegram Cloud catalogue."
                                     } finally {
+                                        unlockProgress = null
                                         busy = false
                                     }
                                 }
@@ -249,6 +261,13 @@ internal fun TelegramCloudGalleryScreen(
                     ) {
                         if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         else Text("Unlock Cloud Gallery")
+                    }
+                    if (busy) {
+                        Text(
+                            unlockProgress ?: "Unlocking Telegram Cloud Gallery…",
+                            color = CloudGalleryMuted,
+                            fontSize = 12.sp
+                        )
                     }
                 }
             }
