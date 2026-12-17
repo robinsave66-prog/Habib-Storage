@@ -1787,7 +1787,7 @@ fun VaultScreen() {
                 // name "Photos" without moving or rewriting any existing file records.
                 val visibleRootFolders = (VaultCatalog.DEFAULT_FOLDERS + catalog!!.folders)
                     .distinct()
-                    .filter { !it.contains('/') && it in catalog!!.folders }
+                    .filter { !it.contains('/') }
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
