@@ -112,6 +112,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CloudGalleryCrashLog.install(this)
         super.onCreate(savedInstanceState)
         // Recover any encrypted Telegram uploads left queued by a previous process.
         TelegramCloudUploadScheduler.reconcile(this)

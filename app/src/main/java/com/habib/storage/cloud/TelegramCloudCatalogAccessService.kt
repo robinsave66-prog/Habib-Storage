@@ -48,7 +48,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
      */
     suspend fun loadAccountSnapshot(
         accountId: String,
-        password: CharArray
+        password: CharArray,
+        onProgress: (String) -> Unit = {}
     ): TelegramCloudAccountCatalog = withContext(Dispatchers.IO) {
         try {
             require(accountId.isNotBlank()) { "Select a Telegram account." }
@@ -68,14 +69,24 @@ class TelegramCloudCatalogAccessService(context: Context) {
             client.awaitReady()
 
             val cachedChannelId = channelCache.load(account.id, password.copyOf())
-            val candidates = client.discoverPrivateCloudPasswordVerifierChannels(cachedChannelId)
+            onProgress(if (cachedChannelId != null) {
+                "Checking the saved Telegram Cloud channel…"
+            } else {
+                "Preparing a limited Telegram Cloud discovery scan…"
+            })
+            val candidates = client.discoverPrivateCloudPasswordVerifierChannels(
+                preferredChatId = cachedChannelId,
+                onProgress = onProgress
+            )
             check(candidates.isNotEmpty()) {
-                "No Habib Storage Cloud channel was found in this Telegram account."
+                "No Habib Storage Cloud channel was found. Discovery is limited to protect phone memory; reconnect the account and try again."
             }
 
             ensureStagingDirectory()
             val matching = mutableListOf<com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate>()
-            candidates.forEach { candidate ->
+            val verificationByDigest = mutableMapOf<String, Boolean>()
+            candidates.forEachIndexed { index, candidate ->
+                onProgress("Verifying Cloud password marker ${index + 1} of ${candidates.size}…")
                 client.verifyPrivateCloudPasswordVerifierCandidate(candidate)
                 val markerFile = File(stagingDirectory, "verifier-" + UUID.randomUUID() + ".tmp")
                 try {
@@ -92,9 +103,13 @@ class TelegramCloudCatalogAccessService(context: Context) {
 
                     val verifier = markerFile.readBytes()
                     try {
-                        if (passwordManager.verifyRemoteVerifier(verifier, password.copyOf())) {
-                            matching += candidate
-                        }
+                        val digest = java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(verifier)
+                            .joinToString("") { "%02x".format(it) }
+                        val valid = verificationByDigest[digest] ?: passwordManager
+                            .verifyRemoteVerifier(verifier, password.copyOf())
+                            .also { verificationByDigest[digest] = it }
+                        if (valid) matching += candidate
                     } finally {
                         verifier.fill(0)
                     }
@@ -111,6 +126,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
             }
 
             val selected = matching.single()
+            onProgress("Cloud password verified. Loading encrypted file catalogue…")
             runCatching { channelCache.save(account.id, selected.chatId, password.copyOf()) }
             val snapshot = catalogStore.loadSnapshot(
                 client = client,

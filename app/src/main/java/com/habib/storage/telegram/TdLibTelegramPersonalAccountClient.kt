@@ -25,6 +25,11 @@ import kotlin.coroutines.suspendCoroutine
  * The database key must come from an Android Keystore-backed provider. This class
  * never writes phone numbers, login codes, or 2FA passwords to app preferences/files.
  */
+private const val MAX_CLOUD_DISCOVERY_CHAT_PAGES = 50
+private const val MAX_CLOUD_DISCOVERY_CHATS = 2_000
+private const val MAX_CLOUD_DISCOVERY_CHANNELS = 200
+private const val MAX_CLOUD_VERIFIER_HISTORY_PAGES = 20
+
 class TdLibTelegramPersonalAccountClient(
     context: Context,
     private val databaseKeys: TelegramDatabaseKeyProvider
@@ -385,9 +390,11 @@ class TdLibTelegramPersonalAccountClient(
      * a Cloud channel without relying on a locally saved channel ID.
      */
     suspend fun discoverPrivateCloudPasswordVerifierChannels(
-        preferredChatId: Long? = null
+        preferredChatId: Long? = null,
+        onProgress: (String) -> Unit = {}
     ): List<TelegramCloudPasswordVerifierCandidate> {
         awaitReady()
+        onProgress("Saved channel unavailable; searching connected Telegram chats…")
         // Validate a previously verified channel directly before scanning all chats.
         preferredChatId?.takeIf { it != 0L }?.let { cachedId ->
             discoverPrivateCloudPasswordVerifierInChat(cachedId)?.let { return listOf(it) }
@@ -401,27 +408,46 @@ class TdLibTelegramPersonalAccountClient(
             var loadPages = 0
             while (loadMoreChatsOrFinish(list)) {
                 loadPages += 1
-                check(loadPages <= 10_000) {
-                    "Telegram chat discovery exceeded the safety page limit."
+                check(loadPages <= MAX_CLOUD_DISCOVERY_CHAT_PAGES) {
+                    "Telegram Cloud discovery stopped safely after reaching the chat-list scan limit. Reconnect the account or use its previously saved Cloud channel."
+                }
+                synchronized(discoveredChatIds) {
+                    chatIds.addAll(discoveredChatIds)
+                    check(chatIds.size <= MAX_CLOUD_DISCOVERY_CHATS) {
+                        "Telegram Cloud discovery stopped safely after reaching the chat scan limit."
+                    }
                 }
             }
-            synchronized(discoveredChatIds) { chatIds.addAll(discoveredChatIds) }
+            synchronized(discoveredChatIds) {
+                chatIds.addAll(discoveredChatIds)
+                check(chatIds.size <= MAX_CLOUD_DISCOVERY_CHATS) {
+                    "Telegram Cloud discovery stopped safely after reaching the chat scan limit."
+                }
+            }
         }
 
         val candidates = mutableListOf<TelegramCloudPasswordVerifierCandidate>()
+        var inspectedChannels = 0
         for (chatId in chatIds) {
             try {
                 val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
                 val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
                 if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) continue
+                inspectedChannels += 1
+                onProgress("Checking private Cloud channels: $inspectedChannels / $MAX_CLOUD_DISCOVERY_CHANNELS")
+                check(inspectedChannels <= MAX_CLOUD_DISCOVERY_CHANNELS) {
+                    "Telegram Cloud discovery reached its private-channel limit. Reopen after the saved channel is available, or reconnect the Telegram account."
+                }
 
                 var fromMessageId = 0L
                 var marker: TdApi.Message? = null
-                while (marker == null) {
+                var historyPages = 0
+                while (marker == null && historyPages < MAX_CLOUD_VERIFIER_HISTORY_PAGES) {
                     val history = sendRequest(
                         TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
                     ) as? TdApi.Messages ?: break
                     if (history.messages.isEmpty()) break
+                    historyPages += 1
                     marker = history.messages.firstOrNull { message ->
                         val document = (message.content as? TdApi.MessageDocument)?.document
                         document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
@@ -449,6 +475,7 @@ class TdLibTelegramPersonalAccountClient(
                 // Skip only an inaccessible/deleted chat; preserve network/session failures.
             }
         }
+        onProgress("Found ${candidates.size} Cloud password marker(s). Verifying password…")
         return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
     }
 
@@ -461,9 +488,11 @@ class TdLibTelegramPersonalAccountClient(
             if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) return null
             var fromMessageId = 0L
             var marker: TdApi.Message? = null
-            while (marker == null) {
+            var historyPages = 0
+            while (marker == null && historyPages < MAX_CLOUD_VERIFIER_HISTORY_PAGES) {
                 val history = sendRequest(TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)) as? TdApi.Messages ?: break
                 if (history.messages.isEmpty()) break
+                historyPages += 1
                 marker = history.messages.firstOrNull { message ->
                     (message.content as? TdApi.MessageDocument)?.document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
                 }
