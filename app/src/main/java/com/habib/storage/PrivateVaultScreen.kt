@@ -1696,7 +1696,7 @@ fun VaultScreen() {
                             modifier = Modifier.weight(1f),
                             onClick = { showCreateFolderDialog = true },
                             enabled = !busy
-                        ) { Text("New folder") }
+                        ) { Text("New folder", color = Color.White) }
                     }
                 }
                 if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL) {
