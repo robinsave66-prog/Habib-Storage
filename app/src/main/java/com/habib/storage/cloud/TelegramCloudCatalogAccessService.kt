@@ -111,7 +111,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
             }
 
             val selected = matching.single()
-            channelCache.save(account.id, selected.chatId, password.copyOf())
+            runCatching { channelCache.save(account.id, selected.chatId, password.copyOf()) }
             val snapshot = catalogStore.loadSnapshot(
                 client = client,
                 channelId = selected.chatId,
