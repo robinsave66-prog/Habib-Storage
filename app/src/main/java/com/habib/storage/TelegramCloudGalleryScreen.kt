@@ -1,5 +1,6 @@
 package com.habib.storage
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -177,6 +178,27 @@ internal fun TelegramCloudGalleryScreen(
             if (!entry.folderPath.startsWith(prefix) || entry.folderPath == currentFolder) null
             else entry.folderPath.removePrefix(prefix).substringBefore('/').takeIf { it.isNotBlank() }
         }.distinct().sorted()
+    }
+
+    // System Back navigates within the Cloud Gallery before allowing the parent screen to close.
+    BackHandler(
+        enabled = catalog != null &&
+            (recentOnly || currentFolder.isNotEmpty() || mediaCategory != null)
+    ) {
+        when {
+            recentOnly -> {
+                recentOnly = false
+                search = ""
+            }
+            currentFolder.isNotEmpty() -> {
+                currentFolder = currentFolder.substringBeforeLast('/', "")
+            }
+            mediaCategory != null -> {
+                mediaCategory = null
+                currentFolder = ""
+                search = ""
+            }
+        }
     }
 
     Column(
