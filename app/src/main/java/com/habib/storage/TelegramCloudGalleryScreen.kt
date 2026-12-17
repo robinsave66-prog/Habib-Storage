@@ -961,8 +961,8 @@ private fun CloudGalleryFileRow(
             } else {
                 Icon(
                     when {
-                        entry.mimeType.substringBefore(";").startsWith("image/", ignoreCase = true) -> Icons.Default.Image
-                        entry.mimeType.substringBefore(";").startsWith("video/", ignoreCase = true) -> Icons.Default.VideoLibrary
+                        isCloudPhotoEntry(entry) -> Icons.Default.Image
+                        isCloudVideoEntry(entry) -> Icons.Default.VideoLibrary
                         else -> Icons.Default.InsertDriveFile
                     },
                     contentDescription = null,
