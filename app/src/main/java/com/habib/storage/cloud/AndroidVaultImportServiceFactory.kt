@@ -154,18 +154,27 @@ class AndroidVaultImportServiceFactory(context: Context) {
             // A stale marker must not prevent opening a valid existing Vault; the
             // recovery path itself still refuses to overwrite inconsistent data.
             runCatching { LocalVaultRecoveryArchive(privateRoot(), VaultKind.ORIGINAL).recoverInterruptedRestore() }
-            runCatching {
+            // Fall back to Fake Vault only when authentication fails. If the Original
+            // password decrypts the catalogue but its contents are invalid, surface that
+            // real data/format error instead of silently opening another namespace.
+            val original = try {
                 openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true)
-            }.getOrNull()?.let { return OpenedPrivateVault(it, VaultKind.ORIGINAL) }
+            } catch (_: SecurityException) {
+                null
+            }
+            if (original != null) return OpenedPrivateVault(original, VaultKind.ORIGINAL)
 
             // Only repair the Fake namespace after Original authentication failed;
             // a Fake Vault recovery issue must never prevent access to Original Vault.
             fakePasswordManager.recoverInterruptedMigration()
             val fakeFile = File(privateRoot(), catalogFileName(VaultKind.FAKE))
             if (fakeFile.isFile) {
-                runCatching {
+                val fake = try {
                     openCatalogForKind(VaultKind.FAKE, vaultPassphrase.copyOf(), processPendingImports = false)
-                }.getOrNull()?.let { return OpenedPrivateVault(it, VaultKind.FAKE) }
+                } catch (_: SecurityException) {
+                    null
+                }
+                if (fake != null) return OpenedPrivateVault(fake, VaultKind.FAKE)
             }
             throw IllegalArgumentException("Incorrect Vault password.")
         } finally {

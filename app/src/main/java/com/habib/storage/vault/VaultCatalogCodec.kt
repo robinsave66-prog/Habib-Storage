@@ -121,7 +121,11 @@ internal object VaultCatalogCodec {
             }
             val folders = if (version >= 4) {
                 val folderCount = input.readBoundedCount(MAX_FOLDERS, "folder")
-                buildList(folderCount) { repeat(folderCount) { add(input.readString()) } }
+                val storedFolders = buildList(folderCount) { repeat(folderCount) { add(input.readString()) } }
+                // Some format-v4+ catalogues were written before the five required
+                // folders were guaranteed. Add only missing defaults in memory while
+                // preserving every stored custom/nested path and its original order.
+                storedFolders + VaultCatalog.DEFAULT_FOLDERS.filterNot { it in storedFolders }
             } else {
                 VaultCatalog.DEFAULT_FOLDERS
             }
