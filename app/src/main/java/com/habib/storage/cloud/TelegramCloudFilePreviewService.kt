@@ -35,7 +35,8 @@ class TelegramCloudFilePreviewService(context: Context) {
     suspend fun downloadForPreview(
         accountId: String,
         entry: TelegramCloudCatalogEntry,
-        password: CharArray
+        password: CharArray,
+        onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
         var encryptedFile: File? = null
         var plaintextFile: File? = null
@@ -107,7 +108,8 @@ class TelegramCloudFilePreviewService(context: Context) {
                 expectedOpaqueFileName = authenticatedEntry.opaqueFileName,
                 expectedRemoteFileId = authenticatedEntry.remoteFileId,
                 expectedEncryptedSizeBytes = authenticatedEntry.encryptedSizeBytes,
-                destination = encryptedFile!!
+                destination = encryptedFile!!,
+                onProgress = onProgress
             )
             check(downloaded == authenticatedEntry.encryptedSizeBytes &&
                 encryptedFile!!.length() == authenticatedEntry.encryptedSizeBytes) {

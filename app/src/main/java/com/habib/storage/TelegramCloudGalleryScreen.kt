@@ -63,7 +63,9 @@ import com.habib.storage.cloud.TelegramCloudCatalogAccessService
 import com.habib.storage.cloud.TelegramCloudFilePreviewService
 import com.habib.storage.cloud.TelegramCloudCatalogEntry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -105,6 +107,7 @@ internal fun TelegramCloudGalleryScreen(
     var previewEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
     var previewPassword by remember { mutableStateOf("") }
     var previewBusy by remember { mutableStateOf(false) }
+    var previewDownloadPercent by remember { mutableStateOf<Int?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
     var previewDisplayName by remember { mutableStateOf("") }
@@ -136,10 +139,17 @@ internal fun TelegramCloudGalleryScreen(
 
     val startPreview: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
         previewBusy = true
+        previewDownloadPercent = null
         previewError = null
         scope.launch {
             try {
-                previewFile = previewService.downloadForPreview(selectedAccountId, entry, secret)
+                previewFile = previewService.downloadForPreview(selectedAccountId, entry, secret) { downloaded, total ->
+                    withContext(Dispatchers.Main.immediate) {
+                        previewDownloadPercent = if (total > 0L) {
+                            ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
+                        } else null
+                    }
+                }
                 previewEntry = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -694,7 +704,17 @@ internal fun TelegramCloudGalleryScreen(
                         )
                     } else {
                         Text("This Cloud Gallery session is already unlocked. Preview uses the current session authentication; no password is needed again.", fontSize = 12.sp)
-                        if (previewBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                    if (previewBusy) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(
+                                previewDownloadPercent?.let { "Downloading encrypted file: $it%" }
+                                    ?: "Preparing secure download…",
+                                fontSize = 12.sp,
+                                color = CloudGalleryMuted
+                            )
+                        }
                     }
                     previewError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }

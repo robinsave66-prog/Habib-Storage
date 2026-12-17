@@ -980,7 +980,8 @@ class TdLibTelegramPersonalAccountClient(
         expectedOpaqueFileName: String,
         expectedRemoteFileId: String,
         expectedEncryptedSizeBytes: Long,
-        destination: File
+        destination: File,
+        onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Long {
         require(expectedOpaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$")))
         require(expectedRemoteFileId.isNotBlank() && expectedEncryptedSizeBytes > 0L)
@@ -996,7 +997,7 @@ class TdLibTelegramPersonalAccountClient(
             document.document.size == expectedEncryptedSizeBytes) {
             "Telegram Cloud file reference or size changed after the gallery was loaded."
         }
-        return downloadEncryptedDocument(channelId, messageId, destination).also { downloaded ->
+        return downloadEncryptedDocument(channelId, messageId, destination, onProgress).also { downloaded ->
             check(downloaded == expectedEncryptedSizeBytes) {
                 "Downloaded Telegram Cloud file size does not match its authenticated catalogue entry."
             }
@@ -1007,7 +1008,8 @@ class TdLibTelegramPersonalAccountClient(
     suspend fun downloadEncryptedDocument(
         channelId: Long,
         messageId: Long,
-        destination: File
+        destination: File,
+        onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Long {
         require(channelId != 0L && messageId != 0L)
         require(destination.parentFile?.isDirectory == true)
@@ -1029,12 +1031,15 @@ class TdLibTelegramPersonalAccountClient(
                 val downloaded = withTimeout(120_000L) {
                     var current = requested
                     while (!current.local.isDownloadingCompleted) {
+                        onProgress(current.local.downloadedSize, remoteFile.size)
                         current = sendRequest(TdApi.GetFile(requested.id)) as? TdApi.File
                             ?: error("Telegram could not report encrypted backup download progress.")
+                        onProgress(current.local.downloadedSize, remoteFile.size)
                         if (!current.local.isDownloadingCompleted) delay(300L)
                     }
                     current
                 }
+                onProgress(remoteFile.size, remoteFile.size)
                 check(downloaded.local.path.isNotBlank()) {
                     "Telegram completed the download without a local encrypted file."
                 }
