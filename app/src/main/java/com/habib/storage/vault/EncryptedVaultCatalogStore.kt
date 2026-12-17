@@ -310,8 +310,14 @@ object VaultCatalogMutations {
                 candidate.substringAfterLast('/').equals(cleanName, ignoreCase = true)
         }) { "A folder with this name already exists." }
 
-        fun replacePrefix(value: String): String =
-            if (value == path) renamedPath else value.replaceFirst("$path/", "$renamedPath/")
+        // Replace the path prefix literally. String replacement APIs may interpret
+        // dollar signs in the replacement as regex group references; folder names
+        // are user text and must survive unchanged (including Unicode and symbols).
+        fun replacePrefix(value: String): String = when {
+            value == path -> renamedPath
+            value.startsWith("$path/") -> renamedPath + value.substring(path.length)
+            else -> value
+        }
 
         return catalog.copy(
             folders = catalog.folders.map(::replacePrefix),
