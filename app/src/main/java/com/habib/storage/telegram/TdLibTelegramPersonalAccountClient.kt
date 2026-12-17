@@ -384,8 +384,14 @@ class TdLibTelegramPersonalAccountClient(
      * password verifier marker. This allows a newly connected device to locate
      * a Cloud channel without relying on a locally saved channel ID.
      */
-    suspend fun discoverPrivateCloudPasswordVerifierChannels(): List<TelegramCloudPasswordVerifierCandidate> {
+    suspend fun discoverPrivateCloudPasswordVerifierChannels(
+        preferredChatId: Long? = null
+    ): List<TelegramCloudPasswordVerifierCandidate> {
         awaitReady()
+        // Validate a previously verified channel directly before scanning all chats.
+        preferredChatId?.takeIf { it != 0L }?.let { cachedId ->
+            discoverPrivateCloudPasswordVerifierInChat(cachedId)?.let { return listOf(it) }
+        }
         val chatIds = linkedSetOf<Long>()
         discoveredChatIds.clear()
         listOf<TdApi.ChatList>(TdApi.ChatListMain(), TdApi.ChatListArchive()).forEach { list ->
@@ -446,6 +452,36 @@ class TdLibTelegramPersonalAccountClient(
         return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
     }
 
+    private suspend fun discoverPrivateCloudPasswordVerifierInChat(
+        chatId: Long
+    ): TelegramCloudPasswordVerifierCandidate? {
+        return try {
+            val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: return null
+            val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: return null
+            if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) return null
+            var fromMessageId = 0L
+            var marker: TdApi.Message? = null
+            while (marker == null) {
+                val history = sendRequest(TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)) as? TdApi.Messages ?: break
+                if (history.messages.isEmpty()) break
+                marker = history.messages.firstOrNull { message ->
+                    (message.content as? TdApi.MessageDocument)?.document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
+                }
+                if (marker != null) break
+                val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
+                if (oldestMessageId <= 0L || (fromMessageId != 0L && oldestMessageId >= fromMessageId)) break
+                fromMessageId = oldestMessageId
+            }
+            val found = marker ?: return null
+            val size = (found.content as TdApi.MessageDocument).document.document.size
+            if (size !in 1L..(128L * 1024L)) return null
+            TelegramCloudPasswordVerifierCandidate(chatId, chat.title, found.id, size)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (isSkippableChatAccessError(failure)) null else throw failure
+        }
+    }
     /** Revalidates a discovered Cloud verifier marker before it is downloaded. */
     suspend fun verifyPrivateCloudPasswordVerifierCandidate(
         candidate: TelegramCloudPasswordVerifierCandidate
@@ -516,7 +552,7 @@ class TdLibTelegramPersonalAccountClient(
 
     private fun isSkippableChatAccessError(failure: Exception): Boolean {
         val message = failure.message.orEmpty()
-        val code = Regex("""Telegram request failed \\((400|404)\\):""")
+        val code = Regex("""Telegram request failed \((400|404)\):""")
             .find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (code == 404) return true
         return code == 400 && message.contains("Can't access the chat", ignoreCase = true)
