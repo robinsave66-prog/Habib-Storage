@@ -1,6 +1,8 @@
 package com.habib.storage
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -176,7 +178,12 @@ internal fun TelegramCloudGalleryScreen(
         }.distinct().sorted()
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(
+        Modifier.fillMaxSize()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFFF4F7FC))
+            .padding(12.dp)
+    ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -433,16 +440,22 @@ internal fun TelegramCloudGalleryScreen(
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 items(childFolders, key = { "folder:$it" }) { folder ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable {
                             currentFolder = if (currentFolder.isBlank()) folder else "$currentFolder/$folder"
                             search = ""
                             recentOnly = false
-                        }.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        },
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(14.dp)
                     ) {
-                        Icon(Icons.Default.Folder, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(28.dp))
-                        Text(folder, Modifier.padding(start = 12.dp), color = CloudGalleryInk, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(28.dp))
+                            Text(folder, Modifier.padding(start = 12.dp), color = CloudGalleryInk, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
                 items(visibleEntries, key = { it.entryId }) { entry ->
