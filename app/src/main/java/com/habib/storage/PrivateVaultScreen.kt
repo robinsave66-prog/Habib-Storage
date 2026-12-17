@@ -867,7 +867,7 @@ fun VaultScreen() {
                 result.onSuccess { catalog = updated; message = successMessage; afterSave?.invoke() }
                     .onFailure { error = it.message ?: "Unable to save Vault changes." }
             } finally {
-                credential.fill('\\u0000')
+                credential.fill('\u0000')
                 busy = false
             }
         }
