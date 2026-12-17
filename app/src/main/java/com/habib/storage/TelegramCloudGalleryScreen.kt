@@ -153,8 +153,8 @@ internal fun TelegramCloudGalleryScreen(
 
     val entries = catalog?.snapshot?.entries.orEmpty()
     val normalizedSearch = search.trim().lowercase()
-    val photoEntries = entries.filter { it.mimeType.substringBefore(';').startsWith("image/", ignoreCase = true) }
-    val videoEntries = entries.filter { it.mimeType.substringBefore(';').startsWith("video/", ignoreCase = true) }
+    val photoEntries = entries.filter { isCloudPhotoEntry(it) }
+    val videoEntries = entries.filter { isCloudVideoEntry(it) }
     val categoryEntries = when (mediaCategory) {
         "Photos" -> photoEntries
         "Videos" -> videoEntries
@@ -882,6 +882,20 @@ private fun CloudGalleryFileRow(
             }
         }
     }
+}
+
+private fun isCloudPhotoEntry(entry: TelegramCloudCatalogEntry): Boolean {
+    val mimeType = entry.mimeType.substringBefore(";").trim()
+    if (mimeType.startsWith("image/", ignoreCase = true)) return true
+    val extension = entry.displayName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+    return extension in setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "tif", "tiff", "avif", "raw", "dng")
+}
+
+private fun isCloudVideoEntry(entry: TelegramCloudCatalogEntry): Boolean {
+    val mimeType = entry.mimeType.substringBefore(";").trim()
+    if (mimeType.startsWith("video/", ignoreCase = true)) return true
+    val extension = entry.displayName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+    return extension in setOf("mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "3gp", "mpeg", "mpg", "mts", "m2ts")
 }
 
 private fun formatCloudBytes(bytes: Long): String {
