@@ -854,14 +854,22 @@ fun VaultScreen() {
     fun persistCatalog(updated: VaultCatalog, successMessage: String, afterSave: (() -> Unit)? = null) {
         val credential = sessionPassphrase?.copyOf()
         if (credential == null) { error = "Unlock the Vault before changing files."; return }
+        // Capture the active namespace before launching asynchronous work. The user
+        // can switch/lock Vault sessions while this save is queued or running.
+        val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
         busy = true
         error = null
         scope.launch {
-            val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
-            val result = withContext(Dispatchers.IO) { runCatching { factory.saveCatalog(updated, credential, activeKind) } }
-            result.onSuccess { catalog = updated; message = successMessage; afterSave?.invoke() }
-                .onFailure { error = it.message ?: "Unable to save Vault changes." }
-            busy = false
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { factory.saveCatalog(updated, credential.copyOf(), activeKind) }
+                }
+                result.onSuccess { catalog = updated; message = successMessage; afterSave?.invoke() }
+                    .onFailure { error = it.message ?: "Unable to save Vault changes." }
+            } finally {
+                credential.fill('\\u0000')
+                busy = false
+            }
         }
     }
 
