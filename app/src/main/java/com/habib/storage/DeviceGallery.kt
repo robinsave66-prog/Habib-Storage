@@ -9,6 +9,8 @@ import android.provider.DocumentsContract
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.os.StatFs
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
@@ -1327,6 +1329,33 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
     } else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     readCollection(audio, false, true)
     return result.distinctBy { it.uri }.sortedByDescending { it.dateAdded }
+}
+
+internal data class DeviceStorageOverview(
+    val totalBytes: Long,
+    val usedBytes: Long,
+    val freeBytes: Long,
+    val photoBytes: Long,
+    val videoBytes: Long,
+    val audioBytes: Long,
+    val hasFullMediaAccess: Boolean
+)
+
+internal fun queryPhoneStorageOverview(context: Context): DeviceStorageOverview {
+    val storagePath = Environment.getExternalStorageDirectory().absolutePath
+    val stat = StatFs(storagePath)
+    val total = stat.totalBytes.coerceAtLeast(0L)
+    val free = stat.availableBytes.coerceIn(0L, total)
+    val media = if (hasGalleryAccess(context)) queryDeviceMedia(context) else emptyList()
+    return DeviceStorageOverview(
+        totalBytes = total,
+        usedBytes = (total - free).coerceAtLeast(0L),
+        freeBytes = free,
+        photoBytes = media.filter { !it.isVideo && !it.isAudio }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
+        videoBytes = media.filter { it.isVideo }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
+        audioBytes = media.filter { it.isAudio }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
+        hasFullMediaAccess = hasFullGalleryAccess(context)
+    )
 }
 
 private fun formatGallerySize(bytes: Long): String {
