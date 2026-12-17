@@ -1676,24 +1676,38 @@ fun VaultScreen() {
             }
 
         } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("${catalog!!.files.size} private file(s)", color = Color.White, fontWeight = FontWeight.Bold)
-                    Text("Encrypted and stored privately", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("${catalog!!.files.size} private file(s)", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Encrypted and stored privately", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = { showRecycleBin = !showRecycleBin; currentFolder = null },
+                        enabled = !busy
+                    ) {
+                        Text(if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})")
+                    }
+                    if (!showRecycleBin) {
+                        TextButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = { showCreateFolderDialog = true },
+                            enabled = !busy
+                        ) { Text("New folder") }
+                    }
                 }
-                TextButton(
-                    onClick = { showRecycleBin = !showRecycleBin; currentFolder = null },
-                    enabled = !busy
-                ) { Text(if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})", color = Color.White) }
-                if (!showRecycleBin) {
-                    TextButton(onClick = { showCreateFolderDialog = true }, enabled = !busy) { Text("New folder", color = Color.White) }
-                    if (sessionVaultKind == VaultKind.ORIGINAL) {
-                        TextButton(onClick = { recoveryBackupLauncher.launch(null) }, enabled = !busy) {
-                            Text(
-                                if (LocalVaultBackupConfiguration(context).isConfigured()) "Change Auto Backup Folder" else "Set Up Auto Backup",
-                                color = Color.White
-                            )
-                        }
+                if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL) {
+                    TextButton(
+                        onClick = { recoveryBackupLauncher.launch(null) },
+                        enabled = !busy
+                    ) {
+                        Text(
+                            if (LocalVaultBackupConfiguration(context).isConfigured()) "Change Auto Backup Folder" else "Set Up Auto Backup",
+                            color = Color.White
+                        )
                     }
                 }
             }
@@ -1736,11 +1750,8 @@ fun VaultScreen() {
                 if (catalog!!.recycleBin.isEmpty()) {
                     Text("Recycle Bin is empty.", color = Color.White.copy(alpha = .8f), modifier = Modifier.fillMaxWidth().padding(20.dp), textAlign = TextAlign.Center)
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 440.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(catalog!!.recycleBin.sortedByDescending { it.deletedAtEpochMillis }, key = { "recycle-${it.file.fileId}" }) { entry ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        catalog!!.recycleBin.sortedByDescending { it.deletedAtEpochMillis }.forEach { entry ->
                             Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                                     Text(entry.file.encryptedName, color = VaultInk, fontWeight = FontWeight.SemiBold)
@@ -1785,11 +1796,8 @@ fun VaultScreen() {
                             fontSize = 11.sp
                         )
                     } else {
-                        LazyColumn(
-                            modifier = Modifier.heightIn(max = 260.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(destinationSections, key = { "destination-${it.account.id}" }) { section ->
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            destinationSections.forEach { section ->
                                 VaultDestinationSectionCard(section) { accountId ->
                                     selectedCloudGalleryAccountId = accountId
                                 }
@@ -1806,11 +1814,8 @@ fun VaultScreen() {
                 val visibleRootFolders = (VaultCatalog.DEFAULT_FOLDERS + catalog!!.folders)
                     .distinct()
                     .filter { !it.contains('/') && it in catalog!!.folders }
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(visibleRootFolders, key = { it }) { folder ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    visibleRootFolders.forEach { folder ->
                         val count = catalog!!.files.count { file ->
                             file.encryptedFolder == folder ||
                                 (folder == "Pictures" && file.encryptedFolder == "Photos") ||
@@ -1837,46 +1842,40 @@ fun VaultScreen() {
                             }
                         }
                     }
-                    if (sessionVaultKind == VaultKind.ORIGINAL) {
-                        item(key = "fake-vault-settings") {
-                            FakeVaultSettingsSection(
-                                factory = factory,
-                                originalPassphrase = sessionPassphrase,
-                                enabled = !busy,
-                                onBusyChange = { busy = it },
-                                onMessage = { message = it },
-                                onError = { error = it }
-                            )
-                        }
-                    }
-                    if (sessionVaultKind == VaultKind.ORIGINAL) {
-                        item(key = "original-vault-password-settings") {
-                            OriginalVaultPasswordSection(
-                                factory = factory,
-                                currentPassphrase = sessionPassphrase,
-                                enabled = !busy,
-                                onBusyChange = { busy = it },
-                                onPasswordChanged = { updated ->
-                                    sessionPassphrase?.fill('\u0000')
-                                    sessionPassphrase = updated.copyOf()
-                                    runCatching {
-                                        val cloudCredential = VaultCloudBackupCredentialStore(context)
-                                        if (BackupSettingsRepository(context).getSettings().automaticBackupEnabled) {
-                                            cloudCredential.saveOriginalVaultPassword(updated.copyOf())
-                                            VaultCloudBackupScheduler.enqueue(context)
-                                        } else {
-                                            cloudCredential.clear()
-                                        }
-                                    }.onFailure {
-                                        error = "Vault password changed, but automatic cloud-backup credentials could not be refreshed: ${it.message ?: "Unknown error"}"
-                                    }
-                                    updated.fill('\u0000')
-                                },
-                                onMessage = { message = it },
-                                onError = { error = it }
-                            )
-                        }
-                    }
+                }
+                if (sessionVaultKind == VaultKind.ORIGINAL) {
+                    FakeVaultSettingsSection(
+                        factory = factory,
+                        originalPassphrase = sessionPassphrase,
+                        enabled = !busy,
+                        onBusyChange = { busy = it },
+                        onMessage = { message = it },
+                        onError = { error = it }
+                    )
+                    OriginalVaultPasswordSection(
+                        factory = factory,
+                        currentPassphrase = sessionPassphrase,
+                        enabled = !busy,
+                        onBusyChange = { busy = it },
+                        onPasswordChanged = { updated ->
+                            sessionPassphrase?.fill('\u0000')
+                            sessionPassphrase = updated.copyOf()
+                            runCatching {
+                                val cloudCredential = VaultCloudBackupCredentialStore(context)
+                                if (BackupSettingsRepository(context).getSettings().automaticBackupEnabled) {
+                                    cloudCredential.saveOriginalVaultPassword(updated.copyOf())
+                                    VaultCloudBackupScheduler.enqueue(context)
+                                } else {
+                                    cloudCredential.clear()
+                                }
+                            }.onFailure {
+                                error = "Vault password changed, but automatic cloud-backup credentials could not be refreshed: ${it.message ?: "Unknown error"}"
+                            }
+                            updated.fill('\u0000')
+                        },
+                        onMessage = { message = it },
+                        onError = { error = it }
+                    )
                 }
                 Text("Open a folder to browse, organize, or add files.", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
             } else {
