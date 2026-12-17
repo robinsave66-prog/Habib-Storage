@@ -337,45 +337,44 @@ class TdLibTelegramPersonalAccountClient(
 
         val candidates = mutableListOf<TelegramVaultChannelCandidate>()
         for (chatId in chatIds) {
-            val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
-            val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
-            if (!channelType.isChannel) continue
-            if (!isPrivateChannelForDiscovery(chatId)) continue
+            try {
+                val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
+                val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
+                if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) continue
 
-            // The manifest is updated after Vault uploads, but older versions may be
-            // buried beneath many file messages. Page backward through the complete
-            // channel history instead of silently limiting recovery to the newest 100.
-            var fromMessageId = 0L
-            var manifestMessage: TdApi.Message? = null
-            while (manifestMessage == null) {
-                val history = sendRequest(
-                    TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
-                ) as? TdApi.Messages ?: break
-                if (history.messages.isEmpty()) break
-
-                manifestMessage = history.messages.firstOrNull { message ->
-                    val content = message.content as? TdApi.MessageDocument
-                    content?.document?.fileName == TelegramVaultManifestLocator.OPAQUE_FILE_NAME
+                // The manifest may be buried beneath many file messages. Read history
+                // until the marker is found or Telegram reports the end of history.
+                var fromMessageId = 0L
+                var manifestMessage: TdApi.Message? = null
+                while (manifestMessage == null) {
+                    val history = sendRequest(
+                        TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
+                    ) as? TdApi.Messages ?: break
+                    if (history.messages.isEmpty()) break
+                    manifestMessage = history.messages.firstOrNull { message ->
+                        val content = message.content as? TdApi.MessageDocument
+                        content?.document?.fileName == TelegramVaultManifestLocator.OPAQUE_FILE_NAME
+                    }
+                    if (manifestMessage != null) break
+                    val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
+                    if (oldestMessageId <= 0L || oldestMessageId >= fromMessageId && fromMessageId != 0L) break
+                    fromMessageId = oldestMessageId
                 }
-                if (manifestMessage != null) break
-
-                // TDLib returns history newest-to-oldest. The smallest message ID is
-                // the oldest item in this page and becomes the next page cursor.
-                val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
-                if (oldestMessageId <= 0L || oldestMessageId >= fromMessageId && fromMessageId != 0L) {
-                    break // Defensive stop if TDLib does not advance the cursor.
-                }
-                fromMessageId = oldestMessageId
+                val foundManifest = manifestMessage ?: continue
+                val document = (foundManifest.content as TdApi.MessageDocument).document
+                if (document.document.size <= 0L) continue
+                candidates += TelegramVaultChannelCandidate(
+                    chatId = chatId,
+                    title = chat.title,
+                    manifestMessageId = foundManifest.id,
+                    encryptedManifestSizeBytes = document.document.size
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (!isSkippableChatAccessError(failure)) throw failure
+                // One inaccessible/deleted chat must not abort Vault recovery discovery.
             }
-            val foundManifest = manifestMessage ?: continue
-            val document = (foundManifest.content as TdApi.MessageDocument).document
-            if (document.document.size <= 0L) continue
-            candidates += TelegramVaultChannelCandidate(
-                chatId = chatId,
-                title = chat.title,
-                manifestMessageId = foundManifest.id,
-                encryptedManifestSizeBytes = document.document.size
-            )
         }
         return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
     }
@@ -405,37 +404,44 @@ class TdLibTelegramPersonalAccountClient(
 
         val candidates = mutableListOf<TelegramCloudPasswordVerifierCandidate>()
         for (chatId in chatIds) {
-            val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
-            val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
-            if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) continue
+            try {
+                val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
+                val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
+                if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) continue
 
-            var fromMessageId = 0L
-            var marker: TdApi.Message? = null
-            while (marker == null) {
-                val history = sendRequest(
-                    TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
-                ) as? TdApi.Messages ?: break
-                if (history.messages.isEmpty()) break
-                marker = history.messages.firstOrNull { message ->
-                    val document = (message.content as? TdApi.MessageDocument)?.document
-                    document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
+                var fromMessageId = 0L
+                var marker: TdApi.Message? = null
+                while (marker == null) {
+                    val history = sendRequest(
+                        TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
+                    ) as? TdApi.Messages ?: break
+                    if (history.messages.isEmpty()) break
+                    marker = history.messages.firstOrNull { message ->
+                        val document = (message.content as? TdApi.MessageDocument)?.document
+                        document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
+                    }
+                    if (marker != null) break
+                    val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
+                    if (oldestMessageId <= 0L ||
+                        (fromMessageId != 0L && oldestMessageId >= fromMessageId)) break
+                    fromMessageId = oldestMessageId
                 }
-                if (marker != null) break
-                val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
-                if (oldestMessageId <= 0L ||
-                    (fromMessageId != 0L && oldestMessageId >= fromMessageId)) break
-                fromMessageId = oldestMessageId
-            }
 
-            val found = marker ?: continue
-            val document = (found.content as TdApi.MessageDocument).document
-            if (document.document.size !in 1L..(128L * 1024L)) continue
-            candidates += TelegramCloudPasswordVerifierCandidate(
-                chatId = chatId,
-                title = chat.title,
-                verifierMessageId = found.id,
-                encryptedVerifierSizeBytes = document.document.size
-            )
+                val found = marker ?: continue
+                val document = (found.content as TdApi.MessageDocument).document
+                if (document.document.size !in 1L..(128L * 1024L)) continue
+                candidates += TelegramCloudPasswordVerifierCandidate(
+                    chatId = chatId,
+                    title = chat.title,
+                    verifierMessageId = found.id,
+                    encryptedVerifierSizeBytes = document.document.size
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (!isSkippableChatAccessError(failure)) throw failure
+                // Skip only an inaccessible/deleted chat; preserve network/session failures.
+            }
         }
         return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
     }
@@ -489,17 +495,31 @@ class TdLibTelegramPersonalAccountClient(
 
     /** Public channels are skipped; TDLib/network failures are not mistaken for that. */
     private suspend fun isPrivateChannelForDiscovery(chatId: Long): Boolean {
-        val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: return false
-        val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: return false
-        if (!channelType.isChannel) return false
-        val supergroup = sendRequest(TdApi.GetSupergroup(channelType.supergroupId)) as? TdApi.Supergroup
-            ?: error("Telegram could not verify a channel's privacy settings.")
-        val usernames = supergroup.usernames
-        return usernames == null || (
-            usernames.activeUsernames.isEmpty() &&
-                usernames.editableUsername.isBlank() &&
-                usernames.collectibleUsernames.isEmpty()
-            )
+        return try {
+            val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: return false
+            val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: return false
+            if (!channelType.isChannel) return false
+            val supergroup = sendRequest(TdApi.GetSupergroup(channelType.supergroupId)) as? TdApi.Supergroup
+                ?: error("Telegram could not verify a channel's privacy settings.")
+            val usernames = supergroup.usernames
+            usernames == null || (
+                usernames.activeUsernames.isEmpty() &&
+                    usernames.editableUsername.isBlank() &&
+                    usernames.collectibleUsernames.isEmpty()
+                )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (isSkippableChatAccessError(failure)) false else throw failure
+        }
+    }
+
+    private fun isSkippableChatAccessError(failure: Exception): Boolean {
+        val message = failure.message.orEmpty()
+        val code = Regex("""Telegram request failed \\((400|404)\\):""")
+            .find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (code == 404) return true
+        return code == 400 && message.contains("Can't access the chat", ignoreCase = true)
     }
 
     /** Revalidates a selected recovery candidate immediately before downloading it. */
