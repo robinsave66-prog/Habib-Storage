@@ -65,7 +65,7 @@ class VaultCatalogLegacyCompatibilityTest {
                 }
             } finally {
                 plaintext.fill(0)
-                password.fill('\\u0000')
+                password.fill('\u0000')
             }
 
             val restored = EncryptedVaultCatalogStore(file)
