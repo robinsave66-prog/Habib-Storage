@@ -1559,7 +1559,10 @@ fun VaultScreen() {
     Column(
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))
-        ).padding(18.dp)
+        ).padding(18.dp).then(
+            if (catalog != null && currentFolder == null) Modifier.verticalScroll(rememberScrollState())
+            else Modifier
+        )
     ) {
         if (selectedCloudGalleryAccountId == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1804,7 +1807,7 @@ fun VaultScreen() {
                     .distinct()
                     .filter { !it.contains('/') && it in catalog!!.folders }
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(visibleRootFolders, key = { it }) { folder ->
