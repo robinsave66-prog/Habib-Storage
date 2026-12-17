@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -185,8 +186,8 @@ internal fun TelegramCloudGalleryScreen(
             .padding(12.dp)
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) {
@@ -197,7 +198,7 @@ internal fun TelegramCloudGalleryScreen(
                     Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(30.dp))
                 }
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                    Text("Telegram Cloud Gallery", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = CloudGalleryInk)
+                    Text("Telegram Cloud Gallery", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = CloudGalleryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         if (accountId != null) "Browse encrypted files in this Telegram account"
                         else "Browse encrypted files in your Telegram accounts",
@@ -263,7 +264,7 @@ internal fun TelegramCloudGalleryScreen(
                                 selectionMode = false
                                 error = null
                             })
-                            Text(account.displayName, color = CloudGalleryInk, fontSize = 14.sp)
+                            Text(account.displayName, color = CloudGalleryInk, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -335,70 +336,94 @@ internal fun TelegramCloudGalleryScreen(
         }
 
         if (catalog != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (currentFolder.isNotEmpty() || recentOnly || mediaCategory != null) {
-                    IconButton(onClick = {
-                        when {
-                            recentOnly -> recentOnly = false
-                            currentFolder.isNotEmpty() -> currentFolder = currentFolder.substringBeforeLast('/', "")
-                            else -> mediaCategory = null
-                        }
-                    }) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(catalog?.accountName.orEmpty(), fontWeight = FontWeight.Bold, color = CloudGalleryInk)
-                    Text(
-                        when {
-                            recentOnly -> "Recent files"
-                            currentFolder.isNotBlank() -> currentFolder
-                            mediaCategory != null -> mediaCategory!!
-                            else -> "All files"
-                        },
-                        fontSize = 11.sp,
-                        color = CloudGalleryMuted
-                    )
-                }
-                TextButton(onClick = {
-                    selectionMode = !selectionMode
-                    selectedEntryIds = emptySet()
-                }) { Text(if (selectionMode) "Cancel" else "Select") }
-                if (selectionMode) {
-                    TextButton(onClick = { selectedEntryIds = selectedEntryIds + visibleEntries.map { it.entryId } }) {
-                        Text("Select visible")
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (currentFolder.isNotEmpty() || recentOnly || mediaCategory != null) {
+                        IconButton(onClick = {
+                            when {
+                                recentOnly -> recentOnly = false
+                                currentFolder.isNotEmpty() -> currentFolder = currentFolder.substringBeforeLast('/', "")
+                                else -> mediaCategory = null
+                            }
+                        }) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
                     }
-                    TextButton(
-                        enabled = selectedEntryIds.isNotEmpty(),
-                        onClick = { batchDeletePassword = ""; batchDeleteError = null; batchDeleteDialog = true }
-                    ) { Text("Delete (${selectedEntryIds.size})") }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            catalog?.accountName.orEmpty(),
+                            fontWeight = FontWeight.Bold,
+                            color = CloudGalleryInk,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            when {
+                                recentOnly -> "Recent files"
+                                currentFolder.isNotBlank() -> currentFolder
+                                mediaCategory != null -> mediaCategory!!
+                                else -> "All files"
+                            },
+                            fontSize = 11.sp,
+                            color = CloudGalleryMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = {
+                        previewSessionPassword?.fill('\u0000')
+                        previewSessionPassword = null
+                        catalog = null
+                        password = ""
+                        selectedEntryIds = emptySet()
+                        selectionMode = false
+                        error = "Enter your Cloud password again to securely refresh this account."
+                    }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh catalogue") }
                 }
-                TextButton(onClick = {
-                    recentOnly = !recentOnly
-                    currentFolder = ""
-                    mediaCategory = null
-                }) {
-                    Text(if (recentOnly) "Browse" else "Recent")
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    TextButton(onClick = {
+                        selectionMode = !selectionMode
+                        selectedEntryIds = emptySet()
+                    }) { Text(if (selectionMode) "Cancel" else "Select") }
+                    TextButton(onClick = {
+                        recentOnly = !recentOnly
+                        currentFolder = ""
+                        mediaCategory = null
+                    }) { Text(if (recentOnly) "Browse" else "Recent") }
+                    IconButton(onClick = { newestFirst = !newestFirst }) {
+                        Icon(Icons.Default.Sort, contentDescription = "Change sort order")
+                    }
                 }
-                IconButton(onClick = { newestFirst = !newestFirst }) {
-                    Icon(Icons.Default.Sort, contentDescription = "Change sort order")
+                if (selectionMode) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { selectedEntryIds = selectedEntryIds + visibleEntries.map { it.entryId } }) {
+                            Text("Select visible")
+                        }
+                        TextButton(
+                            enabled = selectedEntryIds.isNotEmpty(),
+                            onClick = { batchDeletePassword = ""; batchDeleteError = null; batchDeleteDialog = true }
+                        ) { Text("Delete (${selectedEntryIds.size})") }
+                    }
                 }
-                IconButton(onClick = {
-                    previewSessionPassword?.fill('\u0000')
-                    previewSessionPassword = null
-                    catalog = null
-                    password = ""
-                    selectedEntryIds = emptySet()
-                    selectionMode = false
-                    error = "Enter your Cloud password again to securely refresh this account."
-                }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh catalogue") }
             }
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it; recentOnly = false },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                label = { Text("Search cloud files and folders") },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                label = { Text("Search files") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true
             )
@@ -454,7 +479,7 @@ internal fun TelegramCloudGalleryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Default.Folder, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(28.dp))
-                            Text(folder, Modifier.padding(start = 12.dp), color = CloudGalleryInk, fontWeight = FontWeight.SemiBold)
+                            Text(folder, Modifier.padding(start = 12.dp), color = CloudGalleryInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -818,10 +843,19 @@ private fun CloudGalleryFileRow(
             if (selectionMode) {
                 Checkbox(checked = selected, onCheckedChange = onToggleSelection)
             } else {
-                Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(28.dp))
+                Icon(
+                    when {
+                        entry.mimeType.substringBefore(";").startsWith("image/", ignoreCase = true) -> Icons.Default.Image
+                        entry.mimeType.substringBefore(";").startsWith("video/", ignoreCase = true) -> Icons.Default.VideoLibrary
+                        else -> Icons.Default.InsertDriveFile
+                    },
+                    contentDescription = null,
+                    tint = CloudGalleryBlue,
+                    modifier = Modifier.size(28.dp)
+                )
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(entry.displayName, color = CloudGalleryInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(entry.displayName, color = CloudGalleryInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     "${entry.mimeType} • ${formatCloudBytes(entry.originalSizeBytes)} • ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.uploadedAtEpochMillis))}",
                     color = CloudGalleryMuted,
