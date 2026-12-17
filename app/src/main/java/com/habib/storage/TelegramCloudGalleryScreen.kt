@@ -1,6 +1,7 @@
 package com.habib.storage
 
 import androidx.compose.foundation.clickable
+import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -273,6 +274,23 @@ internal fun TelegramCloudGalleryScreen(
             }
 
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+            val diagnosticLog = File(context.noBackupFilesDir, "diagnostics.log")
+            if (diagnosticLog.isFile && diagnosticLog.length() > 0L) {
+                TextButton(onClick = {
+                    runCatching {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Habib Storage diagnostic log")
+                            putExtra(Intent.EXTRA_TEXT, diagnosticLog.readText().takeLast(512 * 1024))
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share diagnostic log"))
+                    }.onFailure { failure ->
+                        error = failure.message ?: "Could not open the diagnostic log sharing options."
+                    }
+                }) {
+                    Text("Share diagnostic log")
+                }
+            }
         }
 
         if (catalog != null) {
