@@ -405,15 +405,56 @@ internal fun TelegramCloudGalleryScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = {
-                        previewSessionPassword?.fill('\u0000')
-                        previewSessionPassword = null
-                        catalog = null
-                        password = ""
-                        selectedEntryIds = emptySet()
-                        selectionMode = false
-                        error = "Enter your Cloud password again to securely refresh this account."
-                    }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh catalogue") }
+                    IconButton(
+                        enabled = !busy,
+                        onClick = {
+                            val sessionSecret = previewSessionPassword
+                            if (sessionSecret == null) {
+                                error = "Your Cloud Gallery session has expired. Enter your Cloud password to unlock and refresh."
+                                catalog = null
+                                selectedEntryIds = emptySet()
+                                selectionMode = false
+                            } else {
+                                val refreshAccountId = selectedAccountId
+                                val secret = sessionSecret.copyOf()
+                                busy = true
+                                unlockProgress = "Refreshing Telegram Cloud catalogue…"
+                                error = null
+                                scope.launch {
+                                    try {
+                                        val refreshedCatalog = accessService.loadAccountSnapshot(
+                                            refreshAccountId,
+                                            secret,
+                                            onProgress = { stage -> unlockProgress = stage }
+                                        )
+                                        if (selectedAccountId == refreshAccountId) {
+                                            catalog = refreshedCatalog
+                                            val availableIds = refreshedCatalog.snapshot.entries.map { it.entryId }.toSet()
+                                            selectedEntryIds = selectedEntryIds.intersect(availableIds)
+                                        }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (failure: OutOfMemoryError) {
+                                        CloudGalleryCrashLog.record(context, "Cloud Gallery refresh ran out of memory", failure)
+                                        if (selectedAccountId == refreshAccountId) {
+                                            error = "Cloud Gallery ran out of available memory while refreshing. Close other apps and try again. Diagnostic log saved inside Habib Storage."
+                                        }
+                                    } catch (failure: Exception) {
+                                        if (selectedAccountId == refreshAccountId) {
+                                            error = failure.message ?: "Could not refresh this Telegram Cloud catalogue."
+                                        }
+                                    } finally {
+                                        secret.fill('\\u0000')
+                                        unlockProgress = null
+                                        busy = false
+                                    }
+                                }
+                            }
+                        }
+                    ) {
+                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Refresh, contentDescription = "Refresh catalogue")
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth(),
