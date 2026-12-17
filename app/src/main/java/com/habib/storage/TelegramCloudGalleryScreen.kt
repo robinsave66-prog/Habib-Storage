@@ -444,7 +444,7 @@ internal fun TelegramCloudGalleryScreen(
                                             error = failure.message ?: "Could not refresh this Telegram Cloud catalogue."
                                         }
                                     } finally {
-                                        secret.fill('\\u0000')
+                                        secret.fill('\u0000')
                                         unlockProgress = null
                                         busy = false
                                     }
