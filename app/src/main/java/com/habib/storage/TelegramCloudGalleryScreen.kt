@@ -775,7 +775,7 @@ private fun CloudGalleryCategoryCard(
                 modifier = Modifier.size(30.dp)
             )
             Text(title, color = CloudGalleryInk, fontWeight = FontWeight.SemiBold)
-            Text("$count items", color = CloudGalleryMuted, fontSize = 11.sp)
+            Text("$count items across folders", color = CloudGalleryMuted, fontSize = 11.sp)
         }
     }
 }
