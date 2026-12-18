@@ -3,6 +3,7 @@ package com.habib.storage.cloud
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.habib.storage.TelegramFileLimitPolicy
 import com.habib.storage.telegram.TelegramApiCredentials
 import com.habib.storage.telegram.TelegramSessionLocation
 import com.habib.storage.telegram.TelegramTdLibSessionRegistry
@@ -83,6 +84,7 @@ class TelegramCloudFileUploadService(context: Context) {
         sourceUri: Uri,
         selectedAccountIds: Set<String>,
         password: CharArray,
+        premiumAccountIds: Set<String> = emptySet(),
         onProgress: (String) -> Unit = {}
     ): List<TelegramCloudUploadResult> = withContext(Dispatchers.IO) {
         var encryptedSource: File? = null
@@ -156,6 +158,13 @@ class TelegramCloudFileUploadService(context: Context) {
             }
             check(encryptedSource!!.isFile && encryptedSource!!.length() > 0L) {
                 "The encrypted temporary copy could not be created."
+            }
+            val oversizedDestination = destinations.firstOrNull { account ->
+                originalSizeBytes > TelegramFileLimitPolicy.maximumBytes(account.id in premiumAccountIds)
+            }
+            require(oversizedDestination == null) {
+                val premium = oversizedDestination?.id in premiumAccountIds
+                "The selected file exceeds the ${if (premium) "4 GB Premium" else "2 GB standard"} per-file limit for ${oversizedDestination?.displayName ?: "a selected Telegram account"}. No destination was uploaded."
             }
 
             destinations.map { account ->
