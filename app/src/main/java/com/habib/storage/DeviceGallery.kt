@@ -425,23 +425,29 @@ internal fun DeviceGalleryScreen(
         }
     }
 
+    var mediaLoaded by remember(refreshKey, hasAccess) { mutableStateOf(false) }
+    var trashMediaLoaded by remember(refreshKey, hasAccess) { mutableStateOf(false) }
     val media by produceState(
         initialValue = emptyList<DeviceMediaItem>(),
         key1 = refreshKey,
         key2 = hasAccess
     ) {
+        mediaLoaded = false
         value = if (hasAccess) withContext(Dispatchers.IO) {
             queryDeviceMedia(context)
         } else emptyList()
+        mediaLoaded = true
     }
     val trashMedia by produceState(
         initialValue = emptyList<DeviceMediaItem>(),
         key1 = refreshKey,
         key2 = hasAccess
     ) {
+        trashMediaLoaded = false
         value = if (hasAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             withContext(Dispatchers.IO) { queryDeviceMedia(context, onlyTrashed = true) }
         } else emptyList()
+        trashMediaLoaded = true
     }
 
     Column(Modifier.fillMaxSize().background(Color(0xFFF5F7FC))) {
@@ -601,7 +607,7 @@ internal fun DeviceGalleryScreen(
                 }
             }
             if (selectionMode && (selectedTab != "Albums" || selectedAlbum != null)) {
-                val selectedImportUris = media
+                val selectedImportUris = selectionCandidates
                     .filter { it.mediaKey in selectedMediaKeys }
                     .map { it.uri }
                     .distinct()
@@ -683,7 +689,24 @@ internal fun DeviceGalleryScreen(
             when (selectedTab) {
                 "Photos", "Videos", "Audio" -> {
                     if (sortedVisibleMedia.isEmpty()) {
-                        GalleryEmptyState(if (selectedTab == "Photos") "No photos found on this device" else if (selectedTab == "Videos") "No videos found on this device" else "No audio files found on this device")
+                        if (!mediaLoaded) {
+                            GalleryLoadingState()
+                        } else {
+                            val emptyMessage = if (searchQuery.isNotBlank()) {
+                                when (selectedTab) {
+                                    "Photos" -> "No matching photos found"
+                                    "Videos" -> "No matching videos found"
+                                    else -> "No matching audio files found"
+                                }
+                            } else {
+                                when (selectedTab) {
+                                    "Photos" -> "No photos found on this device"
+                                    "Videos" -> "No videos found on this device"
+                                    else -> "No audio files found on this device"
+                                }
+                            }
+                            GalleryEmptyState(emptyMessage)
+                        }
                     } else {
                         DeviceMediaGrid(
                             media = sortedVisibleMedia,
@@ -714,6 +737,13 @@ internal fun DeviceGalleryScreen(
                             "__favorites__" -> favoriteMedia
                             "__recycle_bin__" -> filteredTrashMedia
                             else -> filteredMedia.filter { it.album == selectedAlbum }
+                        }.filter { item ->
+                            when (vaultImportTargetFolder?.substringBefore('/')) {
+                                "Pictures" -> !item.isVideo && !item.isAudio
+                                "Videos" -> item.isVideo
+                                "Audio" -> item.isAudio
+                                else -> true
+                            }
                         }
                         val sortedAlbumMedia = when (sortOrder) {
                             "Oldest" -> albumMedia.sortedBy { it.dateAdded }
@@ -753,11 +783,17 @@ internal fun DeviceGalleryScreen(
                                 }
                             }
                             if (sortedAlbumMedia.isEmpty()) {
-                                GalleryEmptyState(when (selectedAlbum) {
-                                    "__favorites__" -> "No favorite photos or videos yet"
-                                    "__recycle_bin__" -> "Recycle Bin is empty"
-                                    else -> "This album has no accessible media"
-                                })
+                                val albumLoading = if (selectedAlbum == "__recycle_bin__") !trashMediaLoaded else !mediaLoaded
+                                if (albumLoading) {
+                                    GalleryLoadingState()
+                                } else {
+                                    GalleryEmptyState(when {
+                                        searchQuery.isNotBlank() -> "No matching items found"
+                                        selectedAlbum == "__favorites__" -> "No favorite photos or videos yet"
+                                        selectedAlbum == "__recycle_bin__" -> "Recycle Bin is empty"
+                                        else -> "This album has no accessible media"
+                                    })
+                                }
                             } else {
                                 DeviceMediaGrid(
                                     media = sortedAlbumMedia,
@@ -858,23 +894,25 @@ internal fun DeviceGalleryScreen(
                                     }
                                 }
                             }
-                            item(key = "recycle-bin-virtual-folder") {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__recycle_bin__"; selectedMediaKeys = emptySet() },
-                                    shape = RoundedCornerShape(18.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF1E8)),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                                ) {
-                                    Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .88f)),
-                                            contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFD66A32), modifier = Modifier.size(27.dp))
-                                        }
-                                        Spacer(Modifier.width(11.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("${trashMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
-                                            Text("Restore or permanently delete", color = Color(0xFF5B6B82), fontSize = 9.sp, maxLines = 2)
+                            if (!vaultImportMode) {
+                                item(key = "recycle-bin-virtual-folder") {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__recycle_bin__"; selectedMediaKeys = emptySet() },
+                                        shape = RoundedCornerShape(18.dp),
+                                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF1E8)),
+                                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                                    ) {
+                                        Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .88f)),
+                                                contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFD66A32), modifier = Modifier.size(27.dp))
+                                            }
+                                            Spacer(Modifier.width(11.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("${trashMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
+                                                Text("Restore or permanently delete", color = Color(0xFF5B6B82), fontSize = 9.sp, maxLines = 2)
+                                            }
                                         }
                                     }
                                 }
@@ -1252,6 +1290,13 @@ private fun DeviceMediaGrid(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GalleryLoadingState() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = Color(0xFF0866E8))
     }
 }
 

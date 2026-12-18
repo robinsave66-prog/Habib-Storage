@@ -134,9 +134,10 @@ class MainActivity : FragmentActivity() {
         appUnlocked = AppLockRepository(this).isDisabledByUser()
         setContent {
             Box(Modifier.fillMaxSize()) {
-                // Keep the active navigation and media-preview composition alive while locked.
-                HabibStorageApp(isAppLocked = !appUnlocked, onAppLockDisabled = { appUnlocked = true })
-                if (!appUnlocked) {
+                if (appUnlocked) {
+                    HabibStorageApp(isAppLocked = false, onAppLockDisabled = { appUnlocked = true })
+                } else {
+                    // Dispose the previous screen and any open dialogs while App Lock is active.
                     BackHandler(enabled = true) { }
                     AppLockGate(onUnlocked = { appUnlocked = true })
                 }
@@ -1894,7 +1895,9 @@ private fun CrashReportSettingsSection() {
 private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var selectedEntry by remember(uri) { mutableStateOf<String?>(null) }
+    var entriesError by remember(uri) { mutableStateOf<String?>(null) }
     val entries by produceState<List<Pair<String, Boolean>>?>(initialValue = null, uri) {
+        entriesError = null
         value = withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val result = mutableListOf<Pair<String, Boolean>>()
@@ -1921,7 +1924,10 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
                     }
                 } ?: error("Cannot open ZIP archive")
                 result
-            }.getOrNull()
+            }.getOrElse { failure ->
+                entriesError = failure.message ?: failure.javaClass.simpleName
+                emptyList()
+            }
         }
     }
     val selectedBytes by produceState<ByteArray?>(initialValue = null, uri, selectedEntry) {
@@ -2010,14 +2016,16 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Color(0xFF8AB4FF))
             }
+        } else if (entriesError != null) {
+            Text("Unable to open ZIP archive: $entriesError", color = Color.White, modifier = Modifier.padding(16.dp))
         } else if (entries!!.isEmpty()) {
-            Text("Unable to read this ZIP archive. It may be empty, damaged, encrypted, or exceed the preview safety limits.",
-                color = Color.White, modifier = Modifier.padding(16.dp))
+            Text("This ZIP archive is empty.", color = Color.White, modifier = Modifier.padding(16.dp))
         } else {
             Text("Archive contents • " + entries!!.size + " entries", color = Color.White,
                 fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp))
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                items(entries!!, key = { it.first }) { item ->
+                items(entries!!.size, key = { index -> "$index:" + entries!![index].first }) { index ->
+                    val item = entries!![index]
                     Row(
                         Modifier.fillMaxWidth()
                             .then(if (item.second) Modifier else Modifier.clickable { selectedEntry = item.first })
@@ -2041,7 +2049,9 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
 @Composable
 private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
     var selected by remember(bytes) { mutableStateOf<String?>(null) }
+    var entriesError by remember(bytes) { mutableStateOf<String?>(null) }
     val entries by produceState<List<Pair<String, Boolean>>?>(initialValue = null, bytes) {
+        entriesError = null
         value = withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val found = mutableListOf<Pair<String, Boolean>>()
@@ -2066,7 +2076,10 @@ private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
                     }
                 }
                 found
-            }.getOrNull()
+            }.getOrElse { failure ->
+                entriesError = failure.message ?: failure.javaClass.simpleName
+                emptyList()
+            }
         }
     }
     val selectedBytes by produceState<ByteArray?>(initialValue = null, bytes, selected) {
@@ -2136,9 +2149,10 @@ private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Color(0xFF8AB4FF))
             }
+        } else if (entriesError != null) {
+            Text("Unable to open nested ZIP archive: $entriesError", color = Color.White, modifier = Modifier.padding(16.dp))
         } else if (entries!!.isEmpty()) {
-            Text("Unable to read this nested ZIP. It may be empty, damaged, encrypted, or exceed the preview safety limits.",
-                color = Color.White, modifier = Modifier.padding(16.dp))
+            Text("This nested ZIP archive is empty.", color = Color.White, modifier = Modifier.padding(16.dp))
         } else {
             Text("Nested archive • ${entries!!.size} entries", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp))
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
