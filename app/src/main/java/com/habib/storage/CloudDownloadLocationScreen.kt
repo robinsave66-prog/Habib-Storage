@@ -139,7 +139,7 @@ internal fun CloudDownloadLocationScreen() {
 
 
 private val DownloadInk = Color(0xFF17243A)
-private val DownloadMuted = Color(0xFF718096)
+private val DownloadMuted = Color(0xFF5B6B82)
 private val DownloadBlue = Color(0xFF0866E8)
 private val DownloadDeepBlue = Color(0xFF0645B5)
 
