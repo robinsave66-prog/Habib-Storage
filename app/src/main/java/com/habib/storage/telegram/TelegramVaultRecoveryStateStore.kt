@@ -110,6 +110,16 @@ class TelegramVaultRecoveryStateStore internal constructor(
         }
     }
 
+    @Synchronized
+    fun delete(accountId: String): Boolean {
+        validateAccountId(accountId)
+        val file = fileFor(accountId).canonicalFile
+        require(file.parentFile == directory.canonicalFile) {
+            "Telegram recovery state path escaped its private directory."
+        }
+        return !file.exists() || file.delete()
+    }
+
     private fun fileFor(accountId: String): File = File(directory, "$accountId.state")
 
     private fun validateAccountId(accountId: String) {
