@@ -573,7 +573,7 @@ private fun HomeScreen(navigate: (String) -> Unit) {
     val backupSettingsRepository = remember(context) { BackupSettingsRepository(context) }
     val backupDestinationRepository = remember(context) { BackupDestinationRepository(context) }
     var accounts by remember { mutableStateOf(emptyList<CloudAccount>()) }
-    var storageBytes by remember { mutableStateOf<Long?>(null) }
+    var phoneStorage by remember { mutableStateOf<DeviceStorageOverview?>(null) }
     var backupStatus by remember { mutableStateOf("Checking backup settings…") }
     var vaultStatus by remember { mutableStateOf("Checking Vault…") }
 
@@ -593,13 +593,13 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                 else -> "Automatic backup enabled"
             }
             val vaultReady = AndroidVaultImportServiceFactory(context).hasVault()
-            val appBytes = calculateAppDataBytes(context)
-            Triple(currentAccounts, status to vaultReady, appBytes)
+            val deviceStorage = queryPhoneStorageOverview(context)
+            Triple(currentAccounts, status to vaultReady, deviceStorage)
         }
         accounts = snapshot.first
         backupStatus = snapshot.second.first
         vaultStatus = if (snapshot.second.second) "Vault ready" else "Create Vault"
-        storageBytes = snapshot.third
+        phoneStorage = snapshot.third
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -620,27 +620,48 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                 }
                 Spacer(Modifier.height(22.dp))
                 Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                    Row(Modifier.fillMaxWidth().padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(84.dp).clip(CircleShape).background(Pale), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.CloudQueue, null, tint = Blue, modifier = Modifier.size(42.dp))
+                    Column(Modifier.fillMaxWidth().padding(17.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Smartphone, null, tint = Blue, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Phone Storage", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
-                        Spacer(Modifier.width(15.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Storage Overview", color = Muted, fontSize = 12.sp)
-                            Text(
-                                storageBytes?.let { "App data: ${formatFileSize(it)}" } ?: "Checking app storage…",
-                                color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold
+                        Spacer(Modifier.height(9.dp))
+                        val storage = phoneStorage
+                        if (storage == null) {
+                            Text("Checking phone storage…", color = Muted, fontSize = 12.sp)
+                        } else {
+                            Text("${formatFileSize(storage.usedBytes)} used of ${formatFileSize(storage.totalBytes)}",
+                                color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(7.dp))
+                            LinearProgressIndicator(
+                                progress = { storage.usedBytes.toFloat() / storage.totalBytes.coerceAtLeast(1L).toFloat() },
+                                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(8.dp)),
+                                color = Blue,
+                                trackColor = Pale
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Local app data on this phone. Cloud-provider quota is not currently available through the connected integrations.",
-                                color = Muted, fontSize = 11.sp
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Button(onClick = { navigate("Cloud Accounts") }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
-                                Text("Manage Accounts", fontSize = 11.sp)
-                                Spacer(Modifier.width(4.dp)); Icon(Icons.Default.ArrowForward, null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.height(6.dp))
+                            Text("${formatFileSize(storage.freeBytes)} available",
+                                color = Muted, fontSize = 11.sp)
+                            Spacer(Modifier.height(13.dp))
+                            Text("Media on this phone", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(5.dp))
+                            StorageCategoryRow("Photos", storage.photoBytes)
+                            StorageCategoryRow("Videos", storage.videoBytes)
+                            StorageCategoryRow("Audio", storage.audioBytes)
+                            if (!storage.hasFullMediaAccess) {
+                                Spacer(Modifier.height(5.dp))
+                                Text("Media totals may be incomplete. Open Gallery and allow full media access to include all items.",
+                                    color = Muted, fontSize = 10.sp)
                             }
+                        }
+                        Spacer(Modifier.height(9.dp))
+                        Text("Device storage figures are from Android. Media totals include items accessible to Habib Storage; cloud storage is not included.",
+                            color = Muted, fontSize = 10.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = { navigate("Cloud Accounts") }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                            Text("Manage Accounts", fontSize = 11.sp)
+                            Spacer(Modifier.width(4.dp)); Icon(Icons.Default.ArrowForward, null, modifier = Modifier.size(14.dp))
                         }
                     }
                 }
@@ -710,18 +731,11 @@ private fun HomeScreen(navigate: (String) -> Unit) {
     }
 }
 
-private fun calculateAppDataBytes(context: Context): Long {
-    val roots = listOfNotNull(
-        context.filesDir,
-        context.cacheDir,
-        context.noBackupFilesDir,
-        context.getExternalFilesDir(null)
-    ).distinctBy { it.absolutePath }
-    return roots.sumOf { root ->
-        runCatching {
-            if (root.isFile) root.length()
-            else root.walkTopDown().filter { it.isFile }.sumOf(File::length)
-        }.getOrDefault(0L)
+@Composable
+private fun StorageCategoryRow(label: String, bytes: Long) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = Muted, fontSize = 11.sp)
+        Text(formatFileSize(bytes), color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
