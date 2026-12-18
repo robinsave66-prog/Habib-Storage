@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -212,7 +213,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(account.displayName) },
+                title = { Text(account.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") } }
             )
         }
@@ -265,7 +266,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                     OutlinedButton(onClick = { perform { client.requestQrCodeAuthentication() } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Refresh QR code") }
                 }
                 TelegramAuthorizationState.WaitingForPassword -> {
-                    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Telegram 2-Step Verification password") }, singleLine = true,
+                    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("2-Step Verification password") }, singleLine = true,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = { TextButton(onClick = { showPassword = !showPassword }) { Text(if (showPassword) "Hide" else "Show") } })
                     Button(onClick = {
@@ -310,7 +311,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                         recoveryCandidates.forEach { candidate ->
                             Card(modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                    Text(candidate.title, fontWeight = FontWeight.SemiBold)
+                                    Text(candidate.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("Encrypted manifest: ${candidate.encryptedManifestSizeBytes} bytes", fontSize = 12.sp)
                                     Button(
                                         onClick = {
@@ -343,12 +344,13 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                 }
                 TelegramAuthorizationState.LoggingOut -> CircularProgressIndicator()
                 TelegramAuthorizationState.Closed -> Text("This session is closed. Return to Cloud Accounts and reopen this account to continue.")
-                is TelegramAuthorizationState.Failed -> Text(state.reason, color = Color(0xFFB3261E))
+                is TelegramAuthorizationState.Failed -> Unit
             }
 
             if (busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-            error?.let { Text(it, color = Color(0xFFB3261E), fontSize = 12.sp) }
-            (authState as? TelegramAuthorizationState.Failed)?.let { Text(it.reason, color = Color(0xFFB3261E), fontSize = 12.sp) }
+            (error ?: (authState as? TelegramAuthorizationState.Failed)?.reason)?.let {
+                Text(it, color = Color(0xFFB3261E), fontSize = 12.sp)
+            }
             Spacer(Modifier.height(18.dp))
             Text("Security: OTP and 2-Step Verification passwords are sent directly to TDLib and are not saved in account preferences. Never share login codes or passwords in chat.", color = Color.Gray, fontSize = 11.sp)
         }
