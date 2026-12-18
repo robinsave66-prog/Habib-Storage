@@ -438,11 +438,18 @@ internal fun DeviceGalleryScreen(
             if (vaultImportMode) {
                 TextButton(onClick = { onCancelVaultImport?.invoke() }) { Text("Cancel", color = Color(0xFF0866E8)) }
             }
-            Text(if (vaultImportMode) "Add from Gallery" else if (startInAlbums) "Folders" else "Gallery",
-                modifier = Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF17243A))
+            Text(
+                if (vaultImportMode) "Add from Gallery" else if (startInAlbums) "Folders" else "Gallery",
+                modifier = Modifier.weight(1f),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF17243A),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             if (vaultImportMode) {
                 if (onBrowseStorage != null) TextButton(onClick = onBrowseStorage) {
-                    Text("Browse files", color = Color(0xFF0866E8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Browse", color = Color(0xFF0866E8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             } else {
                 if (!startInAlbums) TextButton(onClick = {
@@ -705,7 +712,7 @@ internal fun DeviceGalleryScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 TextButton(onClick = { selectedAlbum = null }) {
-                                    Text("Back to Albums")
+                                    Text("← Albums", fontSize = 12.sp, maxLines = 1)
                                 }
                                 Text(
                                     when (selectedAlbum) {
@@ -728,7 +735,7 @@ internal fun DeviceGalleryScreen(
                                         }
                                     }
                                 ) {
-                                    Text("Sort: $sortOrder", color = Color(0xFF0866E8), fontSize = 11.sp)
+                                    Text("Sort", color = Color(0xFF0866E8), fontSize = 11.sp, maxLines = 1)
                                 }
                             }
                             if (sortedAlbumMedia.isEmpty()) {
@@ -762,11 +769,12 @@ internal fun DeviceGalleryScreen(
                         }
                     } else {
                         // MediaStore album groups are the folders this app can enumerate without broad storage access.
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                horizontal = 10.dp,
+                                vertical = 8.dp
+                            ),
                             verticalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
                             item(key = "favorites-virtual-folder") {
@@ -787,12 +795,10 @@ internal fun DeviceGalleryScreen(
                                             Text("${favoriteMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
                                             Text("Saved here without moving originals", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
                                         }
-                                        AsyncImage(model = favoriteMedia.firstOrNull()?.uri, contentDescription = null,
-                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
                                     }
                                 }
                             }
-                            gridItems(albums, key = { it.first }) { albumEntry ->
+                            items(albums, key = { it.first }) { albumEntry ->
                                 val albumName = albumEntry.first
                                 val albumItems = albumEntry.second
                                 val folderKey = albumName.lowercase()
@@ -835,8 +841,6 @@ internal fun DeviceGalleryScreen(
                                             Text(formatGallerySize(albumItems.sumOf { it.sizeBytes }).ifBlank { "Media folder" },
                                                 color = Color(0xFF718096), fontSize = 10.sp, maxLines = 1)
                                         }
-                                        AsyncImage(model = albumItems.firstOrNull()?.uri, contentDescription = null,
-                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
                                     }
                                 }
                             }
@@ -858,8 +862,6 @@ internal fun DeviceGalleryScreen(
                                             Text("${trashMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
                                             Text("Restore or permanently delete", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
                                         }
-                                        AsyncImage(model = trashMedia.firstOrNull()?.uri, contentDescription = null,
-                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
                                     }
                                 }
                             }
