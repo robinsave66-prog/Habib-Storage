@@ -12,6 +12,7 @@ import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.UUID
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -81,6 +82,7 @@ class TelegramCloudFileUploadService(context: Context) {
         var encryptedSource: File? = null
         var remoteVerifier: ByteArray? = null
         var originalSizeBytes = 0L
+        var sourceSha256 = ""
         try {
             require(password.size in 6..128) {
                 "Enter the Telegram Cloud Storage encryption password (at least 6 characters)."
@@ -130,7 +132,7 @@ class TelegramCloudFileUploadService(context: Context) {
             val input = resolver.openInputStream(sourceUri)
                 ?: error("Android could not open the selected source file.")
             input.use { source ->
-                val countedSource = CountingInputStream(source)
+                val countedSource = CountingInputStream(source, MessageDigest.getInstance("SHA-256"))
                 FileOutputStream(encryptedSource!!).use { output ->
                     val encryptionPassword = password.copyOf()
                     try {
@@ -141,6 +143,7 @@ class TelegramCloudFileUploadService(context: Context) {
                     output.fd.sync()
                 }
                 originalSizeBytes = countedSource.bytesRead
+                sourceSha256 = countedSource.sha256Hex()
             }
             check(originalSizeBytes > 0L) {
                 "Empty files cannot be added to Telegram Cloud Storage."
@@ -163,12 +166,11 @@ class TelegramCloudFileUploadService(context: Context) {
                     )
                     client.awaitReady()
 
-                    val channelId = channels.getChannelId(account.id) ?: client
-                        .createPrivateVaultChannel(
-                            title = "Habib Storage Cloud Storage",
-                            description = "Private Habib Storage encrypted cloud files. File contents and names are encrypted before upload."
-                        )
-                        .also { channels.saveChannelId(account.id, it) }
+                    val channelId = resolveExistingOrCreateCloudChannel(
+                        client = client,
+                        accountId = account.id,
+                        password = password.copyOf()
+                    )
 
                     val storedVerifier = client.loadOrCreateCloudPasswordVerifier(
                         channelId,
@@ -182,9 +184,24 @@ class TelegramCloudFileUploadService(context: Context) {
                         storedVerifier.fill(0)
                     }
 
+                    // A keyed content fingerprint becomes the stable opaque Telegram name.
+                    // It is deterministic per account/password, so retries reuse the same
+                    // remote document and successful mirror destinations are never duplicated.
+                    val opaqueName = cloudFingerprintFileName(account.id, sourceSha256, password)
+                    val existingSnapshot = catalogStore.loadSnapshot(
+                        client, channelId, account.id, password.copyOf()
+                    )
+                    if (existingSnapshot?.entries?.any { it.opaqueFileName == opaqueName } == true) {
+                        return@map TelegramCloudUploadResult(
+                            accountId = account.id,
+                            accountName = account.displayName,
+                            success = true,
+                            message = "This file is already present in this Telegram account. No duplicate was uploaded."
+                        )
+                    }
+
                     // TDLib consumes/renames its input file. Give each destination its own
                     // disposable copy so mirrored uploads remain independent.
-                    val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
                     val accountStagingFile = File(stagingDirectory, opaqueName)
                     destinationCopy = accountStagingFile
                     if (accountStagingFile.exists()) {
@@ -345,6 +362,95 @@ class TelegramCloudFileUploadService(context: Context) {
         }
     }
 
+    private suspend fun resolveExistingOrCreateCloudChannel(
+        client: com.habib.storage.telegram.TdLibTelegramPersonalAccountClient,
+        accountId: String,
+        password: CharArray
+    ): Long {
+        try {
+            channels.getChannelId(accountId)?.let { return it }
+            val candidates = client.discoverPrivateCloudPasswordVerifierChannels()
+            if (candidates.isEmpty()) {
+                return client.createPrivateVaultChannel(
+                    title = "Habib Storage Cloud Storage",
+                    description = "Private Habib Storage encrypted cloud files. File contents and names are encrypted before upload."
+                ).also { channels.saveChannelId(accountId, it) }
+            }
+
+            val matches = mutableListOf<Long>()
+            val verifierFile = File(appContext.cacheDir, "cloud-verifier-" + UUID.randomUUID() + ".tmp")
+            try {
+                candidates.forEach { candidate ->
+                    client.verifyPrivateCloudPasswordVerifierCandidate(candidate)
+                    val downloaded = client.downloadEncryptedDocument(
+                        candidate.chatId, candidate.verifierMessageId, verifierFile
+                    )
+                    check(downloaded == candidate.encryptedVerifierSizeBytes &&
+                        verifierFile.length() == candidate.encryptedVerifierSizeBytes) {
+                        "An existing Telegram Cloud password marker failed verification."
+                    }
+                    val verifier = verifierFile.readBytes()
+                    try {
+                        if (passwordManager.verifyRemoteVerifier(verifier, password.copyOf())) {
+                            matches += candidate.chatId
+                        }
+                    } finally {
+                        verifier.fill(0)
+                        verifierFile.delete()
+                    }
+                }
+            } finally {
+                verifierFile.delete()
+            }
+            check(matches.size == 1) {
+                if (matches.isEmpty()) {
+                    "An existing Habib Storage Cloud channel was found, but its password does not match. No new channel was created."
+                } else {
+                    "More than one Habib Storage Cloud channel matches this password. Resolve duplicate channels before uploading."
+                }
+            }
+            return matches.single().also { channels.saveChannelId(accountId, it) }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    /**
+     * Requeues interrupted encrypted transfers and publishes completed background uploads
+     * when the user opens/unlocks Cloud Gallery. Each catalogue job is isolated so one
+     * corrupt or unavailable item cannot prevent the remaining jobs from reconciling.
+     */
+    suspend fun resumePendingUploads(accountId: String, password: CharArray) = withContext(Dispatchers.IO) {
+        try {
+            val account = accountRepository.getAccounts().singleOrNull { it.id == accountId }
+                ?: error("The selected Telegram account is no longer available.")
+            require(account.provider == CloudProvider.TELEGRAM && account.enabled &&
+                account.connectionState == CloudConnectionState.CONNECTED) {
+                "Connect and enable the selected Telegram account before resuming uploads."
+            }
+            check(passwordManager.verify(password.copyOf())) {
+                "The entered password does not match the configured Telegram Cloud password."
+            }
+            uploadQueue.getAll().filter {
+                it.accountId == accountId && it.state in setOf(
+                    TelegramCloudUploadJobState.QUEUED,
+                    TelegramCloudUploadJobState.UPLOADING,
+                    TelegramCloudUploadJobState.FAILED
+                )
+            }.forEach { job ->
+                runCatching { TelegramCloudUploadScheduler.enqueue(appContext, job.jobId) }
+            }
+            val remoteVerifier = passwordManager.exportRemoteVerifier()
+            try {
+                reconcilePendingCatalogEntries(listOf(account), remoteVerifier, password.copyOf())
+            } finally {
+                remoteVerifier.fill(0)
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
     private suspend fun reconcilePendingCatalogEntries(
         accounts: List<CloudAccount>,
         remoteVerifier: ByteArray,
@@ -358,6 +464,7 @@ class TelegramCloudFileUploadService(context: Context) {
             it.state == TelegramCloudUploadJobState.CATALOG_PENDING && it.accountId in accountById
         }
         pending.forEach { job ->
+            try {
             val account = accountById[job.accountId] ?: error("Telegram account for pending catalogue entry is unavailable.")
             require(account.provider == CloudProvider.TELEGRAM && account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
                 "Reconnect ${account.displayName} to finish its pending Cloud catalogue sync."
@@ -402,25 +509,67 @@ class TelegramCloudFileUploadService(context: Context) {
             }
             uploadQueue.remove(job.jobId)
             catalogMetadataStore.delete(metadataPath, job.jobId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                // Keep this job pending with its encrypted staging/metadata intact.
+                runCatching {
+                    uploadQueue.save(job.copy(
+                        lastError = (failure.message ?: "Catalogue recovery failed.").take(240),
+                        updatedAtEpochMillis = System.currentTimeMillis()
+                    ))
+                }
+            }
         }
     }
 }
 
 
-private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
+private class CountingInputStream(
+    input: InputStream,
+    private val digest: MessageDigest
+) : FilterInputStream(input) {
     var bytesRead: Long = 0L
         private set
 
     override fun read(): Int {
         val value = super.read()
-        if (value >= 0) bytesRead += 1L
+        if (value >= 0) {
+            bytesRead += 1L
+            digest.update(value.toByte())
+        }
         return value
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         val count = super.read(buffer, offset, length)
-        if (count > 0) bytesRead += count.toLong()
+        if (count > 0) {
+            bytesRead += count.toLong()
+            digest.update(buffer, offset, count)
+        }
         return count
+    }
+
+    fun sha256Hex(): String = digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+private fun cloudFingerprintFileName(
+    accountId: String,
+    contentSha256: String,
+    password: CharArray
+): String {
+    require(contentSha256.matches(Regex("^[a-f0-9]{64}$")))
+    val passwordBytes = password.concatToString().toByteArray(Charsets.UTF_8)
+    try {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(passwordBytes)
+        digest.update(0)
+        digest.update(accountId.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(contentSha256.toByteArray(Charsets.US_ASCII))
+        return digest.digest().joinToString("") { "%02x".format(it) } + ".hsv"
+    } finally {
+        passwordBytes.fill(0)
     }
 }
 

@@ -115,7 +115,11 @@ class TelegramVaultUploadProvider(
 
         val channelId = channels.getChannelId(account.id) ?: runBlocking(Dispatchers.IO) {
             client.awaitReady()
-            client.createPrivateVaultChannel()
+            val existing = client.discoverPrivateVaultManifestChannels()
+            check(existing.size <= 1) {
+                "More than one Telegram Vault channel was found. Recover the correct Vault with its password before uploading."
+            }
+            existing.singleOrNull()?.chatId ?: client.createPrivateVaultChannel()
         }.also { channels.saveChannelId(account.id, it) }
 
         val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
