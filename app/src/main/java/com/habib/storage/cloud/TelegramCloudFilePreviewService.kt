@@ -36,13 +36,14 @@ class TelegramCloudFilePreviewService(context: Context) {
         accountId: String,
         entry: TelegramCloudCatalogEntry,
         password: CharArray,
+        allowLargeFiles: Boolean = false,
         onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
         var encryptedFile: File? = null
         var plaintextFile: File? = null
         try {
             require(accountId.isNotBlank()) { "Select a Telegram account." }
-            require(entry.originalSizeBytes in 1L..MAX_PREVIEW_BYTES) {
+            require(entry.originalSizeBytes > 0L && (allowLargeFiles || entry.originalSizeBytes <= MAX_PREVIEW_BYTES)) {
                 "This file is too large for secure in-app preview. Use Save to Phone instead."
             }
             val account = accounts.getAccounts().singleOrNull { it.id == accountId }
