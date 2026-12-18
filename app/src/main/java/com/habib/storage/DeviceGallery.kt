@@ -332,30 +332,34 @@ internal fun DeviceGalleryScreen(
         pendingDeleteConfirmationTargets = emptyList()
         pendingDeleteConfirmationAction = null
         if (targets.isNotEmpty() && action != null) {
-            runCatching {
-                pendingTrashTargets = targets
-                pendingTrashAction = action
-                val pending = if (action == "trash") {
-                    MediaStore.createTrashRequest(
-                        context.contentResolver,
-                        targets.map { it.uri }.distinct(),
-                        true
-                    )
-                } else {
-                    MediaStore.createDeleteRequest(
-                        context.contentResolver,
-                        targets.map { it.uri }.distinct()
-                    )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    pendingTrashTargets = targets
+                    pendingTrashAction = action
+                    val pending = if (action == "trash") {
+                        MediaStore.createTrashRequest(
+                            context.contentResolver,
+                            targets.map { it.uri }.distinct(),
+                            true
+                        )
+                    } else {
+                        MediaStore.createDeleteRequest(
+                            context.contentResolver,
+                            targets.map { it.uri }.distinct()
+                        )
+                    }
+                    trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                }.onFailure {
+                    pendingTrashTargets = emptyList()
+                    pendingTrashAction = null
+                    galleryActionMessage = if (action == "trash") {
+                        "Could not move files to Recycle Bin: ${it.message ?: "Unknown error"}. No files were deleted."
+                    } else {
+                        "Could not request permanent deletion: ${it.message ?: "Unknown error"}"
+                    }
                 }
-                trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
-            }.onFailure {
-                pendingTrashTargets = emptyList()
-                pendingTrashAction = null
-                galleryActionMessage = if (action == "trash") {
-                    "Could not move files to Recycle Bin: ${it.message ?: "Unknown error"}. No files were deleted."
-                } else {
-                    "Could not request permanent deletion: ${it.message ?: "Unknown error"}"
-                }
+            } else {
+                galleryActionMessage = "This Gallery action requires Android 11 or newer. Your files remain unchanged."
             }
         }
     }
