@@ -60,6 +60,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import com.habib.storage.cloud.CloudDownloadExportService
+import com.habib.storage.cloud.CloudDownloadLocationRepository
 import com.habib.storage.cloud.CloudConnectionState
 import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
@@ -90,6 +92,8 @@ internal fun TelegramCloudGalleryScreen(
     val repository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     val accessService = remember(context) { TelegramCloudCatalogAccessService(context) }
     val previewService = remember(context) { TelegramCloudFilePreviewService(context) }
+    val downloadLocationRepository = remember(context) { CloudDownloadLocationRepository(context) }
+    val downloadExportService = remember(context) { CloudDownloadExportService(context) }
     var accounts by remember { mutableStateOf(repository.getAccounts()) }
     val connectedAccounts = accounts.filter {
         it.provider == CloudProvider.TELEGRAM &&
@@ -114,6 +118,8 @@ internal fun TelegramCloudGalleryScreen(
     var previewPassword by remember { mutableStateOf("") }
     var previewBusy by remember { mutableStateOf(false) }
     var previewDownloadPercent by remember { mutableStateOf<Int?>(null) }
+    var previewOperationLabel by remember { mutableStateOf("Downloading encrypted file") }
+    var previewSuccess by remember { mutableStateOf<String?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
     var previewDisplayName by remember { mutableStateOf("") }
@@ -151,6 +157,8 @@ internal fun TelegramCloudGalleryScreen(
     val startPreview: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
         previewBusy = true
         previewDownloadPercent = null
+        previewOperationLabel = "Downloading for preview"
+        previewSuccess = null
         previewError = null
         scope.launch {
             try {
@@ -167,6 +175,52 @@ internal fun TelegramCloudGalleryScreen(
             } catch (failure: Exception) {
                 previewError = failure.message ?: "Could not securely preview this Cloud file."
             } finally {
+                secret.fill('\u0000')
+                previewBusy = false
+            }
+        }
+    }
+
+    val startSaveToPhone: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
+        previewBusy = true
+        previewDownloadPercent = null
+        previewOperationLabel = "Saving to phone"
+        previewSuccess = null
+        previewError = null
+        scope.launch {
+            var plaintextFile: File? = null
+            try {
+                val location = downloadLocationRepository.getLocation()
+                    ?: error("Choose a Download Folder in Settings > Cloud Download Location before saving files.")
+                plaintextFile = previewService.downloadForPreview(
+                    accountId = selectedAccountId,
+                    entry = entry,
+                    password = secret,
+                    allowLargeFiles = true
+                ) { downloaded, total ->
+                    withContext(Dispatchers.Main.immediate) {
+                        previewDownloadPercent = if (total > 0L) {
+                            ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
+                        } else null
+                    }
+                }
+                withContext(Dispatchers.IO) {
+                    downloadExportService.export(
+                        treeUri = location.treeUri,
+                        source = plaintextFile!!.inputStream(),
+                        displayName = entry.displayName,
+                        mimeType = entry.mimeType,
+                        expectedSizeBytes = entry.originalSizeBytes
+                    )
+                }
+                previewDownloadPercent = 100
+                previewSuccess = "Saved ${entry.displayName} to ${location.displayName}. The encrypted Telegram Cloud original was not changed."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                previewError = failure.message ?: "Could not securely save this Cloud file to your phone."
+            } finally {
+                plaintextFile?.delete()
                 secret.fill('\u0000')
                 previewBusy = false
             }
@@ -756,31 +810,45 @@ internal fun TelegramCloudGalleryScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             Text(
-                                previewDownloadPercent?.let { "Downloading encrypted file: $it%" }
+                                previewDownloadPercent?.let { "$previewOperationLabel: $it%" }
                                     ?: "Preparing secure download…",
                                 fontSize = 12.sp,
                                 color = CloudGalleryMuted
                             )
                         }
                     }
+                    previewSuccess?.let { Text(it, color = Color(0xFF16834A), fontSize = 12.sp) }
                     previewError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
-                TextButton(
-                    enabled = !previewBusy && (sessionSecret != null || previewPassword.isNotBlank()),
-                    onClick = {
-                        if (sessionSecret != null) {
-                            startPreview(selected, sessionSecret.copyOf())
-                        } else {
-                            val secret = previewPassword.toCharArray()
-                            previewPassword = ""
-                            startPreview(selected, secret)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        enabled = !previewBusy && (sessionSecret != null || previewPassword.isNotBlank()),
+                        onClick = {
+                            if (sessionSecret != null) {
+                                startPreview(selected, sessionSecret.copyOf())
+                            } else {
+                                val secret = previewPassword.toCharArray()
+                                previewPassword = ""
+                                startPreview(selected, secret)
+                            }
                         }
+                    ) {
+                        if (previewBusy && previewOperationLabel == "Downloading for preview") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Text("Preview")
                     }
-                ) {
-                    if (previewBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    else Text(if (sessionSecret != null) "Retry Preview" else "Preview")
+                    TextButton(
+                        enabled = !previewBusy && (sessionSecret != null || previewPassword.isNotBlank()),
+                        onClick = {
+                            val secret = sessionSecret?.copyOf() ?: previewPassword.toCharArray()
+                            previewPassword = ""
+                            startSaveToPhone(selected, secret)
+                        }
+                    ) {
+                        if (previewBusy && previewOperationLabel == "Saving to phone") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Text("Save to Phone")
+                    }
                 }
             },
             dismissButton = {
