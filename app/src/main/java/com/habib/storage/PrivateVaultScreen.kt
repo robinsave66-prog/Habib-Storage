@@ -93,7 +93,8 @@ import kotlinx.coroutines.withContext
 
 private val VaultBlue = Color(0xFF0866E8)
 private val VaultInk = Color(0xFF17243A)
-private val VaultMuted = Color(0xFF718096)
+private val VaultMuted = Color(0xFF5B6B82)
+private val VaultMutedIcon = Color(0xFF718096)
 
 // Avoid several large encrypted images being decrypted at once while the user scrolls.
 private val vaultThumbnailSemaphore = Semaphore(permits = 2)
@@ -2339,7 +2340,7 @@ private fun VaultDestinationSectionCard(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Photo, null, tint = VaultMuted, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Photo, null, tint = VaultMutedIcon, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 file.encryptedName,
