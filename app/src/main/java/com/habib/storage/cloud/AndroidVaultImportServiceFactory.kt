@@ -230,10 +230,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
         newFakePassphrase: CharArray
     ) = fakePasswordManager.recover(originalPassphrase, newFakePassphrase)
 
-    fun hasFakeVaultRecovery(): Boolean {
-        fakePasswordManager.recoverInterruptedMigration()
-        return File(privateRoot(), FAKE_RECOVERY_FILE).isFile
-    }
+    fun hasFakeVaultRecovery(): Boolean =
+        File(privateRoot(), FAKE_RECOVERY_FILE).isFile
 
     fun saveCatalog(
         catalog: VaultCatalog,
@@ -894,10 +892,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
 
     fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile
 
-    fun hasFakeVault(): Boolean {
-        fakePasswordManager.recoverInterruptedMigration()
-        return File(privateRoot(), catalogFileName(VaultKind.FAKE)).isFile
-    }
+    fun hasFakeVault(): Boolean =
+        File(privateRoot(), catalogFileName(VaultKind.FAKE)).isFile
 
     private fun catalogFileName(kind: VaultKind): String =
         if (kind == VaultKind.ORIGINAL) CATALOG_FILE else FAKE_CATALOG_FILE

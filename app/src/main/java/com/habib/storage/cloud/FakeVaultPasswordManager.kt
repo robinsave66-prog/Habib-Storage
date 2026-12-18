@@ -34,8 +34,10 @@ internal class FakeVaultPasswordManager(
     private val catalogFile get() = File(root, FAKE_CATALOG)
     private val stagedDir get() = File(root, FAKE_STAGED)
     private val recoveryFile get() = File(root, RECOVERY_FILE)
+    @Volatile private var migrationRecoveryChecked = false
 
-    fun recoverInterruptedMigration() {
+    fun recoverInterruptedMigration() = synchronized(MigrationLock) {
+        if (migrationRecoveryChecked) return@synchronized
         val transactions = root.listFiles().orEmpty().filter {
             it.isDirectory && it.name.startsWith(".$MIGRATION_PREFIX")
         }
@@ -50,7 +52,8 @@ internal class FakeVaultPasswordManager(
             oldCatalog.delete()
             oldRecovery.delete()
             transactions.forEach(::deleteTree)
-            return
+            migrationRecoveryChecked = true
+            return@synchronized
         }
         if (oldStaged.exists()) {
             if (stagedDir.exists()) deleteTree(stagedDir)
@@ -68,9 +71,10 @@ internal class FakeVaultPasswordManager(
             recoveryFile.delete()
         }
         transactions.forEach(::deleteTree)
+        migrationRecoveryChecked = true
     }
 
-    fun create(originalPassword: CharArray, fakePassword: CharArray) {
+    fun create(originalPassword: CharArray, fakePassword: CharArray) = synchronized(MigrationLock) {
         try {
             recoverInterruptedMigration()
             requireDifferent(originalPassword, fakePassword)
@@ -96,13 +100,13 @@ internal class FakeVaultPasswordManager(
         originalPassword: CharArray,
         currentFakePassword: CharArray,
         newFakePassword: CharArray
-    ) = rotate(originalPassword, currentFakePassword, newFakePassword)
+    ) = synchronized(MigrationLock) { rotate(originalPassword, currentFakePassword, newFakePassword) }
 
     /** Recover without the old Fake Vault password, using its Original-password envelope. */
     fun recover(
         originalPassword: CharArray,
         newFakePassword: CharArray
-    ) {
+    ) = synchronized(MigrationLock) {
         var recovered: CharArray? = null
         try {
             recoverInterruptedMigration()
@@ -401,6 +405,7 @@ internal class FakeVaultPasswordManager(
     }
 
     companion object {
+        private val MigrationLock = Any()
         private const val ORIGINAL_CATALOG = "catalog.enc"
         private const val FAKE_CATALOG = "decoy_catalog.enc"
         private const val FAKE_STAGED = "decoy_staged"
