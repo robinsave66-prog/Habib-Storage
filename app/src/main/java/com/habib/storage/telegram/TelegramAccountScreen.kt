@@ -178,6 +178,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                 }
             }
             TelegramAuthorizationState.LoggingOut, TelegramAuthorizationState.WaitingForPhoneNumber -> {
+                identityVerified = false
                 val latest = repository.getAccounts().firstOrNull { it.id == accountId }
                 if (latest != null && latest.connectionState == CloudConnectionState.CONNECTED) {
                     repository.saveAccount(latest.copy(connectionState = CloudConnectionState.DISCONNECTED, connectedAtEpochMillis = null))
