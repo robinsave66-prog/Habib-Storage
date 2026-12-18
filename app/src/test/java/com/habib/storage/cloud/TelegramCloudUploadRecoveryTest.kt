@@ -11,12 +11,10 @@ class TelegramCloudUploadRecoveryTest {
     @Test
     fun contentFingerprintIsStableForTheSameAccountPasswordAndFile() {
         val first = cloudFingerprintFileName(
-            "account-01",
             "a".repeat(64),
             "cloud-password".toCharArray()
         )
         val retry = cloudFingerprintFileName(
-            "account-01",
             "a".repeat(64),
             "cloud-password".toCharArray()
         )
@@ -27,14 +25,13 @@ class TelegramCloudUploadRecoveryTest {
     }
 
     @Test
-    fun contentFingerprintIsScopedToAccountPasswordAndContent() {
+    fun contentFingerprintIsScopedToPasswordAndContent() {
         val original = cloudFingerprintFileName(
-            "account-01",
             "a".repeat(64),
             "cloud-password".toCharArray()
         )
         assertNotEquals(original, cloudFingerprintFileName(
-            "account-02", "a".repeat(64), "cloud-password".toCharArray()
+            "a".repeat(64), "cloud-password".toCharArray()
         ))
         assertNotEquals(original, cloudFingerprintFileName(
             "account-01", "a".repeat(64), "different-password".toCharArray()

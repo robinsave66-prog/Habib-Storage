@@ -187,7 +187,7 @@ class TelegramCloudFileUploadService(context: Context) {
                     // A keyed content fingerprint becomes the stable opaque Telegram name.
                     // It is deterministic per account/password, so retries reuse the same
                     // remote document and successful mirror destinations are never duplicated.
-                    val opaqueName = cloudFingerprintFileName(account.id, sourceSha256, password)
+                    val opaqueName = cloudFingerprintFileName(sourceSha256, password)
                     val existingSnapshot = catalogStore.loadSnapshot(
                         client, channelId, account.id, password.copyOf()
                     )
@@ -554,7 +554,6 @@ private class CountingInputStream(
 }
 
 internal fun cloudFingerprintFileName(
-    accountId: String,
     contentSha256: String,
     password: CharArray
 ): String {
@@ -563,8 +562,6 @@ internal fun cloudFingerprintFileName(
     try {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(passwordBytes)
-        digest.update(0)
-        digest.update(accountId.toByteArray(Charsets.UTF_8))
         digest.update(0)
         digest.update(contentSha256.toByteArray(Charsets.US_ASCII))
         return digest.digest().joinToString("") { "%02x".format(it) } + ".hsv"
