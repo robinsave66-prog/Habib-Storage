@@ -315,7 +315,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                                     Text(candidate.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("Encrypted manifest: ${candidate.encryptedManifestSizeBytes} bytes", fontSize = 12.sp)
                                     Text(
-                                        if (candidate.manifestDateEpochSeconds > 0L) "Backup date: ${java.text.SimpleDateFormat(\"dd MMM yyyy, HH:mm\", java.util.Locale.getDefault()).format(java.util.Date(candidate.manifestDateEpochSeconds * 1000L))}" else "Backup date: Not available",
+                                        if (candidate.manifestDateEpochSeconds > 0L) "Backup date: ${java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(candidate.manifestDateEpochSeconds * 1000L))}" else "Backup date: Not available",
                                         fontSize = 12.sp
                                     )
                                     Button(
@@ -351,7 +351,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Selected backup: ${candidate.title}", fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (candidate.manifestDateEpochSeconds > 0L) "Backup date: ${java.text.SimpleDateFormat(\"dd MMM yyyy, HH:mm\", java.util.Locale.getDefault()).format(java.util.Date(candidate.manifestDateEpochSeconds * 1000L))}" else "Backup date: Not available",
+                        if (candidate.manifestDateEpochSeconds > 0L) "Backup date: ${java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(candidate.manifestDateEpochSeconds * 1000L))}" else "Backup date: Not available",
                         fontSize = 12.sp
                     )
                     Text("Warning: verify the name and date carefully. Choosing the wrong backup can restore a different Vault snapshot. An existing non-empty local Original Vault is protected and will not be overwritten; restore will be blocked instead.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
