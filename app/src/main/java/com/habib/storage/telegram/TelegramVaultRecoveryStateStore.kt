@@ -57,7 +57,8 @@ class TelegramVaultRecoveryStateStore internal constructor(
                             chatId = item.getLong("chatId"),
                             title = item.optString("title", "Private Telegram Vault backup"),
                             manifestMessageId = item.getLong("messageId"),
-                            encryptedManifestSizeBytes = item.getLong("size")
+                            encryptedManifestSizeBytes = item.getLong("size"),
+                            manifestDateEpochSeconds = item.optLong("manifestDateEpochSeconds", 0L)
                         )
                     )
                 }
@@ -82,6 +83,7 @@ class TelegramVaultRecoveryStateStore internal constructor(
                             .put("title", candidate.title)
                             .put("messageId", candidate.manifestMessageId)
                             .put("size", candidate.encryptedManifestSizeBytes)
+                            .put("manifestDateEpochSeconds", candidate.manifestDateEpochSeconds)
                     )
                 }
             })

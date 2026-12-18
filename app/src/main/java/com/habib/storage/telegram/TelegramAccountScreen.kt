@@ -79,6 +79,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     var qrStatusMessage by remember(accountId) { mutableStateOf<String?>(null) }
     var recoveryCandidates by remember(accountId) { mutableStateOf<List<TelegramVaultChannelCandidate>>(emptyList()) }
     var recoveryPassword by remember(accountId) { mutableStateOf("") }
+    var pendingRestoreCandidate by remember(accountId) { mutableStateOf<TelegramVaultChannelCandidate?>(null) }
     var recoveryMessage by remember(accountId) { mutableStateOf<String?>(null) }
     var recoverySearchComplete by remember(accountId) { mutableStateOf(false) }
     var recoverySearchInProgress by remember(accountId) { mutableStateOf(false) }
@@ -313,25 +314,12 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                                     Text(candidate.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("Encrypted manifest: ${candidate.encryptedManifestSizeBytes} bytes", fontSize = 12.sp)
+                                    Text(
+                                        if (candidate.manifestDateEpochSeconds > 0L) "Backup date: ${java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(candidate.manifestDateEpochSeconds * 1000L))}" else "Backup date: Not available",
+                                        fontSize = 12.sp
+                                    )
                                     Button(
-                                        onClick = {
-                                            val secret = recoveryPassword.toCharArray()
-                                            recoveryPassword = ""
-                                            perform {
-                                                withContext(Dispatchers.IO) {
-                                                    AndroidVaultImportServiceFactory(context)
-                                                        .restoreTelegramVaultManifest(accountId, candidate, secret)
-                                                }
-                                                withContext(Dispatchers.IO) {
-                                                    recoveryStateStore.save(
-                                                        accountId,
-                                                        TelegramVaultRecoveryState(searchComplete = true, candidates = emptyList())
-                                                    )
-                                                }
-                                                recoveryCandidates = emptyList()
-                                                recoveryMessage = "Vault recovery completed. Return to Habib Storage and unlock the restored Vault."
-                                            }
-                                        },
+                                        onClick = { pendingRestoreCandidate = candidate },
                                         enabled = !busy && recoveryPassword.length >= 8,
                                         modifier = Modifier.fillMaxWidth()
                                     ) { Text("Restore This Vault") }
@@ -354,6 +342,41 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
             Spacer(Modifier.height(18.dp))
             Text("Security: OTP and 2-Step Verification passwords are sent directly to TDLib and are not saved in account preferences. Never share login codes or passwords in chat.", color = Color.Gray, fontSize = 11.sp)
         }
+    }
+    pendingRestoreCandidate?.let { candidate ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) pendingRestoreCandidate = null },
+            title = { Text("Confirm Vault Restore") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Selected backup: ${candidate.title}", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (candidate.manifestDateEpochSeconds > 0L) "Backup date: ${java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(candidate.manifestDateEpochSeconds * 1000L))}" else "Backup date: Not available",
+                        fontSize = 12.sp
+                    )
+                    Text("Warning: verify the name and date carefully. Choosing the wrong backup can restore a different Vault snapshot. An existing non-empty local Original Vault is protected and will not be overwritten; restore will be blocked instead.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && recoveryPassword.length >= 8, onClick = {
+                    val secret = recoveryPassword.toCharArray()
+                    perform {
+                        withContext(Dispatchers.IO) {
+                            AndroidVaultImportServiceFactory(context).restoreTelegramVaultManifest(accountId, candidate, secret)
+                        }
+                        withContext(Dispatchers.IO) {
+                            recoveryStateStore.save(accountId, TelegramVaultRecoveryState(searchComplete = true, candidates = emptyList()))
+                        }
+                        recoveryCandidates = emptyList()
+                        recoveryPassword = ""
+                        pendingRestoreCandidate = null
+                        recoveryMessage = "Vault recovery completed. Return to Habib Storage and unlock the restored Vault."
+                    }
+                }) { Text(if (busy) "Restoring…" else "Confirm Restore") }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { pendingRestoreCandidate = null }) { Text("Cancel") } }
+        )
     }
 }
 

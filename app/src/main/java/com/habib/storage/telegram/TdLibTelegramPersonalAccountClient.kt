@@ -372,7 +372,8 @@ class TdLibTelegramPersonalAccountClient(
                     chatId = chatId,
                     title = chat.title,
                     manifestMessageId = foundManifest.id,
-                    encryptedManifestSizeBytes = document.document.size
+                    encryptedManifestSizeBytes = document.document.size,
+                    manifestDateEpochSeconds = foundManifest.date.toLong()
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled

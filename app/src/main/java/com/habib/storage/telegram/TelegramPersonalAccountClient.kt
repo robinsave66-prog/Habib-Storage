@@ -65,7 +65,8 @@ data class TelegramVaultChannelCandidate(
     val chatId: Long,
     val title: String,
     val manifestMessageId: Long,
-    val encryptedManifestSizeBytes: Long
+    val encryptedManifestSizeBytes: Long,
+    val manifestDateEpochSeconds: Long = 0L
 )
 
 /** Stable opaque Telegram document name for the encrypted Cloud password verifier. */
