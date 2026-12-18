@@ -12,9 +12,14 @@ Habib Storage is an Android application for organizing device media and managing
 - In-app media preview and video playback controls.
 - Backup settings for the currently implemented Private Vault backup workflow.
 
+## People and app export boundaries
+
+- People & Faces uses on-device ML Kit face detection for user-selected photos. It supports user-assigned local group labels; it does not automatically recognize or match the same person across different photos.
+- Installed App Backup exports user-selected installed APKs and version metadata into a ZIP that can be added to the Vault Apps folder. It cannot read another app's private sandbox. User-exported data from individual apps can be added separately through the Vault file picker.
+
 ## Provider support
 
-Telegram personal accounts are the currently implemented cloud upload destination. Google Drive, Dropbox, and OneDrive account entries are not yet full OAuth-backed storage integrations. Do not treat their connection labels or storage values as proof of a connected provider or available quota.
+Telegram personal accounts are the currently implemented cloud upload destination. The account's Standard/Premium file-size plan is selected by the user in Upload Manager because Premium status is not currently verified through the app's TDLib account abstraction. Google Drive, Dropbox, and OneDrive account entries are not yet full OAuth-backed storage integrations. Do not treat their connection labels or storage values as proof of a connected provider or available quota.
 
 Telegram does not expose a general account storage-quota value through the app's current integration. The app must not invent used/free capacity. Per-file upload limits are enforced separately from any total account quota.
 
@@ -33,6 +38,7 @@ The GitHub Actions workflow:
 3. Runs Android Lint.
 4. Validates release R8 shrinking.
 5. Builds and publishes a debug APK artifact.
+6. Runs an app-entry screenshot smoke test on two emulator display profiles and uploads the captures.
 
 Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
