@@ -502,7 +502,7 @@ internal fun DeviceGalleryScreen(
             OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(52.dp),
                 singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = Color(0xFF17243A)),
-                placeholder = { Text(if (startInAlbums) "Search folders" else "Search photos, videos, audio and albums") })
+                placeholder = { Text(if (startInAlbums) "Search folders" else "Search media and albums") })
         }
 
         if (!hasAccess) {
@@ -783,7 +783,7 @@ internal fun DeviceGalleryScreen(
                                         }
                                         Spacer(Modifier.width(11.dp))
                                         Column(Modifier.weight(1f)) {
-                                            Text("Favorites", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            Text("Favorites", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text("${favoriteMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
                                             Text("Saved here without moving originals", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
                                         }
@@ -854,7 +854,7 @@ internal fun DeviceGalleryScreen(
                                         }
                                         Spacer(Modifier.width(11.dp))
                                         Column(Modifier.weight(1f)) {
-                                            Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text("${trashMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
                                             Text("Restore or permanently delete", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
                                         }
