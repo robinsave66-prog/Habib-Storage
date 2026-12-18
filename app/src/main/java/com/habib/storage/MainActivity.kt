@@ -617,7 +617,7 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(color = Color.White, shape = RoundedCornerShape(14.dp)) {
-                            Icon(Icons.Default.Cloud, null, tint = Blue, modifier = Modifier.size(56.dp).padding(12.dp))
+                            Icon(Icons.Default.Cloud, null, tint = Blue, modifier = Modifier.size(36.dp).padding(8.dp))
                         }
                         Spacer(Modifier.width(11.dp))
                         Column {
