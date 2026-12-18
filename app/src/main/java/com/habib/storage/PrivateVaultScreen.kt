@@ -1960,6 +1960,7 @@ fun VaultScreen() {
                             file = file, factory = factory, sessionPassphrase = sessionPassphrase,
                             vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL,
                             cachedThumbnail = thumbnailCache[file.fileId],
+                            actionsEnabled = !busy,
                             canDownload = sessionVaultKind == VaultKind.ORIGINAL &&
                                 file.localEncryptedObjectId.isNullOrBlank() &&
                                 file.destinations.any { copy ->
@@ -2024,7 +2025,7 @@ fun VaultScreen() {
                 showEmptyRecycleBinConfirmation = false
                 message = null
                 error = null
-            }) { Text("Lock Vault", color = Color.White) }
+            }, enabled = !busy) { Text("Lock Vault", color = Color.White) }
         }
 
         if (showCreateFolderDialog && catalog != null) {
@@ -2365,6 +2366,7 @@ private fun VaultFileRow(
     vaultKind: VaultKind,
     cachedThumbnail: java.io.File?,
     canDownload: Boolean,
+    actionsEnabled: Boolean,
     onThumbnailReady: (java.io.File) -> Unit,
     onPreview: () -> Unit,
     onMove: () -> Unit,
@@ -2409,7 +2411,7 @@ private fun VaultFileRow(
         }
     }
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onPreview),
+        modifier = Modifier.fillMaxWidth().clickable(enabled = actionsEnabled, onClick = onPreview),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(14.dp)
     ) {
@@ -2446,17 +2448,19 @@ private fun VaultFileRow(
                 ) {
                     TextButton(
                         onClick = onMove,
+                        enabled = actionsEnabled,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
                         Text("Move", fontSize = 12.sp, maxLines = 1)
                     }
                     TextButton(
                         onClick = onCopy,
+                        enabled = actionsEnabled,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
                         Text("Copy", fontSize = 12.sp, maxLines = 1)
                     }
-                    IconButton(onClick = { showFileActionsMenu = true }) {
+                    IconButton(onClick = { showFileActionsMenu = true }, enabled = actionsEnabled) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = "More file actions",
@@ -2469,15 +2473,18 @@ private fun VaultFileRow(
                     ) {
                         DropdownMenuItem(
                             text = { Text("Move") },
-                            onClick = { showFileActionsMenu = false; onMove() }
+                            onClick = { showFileActionsMenu = false; onMove() },
+                            enabled = actionsEnabled
                         )
                         DropdownMenuItem(
                             text = { Text("Copy") },
-                            onClick = { showFileActionsMenu = false; onCopy() }
+                            onClick = { showFileActionsMenu = false; onCopy() },
+                            enabled = actionsEnabled
                         )
                         DropdownMenuItem(
                             text = { Text("To Gallery") },
-                            onClick = { showFileActionsMenu = false; onMoveToGallery() }
+                            onClick = { showFileActionsMenu = false; onMoveToGallery() },
+                            enabled = actionsEnabled
                         )
                         if (vaultKind == VaultKind.ORIGINAL && file.localEncryptedObjectId != null) {
                             DropdownMenuItem(
@@ -2493,7 +2500,8 @@ private fun VaultFileRow(
                         }
                         DropdownMenuItem(
                             text = { Text("Rename") },
-                            onClick = { showFileActionsMenu = false; onRename() }
+                            onClick = { showFileActionsMenu = false; onRename() },
+                            enabled = actionsEnabled
                         )
                         DropdownMenuItem(
                             text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
