@@ -113,9 +113,17 @@ private data class DeviceMediaItem(
     val dateAdded: Long,
     val isVideo: Boolean,
     val isAudio: Boolean = false,
-    val isTrashed: Boolean = false
+    val isTrashed: Boolean = false,
+    val durationMs: Long? = null
 ) {
     val mediaKey: String get() = "${if (isVideo) "video" else if (isAudio) "audio" else "image"}-$id"
+}
+
+private fun formatGalleryDuration(durationMs: Long): String {
+    val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "%d:%02d".format(java.util.Locale.ROOT, minutes, seconds)
 }
 
 @Composable
@@ -1150,7 +1158,7 @@ private fun DeviceMediaGrid(
                             imageLoader = videoImageLoader, contentDescription = item.name,
                             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         Icon(Icons.Default.VideoLibrary, "Video", tint = Color.White,
-                            modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
+                            modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                                 .background(Color(0x99000000), RoundedCornerShape(20.dp)).padding(4.dp))
                     } else if (item.isAudio) {
                         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
@@ -1162,6 +1170,30 @@ private fun DeviceMediaGrid(
                     } else {
                         AsyncImage(model = item.uri, contentDescription = item.name,
                             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .background(Color(0xCC101010))
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            item.name,
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (item.isVideo && (item.durationMs ?: 0L) > 0L) {
+                            Text(
+                                formatGalleryDuration(item.durationMs!!),
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
+                        }
                     }
                     if (selectionMode) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(24.dp)
                         .clip(CircleShape).background(if (selected) Color(0xFF0866E8) else Color(0x99000000)),
@@ -1269,6 +1301,7 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
             add(MediaStore.MediaColumns.SIZE)
             add(MediaStore.MediaColumns.DATE_ADDED)
             add(if (isAudio) MediaStore.Audio.Media.ALBUM else MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+            if (isVideo) add(MediaStore.Video.Media.DURATION)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.IS_TRASHED)
         }.toTypedArray()
         try {
@@ -1293,6 +1326,7 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
                 val sizeIndex = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
                 val dateIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
                 val albumIndex = cursor.getColumnIndex(if (isAudio) MediaStore.Audio.Media.ALBUM else MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                val durationIndex = if (isVideo) cursor.getColumnIndex(MediaStore.Video.Media.DURATION) else -1
                 val trashedIndex = cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idIndex)
@@ -1305,7 +1339,9 @@ private fun queryDeviceMedia(context: Context, onlyTrashed: Boolean = false): Li
                         dateAdded = if (dateIndex >= 0) cursor.getLong(dateIndex) else 0L,
                         isVideo = isVideo,
                         isAudio = isAudio,
-                        isTrashed = trashedIndex >= 0 && cursor.getInt(trashedIndex) != 0
+                        isTrashed = trashedIndex >= 0 && cursor.getInt(trashedIndex) != 0,
+                        durationMs = if (durationIndex >= 0 && !cursor.isNull(durationIndex))
+                            cursor.getLong(durationIndex).takeIf { it > 0L } else null
                     )
                 }
             }

@@ -56,6 +56,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -287,7 +288,7 @@ fun SharedMediaPreviewDialog(
                         }
                         if (controlsVisible) {
                             Row(
-                                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                                Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(end = 56.dp)
                                     .background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -323,7 +324,7 @@ fun SharedMediaPreviewDialog(
                             }
                             Column(
                                 // Keep playback controls above the shared bottom action bar.
-                                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 112.dp)
+                                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 160.dp)
                                     .background(Color(0xCC101010)).padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Slider(
@@ -625,13 +626,20 @@ fun SharedMediaPreviewDialog(
                     .background(Color(0x99000000), RoundedCornerShape(24.dp)), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White) }
                 }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    footerText?.let {
-                        Text(it, color = Color.White.copy(alpha = .7f), fontSize = 10.sp,
-                            modifier = Modifier.padding(bottom = 4.dp))
+                if (!isAudio) {
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF0000000))))
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.Start
+                    ) {
+                        footerText?.let {
+                            Text(it, color = Color.White.copy(alpha = .7f), fontSize = 10.sp,
+                                modifier = Modifier.padding(bottom = 4.dp))
+                        }
+                        Text(displayName, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(displayName, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                     if (isInRecycleBin) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
@@ -747,7 +755,6 @@ fun SharedMediaPreviewDialog(
             }
         }
     }
-}
 
 private fun formatVideoTime(milliseconds: Int): String {
     val totalSeconds = milliseconds.coerceAtLeast(0) / 1000
