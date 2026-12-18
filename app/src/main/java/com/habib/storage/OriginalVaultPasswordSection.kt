@@ -40,6 +40,8 @@ internal fun OriginalVaultPasswordSection(
 ) {
     val scope = rememberCoroutineScope()
     var showDialog by remember { mutableStateOf(false) }
+    var currentPassword by remember { mutableStateOf("") }
+    var showCurrentPassword by remember { mutableStateOf(false) }
     var next by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
     var showNextPassword by remember { mutableStateOf(false) }
@@ -61,20 +63,21 @@ internal fun OriginalVaultPasswordSection(
 
     if (showDialog) {
         AlertDialog(
-            onDismissRequest = { if (enabled) { showDialog = false; next = ""; confirmation = "" } },
+            onDismissRequest = { if (enabled) { showDialog = false; currentPassword = ""; next = ""; confirmation = "" } },
             title = { Text("Change Vault Password") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("The current unlocked Vault password will be verified automatically. Do not close the app while encrypted files are being migrated.")
+                    Text("Enter your current Vault password to authorize this change. Do not close the app while encrypted files are being migrated.")
+                    OutlinedTextField(value = currentPassword, onValueChange = { currentPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Current Vault password") }, singleLine = true, visualTransformation = if (showCurrentPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showCurrentPassword) { showCurrentPassword = it } })
                     OutlinedTextField(value = next, onValueChange = { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("New Vault password") }, singleLine = true, visualTransformation = if (showNextPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showNextPassword) { showNextPassword = it } })
                     OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm new password") }, singleLine = true, visualTransformation = if (showConfirmationPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showConfirmationPassword) { showConfirmationPassword = it } })
                     Text("At least 6 characters. Fake Vault data stays separate; its Original-password recovery envelope is re-wrapped. Password change is refused if cloud replicas or pending uploads exist.", fontSize = 11.sp)
                 }
             },
             confirmButton = {
-                TextButton(enabled = enabled && next.length in 6..128 && next == confirmation && currentPassphrase != null,
+                TextButton(enabled = enabled && currentPassword.length in 6..128 && next.length in 6..128 && next == confirmation && currentPassphrase != null,
                     onClick = {
-                        val oldCredential = currentPassphrase?.copyOf() ?: return@TextButton
+                        val oldCredential = currentPassword.toCharArray()
                         val newCredentialForSession = next.toCharArray()
                         val newCredentialForMigration = next.toCharArray()
                         onBusyChange(true)
@@ -95,12 +98,12 @@ internal fun OriginalVaultPasswordSection(
                                 onError(it.message ?: "Original Vault password could not be changed. Existing data was retained.")
                             }
                             showDialog = false
-                            next = ""; confirmation = ""
+                            currentPassword = ""; next = ""; confirmation = ""
                         }
                     }) { Text("Change") }
             },
             dismissButton = {
-                TextButton(enabled = enabled, onClick = { showDialog = false; next = ""; confirmation = "" }) { Text("Cancel") }
+                TextButton(enabled = enabled, onClick = { showDialog = false; currentPassword = ""; next = ""; confirmation = "" }) { Text("Cancel") }
             }
         )
     }
