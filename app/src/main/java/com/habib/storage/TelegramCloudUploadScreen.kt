@@ -647,6 +647,7 @@ internal fun TelegramCloudUploadScreen(
                     val credential = password
                     scope.launch {
                         val collected = mutableListOf<TelegramCloudUploadResult>()
+                        val successfullyUploadedUris = mutableSetOf<Uri>()
                         var failure: String? = null
                         try {
                             progress = "Verifying Cloud Storage password…"
@@ -668,6 +669,9 @@ internal fun TelegramCloudUploadScreen(
                                         }
                                     )
                                         collected += fileResults
+                                        if (fileResults.isNotEmpty() && fileResults.all { it.success }) {
+                                            successfullyUploadedUris += file.uri
+                                        }
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
                                     } catch (error: Exception) {
@@ -681,6 +685,9 @@ internal fun TelegramCloudUploadScreen(
                             password = ""
                             progress = null
                             uploading = false
+                        }
+                        if (successfullyUploadedUris.isNotEmpty()) {
+                            selectedFiles = selectedFiles.filterNot { it.uri in successfullyUploadedUris }
                         }
                         results = collected
                         message = failure ?: if (collected.isNotEmpty() && collected.all { it.success }) {

@@ -1589,6 +1589,33 @@ fun VaultScreen() {
             Spacer(Modifier.height(18.dp))
         }
 
+        if (busy || message != null || error != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF173B70)),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (busy) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = Color(0xFFFFC928),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Working in Private Vault…", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    message?.let { Text(it, color = Color(0xFFB7F7D0), fontSize = 12.sp) }
+                    error?.let { Text(it, color = Color(0xFFFFB4AB), fontSize = 12.sp) }
+                }
+            }
+        }
+
         if (selectedCloudGalleryAccountId != null && sessionVaultKind == VaultKind.ORIGINAL) {
             TelegramCloudGalleryScreen(
                 accountId = selectedCloudGalleryAccountId,
@@ -2257,19 +2284,6 @@ fun VaultScreen() {
             )
         }
 
-        if (busy) {
-            Spacer(Modifier.height(12.dp))
-            LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xFFFFC928))
-            Text("Encrypting and saving privately…", color = Color.White, fontSize = 12.sp)
-        }
-        message?.let {
-            Spacer(Modifier.height(10.dp))
-            Text(it, color = Color(0xFFB7F7D0), fontSize = 12.sp)
-        }
-        error?.let {
-            Spacer(Modifier.height(10.dp))
-            Text(it, color = Color(0xFFFFB4AB), fontSize = 12.sp)
-        }
     }
 
     if (showVaultGalleryPicker) {

@@ -472,7 +472,12 @@ internal fun DeviceGalleryScreen(
                     Text("Browse", color = Color(0xFF0866E8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             } else {
-                if (!startInAlbums) TextButton(onClick = {
+                if (startInAlbums && selectionMode) {
+                    TextButton(onClick = {
+                        selectionMode = false
+                        selectedMediaKeys = emptySet()
+                    }) { Text("Done", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold) }
+                } else if (!startInAlbums) TextButton(onClick = {
                     selectionMode = !selectionMode
                     if (!selectionMode) selectedMediaKeys = emptySet()
                 }) { Text(if (selectionMode) "Done" else "Select", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold) }
@@ -491,7 +496,15 @@ internal fun DeviceGalleryScreen(
                 if (selectedAlbum != "__recycle_bin__") TextButton(onClick = {
                     sortOrder = when (sortOrder) { "Newest" -> "Oldest"; "Oldest" -> "Name"; else -> "Newest" }
                     showGalleryMore = false
-                }) { Text("Sort: $sortOrder") }
+                }) {
+                    Text(
+                        "Sort: " + when (sortOrder) {
+                            "Newest" -> "Newest first"
+                            "Oldest" -> "Oldest first"
+                            else -> "Name A-Z"
+                        }
+                    )
+                }
             }
         }
         if (startInAlbums) {
@@ -779,7 +792,16 @@ internal fun DeviceGalleryScreen(
                                         }
                                     }
                                 ) {
-                                    Text("Sort", color = Color(0xFF0866E8), fontSize = 11.sp, maxLines = 1)
+                                    Text(
+                                        when (sortOrder) {
+                                            "Newest" -> "Newest first"
+                                            "Oldest" -> "Oldest first"
+                                            else -> "Name A-Z"
+                                        },
+                                        color = Color(0xFF0866E8),
+                                        fontSize = 11.sp,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                             if (sortedAlbumMedia.isEmpty()) {
@@ -842,8 +864,8 @@ internal fun DeviceGalleryScreen(
                                         Spacer(Modifier.width(11.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text("Favorites", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("${favoriteMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
-                                            Text("Saved here without moving originals", color = Color(0xFF5B6B82), fontSize = 9.sp, maxLines = 2)
+                                            Text("${favoriteMedia.size} items", color = Color(0xFF536176), fontSize = 11.sp)
+                                            Text("Saved here without moving originals", color = Color(0xFF5B6B82), fontSize = 11.sp, maxLines = 2)
                                         }
                                     }
                                 }
