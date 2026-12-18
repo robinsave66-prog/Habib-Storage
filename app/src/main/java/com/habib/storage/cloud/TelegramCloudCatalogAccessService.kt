@@ -127,7 +127,10 @@ class TelegramCloudCatalogAccessService(context: Context) {
             }
 
             val selected = matching.single()
-            onProgress("Cloud password verified. Loading encrypted file catalogue…")
+            onProgress("Cloud password verified. Recovering pending uploads and loading encrypted file catalogue…")
+            TelegramCloudFileUploadService(appContext).resumePendingUploads(
+                account.id, password.copyOf()
+            )
             runCatching { channelCache.save(account.id, selected.chatId, password.copyOf()) }
             val loadResult = catalogStore.loadSnapshotWithStatus(
                 client = client,
