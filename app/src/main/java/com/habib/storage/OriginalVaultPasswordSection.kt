@@ -63,8 +63,8 @@ internal fun OriginalVaultPasswordSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("The current unlocked Vault password will be verified automatically. Do not close the app while encrypted files are being migrated.")
-                    OutlinedTextField(value = next, onValueChange = { next = it }, label = { Text("New Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = next, onValueChange = { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("New Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                     Text("At least 6 characters. Fake Vault data stays separate; its Original-password recovery envelope is re-wrapped. Password change is refused if cloud replicas or pending uploads exist.", fontSize = 11.sp)
                 }
             },
