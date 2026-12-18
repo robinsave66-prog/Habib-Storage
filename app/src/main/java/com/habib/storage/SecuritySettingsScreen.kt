@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -55,7 +58,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Security & Privacy", fontWeight = FontWeight.Bold, fontSize = 21.sp)
         Text("App Lock protects entry to Habib Storage. Private Vault uses a separate password and never uses fingerprint unlock.", fontSize = 12.sp)
         Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(14.dp)) {
@@ -123,7 +126,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                 Text("Change the Original Vault password from inside the unlocked Original Vault. Fake Vault password has its own separate settings.", fontSize = 11.sp)
             }
         }
-        message?.let { Text(it, fontSize = 12.sp) }
+        message?.let { Text(it, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis) }
     }
 
     if (showChangeDialog) {
