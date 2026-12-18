@@ -65,6 +65,17 @@ class AndroidKeystoreTelegramDatabaseKeyProvider(
         }
     }
 
+    fun removeKey(accountId: String): Boolean {
+        validateAccountId(accountId)
+        return synchronized(lockFor(accountId)) {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val alias = keyAlias(accountId)
+            if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
+            val file = wrappedKeyFile(accountId)
+            !file.exists() || file.delete()
+        }
+    }
+
     private fun generateWrappingKey(alias: String): SecretKey {
         val generator = KeyGenerator.getInstance("AES", ANDROID_KEYSTORE)
         generator.init(
