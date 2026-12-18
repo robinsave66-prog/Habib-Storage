@@ -1570,12 +1570,12 @@ fun VaultScreen() {
     Column(
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))
-        ).padding(18.dp).then(
+        ).padding(if (catalog != null) 16.dp else 18.dp).then(
             if (catalog != null && currentFolder == null && selectedCloudGalleryAccountId == null) Modifier.verticalScroll(rememberScrollState())
             else Modifier
         )
     ) {
-        if (selectedCloudGalleryAccountId == null) {
+        if (selectedCloudGalleryAccountId == null && catalog == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
                 Spacer(Modifier.width(10.dp))
