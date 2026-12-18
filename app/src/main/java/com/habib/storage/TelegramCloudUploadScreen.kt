@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -314,7 +315,7 @@ internal fun TelegramCloudUploadScreen(
                                 onClick = { selectedFiles = selectedFiles.filterIndexed { i, _ -> i != index } },
                                 enabled = !uploading
                             ) {
-                                Icon(Icons.Default.DeleteOutline, "Remove file", tint = UploadMuted)
+                                Icon(Icons.Default.DeleteOutline, "Remove file", tint = UploadMutedIcon)
                             }
                         }
                     }
@@ -527,7 +528,7 @@ internal fun TelegramCloudUploadScreen(
                         )
                         Spacer(Modifier.size(8.dp))
                         SelectionContainer {
-                            Text(setup.recoveryCode, color = UploadInk, fontWeight = FontWeight.SemiBold)
+                            Text(setup.recoveryCode.chunked(4).joinToString(" "), color = UploadInk, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
                         }
                         TextButton(onClick = {
                             clipboard.setText(AnnotatedString(setup.recoveryCode))
@@ -758,9 +759,10 @@ private fun formatUploadFileSize(bytes: Long): String {
 
 private val UploadBlue = Color(0xFF0866E8)
 private val UploadInk = Color(0xFF17243A)
-private val UploadMuted = Color(0xFF718096)
+private val UploadMuted = Color(0xFF5B6B82)
+private val UploadMutedIcon = Color(0xFF718096)
 private val UploadPale = Color(0xFFF3F7FF)
-private val UploadGreen = Color(0xFF13B981)
+private val UploadGreen = Color(0xFF0B7A55)
 
 @Composable
 private fun UploadPageHeader(title: String, subtitle: String) {
