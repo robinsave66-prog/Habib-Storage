@@ -1069,6 +1069,122 @@ internal fun DeviceGalleryScreen(
             }
         )
     }
+   galleryActionMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { galleryActionMessage = null },
+            title = { Text("Gallery") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { galleryActionMessage = null }) { Text("OK") } }
+        )
+    }
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showRenameDialog = false
+                pendingRenameItem = null
+                renameError = null
+            },
+            title = { Text("Rename file") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = renameInput,
+                        onValueChange = { renameInput = it; renameError = null },
+                        singleLine = true,
+                        label = { Text("File name") },
+                        supportingText = { Text("The original file extension will be preserved.") }
+                    )
+                    renameError?.let { Text(it, color = Color(0xFFB42318), fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val item = pendingRenameItem
+                    if (item != null) {
+                        val normalized = runCatching { normalizeGalleryRename(item.name, renameInput) }
+                        normalized.onFailure { renameError = it.message ?: "Invalid file name." }
+                        normalized.onSuccess { newName ->
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                                renameError = "Renaming media requires Android 11 or newer."
+                            } else {
+                                runCatching {
+                                    pendingRenameAuthorization = item to newName
+                                    val request = MediaStore.createWriteRequest(
+                                        context.contentResolver,
+                                        listOf(item.uri)
+                                    )
+                                    renamePermissionLauncher.launch(
+                                        IntentSenderRequest.Builder(request.intentSender).build()
+                                    )
+                                    showRenameDialog = false
+                                    pendingRenameItem = null
+                                }.onFailure {
+                                    pendingRenameAuthorization = null
+                                    renameError = "Could not request rename permission: ${it.message ?: "Unknown error"}"
+                                }
+                            }
+                        }
+                    }
+                }) { Text("Continue") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showRenameDialog = false
+                    pendingRenameItem = null
+                    renameError = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+    if (pendingDeleteConfirmationAction != null) {
+        val isPermanent = pendingDeleteConfirmationAction == "permanent"
+        AlertDialog(
+            onDismissRequest = {
+                pendingDeleteConfirmationTargets = emptyList()
+                pendingDeleteConfirmationAction = null
+            },
+            title = { Text(if (isPermanent) "Delete permanently?" else "Delete selected files?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (isPermanent) {
+                            "Are you sure you want to permanently delete ${pendingDeleteConfirmationTargets.size} selected file(s)? This cannot be undone."
+                        } else {
+                            "Are you sure you want to delete ${pendingDeleteConfirmationTargets.size} selected file(s)?"
+                        }
+                    )
+                    Text(
+                        pendingDeleteConfirmationTargets.take(8).joinToString("\n") { "• ${it.name}" },
+                        color = Color(0xFF536176), fontSize = 12.sp, maxLines = 8,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (pendingDeleteConfirmationTargets.size > 8) {
+                        Text("and ${pendingDeleteConfirmationTargets.size - 8} more file(s)", color = Color(0xFF536176), fontSize = 11.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = confirmDeleteAction) {
+                    Text(if (isPermanent) "Yes, delete" else "Yes")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingDeleteConfirmationTargets = emptyList()
+                    pendingDeleteConfirmationAction = null
+                    galleryActionMessage = "Cancelled. No files were changed."
+                }) { Text("No") }
+            }
+        )
+    }
+    if (showDeleteUnavailable) {
+        AlertDialog(
+            onDismissRequest = { showDeleteUnavailable = false },
+            title = { Text("Recycle Bin is not available") },
+            text = { Text("Moving items to Recycle Bin and restoring them requires Android 11 or newer. Your files have not been deleted.") },
+            confirmButton = { TextButton(onClick = { showDeleteUnavailable = false }) { Text("OK") } }
+        )
+    }
     }
 
 @Composable
@@ -1400,122 +1516,7 @@ private fun copyGalleryItemToFolder(
     } catch (failure: Exception) {
         runCatching { DocumentsContract.deleteDocument(resolver, target) }
         throw failure
-    }    galleryActionMessage?.let { message ->
-        AlertDialog(
-            onDismissRequest = { galleryActionMessage = null },
-            title = { Text("Gallery") },
-            text = { Text(message) },
-            confirmButton = { TextButton(onClick = { galleryActionMessage = null }) { Text("OK") } }
-        )
-    }
-    if (showRenameDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                showRenameDialog = false
-                pendingRenameItem = null
-                renameError = null
-            },
-            title = { Text("Rename file") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                        value = renameInput,
-                        onValueChange = { renameInput = it; renameError = null },
-                        singleLine = true,
-                        label = { Text("File name") },
-                        supportingText = { Text("The original file extension will be preserved.") }
-                    )
-                    renameError?.let { Text(it, color = Color(0xFFB42318), fontSize = 12.sp) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val item = pendingRenameItem
-                    if (item != null) {
-                        val normalized = runCatching { normalizeGalleryRename(item.name, renameInput) }
-                        normalized.onFailure { renameError = it.message ?: "Invalid file name." }
-                        normalized.onSuccess { newName ->
-                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                                renameError = "Renaming media requires Android 11 or newer."
-                            } else {
-                                runCatching {
-                                    pendingRenameAuthorization = item to newName
-                                    val request = MediaStore.createWriteRequest(
-                                        context.contentResolver,
-                                        listOf(item.uri)
-                                    )
-                                    renamePermissionLauncher.launch(
-                                        IntentSenderRequest.Builder(request.intentSender).build()
-                                    )
-                                    showRenameDialog = false
-                                    pendingRenameItem = null
-                                }.onFailure {
-                                    pendingRenameAuthorization = null
-                                    renameError = "Could not request rename permission: ${it.message ?: "Unknown error"}"
-                                }
-                            }
-                        }
-                    }
-                }) { Text("Continue") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showRenameDialog = false
-                    pendingRenameItem = null
-                    renameError = null
-                }) { Text("Cancel") }
-            }
-        )
-    }
-    if (pendingDeleteConfirmationAction != null) {
-        val isPermanent = pendingDeleteConfirmationAction == "permanent"
-        AlertDialog(
-            onDismissRequest = {
-                pendingDeleteConfirmationTargets = emptyList()
-                pendingDeleteConfirmationAction = null
-            },
-            title = { Text(if (isPermanent) "Delete permanently?" else "Delete selected files?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        if (isPermanent) {
-                            "Are you sure you want to permanently delete ${pendingDeleteConfirmationTargets.size} selected file(s)? This cannot be undone."
-                        } else {
-                            "Are you sure you want to delete ${pendingDeleteConfirmationTargets.size} selected file(s)?"
-                        }
-                    )
-                    Text(
-                        pendingDeleteConfirmationTargets.take(8).joinToString("\n") { "• ${it.name}" },
-                        color = Color(0xFF536176), fontSize = 12.sp, maxLines = 8,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (pendingDeleteConfirmationTargets.size > 8) {
-                        Text("and ${pendingDeleteConfirmationTargets.size - 8} more file(s)", color = Color(0xFF536176), fontSize = 11.sp)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = confirmDeleteAction) {
-                    Text(if (isPermanent) "Yes, delete" else "Yes")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    pendingDeleteConfirmationTargets = emptyList()
-                    pendingDeleteConfirmationAction = null
-                    galleryActionMessage = "Cancelled. No files were changed."
-                }) { Text("No") }
-            }
-        )
-    }
-    if (showDeleteUnavailable) {
-        AlertDialog(
-            onDismissRequest = { showDeleteUnavailable = false },
-            title = { Text("Recycle Bin is not available") },
-            text = { Text("Moving items to Recycle Bin and restoring them requires Android 11 or newer. Your files have not been deleted.") },
-            confirmButton = { TextButton(onClick = { showDeleteUnavailable = false }) { Text("OK") } }
-        )
-    }
+    } 
 
 }
 
