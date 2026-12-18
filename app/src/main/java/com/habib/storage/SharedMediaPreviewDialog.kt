@@ -765,6 +765,7 @@ fun SharedMediaPreviewDialog(
             }
         }
     }
+}
 
 private fun formatVideoTime(milliseconds: Int): String {
     val totalSeconds = milliseconds.coerceAtLeast(0) / 1000
