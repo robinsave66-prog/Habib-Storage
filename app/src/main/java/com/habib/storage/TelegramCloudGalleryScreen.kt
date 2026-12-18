@@ -403,6 +403,14 @@ internal fun TelegramCloudGalleryScreen(
         }
 
         if (catalog != null) {
+            catalog?.warning?.let { warning ->
+                Text(
+                    "Warning: $warning",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+                    color = Color(0xFF9A6700),
+                    fontSize = 12.sp
+                )
+            }
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
