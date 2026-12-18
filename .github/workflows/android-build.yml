@@ -2,7 +2,7 @@ name: Android Build
 
 on:
   push:
-    branches: [ "main", "feature/private-cloud-gallery", "feat/gallery-favorites-virtual-folder", "feature/dual-real-fake-vault", "feature/**", "feat/**" ]
+    branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -67,27 +67,21 @@ jobs:
         run: gradle --no-daemon :app:minifyReleaseWithR8 --stacktrace
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
-      - name: Run emulator UI screenshot test (1080x1920)
+      - name: Run emulator UI screenshot tests on two screen sizes
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none -skin 1080x1920
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: |
-            gradle --no-daemon :app:connectedDebugAndroidTest --stacktrace
+            set -euo pipefail
             mkdir -p screenshot-output
+            adb shell wm size 1080x1920
+            gradle --no-daemon :app:connectedDebugAndroidTest --stacktrace
             adb pull /sdcard/Android/data/com.habib.storage/files/habib-storage-entry.png screenshot-output/habib-1080x1920.png
-      - name: Run emulator UI screenshot test (720x1600)
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none -skin 720x1600
-          script: |
+            adb shell wm size 720x1600
             gradle --no-daemon :app:connectedDebugAndroidTest --stacktrace
-            mkdir -p screenshot-output
             adb pull /sdcard/Android/data/com.habib.storage/files/habib-storage-entry.png screenshot-output/habib-720x1600.png
       - name: Upload emulator screenshots
         if: always()
