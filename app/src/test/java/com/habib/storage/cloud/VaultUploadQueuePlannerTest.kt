@@ -113,6 +113,22 @@ class VaultUploadQueuePlannerTest {
             VaultUploadQueuePlanner.SkipReason.ALREADY_IN_PROGRESS,
             plan.skipped["one" to "drive-1"]
         )
+
+        val recoveryPlan = VaultUploadQueuePlanner.createPlan(
+            catalog = catalog,
+            settings = automaticSettings,
+            automaticDestinationIds = setOf("telegram-1", "drive-1", "telegram-2"),
+            retryInterruptedUploads = true
+        )
+        assertEquals(
+            setOf("drive-1", "telegram-2"),
+            recoveryPlan.tasks.map { it.destinationAccountId }.toSet()
+        )
+        assertEquals(
+            VaultUploadQueuePlanner.SkipReason.ALREADY_VERIFIED,
+            recoveryPlan.skipped["one" to "telegram-1"]
+        )
+        assertTrue("Interrupted upload must not remain marked in progress", recoveryPlan.skipped["one" to "drive-1"] == null)
     }
 
     @Test
