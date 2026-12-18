@@ -18,6 +18,7 @@ android {
         applicationId = "com.habib.storage"
         minSdk = 26
         targetSdk = 35
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 48
         versionName = "2.0.4"
         buildConfigField("int", "TELEGRAM_API_ID", telegramApiId.toString())
@@ -87,6 +88,12 @@ dependencies {
     // RFC 9106 Argon2id implementation (pure Java LTS distribution).
     implementation("org.bouncycastle:bcprov-lts8on:2.73.14")
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.02.00"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.test:core:1.6.1")
