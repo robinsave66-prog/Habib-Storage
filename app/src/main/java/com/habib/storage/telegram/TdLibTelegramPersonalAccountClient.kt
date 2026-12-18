@@ -28,7 +28,6 @@ import kotlin.coroutines.suspendCoroutine
 private const val MAX_CLOUD_DISCOVERY_CHAT_PAGES = 50
 private const val MAX_CLOUD_DISCOVERY_CHATS = 2_000
 private const val MAX_CLOUD_DISCOVERY_CHANNELS = 200
-private const val MAX_CLOUD_VERIFIER_HISTORY_PAGES = 20
 
 class TdLibTelegramPersonalAccountClient(
     context: Context,
@@ -442,13 +441,11 @@ class TdLibTelegramPersonalAccountClient(
 
                 var fromMessageId = 0L
                 var marker: TdApi.Message? = null
-                var historyPages = 0
-                while (marker == null && historyPages < MAX_CLOUD_VERIFIER_HISTORY_PAGES) {
+                while (marker == null) {
                     val history = sendRequest(
                         TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
                     ) as? TdApi.Messages ?: break
                     if (history.messages.isEmpty()) break
-                    historyPages += 1
                     marker = history.messages.firstOrNull { message ->
                         val document = (message.content as? TdApi.MessageDocument)?.document
                         document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
@@ -489,11 +486,9 @@ class TdLibTelegramPersonalAccountClient(
             if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) return null
             var fromMessageId = 0L
             var marker: TdApi.Message? = null
-            var historyPages = 0
-            while (marker == null && historyPages < MAX_CLOUD_VERIFIER_HISTORY_PAGES) {
+            while (marker == null) {
                 val history = sendRequest(TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)) as? TdApi.Messages ?: break
                 if (history.messages.isEmpty()) break
-                historyPages += 1
                 marker = history.messages.firstOrNull { message ->
                     (message.content as? TdApi.MessageDocument)?.document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
                 }
@@ -952,8 +947,12 @@ class TdLibTelegramPersonalAccountClient(
         require(expectedRemoteFileId.isNotBlank() && expectedEncryptedSizeBytes > 0L)
         requirePrivateChannel(channelId)
 
-        val message = sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
-            ?: error("The selected Telegram Cloud file message was not found.")
+        val message = try {
+            sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
+        } catch (failure: Exception) {
+            if (isMissingTelegramMessage(failure)) return
+            throw failure
+        } ?: return // A prior delete may have removed this message before catalogue repair.
         val document = (message.content as? TdApi.MessageDocument)?.document
             ?: error("The selected Telegram Cloud message is not a document.")
         check(document.fileName == expectedOpaqueFileName) {
@@ -965,10 +964,53 @@ class TdLibTelegramPersonalAccountClient(
             "Telegram Cloud file reference or size changed after the gallery was loaded."
         }
 
-        val result = sendRequest(TdApi.DeleteMessages(channelId, longArrayOf(messageId), true))
-        check(result is TdApi.Ok) {
-            "Telegram did not confirm deletion of the selected Cloud file."
+        try {
+            val result = sendRequest(TdApi.DeleteMessages(channelId, longArrayOf(messageId), true))
+            check(result is TdApi.Ok) {
+                "Telegram did not confirm deletion of the selected Cloud file."
+            }
+        } catch (failure: Exception) {
+            if (!isMissingTelegramMessage(failure)) throw failure
+            // The message disappeared after validation; deletion is already complete.
         }
+    }
+
+    /**
+     * Returns whether the verified Cloud channel still contains ordinary user documents.
+     * Used to warn when every encrypted catalogue snapshot is missing or unreadable.
+     */
+    suspend fun hasOrdinaryCloudDocuments(channelId: Long): Boolean {
+        awaitReady()
+        require(channelId != 0L)
+        requirePrivateChannel(channelId)
+        var fromMessageId = 0L
+        var pageCount = 0
+        while (true) {
+            val history = sendRequest(
+                TdApi.GetChatHistory(channelId, fromMessageId, 0, 100, false)
+            ) as? TdApi.Messages ?: error("Telegram did not return Cloud channel history.")
+            if (history.messages.isEmpty()) return false
+            val hasFiles = history.messages.any { message ->
+                val document = (message.content as? TdApi.MessageDocument)?.document ?: return@any false
+                !TelegramCloudCatalogLocator.isCatalogFileName(document.fileName) &&
+                    document.fileName != TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
+            }
+            if (hasFiles) return true
+            val oldestMessageId = history.messages.minOfOrNull { it.id } ?: return false
+            if (oldestMessageId <= 0L ||
+                (fromMessageId != 0L && oldestMessageId >= fromMessageId)) return false
+            fromMessageId = oldestMessageId
+            pageCount += 1
+            check(pageCount <= 10_000) {
+                "Telegram Cloud file discovery exceeded the safety page limit."
+            }
+        }
+    }
+
+    private fun isMissingTelegramMessage(failure: Throwable): Boolean {
+        val description = failure.message.orEmpty().lowercase(Locale.ROOT)
+        return "(404)" in description ||
+            ("message" in description && "not found" in description)
     }
 
     /**
