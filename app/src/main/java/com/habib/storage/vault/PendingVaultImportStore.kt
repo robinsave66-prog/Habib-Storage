@@ -12,7 +12,6 @@ import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.security.KeyStore
-import java.security.SecureRandom
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.CipherInputStream
@@ -52,11 +51,14 @@ class PendingVaultImportStore(context: Context) {
         ensureDirectory()
         val target = pendingFile(id)
         val temporary = File(directory, ".$id.tmp")
-        val nonce = ByteArray(NONCE_BYTES).also(SecureRandom()::nextBytes)
         try {
             val cipher = Cipher.getInstance(TRANSFORMATION).apply {
-                init(Cipher.ENCRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, nonce))
+                // Let Android Keystore generate the randomized IV; supplying one is forbidden
+                // when randomizedEncryptionRequired is enabled for this key.
+                init(Cipher.ENCRYPT_MODE, getOrCreateKey())
             }
+            val nonce = cipher.iv ?: throw IOException("Android Keystore did not generate a Vault transfer IV.")
+            check(nonce.size == NONCE_BYTES) { "Android Keystore generated an invalid Vault transfer IV." }
             FileOutputStream(temporary).use { fileOutput ->
                 fileOutput.write(nonce)
                 val cipherOutput = CipherOutputStream(NonClosingOutputStream(fileOutput), cipher)
@@ -76,7 +78,6 @@ class PendingVaultImportStore(context: Context) {
             target.delete()
             throw failure
         } finally {
-            nonce.fill(0)
             runCatching { source.close() }
         }
     }
