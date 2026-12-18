@@ -844,4 +844,4 @@ private fun ViewerAction(
 private fun previewSourceModel(source: PreviewMediaSource): Any = when (source) {
     is PreviewMediaSource.UriSource -> source.uri
     is PreviewMediaSource.FileSource -> source.file
-}
+
