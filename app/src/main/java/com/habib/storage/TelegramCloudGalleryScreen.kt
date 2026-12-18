@@ -691,7 +691,7 @@ internal fun TelegramCloudGalleryScreen(
             title = { Text("Preview Cloud file") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(selected.displayName)
+                    Text(selected.displayName, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     if (sessionSecret == null) {
                         Text("Enter your Telegram Cloud password to securely download and decrypt this file for preview. The temporary plaintext copy stays inside app-private storage and is deleted when the preview closes.", fontSize = 12.sp)
                         OutlinedTextField(
@@ -841,7 +841,7 @@ internal fun TelegramCloudGalleryScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("This permanently deletes the selected encrypted file message from this Telegram account and removes its catalogue entry. Copies in other Telegram accounts are not affected.", fontSize = 12.sp)
-                    Text(selected.displayName, fontWeight = FontWeight.SemiBold)
+                    Text(selected.displayName, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     if (sessionSecret == null) {
                         OutlinedTextField(
                             value = deletePassword,
