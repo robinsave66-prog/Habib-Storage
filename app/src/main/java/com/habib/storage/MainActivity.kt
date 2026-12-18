@@ -494,7 +494,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                                 selected = if (i == 0) page == "Home" else tab == i,
                                 onClick = { navigateTo(name) },
                                 icon = { Icon(icons[i], contentDescription = name) },
-                                label = { Text(name, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) },
+                                label = { Text(name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = Blue,
                                     selectedTextColor = Blue,
@@ -663,12 +663,12 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                             if (!storage.hasFullMediaAccess) {
                                 Spacer(Modifier.height(5.dp))
                                 Text("Media totals may be incomplete. Allow full access in Gallery.",
-                                    color = Muted, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    color = Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         Spacer(Modifier.height(5.dp))
                         Text("Device figures exclude cloud storage.",
-                            color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(5.dp))
                         Button(onClick = { navigate("Cloud Accounts") }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                             Text("Manage Accounts", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -729,7 +729,7 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                                     CloudConnectionState.ERROR -> "Error"
                                     CloudConnectionState.DISCONNECTED -> "Not connected"
                                 },
-                                fontSize = 9.sp,
+                                fontSize = 11.sp,
                                 color = if (account.connectionState == CloudConnectionState.CONNECTED) Green else Muted,
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
