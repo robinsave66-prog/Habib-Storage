@@ -1416,6 +1416,7 @@ fun VaultScreen() {
             text = {
                 Column {
                     Text("Enter the previous Original Vault password. Habib Storage will decrypt and validate the manifest before restoring it. Existing non-empty local Vault data will not be overwritten.", color = VaultMuted, fontSize = 12.sp)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = telegramRecoveryPassword,
@@ -1434,7 +1435,6 @@ fun VaultScreen() {
                     onClick = {
                         val candidate = selectedTelegramRecoveryCandidate ?: return@TextButton
                         val credential = telegramRecoveryPassword.toCharArray()
-                        telegramRecoveryPassword = ""
                         restoreTelegramVault(candidate, credential)
                     }
                 ) { Text(if (busy) "Restoring…" else "Restore Vault") }
@@ -1460,6 +1460,7 @@ fun VaultScreen() {
                         color = VaultMuted,
                         fontSize = 12.sp
                     )
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = recoveryPassword,
@@ -1531,6 +1532,7 @@ fun VaultScreen() {
                         enabled = !busy
                     )
                     Text("At least 6 characters. It must be different from your current Vault password.", color = VaultMuted, fontSize = 11.sp)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                 }
             },
             confirmButton = {
@@ -2035,6 +2037,7 @@ fun VaultScreen() {
                 text = { Column {
                     Text("Create inside ${currentFolder ?: "Vault root"}.")
                     OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Folder name") }, singleLine = true)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                 } },                confirmButton = { TextButton(enabled = newFolderName.isNotBlank() && !busy, onClick = {
                     try {
                         val updated = VaultCatalogMutations.createFolder(catalog!!, currentFolder, newFolderName)
@@ -2050,7 +2053,8 @@ fun VaultScreen() {
             AlertDialog(
                 onDismissRequest = { showDestinationDialog = false; selectedFileForAction = null },
                 title = { Text("$folderAction file") },
-                text = { LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     items(catalog!!.folders.sorted(), key = { it }) { destination ->
                         TextButton(onClick = {
                             try {
@@ -2063,6 +2067,8 @@ fun VaultScreen() {
                             } catch (failure: Exception) { error = failure.message ?: "File operation failed." }
                         }, modifier = Modifier.fillMaxWidth()) { Text(destination) }
                     }
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                 } },
                 confirmButton = { TextButton(onClick = { showDestinationDialog = false; selectedFileForAction = null }) { Text("Cancel") } }
             )
@@ -2072,7 +2078,10 @@ fun VaultScreen() {
             AlertDialog(
                 onDismissRequest = { if (!busy) fileToMoveToGallery = null },
                 title = { Text("Move to Phone Gallery?") },
-                text = { Text("An authenticated copy will be exported and its size verified in Phone Gallery first. Only after the encrypted Vault catalogue is safely updated will the local Vault entry be removed. If export or saving fails, the Vault original stays. Cloud copies remain unchanged.") },
+                text = { Column {
+                    Text("An authenticated copy will be exported and its size verified in Phone Gallery first. Only after the encrypted Vault catalogue is safely updated will the local Vault entry be removed. If export or saving fails, the Vault original stays. Cloud copies remain unchanged.")
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+                } },
                 confirmButton = { TextButton(enabled = !busy, onClick = { requestGalleryMove(selected) }) { Text("Move to Gallery") } },
                 dismissButton = { TextButton(enabled = !busy, onClick = { fileToMoveToGallery = null }) { Text("Cancel") } }
             )
@@ -2082,9 +2091,12 @@ fun VaultScreen() {
             AlertDialog(
                 onDismissRequest = { fileToDelete = null },
                 title = { Text("Move to Recycle Bin?") },
-                text = { Text(if (selected.destinations.isNotEmpty())
-                    "This item also has cloud copies. Only its Local Vault entry will move to Recycle Bin; cloud copies remain unchanged."
-                    else "Move ${selected.encryptedName} to the Local Vault Recycle Bin? You can restore it later.") },
+                text = { Column {
+                    Text(if (selected.destinations.isNotEmpty())
+                        "This item also has cloud copies. Only its Local Vault entry will move to Recycle Bin; cloud copies remain unchanged."
+                        else "Move ${selected.encryptedName} to the Local Vault Recycle Bin? You can restore it later.")
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+                } },
                 confirmButton = { TextButton(enabled = !busy, onClick = {
                     try {
                         val updated = VaultCatalogMutations.moveToRecycleBin(
@@ -2105,9 +2117,10 @@ fun VaultScreen() {
                 onDismissRequest = { if (!busy) fileToPurge = null },
                 title = { Text("Permanently delete this Vault item?") },
                 text = {
-                    Text(
-                        "This removes the item from the Local Vault Recycle Bin. Its local encrypted object is deleted only if no other active or recycled Vault entry references it. Cloud copies remain unchanged."
-                    )
+                    Column {
+                        Text("This removes the item from the Local Vault Recycle Bin. Its local encrypted object is deleted only if no other active or recycled Vault entry references it. Cloud copies remain unchanged.")
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+                    }
                 },
                 confirmButton = {
                     TextButton(
@@ -2135,9 +2148,10 @@ fun VaultScreen() {
                 onDismissRequest = { if (!busy) showEmptyRecycleBinConfirmation = false },
                 title = { Text("Empty Local Vault Recycle Bin?") },
                 text = {
-                    Text(
-                        "All ${catalog!!.recycleBin.size} recycled item(s) will be removed from this phone's Local Vault. Encrypted objects shared with active Vault files will be kept. Cloud copies are not deleted."
-                    )
+                    Column {
+                        Text("All ${catalog!!.recycleBin.size} recycled item(s) will be removed from this phone Local Vault. Encrypted objects shared with active Vault files will be kept. Cloud copies are not deleted.")
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+                    }
                 },
                 confirmButton = {
                     TextButton(
@@ -2162,6 +2176,7 @@ fun VaultScreen() {
                 onDismissRequest = { fileToRename = null; renamedFileName = "" },
                 title = { Text("Rename file") },
                 text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(
                         value = renamedFileName,
                         onValueChange = { renamedFileName = it },
@@ -2169,6 +2184,8 @@ fun VaultScreen() {
                         singleLine = true,
                         enabled = !busy
                     )
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+                    }
                 },
                 confirmButton = { TextButton(enabled = !busy && renamedFileName.trim().isNotEmpty(), onClick = {
                     try {
@@ -2196,6 +2213,7 @@ fun VaultScreen() {
                             singleLine = true,
                             enabled = !busy
                         )
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                     }
                 },
                 confirmButton = { TextButton(
@@ -2222,7 +2240,10 @@ fun VaultScreen() {
             AlertDialog(
                 onDismissRequest = { folderToDelete = null },
                 title = { Text("Delete folder tree?") },
-                text = { Text("This removes the selected folder and its empty subfolders only. If any file or Recycle Bin item exists anywhere inside, deletion is blocked and your data stays safe.") },
+                text = { Column {
+                    Text("This removes the selected folder and its empty subfolders only. If any file or Recycle Bin item exists anywhere inside, deletion is blocked and your data stays safe.")
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+                } },
                 confirmButton = { TextButton(enabled = !busy, onClick = {
                     try {
                         val updated = VaultCatalogMutations.deleteFolder(catalog!!, selected, true)

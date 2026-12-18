@@ -50,6 +50,7 @@ internal fun FakeVaultSettingsSection(
     var showCurrentFakePassword by remember { mutableStateOf(false) }
     var showNextPassword by remember { mutableStateOf(false) }
     var showConfirmationPassword by remember { mutableStateOf(false) }
+    var dialogError by remember { mutableStateOf<String?>(null) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -93,6 +94,7 @@ internal fun FakeVaultSettingsSection(
                     } else {
                         Text("No Fake Vault has been created.")
                         TextButton(onClick = {
+                            dialogError = null
                             showSettings = false
                             showCreate = true
                         }, enabled = enabled) { Text("Create Fake Vault") }
@@ -110,6 +112,7 @@ internal fun FakeVaultSettingsSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Set a different password. Files added to Fake Vault stay local and are never uploaded.")
+                    dialogError?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                     OutlinedTextField(value = next, onValueChange = { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Fake Vault password") }, singleLine = true, visualTransformation = if (showNextPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showNextPassword) { showNextPassword = it } })
                     OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm password") }, singleLine = true, visualTransformation = if (showConfirmationPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showConfirmationPassword) { showConfirmationPassword = it } })
                 }
@@ -117,16 +120,18 @@ internal fun FakeVaultSettingsSection(
             confirmButton = {
                 TextButton(enabled = enabled && next.length >= 6 && next == confirmation, onClick = {
                     val credential = originalPassphrase?.copyOf()
-                    if (credential == null) { onError("Unlock Original Vault before creating Fake Vault."); return@TextButton }
+                    if (credential == null) { dialogError = "Unlock Original Vault before creating Fake Vault."; return@TextButton }
                     val fake = next.toCharArray()
                     onBusyChange(true)
                     scope.launch {
                         val result = withContext(Dispatchers.IO) { runCatching { factory.createFakeVault(credential, fake) } }
                         onBusyChange(false)
-                        showCreate = false
-                        next = ""; confirmation = ""
-                        result.onSuccess { onMessage("Fake Vault created. Recovery is configured with your Original Vault password.") }
-                            .onFailure { onError(it.message ?: "Unable to create Fake Vault.") }
+                        result.onSuccess {
+                            showCreate = false
+                            next = ""; confirmation = ""
+                            dialogError = null
+                            onMessage("Fake Vault created. Recovery is configured with your Original Vault password.")
+                        }.onFailure { dialogError = it.message ?: "Unable to create Fake Vault." }
                     }
                 }) { Text("Create") }
             },
@@ -153,6 +158,7 @@ internal fun FakeVaultSettingsSection(
                     OutlinedTextField(value = next, onValueChange = { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("New Fake Vault password") }, singleLine = true, visualTransformation = if (showNextPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showNextPassword) { showNextPassword = it } })
                     OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm new password") }, singleLine = true, visualTransformation = if (showConfirmationPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showConfirmationPassword) { showConfirmationPassword = it } })
                     Text("At least 6 characters. Original and Fake Vault passwords must be different.", fontSize = 11.sp)
+                    dialogError?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
@@ -173,11 +179,12 @@ internal fun FakeVaultSettingsSection(
                                 }
                             }
                             onBusyChange(false)
-                            showPasswordDialog = false
-                            currentFake = ""; original = ""; next = ""; confirmation = ""
                             result.onSuccess {
+                                showPasswordDialog = false
+                                currentFake = ""; original = ""; next = ""; confirmation = ""
+                                dialogError = null
                                 onMessage(if (isRecovery) "Fake Vault password recovered. The encrypted catalogue and all local files were re-encrypted and verified." else "Fake Vault password changed. Recovery is now configured.")
-                            }.onFailure { onError(it.message ?: "Fake Vault password could not be changed.") }
+                            }.onFailure { dialogError = it.message ?: "Fake Vault password could not be changed." }
                         }
                     }
                 ) { Text(if (isRecovery) "Recover" else "Change") }

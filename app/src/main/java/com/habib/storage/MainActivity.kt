@@ -1004,6 +1004,7 @@ private fun ManualFoldersScreen() {
                         }
                     }) { Text("Open with", color = Color(0xFF8AB4FF)) }
                 }
+                errorMessage?.let { Text(it, color = Color(0xFFFFB4AB), fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) }
                 when {
                     mimeType.startsWith("image/") && documentUri != null -> {
                         AsyncImage(

@@ -71,6 +71,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
     var confirmation by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var dialogError by remember { mutableStateOf<String?>(null) }
     var showCurrentPassword by remember { mutableStateOf(false) }
     var showNextPassword by remember { mutableStateOf(false) }
     var showConfirmationPassword by remember { mutableStateOf(false) }
@@ -83,8 +84,8 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                 Text("App Lock", fontWeight = FontWeight.Bold)
                 Text(if (appLockEnabled) "Password protection is enabled." else "App Lock is currently disabled.", fontSize = 12.sp)
                 if (appLockEnabled) {
-                    TextButton(enabled = !busy, onClick = { showChangeDialog = true }) { Text("Change App Password") }
-                    TextButton(enabled = !busy, onClick = { showDisableDialog = true }) { Text("Turn Off App Lock") }
+                    TextButton(enabled = !busy, onClick = { dialogError = null; showChangeDialog = true }) { Text("Change App Password") }
+                    TextButton(enabled = !busy, onClick = { dialogError = null; showDisableDialog = true }) { Text("Turn Off App Lock") }
                     Row(Modifier.fillMaxWidth().toggleable(value = biometricEnabled, enabled = !busy, role = Role.Switch) { enable ->
                             if (!enable) {
                                 runCatching { repository.setBiometricEnabled(false) }
@@ -133,7 +134,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                     }
                 } else {
                     Text("App Lock is off. You can enable it again with a new password.", fontSize = 11.sp)
-                    TextButton(enabled = !busy, onClick = { showEnableDialog = true }) { Text("Enable App Lock") }
+                    TextButton(enabled = !busy, onClick = { dialogError = null; showEnableDialog = true }) { Text("Enable App Lock") }
                 }
             }
         }
@@ -152,9 +153,10 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
             title = { Text("Change Password") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(current, { current = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Current App password") }, singleLine = true, visualTransformation = if (showCurrentPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showCurrentPassword) { showCurrentPassword = it } })
-                    OutlinedTextField(next, { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("New App password") }, singleLine = true, visualTransformation = if (showNextPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showNextPassword) { showNextPassword = it } })
-                    OutlinedTextField(confirmation, { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm new password") }, singleLine = true, visualTransformation = if (showConfirmationPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showConfirmationPassword) { showConfirmationPassword = it } })
+                    OutlinedTextField(current, { current = it; dialogError = null }, modifier = Modifier.fillMaxWidth(), label = { Text("Current App password") }, singleLine = true, visualTransformation = if (showCurrentPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showCurrentPassword) { showCurrentPassword = it } })
+                    OutlinedTextField(next, { next = it; dialogError = null }, modifier = Modifier.fillMaxWidth(), label = { Text("New App password") }, singleLine = true, visualTransformation = if (showNextPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showNextPassword) { showNextPassword = it } })
+                    OutlinedTextField(confirmation, { confirmation = it; dialogError = null }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm new password") }, singleLine = true, visualTransformation = if (showConfirmationPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showConfirmationPassword) { showConfirmationPassword = it } })
+                    dialogError?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
@@ -165,8 +167,10 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                             runCatching { repository.changePassword(current.toCharArray(), next.toCharArray(), confirmation.toCharArray()) }
                         }
                         busy = false
-                        message = result.fold({ "App password changed. Private Vault passwords were not changed." }, { it.message ?: "Password change failed." })
-                        if (result.isSuccess) { showChangeDialog = false; current = ""; next = ""; confirmation = "" }
+                        if (result.isSuccess) {
+                            message = "App password changed. Private Vault passwords were not changed."
+                            showChangeDialog = false; current = ""; next = ""; confirmation = ""
+                        } else dialogError = result.exceptionOrNull()?.message ?: "Password change failed."
                     }
                 }) { Text("Change") }
             },
@@ -180,8 +184,9 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Create a new App Lock password. A one-time recovery code will be shown after setup.")
-                    OutlinedTextField(next, { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("New App password") }, singleLine = true, visualTransformation = if (showNextPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showNextPassword) { showNextPassword = it } })
-                    OutlinedTextField(confirmation, { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm password") }, singleLine = true, visualTransformation = if (showConfirmationPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showConfirmationPassword) { showConfirmationPassword = it } })
+                    OutlinedTextField(next, { next = it; dialogError = null }, modifier = Modifier.fillMaxWidth(), label = { Text("New App password") }, singleLine = true, visualTransformation = if (showNextPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showNextPassword) { showNextPassword = it } })
+                    OutlinedTextField(confirmation, { confirmation = it; dialogError = null }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm password") }, singleLine = true, visualTransformation = if (showConfirmationPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showConfirmationPassword) { showConfirmationPassword = it } })
+                    dialogError?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
@@ -199,7 +204,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                             showEnableDialog = false
                             next = ""; confirmation = ""
                             onAppLockDisabled()
-                        }.onFailure { message = it.message ?: "App Lock could not be enabled." }
+                        }.onFailure { dialogError = it.message ?: "App Lock could not be enabled." }
                     }
                 }) { Text("Enable") }
             },
@@ -236,7 +241,8 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Enter the current App Lock password to disable app-entry protection. This does not change or unlock Private Vault.")
-                    OutlinedTextField(current, { current = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Current App password") }, singleLine = true, visualTransformation = if (showCurrentPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showCurrentPassword) { showCurrentPassword = it } })
+                    OutlinedTextField(current, { current = it; dialogError = null }, modifier = Modifier.fillMaxWidth(), label = { Text("Current App password") }, singleLine = true, visualTransformation = if (showCurrentPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showCurrentPassword) { showCurrentPassword = it } })
+                    dialogError?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
@@ -252,7 +258,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                             current = ""
                             message = "App Lock disabled. Private Vault remains password-protected."
                             onAppLockDisabled()
-                        }.onFailure { message = it.message ?: "App Lock could not be disabled." }
+                        }.onFailure { dialogError = it.message ?: "App Lock could not be disabled." }
                     }
                 }) { Text("Turn Off") }
             },
