@@ -105,8 +105,8 @@ internal fun FakeVaultSettingsSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Set a different password. Files added to Fake Vault stay local and are never uploaded.")
-                    OutlinedTextField(value = next, onValueChange = { next = it }, label = { Text("Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, label = { Text("Confirm password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = next, onValueChange = { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 }
             },
             confirmButton = {
@@ -141,12 +141,12 @@ internal fun FakeVaultSettingsSection(
                         else "Enter the current Fake Vault password. A recovery envelope will be configured using your Original Vault password."
                     )
                     if (isRecovery) {
-                        OutlinedTextField(value = original, onValueChange = { original = it }, label = { Text("Original Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                        OutlinedTextField(value = original, onValueChange = { original = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Original Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                     } else {
-                        OutlinedTextField(value = currentFake, onValueChange = { currentFake = it }, label = { Text("Current Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                        OutlinedTextField(value = currentFake, onValueChange = { currentFake = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Current Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                     }
-                    OutlinedTextField(value = next, onValueChange = { next = it }, label = { Text("New Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = next, onValueChange = { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("New Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                     Text("At least 6 characters. Original and Fake Vault passwords must be different.", fontSize = 11.sp)
                 }
             },

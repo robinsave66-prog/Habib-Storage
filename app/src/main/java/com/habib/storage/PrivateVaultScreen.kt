@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.layout.ContentScale
@@ -1249,7 +1250,7 @@ fun VaultScreen() {
                                     enabled = !busy
                                 )
                                 Column {
-                                    Text(account.displayName, color = VaultInk, fontSize = 12.sp)
+                                    Text(account.displayName, color = VaultInk, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("A private channel will be created automatically if needed.", color = VaultMuted, fontSize = 10.sp)
                                 }
                             }
@@ -1387,8 +1388,8 @@ fun VaultScreen() {
                             enabled = !busy
                         ) {
                             Column(Modifier.fillMaxWidth()) {
-                                Text(candidate.title, color = VaultInk, fontWeight = FontWeight.SemiBold)
-                                Text("$accountName • encrypted manifest", color = VaultMuted, fontSize = 11.sp)
+                                Text(candidate.title, color = VaultInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("$accountName • encrypted manifest", color = VaultMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1455,7 +1456,7 @@ fun VaultScreen() {
                         onValueChange = { recoveryPassword = it.take(128) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Previous Vault password or Recovery Code") },
+                        label = { Text("Previous password / Recovery Code") },
                         visualTransformation = PasswordVisualTransformation(),
                         enabled = !busy
                     )
@@ -1754,8 +1755,8 @@ fun VaultScreen() {
                         catalog!!.recycleBin.sortedByDescending { it.deletedAtEpochMillis }.forEach { entry ->
                             Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                    Text(entry.file.encryptedName, color = VaultInk, fontWeight = FontWeight.SemiBold)
-                                    Text("Original folder: ${entry.originalFolder ?: "Vault root"}", color = VaultMuted, fontSize = 11.sp)
+                                    Text(entry.file.encryptedName, color = VaultInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Original folder: ${entry.originalFolder ?: "Vault root"}", color = VaultMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         "Deleted: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.deletedAtEpochMillis))} • ${formatVaultSize(entry.file.originalSizeBytes)}",
                                         color = VaultMuted,
@@ -1826,7 +1827,7 @@ fun VaultScreen() {
                                 Icon(Icons.Default.FolderOpen, null, tint = VaultBlue, modifier = Modifier.size(28.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f).clickable { currentFolder = folder }) {
-                                    Text(if (folder == "Pictures") "Photos" else folder, color = VaultInk, fontWeight = FontWeight.SemiBold)
+                                    Text(if (folder == "Pictures") "Photos" else folder, color = VaultInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("$count item(s)", color = VaultMuted, fontSize = 11.sp)
                                 }
                                 TextButton(onClick = { launchVaultGallery(folder) }, enabled = !busy) {
@@ -1883,7 +1884,7 @@ fun VaultScreen() {
                 val parentFolder = activeFolder.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { currentFolder = parentFolder }) { Text("‹ Back", color = Color.White) }
-                    Text(activeFolder, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(activeFolder, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { launchVaultGallery(activeFolder) }, enabled = !busy) {
                         Icon(Icons.Default.Add, null, tint = Color.White); Text("Add", color = Color.White)
@@ -1900,7 +1901,7 @@ fun VaultScreen() {
                             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.FolderOpen, null, tint = VaultBlue)
                                 Spacer(Modifier.width(10.dp))
-                                Text(child.substringAfterLast('/'), color = VaultInk, modifier = Modifier.weight(1f).clickable { currentFolder = child })
+                                Text(child.substringAfterLast('/'), color = VaultInk, modifier = Modifier.weight(1f).clickable { currentFolder = child }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 TextButton(onClick = {
                                     folderToRename = child
                                     renamedFolderName = child.substringAfterLast('/')
@@ -2135,7 +2136,7 @@ fun VaultScreen() {
                 title = { Text("Rename folder") },
                 text = {
                     Column {
-                        Text("Rename \${selected.substringAfterLast('/')} and keep all files and subfolders inside it.")
+                        Text("Rename ${selected.substringAfterLast('/')} and keep all files and subfolders inside it.")
                         OutlinedTextField(
                             value = renamedFolderName,
                             onValueChange = { renamedFolderName = it },
@@ -2379,9 +2380,9 @@ private fun VaultFileRow(
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(file.encryptedName, color = VaultInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Text("${file.encryptedMimeType ?: "File"} • ${formatVaultSize(file.originalSizeBytes)}", color = VaultMuted, fontSize = 11.sp)
-                Text(file.encryptedFolder ?: "Other files", color = VaultBlue, fontSize = 10.sp)
+                Text(file.encryptedName, color = VaultInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("${file.encryptedMimeType ?: "File"} • ${formatVaultSize(file.originalSizeBytes)}", color = VaultMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(file.encryptedFolder ?: "Other files", color = VaultBlue, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     if (file.localEncryptedObjectId != null) "Encrypted on this phone"
                     else "Local copy released • remote copy required",

@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -660,7 +661,7 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                             color = Muted, fontSize = 10.sp)
                         Spacer(Modifier.height(8.dp))
                         Button(onClick = { navigate("Cloud Accounts") }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
-                            Text("Manage Accounts", fontSize = 11.sp)
+                            Text("Manage Accounts", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.width(4.dp)); Icon(Icons.Default.ArrowForward, null, modifier = Modifier.size(14.dp))
                         }
                     }
@@ -897,7 +898,7 @@ private fun ManualFoldersScreen() {
                 onValueChange = { folderSearch = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
                 singleLine = true,
-                placeholder = { Text("Search files and folders") }
+                placeholder = { Text("Search files and folders", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             )
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 14.dp),
@@ -940,7 +941,7 @@ private fun ManualFoldersScreen() {
                             Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile, null, tint = Blue)
                                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                    Text(entry.name, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text(entry.name, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(if (entry.isDirectory) "Folder" else formatDocumentSize(entry.sizeBytes), color = Muted, fontSize = 11.sp)
                                 }
                                 if (entry.isDirectory) Icon(Icons.Default.ChevronRight, null, tint = Muted)
@@ -978,7 +979,7 @@ private fun ManualFoldersScreen() {
                     IconButton(onClick = { previewEntry = null }) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
                     }
-                    Text(entry.name, Modifier.weight(1f), color = Color.White, maxLines = 1)
+                    Text(entry.name, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     TextButton(onClick = {
                         val uri = documentUri
                         if (uri != null) runCatching {
@@ -1971,7 +1972,7 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
                     ) {
                         Icon(if (item.second) Icons.Default.Folder else Icons.Default.InsertDriveFile,
                             contentDescription = null, tint = Color(0xFF8AB4FF))
-                        Text(item.first, color = Color.White, modifier = Modifier.padding(start = 12.dp).weight(1f))
+                        Text(item.first, color = Color.White, modifier = Modifier.padding(start = 12.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (!item.second) Icon(Icons.Default.ChevronRight, contentDescription = "Preview entry", tint = Color.LightGray)
                     }
                     HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
@@ -2091,7 +2092,7 @@ private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
                     Row(Modifier.fillMaxWidth().then(if (item.second) Modifier else Modifier.clickable { selected = item.first })
                         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(if (item.second) Icons.Default.Folder else Icons.Default.InsertDriveFile, null, tint = Color(0xFF8AB4FF))
-                        Text(item.first, color = Color.White, modifier = Modifier.padding(start = 12.dp).weight(1f))
+                        Text(item.first, color = Color.White, modifier = Modifier.padding(start = 12.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (!item.second) Icon(Icons.Default.ChevronRight, "Preview entry", tint = Color.LightGray)
                     }
                     HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
@@ -2149,7 +2150,7 @@ private fun ArchiveAudioEntryPreview(bytes: ByteArray, extension: String, displa
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(Icons.Default.AudioFile, null, tint = Color(0xFF8AB4FF), modifier = Modifier.size(72.dp))
         Spacer(Modifier.height(14.dp))
-        Text(displayName, color = Color.White, textAlign = TextAlign.Center)
+        Text(displayName, color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(20.dp))
         when {
             tempFile == null -> CircularProgressIndicator(color = Color(0xFF8AB4FF))
@@ -2425,7 +2426,7 @@ private fun AudioDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
     ) {
         Icon(Icons.Default.AudioFile, contentDescription = null, tint = Color(0xFF8AB4FF), modifier = Modifier.size(76.dp))
         Spacer(Modifier.height(18.dp))
-        Text(uri.lastPathSegment?.substringAfterLast('/') ?: "Audio file", color = Color.White, textAlign = TextAlign.Center)
+        Text(uri.lastPathSegment?.substringAfterLast('/') ?: "Audio file", color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(22.dp))
         when {
             playbackError -> Text("Unable to play this audio file. Try Open with another app.", color = Color(0xFFFFB4AB), textAlign = TextAlign.Center)

@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -271,8 +272,8 @@ internal fun TelegramCloudUploadScreen(
                             },
                             enabled = !uploading
                         )
-                        Column {
-                            Text(account.displayName, color = UploadInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Column(Modifier.weight(1f)) {
+                            Text(account.displayName, color = UploadInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("Connected Telegram account", color = UploadMuted, fontSize = 10.sp)
                         }
                     }
@@ -306,7 +307,7 @@ internal fun TelegramCloudUploadScreen(
                             Icon(Icons.Default.InsertDriveFile, null, tint = UploadBlue)
                             Spacer(Modifier.size(8.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(file.name, color = UploadInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(file.name, color = UploadInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(file.sizeBytes?.let(::formatUploadFileSize) ?: "Size unavailable", color = UploadMuted, fontSize = 10.sp)
                             }
                             IconButton(
@@ -328,7 +329,7 @@ internal fun TelegramCloudUploadScreen(
                 enabled = !uploading,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("Encrypt with your separate Cloud Storage password") },
+                label = { Text("Cloud Storage password") },
                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     TextButton(onClick = { showPassword = !showPassword }, enabled = !uploading) {
@@ -399,7 +400,7 @@ internal fun TelegramCloudUploadScreen(
                 ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text(selection.accountName, color = UploadInk, fontWeight = FontWeight.SemiBold)
-                        Text("Private channel: ${selection.candidate.title}", color = UploadMuted, fontSize = 12.sp)
+                        Text("Private channel: ${selection.candidate.title}", color = UploadMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             "Encrypted marker: ${selection.candidate.encryptedVerifierSizeBytes} bytes. The title is not proof of ownership.",
                             color = UploadMuted,
