@@ -51,6 +51,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.habib.storage.cloud.CloudAccount
@@ -1508,8 +1510,11 @@ private fun BackupScreen(navigate: (String) -> Unit) {
             Text("Backup Conditions", color = Ink, fontWeight = FontWeight.Bold)
             listOf("Backup on Wi-Fi" to wifi, "Backup while Charging" to charging, "Backup on Mobile Data" to mobile).forEachIndexed { index, pair ->
                 val checked = when (index) { 0 -> wifi; 1 -> charging; else -> mobile }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked, { if (index == 0) wifi = it else if (index == 1) charging = it else mobile = it })
+                Row(Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Checkbox) { value ->
+                    if (index == 0) wifi = value else if (index == 1) charging = value else mobile = value
+                    saved = false
+                }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = checked, onCheckedChange = null)
                     Text(pair.first, color = Ink, fontSize = 13.sp)
                 }
             }
@@ -1536,15 +1541,13 @@ private fun BackupScreen(navigate: (String) -> Unit) {
                         CloudProvider.ONE_DRIVE -> "OneDrive"
                     }
                     val isConnected = account.connectionState == CloudConnectionState.CONNECTED
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = account.id in selectedIds,
-                            onCheckedChange = { checked ->
-                                selectedIds = if (checked) selectedIds + account.id else selectedIds - account.id
-                                saved = false
-                            },
-                            enabled = account.enabled && isConnected
-                        )
+                    val destinationSelected = account.id in selectedIds
+                    val destinationEnabled = account.enabled && isConnected
+                    Row(Modifier.fillMaxWidth().toggleable(value = destinationSelected, enabled = destinationEnabled, role = Role.Checkbox) { checked ->
+                        selectedIds = if (checked) selectedIds + account.id else selectedIds - account.id
+                        saved = false
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = destinationSelected, onCheckedChange = null, enabled = destinationEnabled)
                         Column(Modifier.weight(1f)) {
                             Text(account.displayName, color = Ink, fontSize = 13.sp)
                             Text(

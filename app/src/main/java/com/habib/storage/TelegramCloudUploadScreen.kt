@@ -204,7 +204,7 @@ internal fun TelegramCloudUploadScreen(
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         UploadPageHeader("Upload Manager", "Encrypt and upload copies to your Telegram accounts")
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = UploadPale),
                 shape = RoundedCornerShape(16.dp)
@@ -481,7 +481,7 @@ internal fun TelegramCloudUploadScreen(
                             },
                             enabled = !uploading && !verifierBusy && password.length >= 6,
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Verify Password & Use This Channel") }
+                        ) { Text("Verify & Use Channel") }
                     }
                 }
             }
@@ -538,7 +538,7 @@ internal fun TelegramCloudUploadScreen(
                             onClick = { recoveryPackageExporter.launch("Habib_Storage_Cloud_Recovery.hcr") },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (recoveryPackageSaved) "Save Recovery Package Again" else "Save Encrypted Recovery Package")
+                            Text(if (recoveryPackageSaved) "Save Again" else "Save Recovery Package")
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
@@ -599,7 +599,7 @@ internal fun TelegramCloudUploadScreen(
                     },
                     enabled = !uploading && recoveryCodeInput.length == 64,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Recover Password on This Device") }
+                ) { Text("Recover Password") }
             } else if (pendingPasswordSetup == null) {
                 OutlinedTextField(
                     value = recoveryCodeInput,
@@ -613,7 +613,7 @@ internal fun TelegramCloudUploadScreen(
                     onClick = { recoveryPackageImporter.launch(arrayOf("application/octet-stream", "*/*")) },
                     enabled = !uploading && recoveryCodeInput.length == 64,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Import Recovery Package & Restore") }
+                ) { Text("Import & Restore") }
             }
             Spacer(Modifier.size(12.dp))
             Button(

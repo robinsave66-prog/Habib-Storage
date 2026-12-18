@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +46,10 @@ internal fun FakeVaultSettingsSection(
     var original by remember { mutableStateOf("") }
     var next by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
+    var showOriginalPassword by remember { mutableStateOf(false) }
+    var showCurrentFakePassword by remember { mutableStateOf(false) }
+    var showNextPassword by remember { mutableStateOf(false) }
+    var showConfirmationPassword by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -105,8 +110,8 @@ internal fun FakeVaultSettingsSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Set a different password. Files added to Fake Vault stay local and are never uploaded.")
-                    OutlinedTextField(value = next, onValueChange = { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = next, onValueChange = { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Fake Vault password") }, singleLine = true, visualTransformation = if (showNextPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showNextPassword) { showNextPassword = it } })
+                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm password") }, singleLine = true, visualTransformation = if (showConfirmationPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showConfirmationPassword) { showConfirmationPassword = it } })
                 }
             },
             confirmButton = {
@@ -133,7 +138,7 @@ internal fun FakeVaultSettingsSection(
         val isRecovery = mode == "recover"
         AlertDialog(
             onDismissRequest = { if (enabled) { showPasswordDialog = false; currentFake = ""; original = ""; next = ""; confirmation = "" } },
-            title = { Text(if (isRecovery) "Recover Fake Vault Password" else "Change Fake Vault Password") },
+            title = { Text(if (isRecovery) "Recover Fake Vault" else "Change Fake Password") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -141,12 +146,12 @@ internal fun FakeVaultSettingsSection(
                         else "Enter the current Fake Vault password. A recovery envelope will be configured using your Original Vault password."
                     )
                     if (isRecovery) {
-                        OutlinedTextField(value = original, onValueChange = { original = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Original Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                        OutlinedTextField(value = original, onValueChange = { original = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Original Vault password") }, singleLine = true, visualTransformation = if (showOriginalPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showOriginalPassword) { showOriginalPassword = it } })
                     } else {
-                        OutlinedTextField(value = currentFake, onValueChange = { currentFake = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Current Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                        OutlinedTextField(value = currentFake, onValueChange = { currentFake = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Current Fake Vault password") }, singleLine = true, visualTransformation = if (showCurrentFakePassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showCurrentFakePassword) { showCurrentFakePassword = it } })
                     }
-                    OutlinedTextField(value = next, onValueChange = { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("New Fake Vault password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = next, onValueChange = { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("New Fake Vault password") }, singleLine = true, visualTransformation = if (showNextPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showNextPassword) { showNextPassword = it } })
+                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm new password") }, singleLine = true, visualTransformation = if (showConfirmationPassword) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { PasswordVisibilityToggle(showConfirmationPassword) { showConfirmationPassword = it } })
                     Text("At least 6 characters. Original and Fake Vault passwords must be different.", fontSize = 11.sp)
                 }
             },
@@ -175,7 +180,7 @@ internal fun FakeVaultSettingsSection(
                             }.onFailure { onError(it.message ?: "Fake Vault password could not be changed.") }
                         }
                     }
-                ) { Text(if (isRecovery) "Recover Password" else "Change Password") }
+                ) { Text(if (isRecovery) "Recover" else "Change") }
             },
             dismissButton = {
                 TextButton(enabled = enabled, onClick = { showPasswordDialog = false; currentFake = ""; original = ""; next = ""; confirmation = "" }) { Text("Cancel") }
