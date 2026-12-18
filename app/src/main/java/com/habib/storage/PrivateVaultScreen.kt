@@ -2489,13 +2489,15 @@ private fun VaultFileRow(
                         if (vaultKind == VaultKind.ORIGINAL && file.localEncryptedObjectId != null) {
                             DropdownMenuItem(
                                 text = { Text("Telegram") },
-                                onClick = { showFileActionsMenu = false; onBackup() }
+                                onClick = { showFileActionsMenu = false; onBackup() },
+                                enabled = actionsEnabled
                             )
                         }
                         if (canDownload) {
                             DropdownMenuItem(
                                 text = { Text("Download") },
-                                onClick = { showFileActionsMenu = false; onDownload() }
+                                onClick = { showFileActionsMenu = false; onDownload() },
+                                enabled = actionsEnabled
                             )
                         }
                         DropdownMenuItem(
@@ -2505,7 +2507,8 @@ private fun VaultFileRow(
                         )
                         DropdownMenuItem(
                             text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                            onClick = { showFileActionsMenu = false; onDelete() }
+                            onClick = { showFileActionsMenu = false; onDelete() },
+                            enabled = actionsEnabled
                         )
                     }
                 }
