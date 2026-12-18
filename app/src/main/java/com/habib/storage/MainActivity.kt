@@ -1281,6 +1281,7 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
     val context = LocalContext.current
     val repository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     var accounts by remember { mutableStateOf(repository.getAccounts()) }
+    var pendingDeleteAccount by remember { mutableStateOf<CloudAccount?>(null) }
 
     fun addAccount(provider: CloudProvider) {
         val number = accounts.count { it.provider == provider } + 1
@@ -1361,44 +1362,84 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                         colors = CardDefaults.cardColors(containerColor = Color.White),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
-                            BrandIcon(providerBrand(account.provider), Modifier.size(42.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(account.displayName, color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                val status = when (account.connectionState) {
-                                    CloudConnectionState.CONNECTED -> "Connected"
-                                    CloudConnectionState.NEEDS_REAUTHENTICATION -> "Sign-in required"
-                                    CloudConnectionState.ERROR -> "Connection error"
-                                    CloudConnectionState.DISCONNECTED -> "Not connected yet"
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                BrandIcon(providerBrand(account.provider), Modifier.size(42.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        account.displayName,
+                                        color = Ink,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val status = when (account.connectionState) {
+                                        CloudConnectionState.CONNECTED -> "Connected"
+                                        CloudConnectionState.NEEDS_REAUTHENTICATION -> "Sign-in required"
+                                        CloudConnectionState.ERROR -> "Connection error"
+                                        CloudConnectionState.DISCONNECTED -> "Not connected yet"
+                                    }
+                                    Text(
+                                        "$status · ${if (account.enabled) "Destination enabled" else "Destination disabled"}",
+                                        color = if (account.connectionState == CloudConnectionState.CONNECTED) Green else Muted,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Text(status, color = if (account.connectionState == CloudConnectionState.CONNECTED) Green else Muted, fontSize = 11.sp)
-                                Text(if (account.enabled) "Destination enabled" else "Destination disabled", color = Muted, fontSize = 10.sp)
                             }
-                            if (account.provider == CloudProvider.TELEGRAM) {
-                                TextButton(onClick = { onOpenTelegram(account.id) }) {
-                                    Text(if (account.connectionState == CloudConnectionState.CONNECTED) "Manage" else "Sign in")
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (account.provider == CloudProvider.TELEGRAM) {
+                                    TextButton(onClick = { onOpenTelegram(account.id) }) {
+                                        Text(if (account.connectionState == CloudConnectionState.CONNECTED) "Manage" else "Sign in")
+                                    }
                                 }
-                            }
-                            Switch(
-                                checked = account.enabled,
-                                onCheckedChange = { enabled ->
-                                    repository.setEnabled(account.id, enabled)
-                                    accounts = repository.getAccounts()
+                                Switch(
+                                    checked = account.enabled,
+                                    onCheckedChange = { enabled ->
+                                        repository.setEnabled(account.id, enabled)
+                                        accounts = repository.getAccounts()
+                                    }
+                                )
+                                IconButton(onClick = { pendingDeleteAccount = account }) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Remove account", tint = Muted)
                                 }
-                            )
-                            IconButton(onClick = {
-                                repository.removeAccount(account.id)
-                                accounts = repository.getAccounts()
-                            }) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "Remove account", tint = Muted)
                             }
                         }
                     }
                 }
+            }
+            pendingDeleteAccount?.let { accountToDelete ->
+                AlertDialog(
+                    onDismissRequest = { pendingDeleteAccount = null },
+                    title = { Text("Delete account?") },
+                    text = { Text("Are you sure you want to delete \"${accountToDelete.displayName}\"?") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            repository.removeAccount(accountToDelete.id)
+                            accounts = repository.getAccounts()
+                            pendingDeleteAccount = null
+                        }) {
+                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingDeleteAccount = null }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
             }
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F1FF)),
