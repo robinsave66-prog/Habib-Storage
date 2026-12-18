@@ -133,6 +133,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                     if (latest != null) repository.saveAccount(
                         latest.copy(
                             providerAccountId = telegramUserId,
+                            accountHint = null,
                             connectionState = CloudConnectionState.CONNECTED,
                             connectedAtEpochMillis = System.currentTimeMillis()
                         )
