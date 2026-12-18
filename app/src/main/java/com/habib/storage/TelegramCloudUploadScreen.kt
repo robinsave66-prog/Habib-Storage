@@ -110,6 +110,7 @@ internal fun TelegramCloudUploadScreen(
     var selectedAccountIds by remember { mutableStateOf(emptySet<String>()) }
     var selectedFiles by remember { mutableStateOf(emptyList<TelegramUploadSelection>()) }
     var password by remember { mutableStateOf("") }
+    var passwordConfirmation by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<String?>(null) }
@@ -338,6 +339,24 @@ internal fun TelegramCloudUploadScreen(
                     }
                 }
             )
+            if (!passwordConfigured && pendingPasswordSetup == null) {
+                OutlinedTextField(
+                    value = passwordConfirmation,
+                    onValueChange = { passwordConfirmation = it },
+                    enabled = !uploading,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Confirm new Cloud Storage password") },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation()
+                )
+                if (passwordConfirmation.isNotEmpty() && password != passwordConfirmation) {
+                    Text(
+                        "Passwords do not match. Re-enter the same password in both fields.",
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                        fontSize = 11.sp
+                    )
+                }
+            }
             Text(
                 "This password is separate from your Private Vault password. Keep it safe; you will need the same Cloud Storage password to decrypt these files later.",
                 color = UploadMuted,
@@ -500,6 +519,7 @@ internal fun TelegramCloudUploadScreen(
                         try {
                             pendingPasswordSetup = passwordManager.prepare(password.toCharArray())
                             password = ""
+                            passwordConfirmation = ""
                             recoveryPackageSaved = false
                             recoveryCodeConfirmed = false
                             recoveryCodeInput = ""
@@ -508,7 +528,7 @@ internal fun TelegramCloudUploadScreen(
                             message = error.message ?: "Could not prepare Cloud password protection."
                         }
                     },
-                    enabled = !uploading && password.length >= 6,
+                    enabled = !uploading && password.length >= 6 && password == passwordConfirmation,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Create Cloud Password Protection") }
             }

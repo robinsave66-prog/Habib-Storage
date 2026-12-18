@@ -324,7 +324,7 @@ fun SharedMediaPreviewDialog(
                             }
                             Column(
                                 // Keep playback controls above the shared bottom action bar.
-                                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 160.dp)
+                                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 176.dp)
                                     .background(Color(0xCC101010)).padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Slider(
@@ -622,27 +622,37 @@ fun SharedMediaPreviewDialog(
                 }
             }
             if (controlsVisible) {
-                Row(Modifier.align(Alignment.TopEnd).padding(8.dp)
-                    .background(Color(0x99000000), RoundedCornerShape(24.dp)), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White) }
-                }
-                if (!isAudio) {
-                    Column(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF0000000))))
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.Start
-                    ) {
-                        footerText?.let {
-                            Text(it, color = Color.White.copy(alpha = .7f), fontSize = 10.sp,
-                                modifier = Modifier.padding(bottom = 4.dp))
-                        }
-                        Text(displayName, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(8.dp)
+                        .background(Color(0x99000000), RoundedCornerShape(24.dp)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close preview", tint = Color.White)
                     }
                 }
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF0000000))))
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (!isAudio) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            footerText?.let {
+                                Text(it, color = Color.White.copy(alpha = .7f), fontSize = 10.sp)
+                            }
+                            Text(displayName, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     if (isInRecycleBin) {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
+                            Modifier.fillMaxWidth().padding(horizontal = 2.dp)
                                 .background(Color(0xDD171717), RoundedCornerShape(18.dp))
                                 .padding(horizontal = 8.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -657,9 +667,9 @@ fun SharedMediaPreviewDialog(
                         }
                     } else {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
+                            Modifier.fillMaxWidth().padding(horizontal = 2.dp)
                                 .background(Color(0xDD171717), RoundedCornerShape(18.dp))
-                                .padding(horizontal = 4.dp, vertical = 5.dp),
+                                .padding(horizontal = 2.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -755,6 +765,7 @@ fun SharedMediaPreviewDialog(
             }
         }
     }
+}
 
 private fun formatVideoTime(milliseconds: Int): String {
     val totalSeconds = milliseconds.coerceAtLeast(0) / 1000
