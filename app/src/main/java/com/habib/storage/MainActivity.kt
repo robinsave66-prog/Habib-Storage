@@ -206,7 +206,7 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold)) {
         Box(
-            Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))).padding(24.dp),
+            Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))).padding(16.dp).imePadding().verticalScroll(rememberScrollState()),
             contentAlignment = Alignment.Center
         ) {
             Card(
@@ -504,7 +504,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                 }
             }
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
+            Box(Modifier.fillMaxSize().padding(padding).then(if (page == "Home" || page == "Gallery" || page == "Folders") Modifier.padding(bottom = 88.dp) else Modifier)) {
                 when {
                     page == "Home" -> HomeScreen { navigateTo(it) }
                     page == "Upload Gallery" -> GalleryScreen(
@@ -1105,7 +1105,7 @@ private fun ManualFoldersScreen() {
             title = { Text("Create folder") },
             text = { OutlinedTextField(value = folderName, onValueChange = { folderName = it }, label = { Text("Folder name") }, singleLine = true) },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = folderName.isNotBlank(), onClick = {
                     val uri = treeUri
                     val parent = currentDocumentId
                     val name = folderName.trim()
