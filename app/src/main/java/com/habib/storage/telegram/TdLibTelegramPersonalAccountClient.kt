@@ -358,7 +358,7 @@ class TdLibTelegramPersonalAccountClient(
                     if (history.messages.isEmpty()) break
                     manifestMessage = history.messages.firstOrNull { message ->
                         val content = message.content as? TdApi.MessageDocument
-                        content?.document?.fileName == TelegramVaultManifestLocator.OPAQUE_FILE_NAME
+                        content?.document?.fileName?.let(TelegramVaultManifestLocator::isManifestFileName) == true
                     }
                     if (manifestMessage != null) break
                     val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
@@ -598,7 +598,7 @@ class TdLibTelegramPersonalAccountClient(
         ) as? TdApi.Message ?: error("The selected Telegram Vault manifest message no longer exists.")
         val content = message.content as? TdApi.MessageDocument
             ?: error("The selected Telegram message is not a document.")
-        check(content.document.fileName == TelegramVaultManifestLocator.OPAQUE_FILE_NAME) {
+        check(TelegramVaultManifestLocator.isManifestFileName(content.document.fileName)) {
             "The selected Telegram message is not a Habib Storage encrypted manifest."
         }
         check(content.document.document.size == candidate.encryptedManifestSizeBytes &&
