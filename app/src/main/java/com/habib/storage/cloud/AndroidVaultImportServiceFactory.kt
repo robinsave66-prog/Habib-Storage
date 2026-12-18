@@ -337,7 +337,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
             val telegramProvider = TelegramVaultUploadProvider(
                 clients = RegisteredTelegramTdLibClientResolver(appContext),
                 channels = TelegramVaultChannelRepository(appContext),
-                cacheDirectory = appContext.cacheDir
+                cacheDirectory = appContext.cacheDir,
+                vaultPassphraseProvider = { vaultPassphrase.copyOf() }
             )
             val coordinator = VaultUploadOperationCoordinator(
                 catalog = EncryptedVaultUploadCatalogAccess(catalogStore),
@@ -383,7 +384,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
         val provider = TelegramVaultUploadProvider(
             clients = RegisteredTelegramTdLibClientResolver(appContext),
             channels = TelegramVaultChannelRepository(appContext),
-            cacheDirectory = appContext.cacheDir
+            cacheDirectory = appContext.cacheDir,
+            vaultPassphraseProvider = { vaultPassphrase.copyOf() }
         )
         val coordinator = VaultUploadOperationCoordinator(
             catalog = EncryptedVaultUploadCatalogAccess(
