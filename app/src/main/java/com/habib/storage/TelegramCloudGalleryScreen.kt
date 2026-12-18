@@ -227,8 +227,11 @@ internal fun TelegramCloudGalleryScreen(
             .padding(12.dp)
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            Modifier.fillMaxWidth().padding(
+                horizontal = if (catalog == null) 10.dp else 4.dp,
+                vertical = if (catalog == null) 8.dp else 2.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (catalog == null) 6.dp else 1.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) {
@@ -236,16 +239,20 @@ internal fun TelegramCloudGalleryScreen(
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back to Private Vault", tint = CloudGalleryBlue)
                     }
                 } else {
-                    Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(30.dp))
+                    Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(if (catalog == null) 30.dp else 22.dp))
                 }
-                Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                    Text("Telegram Cloud Gallery", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = CloudGalleryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        if (accountId != null) "Browse encrypted files in this Telegram account"
-                        else "Browse encrypted files in your Telegram accounts",
-                        fontSize = 12.sp,
-                        color = CloudGalleryMuted
-                    )
+                if (catalog == null) {
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text("Telegram Cloud Gallery", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = CloudGalleryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            if (accountId != null) "Browse encrypted files in this Telegram account"
+                            else "Browse encrypted files in your Telegram accounts",
+                            fontSize = 12.sp,
+                            color = CloudGalleryMuted
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
                 }
                 IconButton(onClick = {
                     accounts = repository.getAccounts()
@@ -378,8 +385,8 @@ internal fun TelegramCloudGalleryScreen(
 
         if (catalog != null) {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -510,14 +517,14 @@ internal fun TelegramCloudGalleryScreen(
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it; recentOnly = false },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 1.dp),
                 label = { Text("Search files") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true
             )
             if (mediaCategory == null && currentFolder.isBlank() && !recentOnly && normalizedSearch.isEmpty()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CloudGalleryCategoryCard(
@@ -549,7 +556,7 @@ internal fun TelegramCloudGalleryScreen(
                 }
             }
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 items(childFolders, key = { "folder:$it" }) { folder ->
@@ -925,15 +932,15 @@ private fun CloudGalleryCategoryCard(
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 14.dp),
+            Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Icon(
                 if (isVideo) Icons.Default.VideoLibrary else Icons.Default.Image,
                 contentDescription = null,
                 tint = CloudGalleryBlue,
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.size(24.dp)
             )
             Text(title, color = CloudGalleryInk, fontWeight = FontWeight.SemiBold)
             Text("$count items across folders", color = CloudGalleryMuted, fontSize = 11.sp)
