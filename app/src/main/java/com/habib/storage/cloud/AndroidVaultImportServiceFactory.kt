@@ -323,10 +323,16 @@ class AndroidVaultImportServiceFactory(context: Context) {
             val plan = VaultUploadQueuePlanner.createPlan(
                 catalog = catalog,
                 settings = settings,
-                automaticDestinationIds = selectedTelegramIds
+                automaticDestinationIds = selectedTelegramIds,
+                retryInterruptedUploads = true
             )
             val fileIds = plan.tasks.map { it.fileId }.distinct()
-            if (fileIds.isEmpty()) return emptyList()
+            if (fileIds.isEmpty()) {
+                // Even when every file is already verified, publish a fresh manifest so
+                // a second automatic-backup pass refreshes the recovery snapshot.
+                publishTelegramManifestsForCatalog(catalog, vaultPassphrase.copyOf())
+                return emptyList()
+            }
 
             val telegramProvider = TelegramVaultUploadProvider(
                 clients = RegisteredTelegramTdLibClientResolver(appContext),
@@ -351,10 +357,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
                     vaultPassphrase = vaultPassphrase.copyOf()
                 )
             }
-            if (results.any { it.verifiedDestinationIds.isNotEmpty() }) {
-                val latestCatalog = catalogStore.load(vaultPassphrase.copyOf())
-                publishTelegramManifestsForCatalog(latestCatalog, vaultPassphrase.copyOf())
-            }
+            // Publish the latest snapshot after every attempt, including retries that
+            // failed, so the remote manifest never remains behind the local catalogue.
+            val latestCatalog = catalogStore.load(vaultPassphrase.copyOf())
+            publishTelegramManifestsForCatalog(latestCatalog, vaultPassphrase.copyOf())
             return results
         } finally {
             vaultPassphrase.fill(0.toChar())
