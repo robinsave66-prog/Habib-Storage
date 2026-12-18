@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -2388,31 +2389,66 @@ private fun VaultFileRow(
                     else "Local copy released • remote copy required",
                     color = VaultMuted, fontSize = 10.sp
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(onClick = onMove, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
-                        Text("Move", fontSize = 10.sp)
+                var showFileActionsMenu by remember { mutableStateOf(false) }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onMove,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("Move", fontSize = 12.sp, maxLines = 1)
                     }
-                    TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
-                        Text("Copy", fontSize = 10.sp)
+                    TextButton(
+                        onClick = onCopy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("Copy", fontSize = 12.sp, maxLines = 1)
                     }
-                    TextButton(onClick = onMoveToGallery, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
-                        Text("To Gallery", fontSize = 10.sp)
+                    IconButton(onClick = { showFileActionsMenu = true }) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "More file actions",
+                            tint = VaultBlue
+                        )
                     }
-                    if (vaultKind == VaultKind.ORIGINAL && file.localEncryptedObjectId != null) {
-                        TextButton(onClick = onBackup, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
-                            Text("Telegram", fontSize = 10.sp)
+                    DropdownMenu(
+                        expanded = showFileActionsMenu,
+                        onDismissRequest = { showFileActionsMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Move") },
+                            onClick = { showFileActionsMenu = false; onMove() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy") },
+                            onClick = { showFileActionsMenu = false; onCopy() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("To Gallery") },
+                            onClick = { showFileActionsMenu = false; onMoveToGallery() }
+                        )
+                        if (vaultKind == VaultKind.ORIGINAL && file.localEncryptedObjectId != null) {
+                            DropdownMenuItem(
+                                text = { Text("Telegram") },
+                                onClick = { showFileActionsMenu = false; onBackup() }
+                            )
                         }
-                    }
-                    if (canDownload) {
-                        TextButton(onClick = onDownload, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
-                            Text("Download", fontSize = 10.sp)
+                        if (canDownload) {
+                            DropdownMenuItem(
+                                text = { Text("Download") },
+                                onClick = { showFileActionsMenu = false; onDownload() }
+                            )
                         }
-                    }
-                    TextButton(onClick = onRename, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
-                        Text("Rename", fontSize = 10.sp)
-                    }
-                    TextButton(onClick = onDelete, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
-                        Text("Delete", fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
+                        DropdownMenuItem(
+                            text = { Text("Rename") },
+                            onClick = { showFileActionsMenu = false; onRename() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                            onClick = { showFileActionsMenu = false; onDelete() }
+                        )
                     }
                 }
             }
