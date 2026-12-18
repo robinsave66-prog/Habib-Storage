@@ -223,10 +223,10 @@ class TdLibTelegramPersonalAccountClient(
     }
 
     suspend fun changePhoneNumber() {
-        require(
-            lastAuthorizationState == TelegramAuthorizationState.WaitingForCode ||
-                lastAuthorizationState is TelegramAuthorizationState.Failed
-        ) { "A phone number can only be changed during Telegram sign-in." }
+        if (lastAuthorizationState is TelegramAuthorizationState.Failed) refreshAuthorizationState()
+        require(lastAuthorizationState == TelegramAuthorizationState.WaitingForCode) {
+            "A phone number can only be changed while Telegram is waiting for a login code."
+        }
         sendRequest(TdApi.LogOut())
         withTimeout(20_000L) {
             while (lastAuthorizationState != TelegramAuthorizationState.WaitingForPhoneNumber) {
