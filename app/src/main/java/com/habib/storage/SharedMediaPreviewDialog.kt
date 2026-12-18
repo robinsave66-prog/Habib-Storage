@@ -755,7 +755,6 @@ fun SharedMediaPreviewDialog(
             }
         }
     }
-}
 
 private fun formatVideoTime(milliseconds: Int): String {
     val totalSeconds = milliseconds.coerceAtLeast(0) / 1000
@@ -844,4 +843,4 @@ private fun ViewerAction(
 private fun previewSourceModel(source: PreviewMediaSource): Any = when (source) {
     is PreviewMediaSource.UriSource -> source.uri
     is PreviewMediaSource.FileSource -> source.file
-
+}
