@@ -52,7 +52,8 @@ internal class FakeVaultPasswordManager(
             oldCatalog.delete()
             oldRecovery.delete()
             transactions.forEach(::deleteTree)
-            return
+            migrationRecoveryChecked = true
+            return@synchronized
         }
         if (oldStaged.exists()) {
             if (stagedDir.exists()) deleteTree(stagedDir)
