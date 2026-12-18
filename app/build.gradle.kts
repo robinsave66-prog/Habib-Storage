@@ -18,8 +18,8 @@ android {
         applicationId = "com.habib.storage"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
-        versionName = "2.0.3"
+        versionCode = 48
+        versionName = "2.0.4"
         buildConfigField("int", "TELEGRAM_API_ID", telegramApiId.toString())
         buildConfigField("String", "TELEGRAM_API_HASH", "\"$telegramApiHash\"")
     }
