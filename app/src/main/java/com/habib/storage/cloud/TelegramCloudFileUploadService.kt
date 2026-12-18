@@ -163,7 +163,7 @@ class TelegramCloudFileUploadService(context: Context) {
                 originalSizeBytes > TelegramFileLimitPolicy.maximumBytes(account.id in premiumAccountIds)
             }
             require(oversizedDestination == null) {
-                val premium = oversizedDestination?.id in premiumAccountIds
+                val premium = oversizedDestination?.let { it.id in premiumAccountIds } == true
                 "The selected file exceeds the ${if (premium) "4 GB Premium" else "2 GB standard"} per-file limit for ${oversizedDestination?.displayName ?: "a selected Telegram account"}. No destination was uploaded."
             }
 
