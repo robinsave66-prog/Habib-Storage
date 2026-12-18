@@ -200,6 +200,41 @@ class TdLibTelegramPersonalAccountClient(
         sendRequest(TdApi.CheckAuthenticationCode(normalized))
     }
 
+    suspend fun getAuthenticatedUserId(): String {
+        awaitReady()
+        val user = sendRequest(TdApi.GetMe()) as? TdApi.User
+            ?: error("Telegram did not return the signed-in user identity.")
+        check(user.id > 0L) { "Telegram returned an invalid user identity." }
+        return user.id.toString()
+    }
+
+    suspend fun retryAuthorization(credentials: TelegramApiCredentials, location: TelegramSessionLocation) {
+        if (tdClient == null) start(credentials, location) else refreshAuthorizationState()
+    }
+
+    suspend fun resendAuthenticationCode() {
+        require(lastAuthorizationState == TelegramAuthorizationState.WaitingForCode) {
+            "Telegram is not waiting for a login code."
+        }
+        sendRequest(TdApi.ResendAuthenticationCode())
+    }
+
+    suspend fun changePhoneNumber() {
+        require(
+            lastAuthorizationState == TelegramAuthorizationState.WaitingForCode ||
+                lastAuthorizationState is TelegramAuthorizationState.Failed
+        ) { "A phone number can only be changed during Telegram sign-in." }
+        sendRequest(TdApi.LogOut())
+        withTimeout(20_000L) {
+            while (lastAuthorizationState != TelegramAuthorizationState.WaitingForPhoneNumber) {
+                if (lastAuthorizationState == TelegramAuthorizationState.Closed) {
+                    error("Telegram session closed before phone-number entry was restored.")
+                }
+                delay(100L)
+            }
+        }
+    }
+
     override suspend fun submitEmailAddress(emailAddress: String) {
         val normalized = emailAddress.trim()
         require(normalized.matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))) {
@@ -266,10 +301,29 @@ class TdLibTelegramPersonalAccountClient(
     }
 
     override suspend fun logOut() {
-        // TDLib transitions this client back to an unauthenticated state; keep it alive
-        // so the UI can observe that transition and start a fresh login if desired.
         sendRequest(TdApi.LogOut())
         termsOfServiceRequired = false
+    }
+
+    /** Logs out remotely, waits for TDLib's unauthenticated state, then closes the client. */
+    suspend fun logOutAndClose() {
+        if (tdClient == null) return
+        withTimeout(20_000L) {
+            while (lastAuthorizationState == null) delay(100L)
+        }
+        if (lastAuthorizationState != TelegramAuthorizationState.WaitingForPhoneNumber &&
+            lastAuthorizationState != TelegramAuthorizationState.Closed) {
+            sendRequest(TdApi.LogOut())
+            withTimeout(30_000L) {
+                while (lastAuthorizationState != TelegramAuthorizationState.WaitingForPhoneNumber &&
+                    lastAuthorizationState != TelegramAuthorizationState.Closed) delay(100L)
+            }
+        }
+        val active = tdClient ?: return
+        active.send(TdApi.Close(), null)
+        withTimeout(20_000L) {
+            while (tdClient != null) delay(100L)
+        }
     }
 
     override fun close() {
