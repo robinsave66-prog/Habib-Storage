@@ -141,7 +141,9 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                     identityVerified = true
                 } catch (failure: Exception) {
                     identityVerified = false
-                    error = "Could not verify which Telegram account is signed in: ${failure.message ?: "identity check failed"}"
+                    val reason = "Could not verify which Telegram account is signed in: ${failure.message ?: "identity check failed"}"
+                    error = reason
+                    authState = TelegramAuthorizationState.Failed(reason)
                     return@LaunchedEffect
                 }
                 if (!recoverySearchComplete && !recoverySearchInProgress) {
