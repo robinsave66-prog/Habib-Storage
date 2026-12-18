@@ -221,8 +221,9 @@ class TelegramVaultManifestPublisher(
             check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
                 "Could not prepare temporary encrypted manifest storage."
             }
+            val opaqueFileName = TelegramVaultManifestLocator.newOpaqueFileName()
             val (stagingDirectory, temporary) =
-                createTelegramUploadStagingFile(cacheDirectory, MANIFEST_OPAQUE_FILE_NAME)
+                createTelegramUploadStagingFile(cacheDirectory, opaqueFileName)
             try {
                 FileOutputStream(temporary).use { output ->
                     crypto.encrypt(
@@ -238,7 +239,7 @@ class TelegramVaultManifestPublisher(
                     client.uploadEncryptedDocument(
                         channelId,
                         temporary,
-                        MANIFEST_OPAQUE_FILE_NAME
+                        opaqueFileName
                     )
                 }
                 check(uploaded.chatId == channelId)

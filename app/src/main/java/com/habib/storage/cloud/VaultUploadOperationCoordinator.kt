@@ -100,7 +100,10 @@ class VaultUploadOperationCoordinator(
                 catalog = initial,
                 settings = settings,
                 manualSelections = selections,
-                automaticDestinationIds = automaticDestinations
+                automaticDestinationIds = automaticDestinations,
+                // A persisted UPLOADING state may belong to a process killed before
+                // the provider completed. This execution reclaims it from local staging.
+                retryInterruptedUploads = true
             )
             val tasks = plan.tasks.filter { it.fileId == fileId }
             val selectedDestinations = when (mode) {

@@ -196,4 +196,38 @@ class VaultUploadOperationCoordinatorTest {
         assertEquals(VaultRemoteCopyStatus.FAILED,
             catalog.value.files.single().destinations.single { it.accountId == "telegram-2" }.status)
     }
+
+    @Test
+    fun retriesDestinationLeftUploadingByAnInterruptedProcess() {
+        val interruptedFile = initialCatalog().files.single().copy(
+            destinations = listOf(
+                VaultDestinationCopy(
+                    accountId = "telegram-1",
+                    remoteObjectId = null,
+                    status = VaultRemoteCopyStatus.UPLOADING,
+                    uploadedBytes = 2
+                )
+            )
+        )
+        val catalog = FakeCatalog(VaultCatalog(files = listOf(interruptedFile)))
+        val staged = FakeStagedFiles()
+
+        val result = coordinator(catalog, staged).execute(
+            fileId = "file-1",
+            mode = VaultUploadOperationMode.MANUAL,
+            manualDestinationIds = setOf("telegram-1"),
+            vaultPassphrase = charArrayOf('v', 'a', 'u', 'l', 't')
+        )
+
+        assertEquals(setOf("telegram-1"), result.verifiedDestinationIds)
+        assertTrue(result.failedDestinationIds.isEmpty())
+        assertEquals(
+            VaultRemoteCopyStatus.VERIFIED,
+            catalog.value.files.single().destinations.single().status
+        )
+        assertEquals(
+            "remote-telegram-1",
+            catalog.value.files.single().destinations.single().remoteObjectId
+        )
+    }
 }

@@ -49,7 +49,18 @@ data class TelegramSessionLocation private constructor(
 
 /** Stable opaque document locator used only to find encrypted Telegram Vault manifests. */
 object TelegramVaultManifestLocator {
+    /** Legacy fixed locator remains discoverable for backups created by older app versions. */
     const val OPAQUE_FILE_NAME = "00000000000000000000000000000000.hsv"
+
+    private val generatedNamePattern = Regex(
+        "^00000001-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\\.hsv$"
+    )
+
+    /** New manifest messages always get a unique reserved name so Telegram cannot reuse an old message. */
+    fun newOpaqueFileName(): String = "00000001-${java.util.UUID.randomUUID()}.hsv"
+
+    fun isManifestFileName(fileName: String): Boolean =
+        fileName == OPAQUE_FILE_NAME || generatedNamePattern.matches(fileName)
 }
 
 /** A private Telegram Cloud channel containing its encrypted password verifier marker. */

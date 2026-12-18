@@ -18,4 +18,16 @@ class TelegramCloudCatalogLocatorTest {
         assertFalse(TelegramCloudCatalogLocator.isCatalogFileName("00000000-not-a-uuid.hsv"))
         assertFalse(TelegramCloudCatalogLocator.isCatalogFileName("00000000-12345678-1234-1234-1234-123456789abc.txt"))
     }
+
+    @Test
+    fun generatedVaultManifestNamesAreUniqueAndRecognized() {
+        val first = TelegramVaultManifestLocator.newOpaqueFileName()
+        val second = TelegramVaultManifestLocator.newOpaqueFileName()
+
+        assertTrue(first != second)
+        assertTrue(TelegramVaultManifestLocator.isManifestFileName(first))
+        assertTrue(TelegramVaultManifestLocator.isManifestFileName(second))
+        assertTrue(TelegramVaultManifestLocator.isManifestFileName(TelegramVaultManifestLocator.OPAQUE_FILE_NAME))
+        assertFalse(TelegramVaultManifestLocator.isManifestFileName("00000000-12345678-1234-1234-1234-123456789abc.hsv"))
+    }
 }

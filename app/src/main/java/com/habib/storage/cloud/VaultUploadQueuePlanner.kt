@@ -46,7 +46,8 @@ object VaultUploadQueuePlanner {
         catalog: VaultCatalog,
         settings: BackupSettings,
         manualSelections: Map<String, Set<String>> = emptyMap(),
-        automaticDestinationIds: Set<String> = emptySet()
+        automaticDestinationIds: Set<String> = emptySet(),
+        retryInterruptedUploads: Boolean = false
     ): Plan {
         require(manualSelections.keys.none { it.isBlank() })
         require(manualSelections.values.flatten().none { it.isBlank() })
@@ -94,7 +95,7 @@ object VaultUploadQueuePlanner {
                         existing.lastVerifiedAtEpochMillis != null ->
                         SkipReason.ALREADY_VERIFIED
                     existing?.status == VaultRemoteCopyStatus.QUEUED ||
-                        existing?.status == VaultRemoteCopyStatus.UPLOADING ->
+                        (existing?.status == VaultRemoteCopyStatus.UPLOADING && !retryInterruptedUploads) ->
                         SkipReason.ALREADY_IN_PROGRESS
                     localId.isNullOrBlank() ->
                         SkipReason.NO_LOCAL_STAGED_OBJECT
