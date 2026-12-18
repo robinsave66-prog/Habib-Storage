@@ -646,7 +646,7 @@ internal fun DeviceGalleryScreen(
                             TextButton(onClick = {
                                 requestPermanentDelete(trashMedia.filter { it.mediaKey in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
-                                Text("Delete forever", color = Color(0xFFB42318), maxLines = 1)
+                                Text("Delete", color = Color(0xFFB42318), maxLines = 1)
                             }
                         } else {
                             TextButton(onClick = {
