@@ -16,7 +16,9 @@ import com.habib.storage.vault.VaultRemoteCopyStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.UUID
 
@@ -91,7 +93,8 @@ class RegisteredTelegramTdLibClientResolver(
 class TelegramVaultUploadProvider(
     private val clients: TelegramTdLibClientResolver,
     private val channels: TelegramVaultChannelRepository,
-    private val cacheDirectory: File
+    private val cacheDirectory: File,
+    private val vaultPassphraseProvider: (() -> CharArray)? = null
 ) : VaultUploadProvider {
 
     @Synchronized
@@ -113,14 +116,13 @@ class TelegramVaultUploadProvider(
         val client = clients.resolve(account.id)
             ?: error("Telegram session is not active. Reopen the Telegram account and retry.")
 
-        val channelId = channels.getChannelId(account.id) ?: runBlocking(Dispatchers.IO) {
-            client.awaitReady()
-            val existing = client.discoverPrivateVaultManifestChannels()
-            check(existing.size <= 1) {
-                "More than one Telegram Vault channel was found. Recover the correct Vault with its password before uploading."
-            }
-            existing.singleOrNull()?.chatId ?: client.createPrivateVaultChannel()
-        }.also { channels.saveChannelId(account.id, it) }
+        val channelId = resolveOrCreateTelegramVaultChannel(
+            client = client,
+            accountId = account.id,
+            channels = channels,
+            cacheDirectory = cacheDirectory,
+            passphraseProvider = vaultPassphraseProvider
+        )
 
         val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
         val (stagingDirectory, temporary) =
@@ -158,6 +160,89 @@ class TelegramVaultUploadProvider(
 
     companion object {
         private const val DEFAULT_BUFFER_SIZE = 128 * 1024
+    }
+}
+
+
+internal fun selectUniqueTelegramVaultChannelId(matchingChatIds: List<Long>): Long? {
+    require(matchingChatIds.distinct().size == matchingChatIds.size) {
+        "Telegram Vault discovery returned duplicate channel references."
+    }
+    require(matchingChatIds.size <= 1) {
+        "More than one Telegram Vault channel matches this password. Resolve the duplicate channels before uploading."
+    }
+    return matchingChatIds.singleOrNull()
+}
+
+/**
+ * Reuses an existing private Vault channel only after its encrypted manifest decrypts
+ * with the current Vault password and every remote reference maps back to that channel.
+ */
+private fun resolveOrCreateTelegramVaultChannel(
+    client: TdLibTelegramPersonalAccountClient,
+    accountId: String,
+    channels: TelegramVaultChannelRepository,
+    cacheDirectory: File,
+    passphraseProvider: (() -> CharArray)?
+): Long {
+    channels.getChannelId(accountId)?.let { return it }
+    return runBlocking(Dispatchers.IO) {
+        client.awaitReady()
+        val candidates = client.discoverPrivateVaultManifestChannels()
+        if (candidates.isEmpty()) {
+            return@runBlocking client.createPrivateVaultChannel()
+                .also { channels.saveChannelId(accountId, it) }
+        }
+        val passphrase = passphraseProvider?.invoke()
+            ?: error("An existing Telegram Vault was found. Unlock it with its Vault password before uploading.")
+        try {
+            val matches = mutableListOf<Long>()
+            check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
+                "Could not prepare temporary Vault manifest verification storage."
+            }
+            candidates.forEach { candidate ->
+                client.verifyPrivateVaultManifestCandidate(candidate)
+                val encrypted = File.createTempFile("hsv-vault-channel-", ".encrypted", cacheDirectory)
+                try {
+                    client.downloadEncryptedDocument(candidate.chatId, candidate.manifestMessageId, encrypted)
+                    check(encrypted.length() == candidate.encryptedManifestSizeBytes) {
+                        "Telegram Vault manifest failed its remote size verification."
+                    }
+                    val plaintext = ByteArrayOutputStream()
+                    try {
+                        FileInputStream(encrypted).use { input ->
+                            VaultFileCrypto().decrypt(input, plaintext, passphrase.copyOf())
+                        }
+                        val decodedBytes = plaintext.toByteArray()
+                        try {
+                            val decoded = VaultCatalogCodec.decode(decodedBytes)
+                            val mapped = TelegramVaultManifestRecoveryMapper.forAccount(
+                                decoded, accountId, candidate.chatId
+                            )
+                            if (mapped.files.size == decoded.files.size &&
+                                mapped.recycleBin.size == decoded.recycleBin.size) {
+                                matches += candidate.chatId
+                            }
+                        } finally {
+                            decodedBytes.fill(0)
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A wrong password or invalid manifest is not an eligible channel.
+                    } finally {
+                        plaintext.toByteArray().fill(0)
+                    }
+                } finally {
+                    encrypted.delete()
+                }
+            }
+            val selected = selectUniqueTelegramVaultChannelId(matches)
+                ?: error("Existing Telegram Vault channels were found, but none matched this Vault password. No new channel was created.")
+            selected.also { channels.saveChannelId(accountId, it) }
+        } finally {
+            passphrase.fill(0.toChar())
+        }
     }
 }
 
@@ -217,10 +302,13 @@ class TelegramVaultManifestPublisher(
             manifestPlaintext = VaultCatalogCodec.encode(snapshot)
             val client = clients.resolve(account.id)
                 ?: error("Telegram session is not active. Reopen the Telegram account and retry.")
-            val channelId = channels.getChannelId(account.id) ?: runBlocking(Dispatchers.IO) {
-                client.awaitReady()
-                client.createPrivateVaultChannel()
-            }.also { channels.saveChannelId(account.id, it) }
+            val channelId = resolveOrCreateTelegramVaultChannel(
+                client = client,
+                accountId = account.id,
+                channels = channels,
+                cacheDirectory = cacheDirectory,
+                passphraseProvider = { vaultPassphrase.copyOf() }
+            )
 
             check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
                 "Could not prepare temporary encrypted manifest storage."

@@ -553,7 +553,7 @@ private class CountingInputStream(
     fun sha256Hex(): String = digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-private fun cloudFingerprintFileName(
+internal fun cloudFingerprintFileName(
     accountId: String,
     contentSha256: String,
     password: CharArray
