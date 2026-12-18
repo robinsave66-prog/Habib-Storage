@@ -213,6 +213,9 @@ class TdLibTelegramPersonalAccountClient(
     }
 
     suspend fun resendAuthenticationCode() {
+        if (lastAuthorizationState is TelegramAuthorizationState.Failed) {
+            refreshAuthorizationState()
+        }
         require(lastAuthorizationState == TelegramAuthorizationState.WaitingForCode) {
             "Telegram is not waiting for a login code."
         }
