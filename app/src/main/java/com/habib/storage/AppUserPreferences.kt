@@ -48,7 +48,7 @@ class AppUserPreferences(context: Context) {
     }
 
     private fun premiumKey(accountId: String): String =
-        "telegram_premium_declared_" + accountId.hashCode().toUInt().toString(16)
+        "telegram_premium_declared_" + accountId.replace("-", "")
 
     private companion object {
         const val KEY_ACCENT = "accent_v1"
