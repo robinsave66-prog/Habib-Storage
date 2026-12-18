@@ -154,6 +154,11 @@ internal fun DeviceGalleryScreen(
     }
     var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
+    // A selection belongs only to the current Gallery location and search result.
+    LaunchedEffect(selectedTab, selectedAlbum, searchQuery) {
+        selectedMediaKeys = emptySet()
+    }
+
     BackHandler(enabled = vaultImportMode || (selectedTab == "Albums" && selectedAlbum != null)) {
         if (vaultImportMode && selectedAlbum == null) {
             onCancelVaultImport?.invoke()
@@ -502,7 +507,7 @@ internal fun DeviceGalleryScreen(
                 }
                 availableTabs.forEach { tab ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        TextButton(onClick = { selectedTab = tab; selectedAlbum = null }) {
+                        TextButton(onClick = { selectedTab = tab; selectedAlbum = null; selectedMediaKeys = emptySet() }) {
                             Text(tab, fontSize = 14.sp,
                                 color = if (selectedTab == tab) Color(0xFF0866E8) else Color(0xFF667085),
                                 fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Medium)
@@ -514,7 +519,7 @@ internal fun DeviceGalleryScreen(
             }
         }
         if (searchExpanded) {
-            OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it },
+            OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it; selectedMediaKeys = emptySet() },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(52.dp),
                 singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = Color(0xFF17243A)),
                 placeholder = { Text(if (startInAlbums) "Search folders" else "Search media and albums") })
@@ -719,7 +724,7 @@ internal fun DeviceGalleryScreen(
                                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                TextButton(onClick = { selectedAlbum = null }) {
+                                TextButton(onClick = { selectedAlbum = null; selectedMediaKeys = emptySet() }) {
                                     Text("← Albums", fontSize = 12.sp, maxLines = 1)
                                 }
                                 Text(
@@ -787,7 +792,7 @@ internal fun DeviceGalleryScreen(
                         ) {
                             item(key = "favorites-virtual-folder") {
                                 Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__favorites__" },
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__favorites__"; selectedMediaKeys = emptySet() },
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEEF1)),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -826,7 +831,7 @@ internal fun DeviceGalleryScreen(
                                     else -> Icons.Default.Folder
                                 }
                                 Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = albumName },
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = albumName; selectedMediaKeys = emptySet() },
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = folderTint),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -854,7 +859,7 @@ internal fun DeviceGalleryScreen(
                             }
                             item(key = "recycle-bin-virtual-folder") {
                                 Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__recycle_bin__" },
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__recycle_bin__"; selectedMediaKeys = emptySet() },
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF1E8)),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -955,13 +960,23 @@ internal fun DeviceGalleryScreen(
             },
             title = { Text(if (isPermanent) "Delete permanently?" else "Delete selected files?") },
             text = {
-                Text(
-                    if (isPermanent) {
-                        "Are you sure you want to permanently delete ${pendingDeleteConfirmationTargets.size} selected file(s)? This cannot be undone."
-                    } else {
-                        "Are you sure you want to delete ${pendingDeleteConfirmationTargets.size} selected file(s)?"
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (isPermanent) {
+                            "Are you sure you want to permanently delete ${pendingDeleteConfirmationTargets.size} selected file(s)? This cannot be undone."
+                        } else {
+                            "Are you sure you want to delete ${pendingDeleteConfirmationTargets.size} selected file(s)?"
+                        }
+                    )
+                    Text(
+                        pendingDeleteConfirmationTargets.take(8).joinToString("\n") { "• ${it.name}" },
+                        color = Color(0xFF536176), fontSize = 12.sp, maxLines = 8,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (pendingDeleteConfirmationTargets.size > 8) {
+                        Text("and ${pendingDeleteConfirmationTargets.size - 8} more file(s)", color = Color(0xFF536176), fontSize = 11.sp)
                     }
-                )
+                }
             },
             confirmButton = {
                 TextButton(onClick = confirmDeleteAction) {
