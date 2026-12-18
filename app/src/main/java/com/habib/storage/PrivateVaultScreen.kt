@@ -1197,19 +1197,21 @@ fun VaultScreen() {
                 }
             },
             confirmButton = {
-                TextButton(
-                    enabled = !busy,
-                    onClick = { performTelegramDownload(downloadFile, saveOutsideVault = false) }
-                ) { Text("Download to Vault") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(enabled = !busy, onClick = { fileToDownload = null }) { Text("Cancel") }
+                Column(Modifier.fillMaxWidth()) {
                     TextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                        onClick = { performTelegramDownload(downloadFile, saveOutsideVault = false) }
+                    ) { Text("Download to Vault") }
+                    TextButton(
+                        modifier = Modifier.fillMaxWidth(),
                         enabled = !busy && savedDownloadLocation != null,
                         onClick = { performTelegramDownload(downloadFile, saveOutsideVault = true) }
                     ) { Text("Save to Phone") }
                 }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { fileToDownload = null }) { Text("Cancel") }
             }
         )
     }
@@ -1225,7 +1227,10 @@ fun VaultScreen() {
             },
             title = { Text("Back up to Telegram Private Channel") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         "The file is encrypted by Habib Storage before upload. Telegram receives only an opaque encrypted document, not a viewable photo, video, or PDF.",
                         color = VaultMuted,
@@ -1374,7 +1379,10 @@ fun VaultScreen() {
             onDismissRequest = { if (!busy) showTelegramRecoveryCandidates = false },
             title = { Text("Choose Telegram Vault Backup") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text("Select the private channel containing the encrypted Vault manifest. Channel titles alone are not used to identify a backup.", color = VaultMuted, fontSize = 12.sp)
                     telegramRecoveryCandidates.forEach { (accountId, candidate) ->
                         val accountName = connectedTelegramAccounts.firstOrNull { it.id == accountId }?.displayName ?: "Telegram account"
@@ -1818,6 +1826,7 @@ fun VaultScreen() {
                     .filter { !it.contains('/') && it in catalog!!.folders }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     visibleRootFolders.forEach { folder ->
+                        var showFolderActionsMenu by remember(folder) { mutableStateOf(false) }
                         val count = catalog!!.files.count { file ->
                             file.encryptedFolder == folder ||
                                 (folder == "Pictures" && file.encryptedFolder == "Photos") ||
@@ -1835,11 +1844,26 @@ fun VaultScreen() {
                                     Icon(Icons.Default.Add, null); Text("Add")
                                 }
                                 if (folder !in VaultCatalog.DEFAULT_FOLDERS) {
-                                    TextButton(onClick = {
-                                        folderToRename = folder
-                                        renamedFolderName = folder.substringAfterLast('/')
-                                    }, enabled = !busy) { Text("Rename") }
-                                    TextButton(onClick = { folderToDelete = folder }, enabled = !busy) { Text("Delete") }
+                                    IconButton(onClick = { showFolderActionsMenu = true }, enabled = !busy) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "Folder actions", tint = VaultBlue)
+                                    }
+                                    DropdownMenu(
+                                        expanded = showFolderActionsMenu,
+                                        onDismissRequest = { showFolderActionsMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Rename") },
+                                            onClick = {
+                                                showFolderActionsMenu = false
+                                                folderToRename = folder
+                                                renamedFolderName = folder.substringAfterLast('/')
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                            onClick = { showFolderActionsMenu = false; folderToDelete = folder }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1896,18 +1920,37 @@ fun VaultScreen() {
                 val visibleVaultFiles = catalog!!.files.filter { file ->
                     file.encryptedFolder == activeFolder || (activeFolder == "Pictures" && file.encryptedFolder == "Photos")
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(childFolders, key = { it }) { child ->
+                        var showChildFolderActionsMenu by remember(child) { mutableStateOf(false) }
                         Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
                             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.FolderOpen, null, tint = VaultBlue)
                                 Spacer(Modifier.width(10.dp))
                                 Text(child.substringAfterLast('/'), color = VaultInk, modifier = Modifier.weight(1f).clickable { currentFolder = child }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                TextButton(onClick = {
-                                    folderToRename = child
-                                    renamedFolderName = child.substringAfterLast('/')
-                                }, enabled = !busy) { Text("Rename") }
-                                TextButton(onClick = { folderToDelete = child }, enabled = !busy) { Text("Delete") }
+                                IconButton(onClick = { showChildFolderActionsMenu = true }, enabled = !busy) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "Folder actions", tint = VaultBlue)
+                                }
+                                DropdownMenu(
+                                    expanded = showChildFolderActionsMenu,
+                                    onDismissRequest = { showChildFolderActionsMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Rename") },
+                                        onClick = {
+                                            showChildFolderActionsMenu = false
+                                            folderToRename = child
+                                            renamedFolderName = child.substringAfterLast('/')
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                        onClick = { showChildFolderActionsMenu = false; folderToDelete = child }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1955,10 +1998,16 @@ fun VaultScreen() {
                             onRename = { fileToRename = file; renamedFileName = file.encryptedName }
                         )
                     }
-                }
-                if (childFolders.isEmpty() && visibleVaultFiles.isEmpty()) {
-                    Text("This folder is empty. Tap Add to select one or more files.", color = Color.White,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(20.dp))
+                    if (childFolders.isEmpty() && visibleVaultFiles.isEmpty()) {
+                        item {
+                            Text(
+                                "This folder is empty. Tap Add to select one or more files.",
+                                color = Color.White,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(20.dp)
+                            )
+                        }
+                    }
                 }
             }
             TextButton(onClick = {
