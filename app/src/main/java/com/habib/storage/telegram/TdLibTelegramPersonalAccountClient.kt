@@ -29,6 +29,12 @@ private const val MAX_CLOUD_DISCOVERY_CHAT_PAGES = 50
 private const val MAX_CLOUD_DISCOVERY_CHATS = 2_000
 private const val MAX_CLOUD_DISCOVERY_CHANNELS = 200
 
+internal fun isTelegramMessageAlreadyMissing(description: String): Boolean {
+    val normalized = description.lowercase(Locale.ROOT)
+    return "(404)" in normalized ||
+        ("message" in normalized && "not found" in normalized)
+}
+
 /**
  * Walks Telegram message history until a matching marker is found or history ends.
  * The returned message retains its original Telegram message ID for later verification.
@@ -1018,11 +1024,8 @@ class TdLibTelegramPersonalAccountClient(
         }
     }
 
-    private fun isMissingTelegramMessage(failure: Throwable): Boolean {
-        val description = failure.message.orEmpty().lowercase(Locale.ROOT)
-        return "(404)" in description ||
-            ("message" in description && "not found" in description)
-    }
+    private fun isMissingTelegramMessage(failure: Throwable): Boolean =
+        isTelegramMessageAlreadyMissing(failure.message.orEmpty())
 
     /**
      * Downloads one ordinary Cloud document only when every authenticated catalogue
