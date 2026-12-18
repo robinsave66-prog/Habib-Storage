@@ -158,6 +158,7 @@ fun VaultScreen() {
     var folderToRename by remember { mutableStateOf<String?>(null) }
     var renamedFolderName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var passwordConfirmation by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -1082,7 +1083,7 @@ fun VaultScreen() {
 
     if (showPasswordDialog) {
         AlertDialog(
-            onDismissRequest = { if (!busy) { showPasswordDialog = false; pendingUris = emptyList() } },
+            onDismissRequest = { if (!busy) { showPasswordDialog = false; pendingUris = emptyList(); password = ""; passwordConfirmation = "" } },
             title = { Text(if (factory.hasVault()) "Unlock Private Vault" else "Create Private Vault") },
             text = {
                 Column {
@@ -1108,16 +1109,29 @@ fun VaultScreen() {
                         enabled = !busy
                     )
                     if (!factory.hasVault()) {
+                        OutlinedTextField(
+                            value = passwordConfirmation,
+                            onValueChange = { passwordConfirmation = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Confirm Vault password") },
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            enabled = !busy
+                        )
+                        if (passwordConfirmation.isNotEmpty() && password != passwordConfirmation) {
+                            Text("Passwords do not match.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                        }
                         Text("Use at least 6 characters. Keep it safe; it is not stored by the app.", fontSize = 11.sp, color = VaultMuted)
                     }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy && password.length >= 6,
+                    enabled = !busy && password.length >= 6 && (factory.hasVault() || password == passwordConfirmation),
                     onClick = {
                         val entered = password.toCharArray()
                         password = ""
+                        passwordConfirmation = ""
                         showPasswordDialog = false
                         openVaultAndImport(entered, pendingUris, importTargetFolder)
                     }
@@ -1128,6 +1142,7 @@ fun VaultScreen() {
                     showPasswordDialog = false
                     pendingUris = emptyList()
                     password = ""
+                    passwordConfirmation = ""
                 }) { Text("Cancel") }
             }
         )
