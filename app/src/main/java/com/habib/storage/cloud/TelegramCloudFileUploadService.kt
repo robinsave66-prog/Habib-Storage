@@ -40,6 +40,12 @@ class TelegramCloudUploadChannelRepository(context: Context) {
         }
     }
 
+    @Synchronized
+    fun removeChannelId(accountId: String): Boolean {
+        require(accountId.isNotBlank())
+        return preferences.edit().remove(key(accountId)).commit()
+    }
+
     private fun key(accountId: String): String =
         "channel_" + UUID.nameUUIDFromBytes(accountId.toByteArray(Charsets.UTF_8)).toString()
 }
