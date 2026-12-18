@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -196,7 +197,7 @@ internal fun InstalledAppBackupScreen() {
             }
             status?.let { Text(it, color = Color(0xFF5B6B82), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp)) }
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(apps, key = { it.packageName }) { app ->
                 Row(
                     Modifier.fillMaxWidth().clickable {
