@@ -29,6 +29,27 @@ private const val MAX_CLOUD_DISCOVERY_CHAT_PAGES = 50
 private const val MAX_CLOUD_DISCOVERY_CHATS = 2_000
 private const val MAX_CLOUD_DISCOVERY_CHANNELS = 200
 
+/**
+ * Walks Telegram message history until a matching marker is found or history ends.
+ * The returned message retains its original Telegram message ID for later verification.
+ */
+internal suspend fun <T> findTelegramHistoryMarker(
+    fetchPage: suspend (fromMessageId: Long) -> List<T>,
+    messageId: (T) -> Long,
+    isMarker: (T) -> Boolean
+): T? {
+    var fromMessageId = 0L
+    while (true) {
+        val messages = fetchPage(fromMessageId)
+        if (messages.isEmpty()) return null
+        messages.firstOrNull(isMarker)?.let { return it }
+        val oldestMessageId = messages.minOfOrNull(messageId) ?: return null
+        if (oldestMessageId <= 0L ||
+            (fromMessageId != 0L && oldestMessageId >= fromMessageId)) return null
+        fromMessageId = oldestMessageId
+    }
+}
+
 class TdLibTelegramPersonalAccountClient(
     context: Context,
     private val databaseKeys: TelegramDatabaseKeyProvider
@@ -439,25 +460,18 @@ class TdLibTelegramPersonalAccountClient(
                     "Telegram Cloud discovery reached its private-channel limit. Reopen after the saved channel is available, or reconnect the Telegram account."
                 }
 
-                var fromMessageId = 0L
-                var marker: TdApi.Message? = null
-                while (marker == null) {
-                    val history = sendRequest(
-                        TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
-                    ) as? TdApi.Messages ?: break
-                    if (history.messages.isEmpty()) break
-                    marker = history.messages.firstOrNull { message ->
+                val found = findTelegramHistoryMarker(
+                    fetchPage = { fromMessageId ->
+                        (sendRequest(
+                            TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
+                        ) as? TdApi.Messages)?.messages?.toList().orEmpty()
+                    },
+                    messageId = { it.id },
+                    isMarker = { message ->
                         val document = (message.content as? TdApi.MessageDocument)?.document
                         document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
                     }
-                    if (marker != null) break
-                    val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
-                    if (oldestMessageId <= 0L ||
-                        (fromMessageId != 0L && oldestMessageId >= fromMessageId)) break
-                    fromMessageId = oldestMessageId
-                }
-
-                val found = marker ?: continue
+                ) ?: continue
                 val document = (found.content as TdApi.MessageDocument).document
                 if (document.document.size !in 1L..(128L * 1024L)) continue
                 candidates += TelegramCloudPasswordVerifierCandidate(
@@ -484,20 +498,17 @@ class TdLibTelegramPersonalAccountClient(
             val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: return null
             val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: return null
             if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) return null
-            var fromMessageId = 0L
-            var marker: TdApi.Message? = null
-            while (marker == null) {
-                val history = sendRequest(TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)) as? TdApi.Messages ?: break
-                if (history.messages.isEmpty()) break
-                marker = history.messages.firstOrNull { message ->
-                    (message.content as? TdApi.MessageDocument)?.document?.fileName == TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
+            val found = findTelegramHistoryMarker(
+                fetchPage = { fromMessageId ->
+                    (sendRequest(TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)) as? TdApi.Messages)
+                        ?.messages?.toList().orEmpty()
+                },
+                messageId = { it.id },
+                isMarker = { message ->
+                    (message.content as? TdApi.MessageDocument)?.document?.fileName ==
+                        TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
                 }
-                if (marker != null) break
-                val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
-                if (oldestMessageId <= 0L || (fromMessageId != 0L && oldestMessageId >= fromMessageId)) break
-                fromMessageId = oldestMessageId
-            }
-            val found = marker ?: return null
+            ) ?: return null
             val size = (found.content as TdApi.MessageDocument).document.document.size
             if (size !in 1L..(128L * 1024L)) return null
             TelegramCloudPasswordVerifierCandidate(chatId, chat.title, found.id, size)
