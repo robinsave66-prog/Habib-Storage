@@ -154,11 +154,6 @@ internal fun DeviceGalleryScreen(
     }
     var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    // A selection belongs only to the current Gallery location and search result.
-    LaunchedEffect(selectedTab, selectedAlbum, searchQuery) {
-        selectedMediaKeys = emptySet()
-    }
-
     BackHandler(enabled = vaultImportMode || (selectedTab == "Albums" && selectedAlbum != null)) {
         if (vaultImportMode && selectedAlbum == null) {
             onCancelVaultImport?.invoke()
@@ -183,6 +178,12 @@ internal fun DeviceGalleryScreen(
     val vaultImportFactory = remember(context) { com.habib.storage.cloud.AndroidVaultImportServiceFactory(context) }
     var sortOrder by remember { mutableStateOf("Newest") }
     var searchQuery by remember { mutableStateOf("") }
+
+    // A selection belongs only to the current Gallery location and search result.
+    LaunchedEffect(selectedTab, selectedAlbum, searchQuery) {
+        selectedMediaKeys = emptySet()
+    }
+
     var searchExpanded by remember { mutableStateOf(false) }
     var showGalleryMore by remember { mutableStateOf(false) }
     var dateFilter by remember { mutableStateOf("All time") }
