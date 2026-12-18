@@ -156,6 +156,13 @@ internal object VaultCloudBackupScheduler {
     }
 
     @Synchronized
+    fun reconcile(context: Context) {
+        val app = context.applicationContext
+        WorkManager.getInstance(app).cancelUniqueWork(VaultCloudBackupWorker.UNIQUE_WORK_NAME)
+        enqueue(app)
+    }
+
+    @Synchronized
     fun disable(context: Context) {
         val app = context.applicationContext
         VaultCloudBackupCredentialStore(app).clear()

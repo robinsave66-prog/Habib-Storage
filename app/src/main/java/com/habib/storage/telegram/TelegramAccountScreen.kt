@@ -32,6 +32,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.CloudConnectionState
 import com.habib.storage.cloud.CloudProvider
+import com.habib.storage.cloud.TelegramAccountDataCleaner
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +85,8 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     var recoverySearchComplete by remember(accountId) { mutableStateOf(false) }
     var recoverySearchInProgress by remember(accountId) { mutableStateOf(false) }
     var showLogoutConfirmation by remember(accountId) { mutableStateOf(false) }
+    var showChangePhoneConfirmation by remember(accountId) { mutableStateOf(false) }
+    var identityVerified by remember(accountId) { mutableStateOf(false) }
 
     val recoveryStateStore = remember(context) { TelegramVaultRecoveryStateStore(context) }
 
@@ -116,10 +119,33 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
         }
         when (authState) {
             TelegramAuthorizationState.Ready -> {
-                val latest = repository.getAccounts().firstOrNull { it.id == accountId }
-                if (latest != null) repository.saveAccount(
-                    latest.copy(connectionState = CloudConnectionState.CONNECTED, connectedAtEpochMillis = System.currentTimeMillis())
-                )
+                try {
+                    val telegramUserId = withContext(Dispatchers.IO) { client.getAuthenticatedUserId() }
+                    val latest = repository.getAccounts().firstOrNull { it.id == accountId }
+                    if (latest != null && latest.providerAccountId != telegramUserId) {
+                        withContext(Dispatchers.IO) {
+                            TelegramAccountDataCleaner(context).clearIdentityScopedData(accountId)
+                        }
+                        recoveryCandidates = emptyList()
+                        recoverySearchComplete = false
+                        recoveryMessage = "A different Telegram account was detected. Previous account-specific restore and upload details were cleared."
+                    }
+                    if (latest != null) repository.saveAccount(
+                        latest.copy(
+                            providerAccountId = telegramUserId,
+                            accountHint = null,
+                            connectionState = CloudConnectionState.CONNECTED,
+                            connectedAtEpochMillis = System.currentTimeMillis()
+                        )
+                    )
+                    identityVerified = true
+                } catch (failure: Exception) {
+                    identityVerified = false
+                    val reason = "Could not verify which Telegram account is signed in: ${failure.message ?: "identity check failed"}"
+                    error = reason
+                    authState = TelegramAuthorizationState.Failed(reason)
+                    return@LaunchedEffect
+                }
                 if (!recoverySearchComplete && !recoverySearchInProgress) {
                     recoverySearchInProgress = true
                     recoveryMessage = "Checking this Telegram account for an existing encrypted Habib Storage Vault backup…"
@@ -152,6 +178,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                 }
             }
             TelegramAuthorizationState.LoggingOut, TelegramAuthorizationState.WaitingForPhoneNumber -> {
+                identityVerified = false
                 val latest = repository.getAccounts().firstOrNull { it.id == accountId }
                 if (latest != null && latest.connectionState == CloudConnectionState.CONNECTED) {
                     repository.saveAccount(latest.copy(connectionState = CloudConnectionState.DISCONNECTED, connectedAtEpochMillis = null))
@@ -245,6 +272,12 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                 TelegramAuthorizationState.WaitingForCode -> {
                     OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Login code") }, singleLine = true)
                     Button(onClick = { perform { client.submitAuthenticationCode(code) } }, enabled = !busy && code.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Verify code") }
+                    OutlinedButton(onClick = { perform { client.resendAuthenticationCode() } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text("Resend code")
+                    }
+                    TextButton(onClick = { showChangePhoneConfirmation = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text("Change phone number")
+                    }
                 }
                 is TelegramAuthorizationState.WaitingForEmailAddress -> {
                     Text("Telegram requested an email address for this login.")
@@ -293,6 +326,12 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                         enabled = !busy && firstName.isNotBlank() && (state.termsOfServiceText.isNullOrBlank() || termsAccepted), modifier = Modifier.fillMaxWidth()) { Text("Create Telegram account") }
                 }
                 TelegramAuthorizationState.Ready -> {
+                    if (!identityVerified) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text("  Verifying the signed-in Telegram account…", fontSize = 12.sp)
+                        }
+                    } else {
                     Text("Your Telegram account is connected and its TDLib session is saved on this device.")
                     Text("When this account connects for the first time, Habib Storage automatically checks its private channels for an encrypted Vault backup. Other Telegram accounts do not need to be connected.")
                     if (recoverySearchInProgress) {
@@ -334,6 +373,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                         enabled = !busy && !recoverySearchInProgress,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Log out of this Telegram account") }
+                    }
                 }
                 TelegramAuthorizationState.LoggingOut -> CircularProgressIndicator()
                 TelegramAuthorizationState.Closed -> Text("This session is closed. Return to Cloud Accounts and reopen this account to continue.")
@@ -343,6 +383,20 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
             if (busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
             (error ?: (authState as? TelegramAuthorizationState.Failed)?.reason)?.let {
                 Text(it, color = Color(0xFFB3261E), fontSize = 12.sp)
+            }
+            if (authState is TelegramAuthorizationState.Failed) {
+                OutlinedButton(
+                    onClick = {
+                        perform {
+                            client.retryAuthorization(
+                                TelegramApiCredentials.fromBuildConfig(),
+                                TelegramSessionLocation.forAccount(accountId)
+                            )
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Try Again") }
             }
             Spacer(Modifier.height(18.dp))
             Text("Security: OTP and 2-Step Verification passwords are sent directly to TDLib and are not saved in account preferences. Never share login codes or passwords in chat.", color = Color.Gray, fontSize = 11.sp)
@@ -360,12 +414,56 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                     enabled = !busy,
                     onClick = {
                         showLogoutConfirmation = false
-                        perform { client.logOut() }
+                        perform {
+                            withContext(Dispatchers.IO) {
+                                TelegramAccountDataCleaner(context).logoutAccount(accountId)
+                            }
+                            onBack()
+                        }
                     }
                 ) { Text("Log out") }
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutConfirmation = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showChangePhoneConfirmation) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) showChangePhoneConfirmation = false },
+            title = { Text("Change Telegram phone number?") },
+            text = { Text("This signs out the current Telegram account on this device, clears its saved restore/channel/upload details, and returns to phone-number entry. Files already uploaded to Telegram remain in that Telegram account.") },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        showChangePhoneConfirmation = false
+                        perform {
+                            client.changePhoneNumber()
+                            withContext(Dispatchers.IO) {
+                                TelegramAccountDataCleaner(context).clearIdentityScopedData(accountId)
+                            }
+                            val latest = repository.getAccounts().firstOrNull { it.id == accountId }
+                            if (latest != null) repository.saveAccount(
+                                latest.copy(
+                                    providerAccountId = null,
+                                    accountHint = null,
+                                    connectionState = CloudConnectionState.DISCONNECTED,
+                                    connectedAtEpochMillis = null
+                                )
+                            )
+                            phone = ""
+                            code = ""
+                            recoveryCandidates = emptyList()
+                            recoverySearchComplete = false
+                            identityVerified = false
+                        }
+                    }
+                ) { Text("Change number") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showChangePhoneConfirmation = false }) { Text("Cancel") }
             }
         )
     }

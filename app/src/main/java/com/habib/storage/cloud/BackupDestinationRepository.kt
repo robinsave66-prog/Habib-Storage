@@ -25,6 +25,11 @@ class BackupDestinationRepository(context: Context) {
         ) { "Could not persist automatic-backup destinations." }
     }
 
+    @Synchronized
+    fun removeAccountId(accountId: String) {
+        saveSelectedAccountIds(getSelectedAccountIds() - accountId)
+    }
+
     companion object {
         private const val PREFERENCES_NAME = "backup_destination_settings"
         private const val KEY_SELECTED_IDS = "automatic_backup_account_ids_v1"

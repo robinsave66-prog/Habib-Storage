@@ -125,6 +125,14 @@ class TelegramCloudUploadQueueStore(context: Context) {
         persist(jobs)
     }
 
+    fun removeForAccount(accountId: String): List<TelegramCloudUploadJob> = synchronized(processLock) {
+        require(accountId.isNotBlank())
+        val jobs = readAll()
+        val removed = jobs.filter { it.accountId == accountId }
+        if (removed.isNotEmpty()) persist(jobs.filterNot { it.accountId == accountId })
+        removed
+    }
+
     fun remove(jobId: String): Boolean = synchronized(processLock) {
         val jobs = readAll().toMutableList()
         val removed = jobs.removeAll { it.jobId == jobId }

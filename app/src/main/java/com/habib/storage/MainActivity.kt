@@ -91,6 +91,7 @@ import com.habib.storage.cloud.VaultCloudBackupScheduler
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudUploadScheduler
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
+import com.habib.storage.cloud.TelegramAccountDataCleaner
 import com.habib.storage.telegram.TelegramAccountScreen
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -1295,6 +1296,9 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
     val repository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     var accounts by remember { mutableStateOf(repository.getAccounts()) }
     var pendingDeleteAccount by remember { mutableStateOf<CloudAccount?>(null) }
+    var deletingAccountId by remember { mutableStateOf<String?>(null) }
+    var accountActionError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     fun addAccount(provider: CloudProvider) {
         val number = accounts.count { it.provider == provider } + 1
@@ -1433,22 +1437,48 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                     }
                 }
             }
+            accountActionError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
             pendingDeleteAccount?.let { accountToDelete ->
                 AlertDialog(
-                    onDismissRequest = { pendingDeleteAccount = null },
+                    onDismissRequest = { if (deletingAccountId == null) pendingDeleteAccount = null },
                     title = { Text("Delete account?") },
-                    text = { Text("Are you sure you want to delete \"${accountToDelete.displayName}\"?") },
+                    text = {
+                        Text(
+                            "Delete \"${accountToDelete.displayName}\" and clear its local Telegram session, encryption key, channel/recovery details and pending uploads? Files already uploaded to Telegram remain in your Telegram cloud account."
+                        )
+                    },
                     confirmButton = {
-                        TextButton(onClick = {
-                            repository.removeAccount(accountToDelete.id)
-                            accounts = repository.getAccounts()
-                            pendingDeleteAccount = null
-                        }) {
-                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                        TextButton(
+                            enabled = deletingAccountId == null,
+                            onClick = {
+                                if (deletingAccountId != null) return@TextButton
+                                deletingAccountId = accountToDelete.id
+                                accountActionError = null
+                                scope.launch {
+                                    try {
+                                        if (accountToDelete.provider == CloudProvider.TELEGRAM) {
+                                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                TelegramAccountDataCleaner(context).deleteAccount(accountToDelete.id)
+                                            }
+                                        }
+                                        check(repository.removeAccount(accountToDelete.id)) {
+                                            "The account record could not be removed."
+                                        }
+                                        accounts = repository.getAccounts()
+                                        pendingDeleteAccount = null
+                                    } catch (failure: Exception) {
+                                        accountActionError = failure.message ?: "Could not completely delete this account."
+                                    } finally {
+                                        deletingAccountId = null
+                                    }
+                                }
+                            }
+                        ) {
+                            Text(if (deletingAccountId == accountToDelete.id) "Deleting…" else "Delete", color = MaterialTheme.colorScheme.error)
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { pendingDeleteAccount = null }) {
+                        TextButton(onClick = { if (deletingAccountId == null) pendingDeleteAccount = null }) {
                             Text("Cancel")
                         }
                     }

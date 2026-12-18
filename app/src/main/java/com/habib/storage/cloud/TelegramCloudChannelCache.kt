@@ -60,6 +60,14 @@ internal class TelegramCloudChannelCache(context: Context) {
         }
     }
 
+    fun remove(accountId: String): Boolean {
+        val destination = fileFor(accountId)
+        val temporary = File(root, destination.name + ".tmp")
+        val destinationRemoved = !destination.exists() || destination.delete()
+        val temporaryRemoved = !temporary.exists() || temporary.delete()
+        return destinationRemoved && temporaryRemoved
+    }
+
     private fun fileFor(accountId: String): File {
         require(runCatching { UUID.fromString(accountId) }.isSuccess) {
             "Telegram Cloud channel cache requires a valid account ID."

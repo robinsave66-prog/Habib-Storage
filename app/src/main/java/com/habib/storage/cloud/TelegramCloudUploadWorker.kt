@@ -300,6 +300,11 @@ internal object TelegramCloudUploadScheduler {
         )
     }
 
+    fun cancel(context: Context, jobId: String) {
+        require(jobId.isNotBlank())
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(UNIQUE_PREFIX + jobId)
+    }
+
     fun reconcile(context: Context) {
         val app = context.applicationContext
         runCatching {
