@@ -9,15 +9,9 @@ import org.junit.Test
 class TelegramCloudUploadRecoveryTest {
 
     @Test
-    fun contentFingerprintIsStableForTheSameAccountPasswordAndFile() {
-        val first = cloudFingerprintFileName(
-            "a".repeat(64),
-            "cloud-password".toCharArray()
-        )
-        val retry = cloudFingerprintFileName(
-            "a".repeat(64),
-            "cloud-password".toCharArray()
-        )
+    fun contentFingerprintIsStableAcrossRetriesAndDevices() {
+        val first = cloudFingerprintFileName("a".repeat(64), "cloud-password".toCharArray())
+        val retry = cloudFingerprintFileName("a".repeat(64), "cloud-password".toCharArray())
 
         assertEquals(first, retry)
         assertEquals(68, first.length)
@@ -25,20 +19,16 @@ class TelegramCloudUploadRecoveryTest {
     }
 
     @Test
-    fun contentFingerprintIsScopedToPasswordAndContent() {
-        val original = cloudFingerprintFileName(
-            "a".repeat(64),
-            "cloud-password".toCharArray()
+    fun contentFingerprintChangesWhenPasswordOrContentChanges() {
+        val original = cloudFingerprintFileName("a".repeat(64), "cloud-password".toCharArray())
+        assertNotEquals(
+            original,
+            cloudFingerprintFileName("a".repeat(64), "different-password".toCharArray())
         )
-        assertNotEquals(original, cloudFingerprintFileName(
-            "a".repeat(64), "cloud-password".toCharArray()
-        ))
-        assertNotEquals(original, cloudFingerprintFileName(
-            "account-01", "a".repeat(64), "different-password".toCharArray()
-        ))
-        assertNotEquals(original, cloudFingerprintFileName(
-            "account-01", "b".repeat(64), "cloud-password".toCharArray()
-        ))
+        assertNotEquals(
+            original,
+            cloudFingerprintFileName("b".repeat(64), "cloud-password".toCharArray())
+        )
     }
 
     @Test
