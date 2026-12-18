@@ -436,6 +436,8 @@ fun SharedMediaPreviewDialog(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = "Audio", tint = Color.White,
                             modifier = Modifier.size(76.dp))
+                        Text(displayName, color = Color.White, fontWeight = FontWeight.SemiBold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(16.dp))
                         IconButton(
                             onClick = {
