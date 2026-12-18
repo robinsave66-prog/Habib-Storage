@@ -83,6 +83,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     var recoveryMessage by remember(accountId) { mutableStateOf<String?>(null) }
     var recoverySearchComplete by remember(accountId) { mutableStateOf(false) }
     var recoverySearchInProgress by remember(accountId) { mutableStateOf(false) }
+    var showLogoutConfirmation by remember(accountId) { mutableStateOf(false) }
 
     val recoveryStateStore = remember(context) { TelegramVaultRecoveryStateStore(context) }
 
@@ -328,7 +329,11 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                         }
                     }
                     recoveryMessage?.let { Text(it, color = Color(0xFF176B3A), fontSize = 13.sp) }
-                    OutlinedButton(onClick = { perform { client.logOut() } }, enabled = !busy && !recoverySearchInProgress, modifier = Modifier.fillMaxWidth()) { Text("Log out of this Telegram account") }
+                    OutlinedButton(
+                        onClick = { showLogoutConfirmation = true },
+                        enabled = !busy && !recoverySearchInProgress,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Log out of this Telegram account") }
                 }
                 TelegramAuthorizationState.LoggingOut -> CircularProgressIndicator()
                 TelegramAuthorizationState.Closed -> Text("This session is closed. Return to Cloud Accounts and reopen this account to continue.")
@@ -343,6 +348,28 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
             Text("Security: OTP and 2-Step Verification passwords are sent directly to TDLib and are not saved in account preferences. Never share login codes or passwords in chat.", color = Color.Gray, fontSize = 11.sp)
         }
     }
+    if (showLogoutConfirmation) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) showLogoutConfirmation = false },
+            title = { Text("Log out of Telegram?") },
+            text = {
+                Text("This will close the Telegram session for this account on this device. You may need to sign in again to use it.")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        showLogoutConfirmation = false
+                        perform { client.logOut() }
+                    }
+                ) { Text("Log out") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutConfirmation = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     pendingRestoreCandidate?.let { candidate ->
         AlertDialog(
             onDismissRequest = { if (!busy) pendingRestoreCandidate = null },
