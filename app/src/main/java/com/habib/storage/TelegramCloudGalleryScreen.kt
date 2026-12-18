@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -131,6 +132,11 @@ internal fun TelegramCloudGalleryScreen(
     var batchDeleteBusy by remember { mutableStateOf(false) }
     var batchDeleteError by remember { mutableStateOf<String?>(null) }
 
+    // Selection must never survive a change in account or visible gallery location.
+    LaunchedEffect(selectedAccountId, currentFolder, search, recentOnly, mediaCategory) {
+        selectedEntryIds = emptySet()
+    }
+
     DisposableEffect(previewService) {
         onDispose {
             previewSessionPassword?.fill('\u0000')
@@ -183,7 +189,7 @@ internal fun TelegramCloudGalleryScreen(
         if (recentOnly || newestFirst) filtered.sortedByDescending { it.uploadedAtEpochMillis }
         else filtered.sortedBy { it.displayName.lowercase() }
     }
-    val selectedEntries = entries.filter { it.entryId in selectedEntryIds }
+    val selectedEntries = visibleEntries.filter { it.entryId in selectedEntryIds }
     val childFolders = if (mediaCategory != null || recentOnly || normalizedSearch.isNotEmpty()) emptyList() else {
         categoryEntries.mapNotNull { entry ->
             val prefix = if (currentFolder.isEmpty()) "" else "$currentFolder/"
@@ -255,7 +261,7 @@ internal fun TelegramCloudGalleryScreen(
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
-                IconButton(onClick = {
+                IconButton(enabled = !busy, onClick = {
                     accounts = repository.getAccounts()
                     if (accounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
                         previewSessionPassword?.fill('\u0000')
@@ -281,7 +287,7 @@ internal fun TelegramCloudGalleryScreen(
                     Text("Telegram account", fontWeight = FontWeight.SemiBold, color = CloudGalleryInk)
                     connectedAccounts.forEach { account ->
                         Row(
-                            Modifier.fillMaxWidth().clickable {
+                            Modifier.fillMaxWidth().clickable(enabled = !busy) {
                                 if (selectedAccountId != account.id) {
                                     previewSessionPassword?.fill('\u0000')
                                     previewSessionPassword = null
@@ -298,7 +304,7 @@ internal fun TelegramCloudGalleryScreen(
                             }.padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = selectedAccountId == account.id, onClick = {
+                            RadioButton(selected = selectedAccountId == account.id, enabled = !busy, onClick = {
                                 if (selectedAccountId != account.id) {
                                     previewSessionPassword?.fill('\u0000')
                                     previewSessionPassword = null
@@ -335,28 +341,36 @@ internal fun TelegramCloudGalleryScreen(
                                 busy = true
                                 unlockProgress = "Connecting to Telegram…"
                                 error = null
+                                val unlockAccountId = selectedAccountId
                                 val secret = password.toCharArray()
                                 val sessionSecret = secret.copyOf()
                                 var keepSessionSecret = false
                                 password = ""
                                 scope.launch {
                                     try {
-                                        catalog = accessService.loadAccountSnapshot(
-                                            selectedAccountId,
+                                        val unlockedCatalog = accessService.loadAccountSnapshot(
+                                            unlockAccountId,
                                             secret,
                                             onProgress = { stage -> unlockProgress = stage }
                                         )
-                                        previewSessionPassword?.fill('\u0000')
-                                        previewSessionPassword = sessionSecret
-                                        keepSessionSecret = true
-                                        currentFolder = ""
+                                        if (selectedAccountId == unlockAccountId) {
+                                            catalog = unlockedCatalog
+                                            previewSessionPassword?.fill('\u0000')
+                                            previewSessionPassword = sessionSecret
+                                            keepSessionSecret = true
+                                            currentFolder = ""
+                                        }
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
                                     } catch (failure: OutOfMemoryError) {
                                         CloudGalleryCrashLog.record(context, "Cloud Gallery unlock ran out of memory", failure)
-                                        error = "Cloud Gallery ran out of available memory while scanning Telegram. Close other apps and try again. Diagnostic log saved inside Habib Storage."
+                                        if (selectedAccountId == unlockAccountId) {
+                                            error = "Cloud Gallery ran out of available memory while scanning Telegram. Close other apps and try again. Diagnostic log saved inside Habib Storage."
+                                        }
                                     } catch (failure: Exception) {
-                                        error = failure.message ?: "Could not load this Telegram Cloud catalogue."
+                                        if (selectedAccountId == unlockAccountId) {
+                                            error = failure.message ?: "Could not load this Telegram Cloud catalogue."
+                                        }
                                     } finally {
                                         if (!keepSessionSecret) sessionSecret.fill('\u0000')
                                         unlockProgress = null
@@ -484,6 +498,7 @@ internal fun TelegramCloudGalleryScreen(
                         selectedEntryIds = emptySet()
                     }) { Text(if (selectionMode) "Cancel" else "Select") }
                     TextButton(onClick = {
+                        selectedEntryIds = emptySet()
                         recentOnly = !recentOnly
                         currentFolder = ""
                         mediaCategory = null
@@ -509,7 +524,7 @@ internal fun TelegramCloudGalleryScreen(
                             Text("Select visible")
                         }
                         TextButton(
-                            enabled = selectedEntryIds.isNotEmpty(),
+                            enabled = selectedEntries.isNotEmpty(),
                             onClick = { batchDeletePassword = ""; batchDeleteError = null; batchDeleteDialog = true }
                         ) { Text("Delete (${selectedEntryIds.size})") }
                     }
@@ -517,7 +532,7 @@ internal fun TelegramCloudGalleryScreen(
             }
             OutlinedTextField(
                 value = search,
-                onValueChange = { search = it; recentOnly = false },
+                onValueChange = { search = it; recentOnly = false; selectedEntryIds = emptySet() },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 1.dp),
                 label = { Text("Search files") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
@@ -627,6 +642,14 @@ internal fun TelegramCloudGalleryScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Permanently delete ${selectedEntries.size} selected file(s) from this Telegram account only. Mirrored copies in other accounts, phone originals, and Private Vault files remain untouched.", fontSize = 12.sp)
+                    Text(
+                        selectedEntries.take(8).joinToString("\n") { "• ${it.displayName}" },
+                        color = CloudGalleryMuted, fontSize = 12.sp, maxLines = 8,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (selectedEntries.size > 8) {
+                        Text("and ${selectedEntries.size - 8} more file(s)", color = CloudGalleryMuted, fontSize = 11.sp)
+                    }
                     if (sessionSecret == null) {
                         OutlinedTextField(
                             value = batchDeletePassword,
@@ -647,7 +670,10 @@ internal fun TelegramCloudGalleryScreen(
                     enabled = !batchDeleteBusy && (sessionSecret != null || batchDeletePassword.isNotBlank()) && selectedEntries.isNotEmpty(),
                     onClick = {
                         val activeCatalog = catalog
-                        val targets = activeCatalog?.snapshot?.entries.orEmpty().filter { it.entryId in selectedEntryIds }
+                        val visibleEntryIds = visibleEntries.map { it.entryId }.toSet()
+                        val targets = activeCatalog?.snapshot?.entries.orEmpty().filter {
+                            it.entryId in selectedEntryIds && it.entryId in visibleEntryIds
+                        }
                         if (activeCatalog == null || targets.isEmpty()) {
                             batchDeleteError = "No selected Cloud files remain. Refresh the gallery."
                         } else {
