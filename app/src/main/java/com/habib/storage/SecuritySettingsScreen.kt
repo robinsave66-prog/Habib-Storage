@@ -131,9 +131,9 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
             title = { Text("Change App Password") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(current, { current = it }, label = { Text("Current App password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(next, { next = it }, label = { Text("New App password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(confirmation, { confirmation = it }, label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(current, { current = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Current App password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(next, { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("New App password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(confirmation, { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm new password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 }
             },
             confirmButton = {
@@ -159,7 +159,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Create a new App Lock password. A one-time recovery code will be shown after setup.")
-                    OutlinedTextField(next, { next = it }, label = { Text("New App password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(next, { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("New App password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                     OutlinedTextField(confirmation, { confirmation = it }, label = { Text("Confirm password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 }
             },
@@ -204,7 +204,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Enter the current App Lock password to disable app-entry protection. This does not change or unlock Private Vault.")
-                    OutlinedTextField(current, { current = it }, label = { Text("Current App password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(current, { current = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Current App password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 }
             },
             confirmButton = {
