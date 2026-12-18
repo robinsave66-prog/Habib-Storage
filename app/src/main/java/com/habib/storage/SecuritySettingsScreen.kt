@@ -29,7 +29,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,6 +46,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val repository = remember(context) { AppLockRepository(context) }
     val activity = context as? FragmentActivity
     val scope = rememberCoroutineScope()
@@ -194,10 +198,15 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Keep this code somewhere private. It can recover App Lock only and cannot open Private Vault.")
-                    Text(recoveryCode!!, fontWeight = FontWeight.Bold)
+                    Text(recoveryCode!!.chunked(4).joinToString(" "), fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 }
             },
-            confirmButton = { TextButton(onClick = { recoveryCode = null }) { Text("I saved it") } }
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { clipboard.setText(AnnotatedString(recoveryCode!!)) }) { Text("Copy Code") }
+                    TextButton(onClick = { recoveryCode = null }) { Text("I saved it") }
+                }
+            }
         )
     }
 
