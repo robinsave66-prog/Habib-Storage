@@ -160,7 +160,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Create a new App Lock password. A one-time recovery code will be shown after setup.")
                     OutlinedTextField(next, { next = it }, modifier = Modifier.fillMaxWidth(), label = { Text("New App password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(confirmation, { confirmation = it }, label = { Text("Confirm password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(confirmation, { confirmation = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Confirm password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 }
             },
             confirmButton = {
