@@ -15,6 +15,7 @@ class TelegramAccountDataCleaner(context: Context) {
     private val destinations = BackupDestinationRepository(app)
     private val queue = TelegramCloudUploadQueueStore(app)
     private val channels = TelegramCloudUploadChannelRepository(app)
+    private val vaultChannels = TelegramVaultChannelRepository(app)
     private val recovery = TelegramVaultRecoveryStateStore(app)
     private val metadata = TelegramCloudUploadCatalogMetadataStore(
         File(app.filesDir, "telegram_cloud_upload_staging")
@@ -59,6 +60,7 @@ class TelegramAccountDataCleaner(context: Context) {
         check(channels.removeChannelId(accountId)) {
             "Could not remove the saved Telegram Cloud channel reference."
         }
+        vaultChannels.clearChannelId(accountId)
         check(recovery.delete(accountId)) {
             "Could not remove the saved Telegram Vault recovery state."
         }
