@@ -324,7 +324,7 @@ fun SharedMediaPreviewDialog(
                             }
                             Column(
                                 // Keep playback controls above the shared bottom action bar.
-                                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 160.dp)
+                                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 176.dp)
                                     .background(Color(0xCC101010)).padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Slider(
