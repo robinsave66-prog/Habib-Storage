@@ -40,7 +40,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val TelegramBlue = Color(0xFF229ED9)
+private val TelegramBlue = Color(0xFF1477A8)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

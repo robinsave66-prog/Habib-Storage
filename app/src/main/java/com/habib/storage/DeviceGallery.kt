@@ -530,7 +530,7 @@ internal fun DeviceGalleryScreen(
                 Text("Allow access to device media", color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
                 Text(
                     "Habib Storage needs photo and video permission to show your local Gallery. Your files are not uploaded.",
-                    color = Color(0xFF718096), fontSize = 12.sp
+                    color = Color(0xFF5B6B82), fontSize = 12.sp
                 )
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = { permissionLauncher.launch(permissions) }) {
@@ -801,7 +801,7 @@ internal fun DeviceGalleryScreen(
                                         Column(Modifier.weight(1f)) {
                                             Text("Favorites", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text("${favoriteMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
-                                            Text("Saved here without moving originals", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
+                                            Text("Saved here without moving originals", color = Color(0xFF5B6B82), fontSize = 9.sp, maxLines = 2)
                                         }
                                     }
                                 }
@@ -847,7 +847,7 @@ internal fun DeviceGalleryScreen(
                                                 fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text("${albumItems.size} items", color = Color(0xFF536176), fontSize = 10.sp)
                                             Text(formatGallerySize(albumItems.sumOf { it.sizeBytes }).ifBlank { "Media folder" },
-                                                color = Color(0xFF718096), fontSize = 10.sp, maxLines = 1)
+                                                color = Color(0xFF5B6B82), fontSize = 10.sp, maxLines = 1)
                                         }
                                     }
                                 }
@@ -868,7 +868,7 @@ internal fun DeviceGalleryScreen(
                                         Column(Modifier.weight(1f)) {
                                             Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text("${trashMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
-                                            Text("Restore or permanently delete", color = Color(0xFF718096), fontSize = 9.sp, maxLines = 2)
+                                            Text("Restore or permanently delete", color = Color(0xFF5B6B82), fontSize = 9.sp, maxLines = 2)
                                         }
                                     }
                                 }
@@ -1248,7 +1248,7 @@ private fun GalleryEmptyState(message: String) {
     ) {
         Icon(Icons.Default.Collections, null, tint = Color(0xFF0866E8), modifier = Modifier.height(54.dp))
         Text(message, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
-        Text("Media on your device will appear here.", color = Color(0xFF718096), fontSize = 12.sp)
+        Text("Media on your device will appear here.", color = Color(0xFF5B6B82), fontSize = 12.sp)
     }
 }
 

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material.icons.filled.Visibility
@@ -71,6 +73,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -94,9 +97,10 @@ private val Blue = Color(0xFF0866E8)
 private val DeepBlue = Color(0xFF0645B5)
 private val Gold = Color(0xFFFFC928)
 private val Ink = Color(0xFF17243A)
-private val Muted = Color(0xFF718096)
+private val Muted = Color(0xFF5B6B82)
+private val MutedIcon = Color(0xFF718096)
 private val Pale = Color(0xFFF3F7FF)
-private val Green = Color(0xFF13B981)
+private val Green = Color(0xFF0B7A55)
 
 class MainActivity : FragmentActivity() {
     private var appUnlocked by mutableStateOf(false)
@@ -161,6 +165,7 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun AppLockGate(onUnlocked: () -> Unit) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val repository = remember(context) { AppLockRepository(context) }
     val activity = context as? FragmentActivity
     var configured by remember(repository) { mutableStateOf(repository.isConfigured()) }
@@ -229,12 +234,15 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
                         Spacer(Modifier.height(16.dp))
                         Surface(color = Pale, shape = RoundedCornerShape(12.dp)) {
                             Text(
-                                issuedRecoveryCode!!,
+                                issuedRecoveryCode!!.chunked(4).joinToString(" "),
                                 modifier = Modifier.fillMaxWidth().padding(14.dp),
                                 color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
+                                fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center
                             )
                         }
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(issuedRecoveryCode!!))
+                        }) { Text("Copy Recovery Code") }
                         Spacer(Modifier.height(16.dp))
                         Button(
                             onClick = {
@@ -488,7 +496,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                                     selectedIconColor = Blue,
                                     selectedTextColor = Blue,
                                     indicatorColor = Blue.copy(alpha = 0.12f),
-                                    unselectedIconColor = Muted,
+                                    unselectedIconColor = MutedIcon,
                                     unselectedTextColor = Muted
                                 )
                             )
@@ -944,7 +952,7 @@ private fun ManualFoldersScreen() {
                                     Text(entry.name, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(if (entry.isDirectory) "Folder" else formatDocumentSize(entry.sizeBytes), color = Muted, fontSize = 11.sp)
                                 }
-                                if (entry.isDirectory) Icon(Icons.Default.ChevronRight, null, tint = Muted)
+                                if (entry.isDirectory) Icon(Icons.Default.ChevronRight, null, tint = MutedIcon)
                             }
                         }
                     }
