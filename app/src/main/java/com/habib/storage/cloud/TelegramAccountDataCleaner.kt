@@ -65,5 +65,8 @@ class TelegramAccountDataCleaner(context: Context) {
             "Could not remove the saved Telegram Vault recovery state."
         }
         destinations.removeAccountId(accountId)
+        // Rebuild the shared backup work using the remaining destinations only.
+        VaultCloudBackupScheduler.disable(app)
+        VaultCloudBackupScheduler.enqueue(app)
     }
 }
