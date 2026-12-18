@@ -898,12 +898,22 @@ internal fun DeviceGalleryScreen(
                                     Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .82f)),
                                             contentAlignment = Alignment.Center) {
-                                            Icon(folderIcon, contentDescription = null, tint = when {
-                                                "camera" in folderKey -> Color(0xFF2689E8)
-                                                "download" in folderKey -> Color(0xFF20A66A)
-                                                albumItems.all { it.isVideo } -> Color(0xFF9B59D0)
-                                                else -> Color(0xFFE59A2F)
-                                            }, modifier = Modifier.size(27.dp))
+                                            val coverItem = albumItems.firstOrNull()
+                                            if (coverItem != null) {
+                                                AsyncImage(
+                                                    model = coverItem.uri,
+                                                    contentDescription = "$albumName album cover",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Icon(folderIcon, contentDescription = null, tint = when {
+                                                    "camera" in folderKey -> Color(0xFF2689E8)
+                                                    "download" in folderKey -> Color(0xFF20A66A)
+                                                    albumItems.all { it.isVideo } -> Color(0xFF9B59D0)
+                                                    else -> Color(0xFFE59A2F)
+                                                }, modifier = Modifier.size(27.dp))
+                                            }
                                         }
                                         Spacer(Modifier.width(11.dp))
                                         Column(Modifier.weight(1f)) {
