@@ -1998,10 +1998,16 @@ fun VaultScreen() {
                             onRename = { fileToRename = file; renamedFileName = file.encryptedName }
                         )
                     }
-                }
-                if (childFolders.isEmpty() && visibleVaultFiles.isEmpty()) {
-                    Text("This folder is empty. Tap Add to select one or more files.", color = Color.White,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(20.dp))
+                    if (childFolders.isEmpty() && visibleVaultFiles.isEmpty()) {
+                        item {
+                            Text(
+                                "This folder is empty. Tap Add to select one or more files.",
+                                color = Color.White,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(20.dp)
+                            )
+                        }
+                    }
                 }
             }
             TextButton(onClick = {
