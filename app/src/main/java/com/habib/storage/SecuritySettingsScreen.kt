@@ -83,7 +83,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                 if (appLockEnabled) {
                     TextButton(enabled = !busy, onClick = { showChangeDialog = true }) { Text("Change App Password") }
                     TextButton(enabled = !busy, onClick = { showDisableDialog = true }) { Text("Turn Off App Lock") }
-                    Row(Modifier.fillMaxWidth().toggleable(value = biometricEnabled, enabled = !busy, role = Role.Switch) { enable -> enable ->
+                    Row(Modifier.fillMaxWidth().toggleable(value = biometricEnabled, enabled = !busy, role = Role.Switch) { enable ->
                             if (!enable) {
                                 runCatching { repository.setBiometricEnabled(false) }
                                     .onSuccess { biometricEnabled = false; message = "Fingerprint unlock disabled." }
