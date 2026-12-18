@@ -1389,7 +1389,7 @@ fun VaultScreen() {
                         ) {
                             Column(Modifier.fillMaxWidth()) {
                                 Text(candidate.title, color = VaultInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("$accountName • encrypted manifest", color = VaultMuted, fontSize = 11.sp)
+                                Text("$accountName • encrypted manifest", color = VaultMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
