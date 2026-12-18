@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -76,7 +77,7 @@ internal fun CloudDownloadLocationScreen() {
                         Icon(Icons.Default.Folder, null, tint = DownloadBlue, modifier = Modifier.size(28.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(location?.displayName ?: "Not selected", color = DownloadInk, fontWeight = FontWeight.SemiBold)
+                            Text(location?.displayName ?: "Not selected", color = DownloadInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 if (location == null) "Choose a folder on your phone or an accessible document provider."
                                 else "Folder access is saved for future explicit downloads.",
