@@ -44,6 +44,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.habib.storage.security.AppLockRepository
@@ -64,6 +65,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
     var showDisableDialog by remember { mutableStateOf(false) }
     var showEnableDialog by remember { mutableStateOf(false) }
     var recoveryCode by remember { mutableStateOf<String?>(null) }
+    var recoveryCodeCopied by remember { mutableStateOf(false) }
     var current by remember { mutableStateOf("") }
     var next by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
@@ -193,6 +195,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                         result.onSuccess {
                             appLockEnabled = true
                             recoveryCode = it
+                            recoveryCodeCopied = false
                             showEnableDialog = false
                             next = ""; confirmation = ""
                             onAppLockDisabled()
@@ -205,7 +208,9 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
     }
 
     if (recoveryCode != null) {
-        AlertDialog(onDismissRequest = { recoveryCode = null },
+        AlertDialog(
+            onDismissRequest = { },
+            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
             title = { Text("Save App Lock Recovery Code") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -215,8 +220,11 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
             },
             confirmButton = {
                 Row {
-                    TextButton(onClick = { clipboard.setText(AnnotatedString(recoveryCode!!)) }) { Text("Copy Code") }
-                    TextButton(onClick = { recoveryCode = null }) { Text("I saved it") }
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(recoveryCode!!))
+                        recoveryCodeCopied = true
+                    }) { Text(if (recoveryCodeCopied) "Copied" else "Copy Code") }
+                    TextButton(onClick = { recoveryCode = null; recoveryCodeCopied = false }) { Text("I saved it") }
                 }
             }
         )
