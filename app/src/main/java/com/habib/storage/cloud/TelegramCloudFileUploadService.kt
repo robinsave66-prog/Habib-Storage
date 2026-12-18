@@ -562,7 +562,7 @@ internal fun cloudFingerprintFileName(
     try {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(passwordBytes)
-        digest.update(0)
+        digest.update(0.toByte())
         digest.update(contentSha256.toByteArray(Charsets.US_ASCII))
         return digest.digest().joinToString("") { "%02x".format(it) } + ".hsv"
     } finally {
