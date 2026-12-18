@@ -14,7 +14,8 @@ import kotlinx.coroutines.withContext
 data class TelegramCloudAccountCatalog(
     val accountId: String,
     val accountName: String,
-    val snapshot: TelegramCloudCatalogSnapshot?
+    val snapshot: TelegramCloudCatalogSnapshot?,
+    val warning: String? = null
 )
 
 /** Result of a best-effort batch delete within exactly one Telegram account. */
@@ -128,7 +129,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
             val selected = matching.single()
             onProgress("Cloud password verified. Loading encrypted file catalogue…")
             runCatching { channelCache.save(account.id, selected.chatId, password.copyOf()) }
-            val snapshot = catalogStore.loadSnapshot(
+            val loadResult = catalogStore.loadSnapshotWithStatus(
                 client = client,
                 channelId = selected.chatId,
                 accountId = account.id,
@@ -137,7 +138,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
             TelegramCloudAccountCatalog(
                 accountId = account.id,
                 accountName = account.displayName,
-                snapshot = snapshot
+                snapshot = loadResult.snapshot,
+                warning = loadResult.warning
             )
         } finally {
             password.fill('\u0000')
