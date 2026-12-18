@@ -72,7 +72,8 @@ import java.util.Date
 
 private val CloudGalleryBlue = Color(0xFF0866E8)
 private val CloudGalleryInk = Color(0xFF17243A)
-private val CloudGalleryMuted = Color(0xFF718096)
+private val CloudGalleryMuted = Color(0xFF5B6B82)
+private val CloudGalleryMutedIcon = Color(0xFF718096)
 
 @Composable
 internal fun TelegramCloudGalleryScreen(
@@ -600,7 +601,7 @@ internal fun TelegramCloudGalleryScreen(
                 if (childFolders.isEmpty() && visibleEntries.isEmpty()) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryMuted, modifier = Modifier.size(38.dp))
+                            Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryMutedIcon, modifier = Modifier.size(38.dp))
                             Text(if (entries.isEmpty()) "No files uploaded yet" else "No matching files", color = CloudGalleryInk, fontWeight = FontWeight.SemiBold)
                             Text("Uploads to this Telegram account will appear here after catalogue sync.", color = CloudGalleryMuted, fontSize = 12.sp)
                         }
