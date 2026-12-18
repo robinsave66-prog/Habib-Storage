@@ -1444,7 +1444,7 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                     title = { Text("Delete account?") },
                     text = {
                         Text(
-                            "Delete \"\${accountToDelete.displayName}\" and clear its local Telegram session, encryption key, channel/recovery details and pending uploads? Files already uploaded to Telegram remain in your Telegram cloud account."
+                            "Delete \"${accountToDelete.displayName}\" and clear its local Telegram session, encryption key, channel/recovery details and pending uploads? Files already uploaded to Telegram remain in your Telegram cloud account."
                         )
                     },
                     confirmButton = {
