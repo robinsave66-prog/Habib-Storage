@@ -20,6 +20,19 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal object PendingVaultImportBatchPolicy {
+    /** A single bad queue item must not prevent later independent imports. */
+    fun <T> forEachContinuing(items: Iterable<T>, action: (T) -> Unit) {
+        items.forEach { item ->
+            try {
+                action(item)
+            } catch (_: Exception) {
+                // The failed item remains in its encrypted queue file for a later retry.
+            }
+        }
+    }
+}
+
 /**
  * Holds gallery-to-Vault transfers while the password-protected Vault catalogue is locked.
  *
@@ -90,42 +103,38 @@ class PendingVaultImportStore(context: Context) {
     ): Int {
         ensureDirectory()
         var imported = 0
-        directory.listFiles().orEmpty()
+        val pendingFiles = directory.listFiles().orEmpty()
             .filter { it.isFile && it.name.endsWith(EXTENSION) }
             .sortedBy { it.name }
-            .forEach { file ->
-                // A malformed or unauthenticated queue item is retained for inspection/retry,
-                // but it must not prevent later independent transfers from being imported.
-                try {
-                    val id = file.name.removeSuffix(EXTENSION)
-                    pendingFile(id) // validates the UUID and canonical parent
-                    val metadata = FileInputStream(file).use { encryptedFile ->
-                        val nonce = ByteArray(NONCE_BYTES)
-                        DataInputStream(encryptedFile).readFully(nonce)
-                        val cipher = Cipher.getInstance(TRANSFORMATION).apply {
-                            init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, nonce))
-                        }
-                        nonce.fill(0)
-                        val decrypted = CipherInputStream(encryptedFile, cipher)
-                        val metadataInput = DataInputStream(decrypted)
-                        val displayName = metadataInput.readUTF()
-                        val mimeType = if (metadataInput.readBoolean()) metadataInput.readUTF() else null
-                        val folder = metadataInput.readUTF()
-                        val parsed = PendingMetadata(displayName, mimeType, folder, id)
-                        require(parsed.folder in setOf(PICTURES_FOLDER, VIDEOS_FOLDER, AUDIO_FOLDER, PHOTOS_FOLDER)) {
-                            "Invalid pending Vault destination."
-                        }
-                        // importOne consumes this stream fully; GCM authentication is checked at EOF.
-                        importOne(metadataInput, parsed)
-                        parsed
-                    }
-                    if (!file.delete()) throw IOException("Imported Vault item could not be removed from the pending queue.")
-                    onImported(metadata)
-                    imported++
-                } catch (_: Exception) {
-                    // Keep this encrypted item. Continue processing the remaining queue.
+        PendingVaultImportBatchPolicy.forEachContinuing(pendingFiles) { file ->
+            val id = file.name.removeSuffix(EXTENSION)
+            pendingFile(id) // validates the UUID and canonical parent
+            val metadata = FileInputStream(file).use { encryptedFile ->
+                val nonce = ByteArray(NONCE_BYTES)
+                DataInputStream(encryptedFile).readFully(nonce)
+                val cipher = Cipher.getInstance(TRANSFORMATION).apply {
+                    init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, nonce))
                 }
+                nonce.fill(0)
+                val decrypted = CipherInputStream(encryptedFile, cipher)
+                val metadataInput = DataInputStream(decrypted)
+                val parsed = PendingMetadata(
+                    displayName = metadataInput.readUTF(),
+                    mimeType = if (metadataInput.readBoolean()) metadataInput.readUTF() else null,
+                    folder = metadataInput.readUTF(),
+                    queueId = id
+                )
+                require(parsed.folder in setOf(PICTURES_FOLDER, VIDEOS_FOLDER, AUDIO_FOLDER, PHOTOS_FOLDER)) {
+                    "Invalid pending Vault destination."
+                }
+                // importOne consumes this stream fully; GCM authentication is checked at EOF.
+                importOne(metadataInput, parsed)
+                parsed
             }
+            if (!file.delete()) throw IOException("Imported Vault item could not be removed from the pending queue.")
+            onImported(metadata)
+            imported++
+        }
         return imported
     }
 
