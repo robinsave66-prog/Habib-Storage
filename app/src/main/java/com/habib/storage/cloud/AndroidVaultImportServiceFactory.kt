@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.habib.storage.AppUserPreferences
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogCodec
@@ -396,7 +397,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 clients = RegisteredTelegramTdLibClientResolver(appContext),
                 channels = TelegramVaultChannelRepository(appContext),
                 cacheDirectory = appContext.cacheDir,
-                vaultPassphraseProvider = { vaultPassphrase.copyOf() }
+                vaultPassphraseProvider = { vaultPassphrase.copyOf() },
+                isPremiumAccount = AppUserPreferences(appContext)::isTelegramPremiumDeclared
             )
             val coordinator = VaultUploadOperationCoordinator(
                 catalog = EncryptedVaultUploadCatalogAccess(catalogStore),
@@ -443,7 +445,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
             clients = RegisteredTelegramTdLibClientResolver(appContext),
             channels = TelegramVaultChannelRepository(appContext),
             cacheDirectory = appContext.cacheDir,
-            vaultPassphraseProvider = { vaultPassphrase.copyOf() }
+            vaultPassphraseProvider = { vaultPassphrase.copyOf() },
+                isPremiumAccount = AppUserPreferences(appContext)::isTelegramPremiumDeclared
         )
         val coordinator = VaultUploadOperationCoordinator(
             catalog = EncryptedVaultUploadCatalogAccess(
