@@ -31,6 +31,11 @@ import java.util.zip.ZipOutputStream
  * Incomplete generations are ignored by recovery because the manifest is the
  * commit record. The source Vault is never modified or pruned by this class.
  */
+internal object LocalVaultBackupCleanupPolicy {
+    fun canPrune(readableManifestCount: Int, unreadableManifestCount: Int): Boolean =
+        readableManifestCount > 0 && unreadableManifestCount == 0
+}
+
 internal object LocalVaultBackupRefreshPolicy {
     fun canReuseLatestGeneration(
         forceRecoveryRefresh: Boolean,
@@ -234,17 +239,19 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
      * folder. A ZIP stream is synthesized through a bounded pipe so the complete
      * backup is not duplicated into a second temporary archive on the phone.
      */
-    fun restore(treeUri: Uri, passwordOrRecoveryCode: CharArray): LocalVaultRecoveryArchive.RestoreResult {
+    fun restore(treeUri: Uri, passwordOrRecoveryCode: CharArray, existingVaultPassphrase: CharArray? = null): LocalVaultRecoveryArchive.RestoreResult {
         try {
-            return restoreInternal(treeUri, passwordOrRecoveryCode)
+            return restoreInternal(treeUri, passwordOrRecoveryCode, existingVaultPassphrase)
         } finally {
             passwordOrRecoveryCode.fill('\u0000')
+            existingVaultPassphrase?.fill('\u0000')
         }
     }
 
     private fun restoreInternal(
         treeUri: Uri,
-        passwordOrRecoveryCode: CharArray
+        passwordOrRecoveryCode: CharArray,
+        existingVaultPassphrase: CharArray?
     ): LocalVaultRecoveryArchive.RestoreResult {
         require(treeUri.scheme == "content" &&
             treeUri.authority == "com.android.externalstorage.documents" &&
@@ -318,7 +325,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             return LocalVaultRecoveryArchive(
                 File(context.noBackupFilesDir, "private_vault"),
                 VaultKind.ORIGINAL
-            ).restore(BufferedInputStream(pipeIn), passwordOrRecoveryCode)
+            ).restore(BufferedInputStream(pipeIn), passwordOrRecoveryCode, existingVaultPassphrase)
         } catch (failure: Throwable) {
             restoreFailure = failure
             throw failure
@@ -402,6 +409,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
     }
 
     private fun cleanupCommittedGenerations(folder: DocumentFile, objectFolder: DocumentFile) {
+        var unreadableManifestCount = 0
         val parsed = folder.listFiles()
             .filter { it.isFile && it.name?.startsWith("manifest-") == true && it.name?.endsWith(".bin") == true }
             .mapNotNull { document ->
@@ -409,26 +417,40 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                     val bytes = context.contentResolver.openInputStream(document.uri)?.use { input ->
                         val out = ByteArrayOutputStream()
                         val buffer = ByteArray(16 * 1024)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            if (out.size().toLong() + count > MAX_MANIFEST_BYTES) {
-                                throw IOException("Manifest is too large.")
+                        try {
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                if (out.size().toLong() + count > MAX_MANIFEST_BYTES) {
+                                    throw IOException("Manifest is too large.")
+                                }
+                                out.write(buffer, 0, count)
                             }
-                            out.write(buffer, 0, count)
+                            out.toByteArray()
+                        } finally {
+                            buffer.fill(0)
                         }
-                        buffer.fill(0)
-                        out.toByteArray()
                     } ?: throw IOException("Manifest is unavailable.")
                     val manifest = try { decodeManifest(bytes) } finally { bytes.fill(0) }
                     verifyManifestFiles(folder, manifest)
                     document to manifest
                 } catch (_: Exception) {
-                    document.delete()
+                    // An unreadable manifest may be the only remaining pointer to valid
+                    // encrypted data. Never delete it or prune any backup objects around it.
+                    unreadableManifestCount++
                     null
                 }
             }
             .sortedByDescending { it.second.generation }
+        if (!LocalVaultBackupCleanupPolicy.canPrune(parsed.size, unreadableManifestCount)) {
+            parsed.forEach { (_, manifest) ->
+                manifest.catalogDigest.fill(0)
+                manifest.recoveryDigest.fill(0)
+                manifest.recoveryAuthDigest?.fill(0)
+                manifest.objects.forEach { it.digest.fill(0) }
+            }
+            return
+        }
         val keep = parsed.take(2)
         val keepManifestNames = keep.mapNotNull { it.first.name }.toSet()
         val keepCatalogNames = keep.map { it.second.catalogName }.toSet()

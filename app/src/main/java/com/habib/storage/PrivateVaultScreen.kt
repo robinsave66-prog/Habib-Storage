@@ -538,17 +538,20 @@ fun VaultScreen() {
         busy = true
         error = null
         val enteredCredential = passphrase.copyOf()
+        // Keep the currently unlocked (possibly empty) Vault credential separate from
+        // the old backup credential entered in the recovery dialog.
+        val existingVaultCredential = sessionPassphrase?.copyOf()
         scope.launch {
             var restoredPassphrase: CharArray? = null
             try {
                 val restoreFromLocalFolder = pendingRecoveryIsLocalFolder
                 val restored = withContext(Dispatchers.IO) {
                     if (restoreFromLocalFolder) {
-                        LocalVaultIncrementalBackupStore(context).restore(uri, passphrase.copyOf())
+                        LocalVaultIncrementalBackupStore(context).restore(uri, passphrase.copyOf(), existingVaultCredential?.copyOf())
                     } else {
                         val input = context.contentResolver.openInputStream(uri)
                             ?: throw IllegalStateException("Could not open the selected recovery archive.")
-                        input.use { factory.restoreLocalRecovery(it, passphrase.copyOf(), VaultKind.ORIGINAL) }
+                        input.use { factory.restoreLocalRecovery(it, passphrase.copyOf(), VaultKind.ORIGINAL, existingVaultCredential?.copyOf()) }
                     }
                 }
                 restoredPassphrase = restored.vaultPassphrase
@@ -588,6 +591,7 @@ fun VaultScreen() {
             } finally {
                 restoredPassphrase?.fill('\u0000')
                 enteredCredential.fill('\u0000')
+                existingVaultCredential?.fill('\u0000')
                 passphrase.fill('\u0000')
                 busy = false
             }
