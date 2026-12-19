@@ -68,6 +68,11 @@ class TelegramAccountDataCleaner(context: Context) {
         check(recovery.delete(accountId)) {
             "Could not remove the saved Telegram Vault recovery state."
         }
+        accounts.getAccounts().firstOrNull { it.id == accountId }?.let { account ->
+            accounts.saveAccount(account.copy(
+                vaultBackupGeneration = Math.addExact(account.vaultBackupGeneration, 1L)
+            ))
+        }
         destinations.removeAccountId(accountId)
         // Rebuild shared backup work without clearing the user's Vault backup credential.
         VaultCloudBackupScheduler.reconcile(app)
