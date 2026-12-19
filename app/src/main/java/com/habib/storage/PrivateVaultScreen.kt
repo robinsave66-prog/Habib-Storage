@@ -146,6 +146,24 @@ fun VaultScreen() {
     var fileToDownload by remember { mutableStateOf<VaultCatalogFile?>(null) }
     val downloadLocationRepository = remember(context) { CloudDownloadLocationRepository(context) }
     var savedDownloadLocation by remember(context) { mutableStateOf(downloadLocationRepository.getLocation()) }
+    var selectedTelegramBackupAccountIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var folderAction by remember { mutableStateOf("Move") }
+    var showDestinationDialog by remember { mutableStateOf(false) }
+    var fileToDelete by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var showRecycleBin by remember { mutableStateOf(false) }
+    var fileToPurge by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var showEmptyRecycleBinConfirmation by remember { mutableStateOf(false) }
+    var fileToRename by remember { mutableStateOf<VaultCatalogFile?>(null) }
+    var renamedFileName by remember { mutableStateOf("") }
+    var folderToDelete by remember { mutableStateOf<String?>(null) }
+    var folderToRename by remember { mutableStateOf<String?>(null) }
+    var renamedFolderName by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var passwordConfirmation by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
     val phoneExportFolderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -167,24 +185,6 @@ fun VaultScreen() {
             }
         }
     }
-    var selectedTelegramBackupAccountIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var folderAction by remember { mutableStateOf("Move") }
-    var showDestinationDialog by remember { mutableStateOf(false) }
-    var fileToDelete by remember { mutableStateOf<VaultCatalogFile?>(null) }
-    var showRecycleBin by remember { mutableStateOf(false) }
-    var fileToPurge by remember { mutableStateOf<VaultCatalogFile?>(null) }
-    var showEmptyRecycleBinConfirmation by remember { mutableStateOf(false) }
-    var fileToRename by remember { mutableStateOf<VaultCatalogFile?>(null) }
-    var renamedFileName by remember { mutableStateOf("") }
-    var folderToDelete by remember { mutableStateOf<String?>(null) }
-    var folderToRename by remember { mutableStateOf<String?>(null) }
-    var renamedFolderName by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var passwordConfirmation by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showVaultGalleryPicker by remember { mutableStateOf(false) }
     var pendingSourceDeleteUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
