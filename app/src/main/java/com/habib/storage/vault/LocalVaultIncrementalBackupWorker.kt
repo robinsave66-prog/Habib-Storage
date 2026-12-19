@@ -9,6 +9,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
 /** Runs phone-local Vault backup without requiring the Vault screen to remain open. */
 internal class LocalVaultIncrementalBackupWorker(
@@ -19,6 +20,9 @@ internal class LocalVaultIncrementalBackupWorker(
         val configuration = LocalVaultBackupConfiguration(applicationContext)
         val setup = try {
             configuration.setup()
+        } catch (cancelled: CancellationException) {
+            // WorkManager cancellation is a control-flow event, not a backup failure.
+            throw cancelled
         } catch (failure: Exception) {
             LocalVaultBackupStatus(applicationContext).markFailure(
                 failure.message ?: "Local backup credentials could not be opened."
@@ -58,6 +62,9 @@ internal class LocalVaultIncrementalBackupWorker(
                     KEY_COPIED_BYTES to result.copiedBytes
                 )
             )
+        } catch (cancelled: CancellationException) {
+            // Preserve WorkManager's stopped/cancelled state; never record it as ERROR.
+            throw cancelled
         } catch (failure: Exception) {
             LocalVaultBackupStatus(applicationContext).markFailure(
                 failure.message ?: "Local backup failed."
