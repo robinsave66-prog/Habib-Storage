@@ -1244,7 +1244,9 @@ fun VaultScreen() {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Save an unencrypted copy of this Vault file to a folder on your phone.", color = VaultInk, fontSize = 13.sp)
-                    if (downloadFile.localEncryptedObjectId.isNullOrBlank()) {\n                        Text("Download to Vault keeps an encrypted copy inside Private Vault.", color = VaultMuted, fontSize = 12.sp)\n                    }
+                    if (downloadFile.localEncryptedObjectId.isNullOrBlank()) {
+                        Text("Download to Vault keeps an encrypted copy inside Private Vault.", color = VaultMuted, fontSize = 12.sp)
+                    }
                     Text(
                         savedDownloadLocation?.let { "Phone folder: ${it.displayName}" }
                             ?: "Choose a phone folder to continue. The encrypted Vault original will remain unchanged.",
