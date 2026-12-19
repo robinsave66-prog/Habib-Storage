@@ -17,6 +17,18 @@ class TelegramAccountIdentityTest {
     )
 
     @Test
+    fun missingPreviousIdentityStillClearsStaleSlotDataBeforeFirstNewLogin() {
+        assertEquals(true, shouldClearTelegramAccountData(null, "telegram-user-123"))
+        assertEquals(true, shouldClearTelegramAccountData("", "telegram-user-123"))
+        assertEquals(false, shouldClearTelegramAccountData("telegram-user-123", "telegram-user-123"))
+    }
+
+    @Test
+    fun differentAuthenticatedPersonRequiresOldIdentityCleanup() {
+        assertEquals(true, shouldClearTelegramAccountData("telegram-user-old", "telegram-user-new"))
+    }
+
+    @Test
     fun duplicateAuthenticatedTelegramIdentityIsFoundInAnotherSlot() {
         val existing = telegramAccount("account-1", "telegram-user-123")
 
