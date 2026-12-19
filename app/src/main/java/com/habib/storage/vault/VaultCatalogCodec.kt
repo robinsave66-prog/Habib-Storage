@@ -64,6 +64,7 @@ internal object VaultCatalogCodec {
                         out.writeNullableLong(copy.actualRemoteSizeBytes)
                         out.writeNullableLong(copy.lastVerifiedAtEpochMillis)
                         out.writeNullableString(copy.lastErrorCode)
+                        out.writeLong(copy.accountGeneration)
                     }
                     out.writeNullableLong(file.automaticEnrollmentGenerationAtAdd)
                     out.writeNullableString(file.localEncryptedObjectId)
