@@ -14,7 +14,7 @@ class TelegramAccountDataCleaner(context: Context) {
     private val accounts = SharedPreferencesCloudAccountRepository(app)
     private val destinations = BackupDestinationRepository(app)
     private val queue = TelegramCloudUploadQueueStore(app)
-    private val channels = TelegramCloudUploadChannelRepository(app)
+    private val channels = TelegramCloudLegacyChannelRepository(app)
     private val vaultChannels = TelegramVaultChannelRepository(app)
     private val cloudChannelCache = TelegramCloudChannelCache(app)
     private val recovery = TelegramVaultRecoveryStateStore(app)
