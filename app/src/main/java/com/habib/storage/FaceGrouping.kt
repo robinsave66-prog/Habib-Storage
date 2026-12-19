@@ -100,6 +100,32 @@ class FaceGroupStore(context: Context) {
         writePayload(payload)
     }
 
+    @Synchronized
+    fun getFaceCount(uri: Uri): Int? {
+        val result = readPayload().optJSONObject("scanResults")?.optJSONObject(uri.toString()) ?: return null
+        return if (result.has("faceCount") && !result.isNull("faceCount")) result.optInt("faceCount") else null
+    }
+
+    @Synchronized
+    fun getScanError(uri: Uri): String? {
+        return readPayload().optJSONObject("scanResults")
+            ?.optJSONObject(uri.toString())
+            ?.optString("error")
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    @Synchronized
+    fun setScanResult(uri: Uri, faceCount: Int?, error: String? = null) {
+        val payload = readPayload()
+        val results = payload.optJSONObject("scanResults") ?: JSONObject()
+        val result = JSONObject()
+        result.put("faceCount", faceCount ?: org.json.JSONObject.NULL)
+        result.put("error", error ?: org.json.JSONObject.NULL)
+        results.put(uri.toString(), result)
+        payload.put("scanResults", results)
+        writePayload(payload)
+    }
+
     private fun readPayload(): JSONObject {
         val encrypted = preferences.getString(KEY_ENCRYPTED_PAYLOAD, null)
         if (encrypted != null) {
