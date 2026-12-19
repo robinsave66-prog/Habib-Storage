@@ -115,10 +115,13 @@ data class VaultDestinationCopy(
     val uploadedBytes: Long = 0,
     val actualRemoteSizeBytes: Long? = null,
     val lastVerifiedAtEpochMillis: Long? = null,
-    val lastErrorCode: String? = null
+    val lastErrorCode: String? = null,
+    /** Account-slot generation prevents replicas from a previous Telegram identity being counted. */
+    val accountGeneration: Long = 0L
 ) {
     init {
         require(accountId.isNotBlank())
+        require(accountGeneration >= 0L)
         require(uploadedBytes >= 0)
         require(actualRemoteSizeBytes == null || actualRemoteSizeBytes >= 0)
         require(lastVerifiedAtEpochMillis == null || lastVerifiedAtEpochMillis >= 0)
