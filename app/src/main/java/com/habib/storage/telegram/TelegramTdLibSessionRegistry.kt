@@ -1,6 +1,7 @@
 package com.habib.storage.telegram
 
 import android.content.Context
+import com.habib.storage.cloud.TelegramAccountDeletionGate
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -13,12 +14,21 @@ object TelegramTdLibSessionRegistry {
 
     fun getOrCreate(context: Context, accountId: String): TdLibTelegramPersonalAccountClient {
         require(accountId.isNotBlank())
-        clients[accountId]?.let { return it }
         return synchronized(clients) {
+            check(!TelegramAccountDeletionGate.isDeleting(context, accountId)) {
+                "This Telegram account is being deleted. Background work is paused until deletion is completed or retried."
+            }
             clients[accountId] ?: TdLibTelegramPersonalAccountClient(
                 context.applicationContext,
                 AndroidKeystoreTelegramDatabaseKeyProvider(context.applicationContext)
             ).also { clients[accountId] = it }
+        }
+    }
+
+    /** Atomically closes the door to new clients before deletion starts draining work. */
+    fun beginAccountDeletion(context: Context, accountId: String) {
+        synchronized(clients) {
+            TelegramAccountDeletionGate.begin(context, accountId)
         }
     }
 
@@ -38,43 +48,61 @@ object TelegramTdLibSessionRegistry {
             "Telegram account directory escaped app-private storage."
         }
 
-        val failures = mutableListOf<String>()
-        val existing = clients[accountId]
-        if (existing != null || accountDirectory.exists()) {
-            val client = existing ?: getOrCreate(app, accountId)
-            if (existing == null) {
+        // Never create a new TDLib client during deletion. If this process owns a
+        // live client, close it and wait for AuthorizationStateClosed before touching
+        // its database, downloaded files, or Keystore key.
+        // Keep a temporary client registered too: if shutdown fails, its native
+        // TDLib handle must remain strongly reachable so a later retry can close it.
+        val clientAndNeedsStart = synchronized(clients) {
+            val existing = clients[accountId]
+            when {
+                existing != null -> existing to false
+                accountDirectory.exists() -> {
+                    val created = TdLibTelegramPersonalAccountClient(
+                        app,
+                        AndroidKeystoreTelegramDatabaseKeyProvider(app)
+                    )
+                    clients[accountId] = created
+                    created to true
+                }
+                else -> null
+            }
+        }
+        if (clientAndNeedsStart != null) {
+            val client = clientAndNeedsStart.first
+            if (clientAndNeedsStart.second) {
+                // Preserve remote logout even when this process had not opened the
+                // account yet. If startup fails, closeAndWait below still verifies
+                // whether TDLib created a native handle before files are removed.
                 runCatching {
                     client.start(
                         TelegramApiCredentials.fromBuildConfig(),
                         TelegramSessionLocation.forAccount(accountId)
                     )
-                }.onFailure { failures += "Could not initialize Telegram session for logout: ${it.message}" }
+                }
             }
-            val logout = runCatching { client.logOutAndClose() }
-            if (logout.isFailure) {
-                // Remote logout can fail offline. Still close TDLib and remove local secrets.
-                runCatching { client.closeAndWait() }
-                    .onFailure { failures += "TDLib shutdown: ${it.message ?: it.javaClass.simpleName}" }
+            val logoutFailure = runCatching { client.logOutAndClose() }.exceptionOrNull()
+            if (logoutFailure != null) {
+                try {
+                    client.closeAndWait()
+                } catch (closeFailure: Exception) {
+                    // Keep the client registered and preserve every local secret/file.
+                    throw IllegalStateException(
+                        "TDLib could not be confirmed closed; account data was preserved for a safe retry.",
+                        closeFailure
+                    )
+                }
             }
             clients.remove(accountId, client)
         }
 
-        runCatching {
-            if (accountDirectory.exists()) {
-                check(accountDirectory.deleteRecursively()) {
-                    "Could not remove the Telegram session and downloaded files for this account."
-                }
+        if (accountDirectory.exists()) {
+            check(accountDirectory.deleteRecursively()) {
+                "Could not remove the Telegram session and downloaded files for this account."
             }
-        }.onFailure { failures += "Telegram local files: ${it.message ?: it.javaClass.simpleName}" }
-
-        runCatching {
-            check(AndroidKeystoreTelegramDatabaseKeyProvider(app).removeKey(accountId)) {
-                "Could not remove the Telegram database encryption key for this account."
-            }
-        }.onFailure { failures += "Telegram encryption key: ${it.message ?: it.javaClass.simpleName}" }
-
-        if (failures.isNotEmpty()) {
-            throw IllegalStateException("Local Telegram session cleanup failed: ${failures.joinToString("; ")}")
+        }
+        check(AndroidKeystoreTelegramDatabaseKeyProvider(app).removeKey(accountId)) {
+            "Could not remove the Telegram database encryption key for this account."
         }
     }
 

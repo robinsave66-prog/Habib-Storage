@@ -92,6 +92,7 @@ import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudUploadScheduler
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.TelegramAccountDataCleaner
+import com.habib.storage.cloud.TelegramAccountDeletionGate
 import com.habib.storage.telegram.TelegramAccountScreen
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -1489,24 +1490,21 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                                 accountActionError = null
                                 scope.launch {
                                     try {
-                                        var cleanupWarning: String? = null
                                         if (accountToDelete.provider == CloudProvider.TELEGRAM) {
-                                            try {
-                                                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                    TelegramAccountDataCleaner(context).deleteAccount(accountToDelete.id)
-                                                }
-                                            } catch (cleanupFailure: Exception) {
-                                                cleanupWarning = cleanupFailure.message
+                                            // Do not remove the visible account record unless every
+                                            // local cleanup step, including TDLib shutdown, succeeded.
+                                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                TelegramAccountDataCleaner(context).deleteAccount(accountToDelete.id)
                                             }
                                         }
                                         check(repository.removeAccount(accountToDelete.id)) {
-                                            "The account record could not be removed."
+                                            "The account record could not be removed. Its deletion barrier remains active; retry deletion."
+                                        }
+                                        if (accountToDelete.provider == CloudProvider.TELEGRAM) {
+                                            TelegramAccountDeletionGate.complete(context, accountToDelete.id)
                                         }
                                         accounts = repository.getAccounts()
                                         pendingDeleteAccount = null
-                                        if (cleanupWarning != null) {
-                                            accountActionError = "Account removed, but some local cleanup needs attention: $cleanupWarning"
-                                        }
                                     } catch (failure: Exception) {
                                         accountActionError = failure.message ?: "Could not completely delete this account."
                                     } finally {

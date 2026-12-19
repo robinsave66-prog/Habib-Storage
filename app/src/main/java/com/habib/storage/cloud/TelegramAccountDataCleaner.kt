@@ -23,14 +23,25 @@ class TelegramAccountDataCleaner(context: Context) {
     )
 
     suspend fun deleteAccount(accountId: String) {
-        val failures = mutableListOf<String>()
-        runCatching { TelegramTdLibSessionRegistry.clearAccountSession(app, accountId) }
-            .onFailure { failures += "Telegram session: ${it.message ?: it.javaClass.simpleName}" }
-        runCatching { clearIdentityScopedData(accountId) }
-            .onFailure { failures += "Account data: ${it.message ?: it.javaClass.simpleName}" }
-        if (failures.isNotEmpty()) {
-            throw IllegalStateException("Some local account data could not be removed: ${failures.joinToString("; ")}")
+        require(accountId.isNotBlank())
+        // Persist the barrier first. Workers, schedulers, and TDLib session access
+        // must refuse this identity until the UI confirms the account record is gone.
+        TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
+        cancelAccountWorkAndAwait(accountId)
+        // A failure here intentionally leaves the account record and deletion barrier
+        // intact, allowing a later retry without permitting background recreation.
+        TelegramTdLibSessionRegistry.clearAccountSession(app, accountId)
+        clearIdentityScopedData(accountId)
+    }
+
+    private suspend fun cancelAccountWorkAndAwait(accountId: String) {
+        queue.getAll().filter { it.accountId == accountId }.forEach { job ->
+            TelegramCloudUploadScheduler.cancelAndAwait(app, job.jobId)
         }
+        // Vault backup is a shared worker for all selected destinations. Stop the
+        // current batch, then reconciliation after destination removal will resume
+        // work for every other account that remains selected.
+        VaultCloudBackupScheduler.cancelAndAwait(app)
     }
 
     suspend fun logoutAccount(accountId: String) {
@@ -56,11 +67,16 @@ class TelegramAccountDataCleaner(context: Context) {
             runCatching(action).onFailure { failures += "$label: ${it.message ?: it.javaClass.simpleName}" }
         }
 
-        val jobs = runCatching { queue.removeForAccount(accountId) }
+        val pendingJobs = runCatching { queue.getAll().filter { it.accountId == accountId } }
             .onFailure { failures += "Upload queue: ${it.message ?: it.javaClass.simpleName}" }
             .getOrDefault(emptyList())
-        jobs.forEach { job ->
+        pendingJobs.forEach { job ->
             attempt("Upload work cancellation") { TelegramCloudUploadScheduler.cancel(app, job.jobId) }
+        }
+        val jobs = runCatching { queue.removeForAccount(accountId) }
+            .onFailure { failures += "Upload queue removal: ${it.message ?: it.javaClass.simpleName}" }
+            .getOrDefault(emptyList())
+        jobs.forEach { job ->
             attempt("Encrypted upload staging") {
                 val stagingRoot = File(app.filesDir, "telegram_cloud_upload_staging").canonicalFile
                 val staged = File(job.stagingPath).canonicalFile
