@@ -3,6 +3,9 @@ package com.habib.storage.cloud
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
+import com.habib.storage.vault.VaultDestinationCopy
+import com.habib.storage.vault.VaultRecycleBinEntry
+import com.habib.storage.vault.VaultRemoteCopyStatus
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
 import java.io.ByteArrayInputStream
@@ -64,4 +67,69 @@ class OriginalVaultPasswordManagerTest {
             root.deleteRecursively()
         }
     }
+    @Test
+    fun passwordRotationIsBlockedWhenRecycleBinContainsRemoteBackupsOrPendingUploads() {
+        val root = Files.createTempDirectory("original-vault-recycle-bin-password-rotation").toFile()
+        val oldPassword = "old original password".toCharArray()
+        val newPassword = "new original password".toCharArray()
+        try {
+            val catalogStore = EncryptedVaultCatalogStore(File(root, "catalog.enc"))
+            catalogStore.save(
+                VaultCatalog(
+                    recycleBin = listOf(
+                        VaultRecycleBinEntry(
+                            file = VaultCatalogFile(
+                                encryptedName = "deleted-verified.bin",
+                                createdAtEpochMillis = 10L,
+                                originalSizeBytes = 100L,
+                                encryptedObjectSizeBytes = 116L,
+                                destinations = listOf(
+                                    VaultDestinationCopy(
+                                        accountId = "telegram-account",
+                                        remoteObjectId = "remote-copy-1",
+                                        status = VaultRemoteCopyStatus.VERIFIED,
+                                        actualRemoteSizeBytes = 116L,
+                                        lastVerifiedAtEpochMillis = 20L
+                                    )
+                                )
+                            ),
+                            originalFolder = "Files",
+                            deletedAtEpochMillis = 30L
+                        ),
+                        VaultRecycleBinEntry(
+                            file = VaultCatalogFile(
+                                encryptedName = "deleted-pending.bin",
+                                createdAtEpochMillis = 11L,
+                                originalSizeBytes = 200L,
+                                encryptedObjectSizeBytes = 216L,
+                                destinations = listOf(
+                                    VaultDestinationCopy(
+                                        accountId = "drive-account",
+                                        remoteObjectId = null,
+                                        status = VaultRemoteCopyStatus.QUEUED
+                                    )
+                                )
+                            ),
+                            originalFolder = "Files",
+                            deletedAtEpochMillis = 31L
+                        )
+                    )
+                ),
+                oldPassword.copyOf()
+            )
+
+            val failure = assertThrows(IllegalStateException::class.java) {
+                OriginalVaultPasswordManager(root).change(oldPassword.copyOf(), newPassword.copyOf())
+            }
+
+            assertTrue(failure.message.orEmpty().contains("Recycle Bin"))
+            assertEquals(2, catalogStore.load(oldPassword.copyOf()).recycleBin.size)
+            assertThrows(Exception::class.java) { catalogStore.load(newPassword.copyOf()) }
+        } finally {
+            oldPassword.fill('\\u0000')
+            newPassword.fill('\\u0000')
+            root.deleteRecursively()
+        }
+    }
+
 }
