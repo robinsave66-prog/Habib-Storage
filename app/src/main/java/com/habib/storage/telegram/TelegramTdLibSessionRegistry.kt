@@ -14,15 +14,21 @@ object TelegramTdLibSessionRegistry {
 
     fun getOrCreate(context: Context, accountId: String): TdLibTelegramPersonalAccountClient {
         require(accountId.isNotBlank())
-        check(!TelegramAccountDeletionGate.isDeleting(context, accountId)) {
-            "This Telegram account is being deleted. Background work is paused until deletion is completed or retried."
-        }
-        clients[accountId]?.let { return it }
         return synchronized(clients) {
+            check(!TelegramAccountDeletionGate.isDeleting(context, accountId)) {
+                "This Telegram account is being deleted. Background work is paused until deletion is completed or retried."
+            }
             clients[accountId] ?: TdLibTelegramPersonalAccountClient(
                 context.applicationContext,
                 AndroidKeystoreTelegramDatabaseKeyProvider(context.applicationContext)
             ).also { clients[accountId] = it }
+        }
+    }
+
+    /** Atomically closes the door to new clients before deletion starts draining work. */
+    fun beginAccountDeletion(context: Context, accountId: String) {
+        synchronized(clients) {
+            TelegramAccountDeletionGate.begin(context, accountId)
         }
     }
 
