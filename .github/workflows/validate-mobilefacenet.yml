@@ -15,6 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Set up supported Python runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Download pinned Qualcomm ONNX release
         shell: bash
         run: |
@@ -30,7 +34,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install --disable-pip-version-check onnx==1.17.0 onnxruntime==1.20.1 numpy
+          python -m pip install --disable-pip-version-check onnx==1.17.0 onnxruntime==1.30.0 numpy
           python - <<'PY'
           import glob, json, os
           import numpy as np
