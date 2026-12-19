@@ -58,7 +58,7 @@ internal fun FaceGroupingScreen() {
     val scope = rememberCoroutineScope()
     val detector = remember(context) { OnDeviceFaceDetection(context) }
     val groupStore = remember(context) { FaceGroupStore(context) }
-    var photos by remember { mutableStateOf(emptyList<FacePhotoResult>()) }
+    var photos by remember(groupStore) { mutableStateOf(groupStore.getSelectedUris().map { saved -> val uri = Uri.parse(saved); FacePhotoResult(uri = uri, group = groupStore.getGroup(uri)) }) }
     var scanning by remember { mutableStateOf(false) }
     var scanStatus by remember { mutableStateOf<String?>(null) }
 
@@ -75,6 +75,7 @@ internal fun FaceGroupingScreen() {
             FacePhotoResult(uri = uri, group = groupStore.getGroup(uri))
         }
         photos = (photos + selected).distinctBy { it.uri }
+        groupStore.setSelectedUris(photos.map { it.uri.toString() })
         scanStatus = null
     }
 
