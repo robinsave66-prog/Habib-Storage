@@ -2,6 +2,7 @@ package com.habib.storage.cloud
 
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
+import com.habib.storage.vault.VaultCatalogMutations
 import com.habib.storage.vault.VaultDestinationCopy
 import com.habib.storage.vault.VaultRemoteCopyStatus
 import java.io.InputStream
@@ -10,6 +11,18 @@ import java.io.InputStream
 interface VaultUploadCatalogAccess {
     fun load(passphrase: CharArray): VaultCatalog
     fun putFile(file: VaultCatalogFile, passphrase: CharArray)
+
+    /** Updates one current entry; concrete encrypted stores override this atomically. */
+    fun updateFile(
+        fileId: String,
+        passphrase: CharArray,
+        mutation: (VaultCatalogFile) -> VaultCatalogFile
+    ) {
+        val latest = load(passphrase.copyOf())
+        val current = latest.files.firstOrNull { it.fileId == fileId }
+            ?: throw IllegalStateException("Vault catalogue entry disappeared.")
+        putFile(mutation(current), passphrase)
+    }
 }
 
 class EncryptedVaultUploadCatalogAccess(
@@ -18,6 +31,18 @@ class EncryptedVaultUploadCatalogAccess(
     override fun load(passphrase: CharArray): VaultCatalog = store.load(passphrase)
     override fun putFile(file: VaultCatalogFile, passphrase: CharArray) =
         store.putFile(file, passphrase)
+
+    override fun updateFile(
+        fileId: String,
+        passphrase: CharArray,
+        mutation: (VaultCatalogFile) -> VaultCatalogFile
+    ) {
+        store.update(passphrase) { latest ->
+            val current = latest.files.firstOrNull { it.fileId == fileId }
+                ?: throw IllegalStateException("Vault catalogue entry disappeared.")
+            VaultCatalogMutations.putFile(latest, mutation(current))
+        }
+    }
 }
 
 /** Encrypted staged-file operations required by the upload worker. */
@@ -221,12 +246,10 @@ class VaultUploadOperationCoordinator(
         copy: VaultDestinationCopy,
         passphrase: CharArray
     ) {
-        val current = catalog.load(passphrase.copyOf())
-        val file = current.files.firstOrNull { it.fileId == fileId }
-            ?: throw IllegalStateException("Vault catalogue entry disappeared.")
-        val updated = file.copy(
-            destinations = file.destinations.filterNot { it.accountId == destinationId } + copy
-        )
-        catalog.putFile(updated, passphrase.copyOf())
+        catalog.updateFile(fileId, passphrase.copyOf()) { current ->
+            current.copy(
+                destinations = current.destinations.filterNot { it.accountId == destinationId } + copy
+            )
+        }
     }
 }
