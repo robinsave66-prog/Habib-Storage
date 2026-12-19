@@ -14,7 +14,10 @@ import java.security.SecureRandom
  * The one-time recovery code resets App Lock only. It never derives, resets,
  * or decrypts either Private Vault.
  */
-class AppLockRepository(context: Context) {
+class AppLockRepository(
+    context: Context,
+    private val currentTimeMillis: () -> Long = System::currentTimeMillis
+) {
     private val preferences = context.applicationContext
         .getSharedPreferences("habib_storage_app_lock", Context.MODE_PRIVATE)
     private val kdf = VaultKeyDerivation()
@@ -56,7 +59,7 @@ class AppLockRepository(context: Context) {
     }
 
     fun remainingLockoutMillis(): Long =
-        (preferences.getLong(KEY_LOCKOUT_UNTIL, 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
+        (preferences.getLong(KEY_LOCKOUT_UNTIL, 0L) - currentTimeMillis()).coerceAtLeast(0L)
 
     fun isTemporarilyLockedOut(): Boolean = remainingLockoutMillis() > 0L
 
@@ -69,7 +72,7 @@ class AppLockRepository(context: Context) {
         val level = (preferences.getInt(KEY_LOCKOUT_COUNT, 0) + 1).coerceAtMost(MAX_LOCKOUT_LEVEL)
         val duration = (BASE_LOCKOUT_MILLIS * (1L shl (level - 1))).coerceAtMost(MAX_LOCKOUT_MILLIS)
         preferences.edit().putInt(KEY_FAILED_ATTEMPTS, 0).putInt(KEY_LOCKOUT_COUNT, level)
-            .putLong(KEY_LOCKOUT_UNTIL, System.currentTimeMillis() + duration).commit()
+            .putLong(KEY_LOCKOUT_UNTIL, currentTimeMillis() + duration).commit()
     }
 
     private fun clearFailedAttempts() {
