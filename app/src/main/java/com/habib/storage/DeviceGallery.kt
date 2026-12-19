@@ -245,6 +245,9 @@ internal fun DeviceGalleryScreen(
             refreshKey++
             selectedMediaKeys = emptySet()
             val succeededTargets = targets.filterNot { it in failed }
+            if (action == "vault_move") {
+                succeededTargets.forEach { vaultImportFactory.markGallerySourceRemoved(it.uri) }
+            }
             val activePreview = previewItem
             val activePreviewWasRemoved = activePreview != null && succeededTargets.any {
                 it.uri == activePreview.uri
@@ -1028,25 +1031,10 @@ internal fun DeviceGalleryScreen(
             },
             onHide = {
                 scope.launch {
-                    // Complete and close the source stream before asking Android to remove the original.
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val input = context.contentResolver.openInputStream(item.uri)
-                                ?: throw IllegalStateException("Cannot read the selected media.")
-                            input.use { source ->
-                                vaultImportFactory.enqueueLockedImport(
-                                    source = source,
-                                    displayName = item.name,
-                                    mimeType = context.contentResolver.getType(item.uri),
-                                    isVideo = item.isVideo,
-                                    isAudio = item.isAudio
-                                )
-                            }
-                        }
-                    }
-                    result.onSuccess {
+                    if (vaultImportFactory.isGallerySourceVerified(item.uri)) {
+                        // The original may be removed only after the encrypted Vault object
+                        // and its catalogue entry were committed successfully on Vault unlock.
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            // Only MediaStore items can use this system-authorized delete request.
                             runCatching {
                                 require(item.uri.scheme == "content" && item.uri.authority == MediaStore.AUTHORITY) {
                                     "This item is not a MediaStore file. Android cannot authorize its removal through the Gallery delete screen."
@@ -1057,18 +1045,40 @@ internal fun DeviceGalleryScreen(
                                 )
                                 pendingTrashTargets = listOf(item)
                                 pendingTrashAction = "vault_move"
-                                galleryActionMessage = "Encrypted Vault copy saved. Android should now ask you to approve removal of the original."
+                                galleryActionMessage = "The encrypted Vault copy has been verified. Approve Android's request to remove the Gallery original."
                                 trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
                             }.onFailure {
                                 pendingTrashTargets = emptyList()
                                 pendingTrashAction = null
-                                galleryActionMessage = "Encrypted Vault copy is safe on this phone, but the original remains in Gallery. Android could not open the removal approval: ${it.message ?: "Unknown error"}"
+                                galleryActionMessage = "The verified Vault copy is safe. The original remains in Gallery because Android could not open the removal approval: ${it.message ?: "Unknown error"}"
                             }
                         } else {
-                            galleryActionMessage = "Encrypted Vault copy is safe on this phone. Android 11 or newer is required to request removal of the Gallery original; it has been kept."
+                            galleryActionMessage = "The encrypted Vault copy is verified. Android 11 or newer is required to request removal of the Gallery original; it has been kept."
                         }
-                    }.onFailure {
-                        galleryActionMessage = "Vault transfer failed. The original file has not been deleted. ${it.message ?: ""}"
+                    } else if (vaultImportFactory.isGallerySourcePending(item.uri)) {
+                        galleryActionMessage = "This file is already queued for encrypted Vault import. Unlock Private Vault and let the import finish; the Gallery original will stay until verification succeeds."
+                    } else {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val input = context.contentResolver.openInputStream(item.uri)
+                                    ?: throw IllegalStateException("Cannot read the selected media.")
+                                input.use { source ->
+                                    vaultImportFactory.enqueueLockedImport(
+                                        source = source,
+                                        displayName = item.name,
+                                        mimeType = context.contentResolver.getType(item.uri),
+                                        isVideo = item.isVideo,
+                                        isAudio = item.isAudio,
+                                        sourceUri = item.uri
+                                    )
+                                }
+                            }
+                        }
+                        result.onSuccess {
+                            galleryActionMessage = "Encrypted transfer queued safely. The original remains in Gallery. Unlock Private Vault to import and verify the copy, then tap Hide again to approve removal of the original."
+                        }.onFailure {
+                            galleryActionMessage = "Vault transfer could not be queued. The original file has not been deleted. ${it.message ?: ""}"
+                        }
                     }
                 }
             },
