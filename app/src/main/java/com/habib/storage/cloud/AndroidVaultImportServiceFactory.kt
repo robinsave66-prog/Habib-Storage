@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.webkit.MimeTypeMap
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogCodec
@@ -565,14 +564,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
             return exportFileFromTelegram(file.fileId, vaultPassphrase, treeUri)
         }
         try {
-            val mimeType = file.encryptedMimeType
-                ?.substringBefore(';')
-                ?.trim()
-                ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
-                ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(
-                    file.encryptedName.substringAfterLast('.', "").lowercase()
-                )
-                ?: "application/octet-stream"
+            val mimeType = com.habib.storage.vault.VaultPhoneExportPolicy
+                .resolveMimeType(file.encryptedMimeType, file.encryptedName)
             val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
             return CloudDownloadExportService(appContext).exportGenerated(
                 treeUri = treeUri,
