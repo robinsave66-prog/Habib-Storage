@@ -4,7 +4,6 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.DataInputStream
-import java.io.EOFException
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -37,20 +36,18 @@ class PendingVaultImportStore(context: Context) {
         val displayName: String,
         val mimeType: String?,
         val folder: String,
-        val sourceUri: String? = null
+        val queueId: String = ""
     )
 
     fun enqueue(
         source: InputStream,
         displayName: String,
         mimeType: String?,
-        folder: String,
-        sourceUri: String? = null
+        folder: String
     ): String {
         require(displayName.isNotBlank())
         require(folder in setOf(PICTURES_FOLDER, VIDEOS_FOLDER, AUDIO_FOLDER, PHOTOS_FOLDER))
         require(mimeType == null || mimeType.isNotBlank())
-        require(sourceUri == null || sourceUri.isNotBlank())
         val id = UUID.randomUUID().toString()
         ensureDirectory()
         val target = pendingFile(id)
@@ -71,8 +68,6 @@ class PendingVaultImportStore(context: Context) {
                     encrypted.writeBoolean(mimeType != null)
                     if (mimeType != null) encrypted.writeUTF(mimeType.take(MAX_METADATA_CHARS))
                     encrypted.writeUTF(folder)
-                    encrypted.writeBoolean(sourceUri != null)
-                    if (sourceUri != null) encrypted.writeUTF(sourceUri.take(MAX_METADATA_CHARS))
                     source.use { it.copyTo(encrypted, BUFFER_SIZE) }
                 }
                 fileOutput.fd.sync()
@@ -116,13 +111,7 @@ class PendingVaultImportStore(context: Context) {
                         val displayName = metadataInput.readUTF()
                         val mimeType = if (metadataInput.readBoolean()) metadataInput.readUTF() else null
                         val folder = metadataInput.readUTF()
-                        val sourceUri = try {
-                            if (metadataInput.readBoolean()) metadataInput.readUTF() else null
-                        } catch (_: EOFException) {
-                            // Existing encrypted queue items predate source-URI tracking.
-                            null
-                        }
-                        val parsed = PendingMetadata(displayName, mimeType, folder, sourceUri)
+                        val parsed = PendingMetadata(displayName, mimeType, folder, id)
                         require(parsed.folder in setOf(PICTURES_FOLDER, VIDEOS_FOLDER, AUDIO_FOLDER, PHOTOS_FOLDER)) {
                             "Invalid pending Vault destination."
                         }
