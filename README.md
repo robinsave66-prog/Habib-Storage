@@ -67,7 +67,7 @@ Never put keystore files, passwords, API hashes, or other secrets in the reposit
 ## App details
 
 - Application ID: `com.habib.storage`
-- Current version: `2.0.9` (`versionCode 53`)
+- Current version: `2.0.15` (`versionCode 59`)
 - Minimum Android version: Android 8.0 (API 26)
 - Target SDK: 35
 - UI: Kotlin + Jetpack Compose
