@@ -79,6 +79,9 @@ class TelegramCloudCatalogAccessService(context: Context) {
                 preferredChatId = cachedChannelId,
                 onProgress = onProgress
             )
+            if (channelCache.invalidateIfMissing(account.id, cachedChannelId, candidates.map { it.chatId })) {
+                onProgress("Saved Cloud channel was unavailable. Its reference was cleared; using the newly discovered channel…")
+            }
             check(candidates.isNotEmpty()) {
                 "No Habib Storage Cloud channel was found. Discovery is limited to protect phone memory; reconnect the account and try again."
             }
