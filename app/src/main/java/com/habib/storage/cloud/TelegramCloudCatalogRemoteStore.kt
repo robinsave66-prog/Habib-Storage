@@ -37,6 +37,15 @@ internal suspend fun <C, T : Any> recoverFirstReadableCloudSnapshot(
     return CloudSnapshotRecoveryResult(null, null, lastFailure)
 }
 
+internal fun requireSafeCloudCatalogForMutation(
+    result: TelegramCloudCatalogLoadResult
+): TelegramCloudCatalogSnapshot? {
+    check(result.warning == null) {
+        result.warning ?: "The Telegram Cloud file list could not be read safely. No changes were made."
+    }
+    return result.snapshot
+}
+
 /**
  * Append-only remote persistence for one encrypted ordinary Telegram Cloud catalogue.
  *
@@ -223,10 +232,7 @@ class TelegramCloudCatalogRemoteStore(
         password: CharArray
     ): TelegramCloudCatalogSnapshot? {
         val result = loadSnapshotOutcome(client, channelId, password)
-        check(result.warning == null) {
-            result.warning ?: "The Telegram Cloud file list could not be read safely. No changes were made."
-        }
-        return result.snapshot
+        return requireSafeCloudCatalogForMutation(result)
     }
 
     private suspend fun loadSnapshotOutcome(
