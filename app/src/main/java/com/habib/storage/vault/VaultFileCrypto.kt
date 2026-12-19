@@ -1,7 +1,7 @@
 package com.habib.storage.vault
 
-import com.habib.storage.cloud.VaultKeyDerivation
-import com.habib.storage.cloud.VaultKdfHeader
+import com.habib.storage.vault.security.VaultKeyDerivation
+import com.habib.storage.vault.security.VaultKdfHeader
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
