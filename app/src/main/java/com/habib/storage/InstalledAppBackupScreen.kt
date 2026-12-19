@@ -100,11 +100,14 @@ internal fun InstalledAppBackupScreen() {
             exporting = true
             scope.launch {
                 val result = runCatching {
-                    withContext(Dispatchers.IO) {
-                        val output = context.contentResolver.openOutputStream(uri, "w")
-                            ?: error("Android could not open the selected export destination.")
-                        output.use { raw ->
-                            ZipOutputStream(raw).use { zip ->
+                    // Build and close the complete archive in app-private temporary storage first.
+                    // The user-selected document is touched only after ZIP creation succeeds.
+                    val tempZip = withContext(Dispatchers.IO) {
+                        File.createTempFile("habib-app-backup-", ".zip", context.cacheDir)
+                    }
+                    try {
+                        withContext(Dispatchers.IO) {
+                            ZipOutputStream(tempZip.outputStream().buffered()).use { zip ->
                                 val metadata = JSONArray()
                                 selected.forEach { app ->
                                     val versionCode = if (Build.VERSION.SDK_INT >= 28) {
@@ -121,27 +124,53 @@ internal fun InstalledAppBackupScreen() {
                                     })
                                     val baseApk = File(app.applicationInfo.sourceDir)
                                     check(baseApk.isFile && baseApk.canRead()) {
-                                        "The APK for ${app.label} is not readable on this Android device."
+                                        "The base APK for ${app.label} is not readable on this Android device."
                                     }
                                     zip.putNextEntry(ZipEntry("apps/${app.packageName}/base.apk"))
-                                    baseApk.inputStream().use { it.copyTo(zip) }
+                                    try {
+                                        baseApk.inputStream().use { it.copyTo(zip) }
+                                    } catch (failure: Exception) {
+                                        throw IllegalStateException(
+                                            "Failed to read the base APK for ${app.label}.",
+                                            failure
+                                        )
+                                    }
                                     zip.closeEntry()
 
                                     app.applicationInfo.splitSourceDirs.orEmpty().forEachIndexed { index, splitPath ->
                                         val splitApk = File(splitPath)
-                                        if (splitApk.isFile && splitApk.canRead()) {
-                                            zip.putNextEntry(ZipEntry("apps/${app.packageName}/split-$index.apk"))
-                                            splitApk.inputStream().use { it.copyTo(zip) }
-                                            zip.closeEntry()
+                                        check(splitApk.isFile && splitApk.canRead()) {
+                                            "Split APK ${splitApk.name} for ${app.label} is missing or unreadable."
                                         }
+                                        zip.putNextEntry(ZipEntry("apps/${app.packageName}/split-$index.apk"))
+                                        try {
+                                            splitApk.inputStream().use { it.copyTo(zip) }
+                                        } catch (failure: Exception) {
+                                            throw IllegalStateException(
+                                                "Failed to read split APK ${splitApk.name} for ${app.label}.",
+                                                failure
+                                            )
+                                        }
+                                        zip.closeEntry()
                                     }
                                 }
                                 zip.putNextEntry(ZipEntry("metadata.json"))
                                 zip.write(metadata.toString(2).toByteArray(Charsets.UTF_8))
                                 zip.closeEntry()
-                                zip.finish()
                             }
                         }
+
+                        // Publish the finished archive only after every APK and metadata entry
+                        // has been written successfully.
+                        withContext(Dispatchers.IO) {
+                            val output = context.contentResolver.openOutputStream(uri, "w")
+                                ?: error("Android could not open the selected export destination.")
+                            output.use { destination ->
+                                tempZip.inputStream().buffered().use { source -> source.copyTo(destination) }
+                            }
+                        }
+                    } finally {
+                        withContext(Dispatchers.IO) { tempZip.delete() }
                     }
                 }
                 exporting = false
