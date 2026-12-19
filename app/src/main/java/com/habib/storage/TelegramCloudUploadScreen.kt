@@ -100,6 +100,8 @@ private data class TelegramUploadSelection(
 internal fun TelegramCloudUploadScreen(
     initialFileUris: List<Uri> = emptyList(),
     onInitialFilesConsumed: () -> Unit = {},
+    onPendingFilesChanged: (List<Uri>) -> Unit = {},
+    onUploadStateChanged: (Boolean) -> Unit = {},
     onBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -151,6 +153,13 @@ internal fun TelegramCloudUploadScreen(
     var verifierCandidates by remember { mutableStateOf(emptyList<TelegramCloudVerifierCandidateSelection>()) }
     var verifierBusy by remember { mutableStateOf(false) }
     var verifierStatus by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selectedFiles) {
+        onPendingFilesChanged(selectedFiles.map { it.uri })
+    }
+    LaunchedEffect(uploading) {
+        onUploadStateChanged(uploading)
+    }
 
     BackHandler(enabled = uploading) { showLeaveUploadConfirmation = true }
     if (showLeaveUploadConfirmation) {
@@ -792,7 +801,12 @@ internal fun TelegramCloudUploadScreen(
                             uploadPaused = false
                         }
                         if (successfullyUploadedUris.isNotEmpty()) {
-                            selectedFiles = selectedFiles.filterNot { it.uri in successfullyUploadedUris }
+                            val remainingFiles = selectedFiles.filterNot { it.uri in successfullyUploadedUris }
+                            selectedFiles = remainingFiles
+                            // Persist the unfinished queue before leaving or disposing this screen.
+                            onPendingFilesChanged(remainingFiles.map { it.uri })
+                        } else {
+                            onPendingFilesChanged(selectedFiles.map { it.uri })
                         }
                         results = collected
                         message = failure ?: if (cancelAfterCurrentFile) {
