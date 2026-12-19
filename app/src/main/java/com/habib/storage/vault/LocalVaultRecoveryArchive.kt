@@ -129,7 +129,7 @@ class LocalVaultRecoveryArchive(
         }
     }
 
-    fun restore(input: InputStream, passphrase: CharArray): RestoreResult {
+    fun restore(input: InputStream, passphrase: CharArray, existingVaultPassphrase: CharArray? = null): RestoreResult {
         val work = File(vaultRoot, ".recovery-${UUID.randomUUID()}")
         var publishedStage: File? = null
         var temporaryCatalog: File? = null
@@ -143,11 +143,35 @@ class LocalVaultRecoveryArchive(
             ensureSafeRoot()
             recoverInterruptedRestore()
             cleanupTemporaryFiles(".recovery-", ".${catalogName()}.restore-")
-            require(!File(vaultRoot, catalogName()).exists()) {
-                "A Vault already exists in this namespace. Recovery will not overwrite it."
+            val existingCatalog = File(vaultRoot, catalogName())
+            if (existingCatalog.exists()) {
+                require(existingCatalog.isFile && !Files.isSymbolicLink(existingCatalog.toPath())) {
+                    "Existing Vault catalogue is unsafe. Recovery will not overwrite it."
+                }
+                val unlock = (existingVaultPassphrase ?: passphrase).copyOf()
+                val existing = try {
+                    EncryptedVaultCatalogStore(existingCatalog, crypto, kind == VaultKind.ORIGINAL)
+                        .load(unlock.copyOf())
+                } finally {
+                    unlock.fill('\u0000')
+                }
+                require(
+                    existing.files.isEmpty() &&
+                        existing.recycleBin.isEmpty() &&
+                        existing.folders == VaultCatalog.DEFAULT_FOLDERS
+                ) {
+                    "A non-empty local Vault already exists. Recovery will not overwrite it."
+                }
             }
-            require(!File(vaultRoot, stagedName()).exists()) {
-                "Vault storage already exists in this namespace. Recovery will not overwrite it."
+            val existingStage = File(vaultRoot, stagedName())
+            if (existingStage.exists()) {
+                require(
+                    existingStage.isDirectory &&
+                        !Files.isSymbolicLink(existingStage.toPath()) &&
+                        existingStage.listFiles().orEmpty().isEmpty()
+                ) {
+                    "Existing Vault encrypted files are present. Recovery will not overwrite them."
+                }
             }
             if (!work.mkdirs()) throw IOException("Unable to create temporary recovery storage.")
 
@@ -277,6 +301,14 @@ class LocalVaultRecoveryArchive(
                 try {
                     // work and vaultRoot share the same private filesystem, so this is an
                     // atomic directory move and does not require a second copy of large videos.
+                    if (finalStage.exists()) {
+                        require(
+                            finalStage.isDirectory &&
+                                !Files.isSymbolicLink(finalStage.toPath()) &&
+                                finalStage.listFiles().orEmpty().isEmpty()
+                        ) { "Existing Vault encrypted files are present. Recovery will not overwrite them." }
+                        if (!finalStage.delete()) throw IOException("Could not replace the empty Vault storage directory.")
+                    }
                     Files.move(stagedWork.toPath(), finalStage.toPath(), StandardCopyOption.ATOMIC_MOVE)
                     publishedStage = finalStage
                 } catch (failure: Exception) {
@@ -291,7 +323,7 @@ class LocalVaultRecoveryArchive(
                 FileOutputStream(tempCatalog).use { dst -> src.copyTo(dst); dst.fd.sync() }
             }
             try {
-                Files.move(tempCatalog.toPath(), targetCatalog.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                Files.move(tempCatalog.toPath(), targetCatalog.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 temporaryCatalog = null
                 runCatching { pendingMarker.delete() }
             } catch (failure: Exception) {
@@ -311,6 +343,7 @@ class LocalVaultRecoveryArchive(
             }
             work.deleteRecursively()
             passphrase.fill('\u0000')
+            existingVaultPassphrase?.fill('\u0000')
         }
     }
 
