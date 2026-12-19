@@ -236,6 +236,70 @@ class EncryptedVaultCatalogStoreTest {
     }
 
     @Test
+    fun concurrentMetadataRenameAndBackupUpdatePreserveBothChanges() {
+        val directory = Files.createTempDirectory("habib-vault-catalog-read-modify-write").toFile()
+        val file = File(directory, "shared.catalog")
+        val first = EncryptedVaultCatalogStore(file)
+        val second = EncryptedVaultCatalogStore(file)
+        val password = "atomic catalogue mutation password"
+        val original = VaultCatalogFile(
+            fileId = "shared-file",
+            encryptedName = "before.pdf",
+            createdAtEpochMillis = 1L,
+            originalSizeBytes = 100L,
+            encryptedObjectSizeBytes = 140L
+        )
+        first.save(VaultCatalog(files = listOf(original)), password.toCharArray())
+
+        val mutationEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseRename = java.util.concurrent.CountDownLatch(1)
+        val backupStarted = java.util.concurrent.CountDownLatch(1)
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val rename = executor.submit {
+                first.update(password.toCharArray()) { latest ->
+                    mutationEntered.countDown()
+                    releaseRename.await()
+                    VaultCatalogMutations.renameFile(latest, "shared-file", "renamed.pdf")
+                }
+            }
+            mutationEntered.await()
+            val backup = executor.submit {
+                backupStarted.countDown()
+                second.update(password.toCharArray()) { latest ->
+                    latest.copy(files = latest.files.map { entry ->
+                        if (entry.fileId == "shared-file") entry.copy(
+                            destinations = listOf(
+                                VaultDestinationCopy(
+                                    accountId = "telegram-account",
+                                    remoteObjectId = "100:200",
+                                    status = VaultRemoteCopyStatus.VERIFIED,
+                                    uploadedBytes = 140L,
+                                    actualRemoteSizeBytes = 140L,
+                                    lastVerifiedAtEpochMillis = 2L
+                                )
+                            )
+                        ) else entry
+                    })
+                }
+            }
+            backupStarted.await()
+            releaseRename.countDown()
+            rename.get()
+            backup.get()
+
+            val saved = first.load(password.toCharArray()).files.single()
+            assertEquals("renamed.pdf", saved.encryptedName)
+            assertEquals("telegram-account", saved.destinations.single().accountId)
+            assertEquals(VaultRemoteCopyStatus.VERIFIED, saved.destinations.single().status)
+        } finally {
+            releaseRename.countDown()
+            executor.shutdownNow()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsDuplicateFileAndDestinationIdentifiers() {
         val copy = VaultDestinationCopy("tg-1", null, VaultRemoteCopyStatus.QUEUED)
         assertThrows(IllegalArgumentException::class.java) {
