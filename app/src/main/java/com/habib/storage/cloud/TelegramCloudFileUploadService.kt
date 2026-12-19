@@ -542,11 +542,18 @@ class TelegramCloudFileUploadService(context: Context) {
             catalogStore.appendEntry(client, job.channelId, account.id, entry, password.copyOf())
             val staged = File(job.stagingPath).canonicalFile
             val stagingRoot = File(appContext.filesDir, "telegram_cloud_upload_staging").canonicalFile
-            check(staged.parentFile == stagingRoot && staged.name == job.opaqueFileName) {
+            val stagedParent = staged.parentFile
+            val validLegacyPath = stagedParent == stagingRoot
+            val validJobPath = stagedParent?.parentFile == stagingRoot &&
+                stagedParent.name == "job-${job.jobId}"
+            check((validLegacyPath || validJobPath) && staged.name == job.opaqueFileName) {
                 "Pending encrypted upload staging path failed validation."
             }
             check(staged.delete() || !staged.exists()) {
                 "Catalogue was synced, but encrypted staging cleanup failed. Retry to finish cleanup."
+            }
+            if (validJobPath) check(stagedParent?.delete() != false) {
+                "Catalogue was synced, but isolated staging directory cleanup failed. Retry to finish cleanup."
             }
             uploadQueue.remove(job.jobId)
             catalogMetadataStore.delete(metadataPath, job.jobId)
