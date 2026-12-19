@@ -94,7 +94,8 @@ class TelegramVaultUploadProvider(
     private val clients: TelegramTdLibClientResolver,
     private val channels: TelegramVaultChannelRepository,
     private val cacheDirectory: File,
-    private val vaultPassphraseProvider: (() -> CharArray)? = null
+    private val vaultPassphraseProvider: (() -> CharArray)? = null,
+    private val isPremiumAccount: (String) -> Boolean = { false }
 ) : VaultUploadProvider {
 
     override fun uploadAndVerify(
@@ -117,6 +118,13 @@ class TelegramVaultUploadProvider(
             "Telegram account is not connected."
         }
         require(file.fileId.isNotBlank() && file.encryptedObjectSizeBytes > 0L)
+        val fileLimitError = TelegramFileLimitPolicy.validate(
+            file.encryptedObjectSizeBytes,
+            isPremiumAccount(account.id)
+        )
+        require(fileLimitError == null) {
+            fileLimitError ?: "Encrypted Vault file exceeds the Telegram per-file limit."
+        }
         check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
             "Could not prepare temporary encrypted upload storage."
         }
