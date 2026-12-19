@@ -138,6 +138,7 @@ class LocalVaultRecoveryArchive(
         var usedRecoveryCode = false
         var zipStream: ZipInputStream? = null
         var ownsPendingMarker = false
+        var catalogPublished = false
         val pendingMarker = File(vaultRoot, ".${catalogName()}.restore-pending")
         try {
             ensureSafeRoot()
@@ -298,6 +299,13 @@ class LocalVaultRecoveryArchive(
                 } finally {
                     catalogHash.fill(0)
                 }
+                // Once the archive is fully authenticated, remove only the previously
+                // authenticated empty catalogue. If the process stops now, the marker
+                // lets recovery discard the incomplete stage and recreate an empty Vault.
+                val oldEmptyCatalog = File(vaultRoot, catalogName())
+                if (oldEmptyCatalog.exists() && !oldEmptyCatalog.delete()) {
+                    throw IOException("Could not prepare the empty Vault for recovery.")
+                }
                 try {
                     // work and vaultRoot share the same private filesystem, so this is an
                     // atomic directory move and does not require a second copy of large videos.
@@ -323,7 +331,11 @@ class LocalVaultRecoveryArchive(
                 FileOutputStream(tempCatalog).use { dst -> src.copyTo(dst); dst.fd.sync() }
             }
             try {
-                Files.move(tempCatalog.toPath(), targetCatalog.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                if (targetCatalog.exists() && !targetCatalog.delete()) {
+                    throw IOException("Could not replace the authenticated empty Vault catalogue.")
+                }
+                Files.move(tempCatalog.toPath(), targetCatalog.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                catalogPublished = true
                 temporaryCatalog = null
                 runCatching { pendingMarker.delete() }
             } catch (failure: Exception) {
@@ -337,7 +349,7 @@ class LocalVaultRecoveryArchive(
             itemsToWipe.forEach { it.digest.fill(0) }
             resolvedPassphrase?.fill('\u0000')
             temporaryCatalog?.delete()
-            if (!File(vaultRoot, catalogName()).isFile) {
+            if (!catalogPublished) {
                 publishedStage?.deleteRecursively()
                 if (ownsPendingMarker) pendingMarker.delete()
             }
