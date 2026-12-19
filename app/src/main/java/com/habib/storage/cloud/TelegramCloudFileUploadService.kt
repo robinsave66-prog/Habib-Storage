@@ -271,6 +271,7 @@ class TelegramCloudFileUploadService(context: Context) {
                         displayName = catalogDisplayName,
                         mimeType = catalogMimeType,
                         originalSizeBytes = originalSizeBytes,
+                        folderPath = targetFolderPath,
                         password = password.copyOf()
                     )
                     val initialJob = jobIdentity.copy(catalogMetadataPath = encryptedMetadataPath)
@@ -558,7 +559,7 @@ class TelegramCloudFileUploadService(context: Context) {
                 entryId = UUID.nameUUIDFromBytes((account.id + ":" + job.opaqueFileName).toByteArray(Charsets.UTF_8)).toString(),
                 displayName = metadata.displayName,
                 mimeType = metadata.mimeType,
-                folderPath = "",
+                folderPath = metadata.folderPath,
                 originalSizeBytes = metadata.originalSizeBytes,
                 encryptedSizeBytes = remoteSize,
                 opaqueFileName = job.opaqueFileName,
