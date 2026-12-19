@@ -26,7 +26,7 @@ class TelegramAccountDataCleaner(context: Context) {
         require(accountId.isNotBlank())
         // Persist the barrier first. Workers, schedulers, and TDLib session access
         // must refuse this identity until the UI confirms the account record is gone.
-        TelegramAccountDeletionGate.begin(app, accountId)
+        TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
         cancelAccountWorkAndAwait(accountId)
         // A failure here intentionally leaves the account record and deletion barrier
         // intact, allowing a later retry without permitting background recreation.
