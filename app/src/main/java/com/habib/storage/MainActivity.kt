@@ -1428,7 +1428,7 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    val status = when (account.connectionState) {
+                                    val status = if (account.provider != CloudProvider.TELEGRAM) "Coming soon" else when (account.connectionState) {
                                         CloudConnectionState.CONNECTED -> "Connected"
                                         CloudConnectionState.NEEDS_REAUTHENTICATION -> "Sign-in required"
                                         CloudConnectionState.ERROR -> "Connection error"
@@ -1452,8 +1452,11 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                                     TextButton(onClick = { onOpenTelegram(account.id) }) {
                                         Text(if (account.connectionState == CloudConnectionState.CONNECTED) "Manage" else "Sign in")
                                     }
+                                } else {
+                                    Text("Coming soon", color = Blue, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp))
                                 }
                                 Switch(
+                                    enabled = account.provider == CloudProvider.TELEGRAM,
                                     checked = account.enabled,
                                     onCheckedChange = { enabled ->
                                         repository.setEnabled(account.id, enabled)
