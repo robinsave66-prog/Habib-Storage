@@ -12,6 +12,9 @@ internal enum class VaultBackAction {
     LOCK_CONFIRMATION
 }
 
+internal fun shouldInterceptVaultBack(isBusy: Boolean, isUnlocked: Boolean): Boolean =
+    isBusy || isUnlocked
+
 internal fun resolveVaultBackAction(
     isBusy: Boolean,
     isUnlocked: Boolean,
