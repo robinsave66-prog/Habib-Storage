@@ -17,6 +17,12 @@ import kotlinx.coroutines.withContext
  * Plaintext is written only to app-private cache and must be deleted by the caller on dismissal.
  * No Private Vault, Fake Vault, MediaStore, or external-storage path is used.
  */
+internal fun ensureTelegramCloudPreviewDirectory(directory: File) {
+    check(directory.mkdirs() || directory.isDirectory) {
+        "Could not create private temporary storage for Telegram Cloud preview."
+    }
+}
+
 class TelegramCloudFilePreviewService(context: Context) {
     private val appContext = context.applicationContext
     private val accounts = SharedPreferencesCloudAccountRepository(appContext)
@@ -60,6 +66,7 @@ class TelegramCloudFilePreviewService(context: Context) {
             )
             client.awaitReady()
 
+            ensureTelegramCloudPreviewDirectory(stagingDirectory)
             val candidates = client.discoverPrivateCloudPasswordVerifierChannels()
             check(candidates.isNotEmpty()) { "No Habib Storage Cloud channel was found in this Telegram account." }
             val matching = mutableListOf<com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate>()
@@ -99,9 +106,6 @@ class TelegramCloudFilePreviewService(context: Context) {
                 "This Cloud file changed after the gallery was loaded. Refresh before previewing it."
             }
 
-            check(stagingDirectory.mkdirs() || stagingDirectory.isDirectory) {
-                "Could not create private temporary storage for Telegram Cloud preview."
-            }
             encryptedFile = File(stagingDirectory, "encrypted-" + UUID.randomUUID() + ".tmp")
             val downloaded = client.downloadVerifiedCloudDocument(
                 channelId = channelId,
@@ -117,9 +121,7 @@ class TelegramCloudFilePreviewService(context: Context) {
                 "Downloaded Telegram Cloud file failed its encrypted size check."
             }
 
-            check(previewDirectory.mkdirs() || previewDirectory.isDirectory) {
-                "Could not create private preview storage."
-            }
+            ensureTelegramCloudPreviewDirectory(previewDirectory)
             val safeExtension = authenticatedEntry.displayName.substringAfterLast('.', "")
                 .lowercase()
                 .takeIf { it.matches(Regex("^[a-z0-9]{1,12}$")) }

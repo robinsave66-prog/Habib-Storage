@@ -199,6 +199,19 @@ class TelegramCloudFileUploadService(context: Context) {
                         storedVerifier.fill(0)
                     }
 
+                    // Refuse to upload if existing Cloud files cannot be indexed safely.
+                    // This check runs before any new encrypted document is sent to Telegram.
+                    val catalogueStatus = catalogStore.loadSnapshotWithStatus(
+                        client = client,
+                        channelId = channelId,
+                        accountId = account.id,
+                        password = password.copyOf()
+                    )
+                    check(catalogueStatus.warning == null) {
+                        catalogueStatus.warning
+                            ?: "The Telegram Cloud file list could not be read safely. No upload was started."
+                    }
+
                     // A keyed content fingerprint becomes the stable opaque Telegram name.
                     // It is deterministic per account/password, so retries reuse the same
                     // remote document and successful mirror destinations are never duplicated.

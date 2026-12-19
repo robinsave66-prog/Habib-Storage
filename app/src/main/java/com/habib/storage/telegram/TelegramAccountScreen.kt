@@ -41,6 +41,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal fun shouldClearTelegramAccountData(
+    previousTelegramUserId: String?,
+    authenticatedTelegramUserId: String
+): Boolean {
+    val previous = previousTelegramUserId?.takeIf { it.isNotBlank() }
+    return previous != null && previous != authenticatedTelegramUserId
+}
+
 private val TelegramBlue = Color(0xFF1477A8)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -122,7 +130,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                 try {
                     val telegramUserId = withContext(Dispatchers.IO) { client.getAuthenticatedUserId() }
                     val latest = repository.getAccounts().firstOrNull { it.id == accountId }
-                    if (latest != null && latest.providerAccountId != telegramUserId) {
+                    if (shouldClearTelegramAccountData(latest?.providerAccountId, telegramUserId)) {
                         withContext(Dispatchers.IO) {
                             TelegramAccountDataCleaner(context).clearIdentityScopedData(accountId)
                         }
