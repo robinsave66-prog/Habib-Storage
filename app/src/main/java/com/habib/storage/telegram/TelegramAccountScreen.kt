@@ -146,23 +146,34 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                         telegramUserId
                     )
                     if (duplicate != null) {
-                        withContext(Dispatchers.IO) {
-                            TelegramAccountDataCleaner(context).clearIdentityScopedData(accountId)
-                            TelegramTdLibSessionRegistry.clearAccountSession(context, accountId)
-                        }
-                        repository.getAccounts().firstOrNull { it.id == accountId }?.let { current ->
-                            repository.saveAccount(current.copy(
-                                providerAccountId = null,
-                                accountHint = null,
-                                connectionState = CloudConnectionState.ERROR,
-                                connectedAtEpochMillis = null
-                            ))
-                        }
                         identityVerified = false
                         lastInteractiveState = null
                         val reason = "This Telegram account is already added as ${duplicate.displayName}. Use the existing account instead."
                         error = reason
                         authState = TelegramAuthorizationState.Failed(reason)
+                        // Run logout outside this authState-keyed effect: TDLib emits LoggingOut
+                        // during close, which would otherwise cancel this cleanup coroutine.
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    TelegramAccountDataCleaner(context).clearIdentityScopedData(accountId)
+                                }
+                                repository.getAccounts().firstOrNull { it.id == accountId }?.let { current ->
+                                    repository.saveAccount(current.copy(
+                                        providerAccountId = null,
+                                        accountHint = null,
+                                        connectionState = CloudConnectionState.ERROR,
+                                        connectedAtEpochMillis = null
+                                    ))
+                                }
+                                withContext(Dispatchers.IO) {
+                                    TelegramTdLibSessionRegistry.clearAccountSession(context, accountId)
+                                }
+                            }.onFailure { failure ->
+                                error = "$reason Session cleanup also needs attention: ${failure.message ?: "unknown error"}"
+                            }
+                            authState = TelegramAuthorizationState.Failed(reason)
+                        }
                         return@LaunchedEffect
                     }
                     if (shouldClearTelegramAccountData(beforeLogin?.providerAccountId, telegramUserId)) {
