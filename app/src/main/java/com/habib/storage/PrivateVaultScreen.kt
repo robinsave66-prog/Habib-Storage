@@ -211,29 +211,6 @@ fun VaultScreen() {
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
     var showLockConfirmation by remember { mutableStateOf(false) }
-    val lockVault: () -> Unit = {
-        clearVaultThumbnails()
-        previewContentFile?.let(factory::releasePreviewFile)
-        previewContentFile = null
-        previewFile = null
-        previewPassword = ""
-        factory.clearPreviewCache()
-        sessionPassphrase?.fill(0.toChar())
-        sessionPassphrase = null
-        sessionVaultKind = null
-        catalog = null
-        connectedCloudAccounts = emptyList()
-        currentFolder = null
-        showRecycleBin = false
-        fileToPurge = null
-        showEmptyRecycleBinConfirmation = false
-        message = null
-        error = null
-        showLockConfirmation = false
-    }
-    BackHandler(enabled = catalog != null && currentFolder == null && selectedCloudGalleryAccountId == null && !showRecycleBin) {
-        if (!busy) showLockConfirmation = true
-    }
     // The account-level Telegram gallery belongs only to the Original Vault.
     // Clear any stale selection whenever the Fake Vault (or locked state) is active.
     LaunchedEffect(sessionVaultKind) {
@@ -283,6 +260,30 @@ fun VaultScreen() {
     fun clearVaultThumbnails() {
         thumbnailCache.values.toList().forEach(factory::releasePreviewFile)
         thumbnailCache.clear()
+    }
+
+    val lockVault: () -> Unit = {
+        clearVaultThumbnails()
+        previewContentFile?.let(factory::releasePreviewFile)
+        previewContentFile = null
+        previewFile = null
+        previewPassword = ""
+        factory.clearPreviewCache()
+        sessionPassphrase?.fill(0.toChar())
+        sessionPassphrase = null
+        sessionVaultKind = null
+        catalog = null
+        connectedCloudAccounts = emptyList()
+        currentFolder = null
+        showRecycleBin = false
+        fileToPurge = null
+        showEmptyRecycleBinConfirmation = false
+        message = null
+        error = null
+        showLockConfirmation = false
+    }
+    BackHandler(enabled = catalog != null && currentFolder == null && selectedCloudGalleryAccountId == null && !showRecycleBin) {
+        if (!busy) showLockConfirmation = true
     }
 
     DisposableEffect(Unit) {
