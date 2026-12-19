@@ -7,6 +7,7 @@ import android.os.Build
 import java.io.File
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -97,7 +99,8 @@ private data class TelegramUploadSelection(
 @Composable
 internal fun TelegramCloudUploadScreen(
     initialFileUris: List<Uri> = emptyList(),
-    onInitialFilesConsumed: () -> Unit = {}
+    onInitialFilesConsumed: () -> Unit = {},
+    onBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -120,6 +123,8 @@ internal fun TelegramCloudUploadScreen(
     var passwordConfirmation by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
+    var showLeaveUploadConfirmation by remember { mutableStateOf(false) }
+    var exitAfterUpload by remember { mutableStateOf(false) }
     var uploadPaused by remember { mutableStateOf(false) }
     var cancelAfterCurrentFile by remember { mutableStateOf(false) }
     val userPreferences = remember(context) { AppUserPreferences(context) }
@@ -146,6 +151,22 @@ internal fun TelegramCloudUploadScreen(
     var verifierCandidates by remember { mutableStateOf(emptyList<TelegramCloudVerifierCandidateSelection>()) }
     var verifierBusy by remember { mutableStateOf(false) }
     var verifierStatus by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = uploading) { showLeaveUploadConfirmation = true }
+    if (showLeaveUploadConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showLeaveUploadConfirmation = false },
+            title = { Text("Upload is in progress") },
+            text = { Text("Leave this screen? The current file will finish safely, then the remaining files will stop uploading. If you stay, the upload will continue.") },
+            confirmButton = { TextButton(onClick = {
+                showLeaveUploadConfirmation = false
+                exitAfterUpload = true
+                cancelAfterCurrentFile = true
+                uploadPaused = false
+            }) { Text("Stop after current file & leave") } },
+            dismissButton = { TextButton(onClick = { showLeaveUploadConfirmation = false }) { Text("Stay") } }
+        )
+    }
 
     val availableAccounts = accounts.filter {
         it.provider == CloudProvider.TELEGRAM &&
@@ -782,6 +803,10 @@ internal fun TelegramCloudUploadScreen(
                             "No files were uploaded."
                         } else {
                             "Upload finished with one or more destination errors."
+                        }
+                        if (exitAfterUpload) {
+                            exitAfterUpload = false
+                            onBack()
                         }
                     }
                 },
