@@ -174,6 +174,7 @@ internal fun DeviceGalleryScreen(
     var pendingFolderItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var pendingFolderAction by remember { mutableStateOf<String?>(null) }
     var galleryActionMessage by remember { mutableStateOf<String?>(null) }
+    var hideInProgressUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     val scope = rememberCoroutineScope()
     val vaultImportFactory = remember(context) { com.habib.storage.cloud.AndroidVaultImportServiceFactory(context) }
     var sortOrder by remember { mutableStateOf("Newest") }
@@ -1029,8 +1030,13 @@ internal fun DeviceGalleryScreen(
                 pendingFolderAction = "Move"
                 folderPicker.launch(null)
             },
+            isHideInProgress = item.uri.toString() in hideInProgressUris,
             onHide = {
-                scope.launch {
+                val sourceKey = item.uri.toString()
+                if (sourceKey !in hideInProgressUris) {
+                    hideInProgressUris = hideInProgressUris + sourceKey
+                    scope.launch {
+                        try {
                     if (com.habib.storage.vault.VaultGalleryHidePolicy.canRequestOriginalRemoval(vaultImportFactory.isGallerySourceVerified(item.uri))) {
                         // The original may be removed only after the encrypted Vault object
                         // and its catalogue entry were committed successfully on Vault unlock.
@@ -1078,6 +1084,10 @@ internal fun DeviceGalleryScreen(
                             galleryActionMessage = "Encrypted transfer queued safely. The original remains in Gallery. Unlock Private Vault to import and verify the copy, then tap Hide again to approve removal of the original."
                         }.onFailure {
                             galleryActionMessage = "Vault transfer could not be queued. The original file has not been deleted. ${it.message ?: ""}"
+                        }
+                    }
+                        } finally {
+                            hideInProgressUris = hideInProgressUris - sourceKey
                         }
                     }
                 }

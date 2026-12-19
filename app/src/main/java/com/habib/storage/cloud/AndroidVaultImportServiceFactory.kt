@@ -84,32 +84,53 @@ class AndroidVaultImportServiceFactory(context: Context) {
         isAudio: Boolean = false,
         sourceUri: Uri? = null
     ): String {
-        val id = pendingImports.enqueue(
-            source = source,
-            displayName = displayName,
-            mimeType = mimeType,
-            folder = when {
-                isVideo -> PendingVaultImportStore.VIDEOS_FOLDER
-                isAudio -> PendingVaultImportStore.AUDIO_FOLDER
-                else -> PendingVaultImportStore.PICTURES_FOLDER
-            }
-        )
-        if (sourceUri != null) {
+        val prefs = sourceUri?.let {
             appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
-                .edit().putString("$PENDING_SOURCE_PREFIX$id", sourceUri.toString()).apply()
         }
-        return id
+        synchronized(galleryImportLock) {
+            val sourceKey = sourceUri?.toString()
+            if (sourceKey != null && prefs != null) {
+                check(sourceKey !in prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet()).orEmpty()) {
+                    "This Gallery file has already been verified in Private Vault."
+                }
+                val existingId = prefs.all.entries.firstOrNull { (key, value) ->
+                    key.startsWith(PENDING_SOURCE_PREFIX) && value == sourceKey
+                }?.key?.removePrefix(PENDING_SOURCE_PREFIX)
+                if (!existingId.isNullOrBlank()) {
+                    source.close()
+                    return existingId
+                }
+            }
+            val id = pendingImports.enqueue(
+                source = source,
+                displayName = displayName,
+                mimeType = mimeType,
+                folder = when {
+                    isVideo -> PendingVaultImportStore.VIDEOS_FOLDER
+                    isAudio -> PendingVaultImportStore.AUDIO_FOLDER
+                    else -> PendingVaultImportStore.PICTURES_FOLDER
+                }
+            )
+            if (sourceKey != null && prefs != null) {
+                check(prefs.edit().putString("$PENDING_SOURCE_PREFIX$id", sourceKey).commit()) {
+                    "The encrypted Vault transfer was queued, but its duplicate-protection record could not be saved."
+                }
+            }
+            return id
+        }
     }
 
     fun pendingImportCount(): Int = pendingImports.pendingCount()
 
-    fun isGallerySourcePending(uri: Uri): Boolean =
+    fun isGallerySourcePending(uri: Uri): Boolean = synchronized(galleryImportLock) {
         appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
-            .all.values.any { it == uri.toString() }
+            .all.entries.any { (key, value) -> key.startsWith(PENDING_SOURCE_PREFIX) && value == uri.toString() }
+    }
 
-    fun isGallerySourceVerified(uri: Uri): Boolean =
+    fun isGallerySourceVerified(uri: Uri): Boolean = synchronized(galleryImportLock) {
         uri.toString() in appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
             .getStringSet(VERIFIED_GALLERY_SOURCES, emptySet()).orEmpty()
+    }
 
     fun markGallerySourceRemoved(uri: Uri) {
         val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
@@ -157,16 +178,18 @@ class AndroidVaultImportServiceFactory(context: Context) {
                             )
                         },
                         onImported = { metadata ->
-                            val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
-                            val sourceUri = prefs.getString("$PENDING_SOURCE_PREFIX${metadata.queueId}", null)
-                            if (sourceUri != null) {
-                                val verified = prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet())
-                                    .orEmpty().toMutableSet()
-                                verified += sourceUri
-                                prefs.edit()
-                                    .remove("$PENDING_SOURCE_PREFIX${metadata.queueId}")
-                                    .putStringSet(VERIFIED_GALLERY_SOURCES, verified)
-                                    .apply()
+                            synchronized(galleryImportLock) {
+                                val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
+                                val sourceUri = prefs.getString("$PENDING_SOURCE_PREFIX${metadata.queueId}", null)
+                                if (sourceUri != null) {
+                                    val verified = prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet())
+                                        .orEmpty().toMutableSet()
+                                    verified += sourceUri
+                                    prefs.edit()
+                                        .remove("$PENDING_SOURCE_PREFIX${metadata.queueId}")
+                                        .putStringSet(VERIFIED_GALLERY_SOURCES, verified)
+                                        .apply()
+                                }
                             }
                         }
                     )
@@ -1320,6 +1343,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
         const val MANIFEST_RETRY_PENDING = "manifest_retry_pending"
         const val GALLERY_IMPORT_PREFERENCES = "vault_gallery_import_sources"
         const val PENDING_SOURCE_PREFIX = "pending_source_"
+        private val galleryImportLock = Any()
         const val VERIFIED_GALLERY_SOURCES = "verified_gallery_sources"
         const val ABANDONED_PREVIEW_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         private val activePreviewPaths: MutableSet<String> =
