@@ -231,6 +231,19 @@ class VaultUploadOperationCoordinatorTest {
         )
     }
     @Test
+    fun telegramVaultRetryUsesTheSameOpaqueRemoteObjectName() {
+        val firstAttempt = telegramVaultOpaqueFileName("account-1", 4L, "vault-file-123")
+        val retryAttempt = telegramVaultOpaqueFileName("account-1", 4L, "vault-file-123")
+        val otherAccount = telegramVaultOpaqueFileName("account-2", 4L, "vault-file-123")
+        val newGeneration = telegramVaultOpaqueFileName("account-1", 5L, "vault-file-123")
+
+        assertEquals(firstAttempt, retryAttempt)
+        assertTrue(firstAttempt != otherAccount)
+        assertTrue(firstAttempt != newGeneration)
+        assertTrue(firstAttempt.endsWith(".hsv"))
+    }
+
+    @Test
     fun keepsPreviousRemoteReferenceWhenRetryFails() {
         val original = initialCatalog().files.single().copy(
             destinations = listOf(
