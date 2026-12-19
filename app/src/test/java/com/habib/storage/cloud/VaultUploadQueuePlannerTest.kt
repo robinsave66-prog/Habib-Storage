@@ -189,4 +189,28 @@ class VaultUploadQueuePlannerTest {
         assertEquals(setOf("telegram-1", "drive-1"), manual.selectedDestinationIdsForOperation)
         assertEquals(setOf("telegram-1", "drive-1"), automatic.selectedDestinationIdsForOperation)
     }
+    @Test
+    fun staleVerifiedCopyFromPreviousAccountGenerationIsQueuedAgain() {
+        val stale = VaultDestinationCopy(
+            accountId = "telegram-1",
+            remoteObjectId = "remote-old",
+            status = VaultRemoteCopyStatus.VERIFIED,
+            uploadedBytes = 140L,
+            actualRemoteSizeBytes = 140L,
+            lastVerifiedAtEpochMillis = 20L,
+            accountGeneration = 0L
+        )
+        val catalog = VaultCatalog(listOf(file("one", null, copies = listOf(stale))))
+
+        val plan = VaultUploadQueuePlanner.createPlan(
+            catalog = catalog,
+            settings = BackupSettings(mode = BackupSettings.MODE_MANUAL_ONLY),
+            manualSelections = mapOf("one" to setOf("telegram-1")),
+            destinationGenerations = mapOf("telegram-1" to 1L)
+        )
+
+        assertEquals(listOf("telegram-1"), plan.tasks.map { it.destinationAccountId })
+        assertTrue(plan.skipped.isEmpty())
+    }
+
 }

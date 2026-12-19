@@ -36,6 +36,7 @@ internal object VaultCatalogCodec {
                         out.writeNullableLong(copy.actualRemoteSizeBytes)
                         out.writeNullableLong(copy.lastVerifiedAtEpochMillis)
                         out.writeNullableString(copy.lastErrorCode)
+                        out.writeLong(copy.accountGeneration)
                     }
                     out.writeNullableLong(file.automaticEnrollmentGenerationAtAdd)
                     out.writeNullableString(file.localEncryptedObjectId)
@@ -63,6 +64,7 @@ internal object VaultCatalogCodec {
                         out.writeNullableLong(copy.actualRemoteSizeBytes)
                         out.writeNullableLong(copy.lastVerifiedAtEpochMillis)
                         out.writeNullableString(copy.lastErrorCode)
+                        out.writeLong(copy.accountGeneration)
                     }
                     out.writeNullableLong(file.automaticEnrollmentGenerationAtAdd)
                     out.writeNullableString(file.localEncryptedObjectId)
@@ -108,8 +110,9 @@ internal object VaultCatalogCodec {
                     val remoteSize = input.readNullableLong()
                     val verifiedAt = input.readNullableLong()
                     val error = input.readNullableString()
+                    val accountGeneration = if (version >= 7) input.readLong() else 0L
                     copies += VaultDestinationCopy(
-                        accountId, remoteId, status, uploaded, remoteSize, verifiedAt, error
+                        accountId, remoteId, status, uploaded, remoteSize, verifiedAt, error, accountGeneration
                     )
                 }
                 val automaticGeneration = if (version >= 2) input.readNullableLong() else null
@@ -153,9 +156,14 @@ internal object VaultCatalogCodec {
                                 val ordinal = input.readInt()
                                 val status = VaultRemoteCopyStatus.values().getOrNull(ordinal)
                                     ?: throw IOException("Invalid recycle-bin remote-copy status.")
+                                val uploaded = input.readLong()
+                                val remoteSize = input.readNullableLong()
+                                val verifiedAt = input.readNullableLong()
+                                val lastError = input.readNullableString()
+                                val accountGeneration = if (version >= 7) input.readLong() else 0L
                                 add(VaultDestinationCopy(
-                                    accountId, remoteId, status, input.readLong(),
-                                    input.readNullableLong(), input.readNullableLong(), input.readNullableString()
+                                    accountId, remoteId, status, uploaded,
+                                    remoteSize, verifiedAt, lastError, accountGeneration
                                 ))
                             }
                         }
@@ -250,7 +258,7 @@ internal object VaultCatalogCodec {
 
     private const val MAGIC = 0x48424331 // HBC1
     private const val MIN_SUPPORTED_FORMAT_VERSION = 1
-    private const val FORMAT_VERSION = 6
+    private const val FORMAT_VERSION = 7
     private const val MAX_FILES = 100_000
     private const val MAX_FOLDERS = 20_000
     private const val MAX_DESTINATIONS_PER_FILE = 128

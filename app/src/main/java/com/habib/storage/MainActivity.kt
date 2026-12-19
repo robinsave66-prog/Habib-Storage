@@ -105,6 +105,9 @@ private val MutedIcon = Color(0xFF718096)
 private var Pale by mutableStateOf(Color(0xFFF3F7FF))
 private val Green = Color(0xFF0B7A55)
 
+@Volatile
+private var vaultPreviewCacheCleanedForProcess = false
+
 private fun applyAccentPalette(accent: AppAccent) {
     when (accent) {
         AppAccent.BLUE -> {
@@ -133,7 +136,8 @@ class MainActivity : FragmentActivity() {
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF && AppLockRepository(this@MainActivity).isConfigured()) {
-                // Lock the app when the device screen turns off; ordinary app switching is unaffected.
+                // Lock the app and wipe any decrypted Vault previews before showing the lock gate.
+                AndroidVaultImportServiceFactory(this@MainActivity).clearPreviewCache()
                 appUnlocked = false
             }
         }
@@ -142,6 +146,11 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         CloudGalleryCrashLog.install(this)
         super.onCreate(savedInstanceState)
+        // Remove decrypted Vault previews once per process, not on configuration-driven Activity recreation.
+        if (!vaultPreviewCacheCleanedForProcess) {
+            AndroidVaultImportServiceFactory(this).clearPreviewCache()
+            vaultPreviewCacheCleanedForProcess = true
+        }
         // Recover any encrypted Telegram uploads left queued by a previous process.
         TelegramCloudUploadScheduler.reconcile(this)
         val screenOffFilter = IntentFilter(Intent.ACTION_SCREEN_OFF)

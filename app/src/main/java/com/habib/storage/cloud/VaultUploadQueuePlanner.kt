@@ -47,7 +47,8 @@ object VaultUploadQueuePlanner {
         settings: BackupSettings,
         manualSelections: Map<String, Set<String>> = emptyMap(),
         automaticDestinationIds: Set<String> = emptySet(),
-        retryInterruptedUploads: Boolean = false
+        retryInterruptedUploads: Boolean = false,
+        destinationGenerations: Map<String, Long> = emptyMap()
     ): Plan {
         require(manualSelections.keys.none { it.isBlank() })
         require(manualSelections.values.flatten().none { it.isBlank() })
@@ -87,7 +88,10 @@ object VaultUploadQueuePlanner {
 
             val localId = file.localEncryptedObjectId
             selectedForOperation.forEach { destination ->
-                val existing = file.destinations.firstOrNull { it.accountId == destination }
+                val generation = destinationGenerations[destination] ?: 0L
+                val existing = file.destinations.firstOrNull {
+                    it.accountId == destination && it.accountGeneration == generation
+                }
                 val reason = when {
                     existing?.status == VaultRemoteCopyStatus.VERIFIED &&
                         !existing.remoteObjectId.isNullOrBlank() &&

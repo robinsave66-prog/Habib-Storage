@@ -298,7 +298,7 @@ class TelegramVaultManifestPublisher(
             require(account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
                 "Telegram account is not connected."
             }
-            val snapshot = TelegramVaultManifestSnapshot.forAccount(catalog, account.id)
+            val snapshot = TelegramVaultManifestSnapshot.forAccount(catalog, account.id, account.vaultBackupGeneration)
             manifestPlaintext = VaultCatalogCodec.encode(snapshot)
             val client = clients.resolve(account.id)
                 ?: error("Telegram session is not active. Reopen the Telegram account and retry.")
@@ -358,11 +358,12 @@ class TelegramVaultManifestPublisher(
 
 /** Builds a recovery snapshot containing only verified replicas for one Telegram account. */
 internal object TelegramVaultManifestSnapshot {
-    fun forAccount(catalog: VaultCatalog, accountId: String): VaultCatalog {
+    fun forAccount(catalog: VaultCatalog, accountId: String, accountGeneration: Long = 0L): VaultCatalog {
         require(accountId.isNotBlank())
         fun eligible(file: VaultCatalogFile): VaultCatalogFile? {
             val copies = file.destinations.filter {
                 it.accountId == accountId &&
+                    it.accountGeneration == accountGeneration &&
                     it.status == VaultRemoteCopyStatus.VERIFIED &&
                     !it.remoteObjectId.isNullOrBlank() &&
                     it.actualRemoteSizeBytes == file.encryptedObjectSizeBytes
@@ -384,7 +385,7 @@ internal object TelegramVaultManifestSnapshot {
 
 /** Rebinds a decrypted remote manifest to the newly linked Telegram account. */
 internal object TelegramVaultManifestRecoveryMapper {
-    fun forAccount(catalog: VaultCatalog, accountId: String, chatId: Long): VaultCatalog {
+    fun forAccount(catalog: VaultCatalog, accountId: String, chatId: Long, accountGeneration: Long = 0L): VaultCatalog {
         require(accountId.isNotBlank())
         require(chatId != 0L)
 
@@ -398,7 +399,7 @@ internal object TelegramVaultManifestRecoveryMapper {
                     (parts[1].toLongOrNull() ?: 0L) <= 0L ||
                     copy.actualRemoteSizeBytes != file.encryptedObjectSizeBytes
                 ) return@mapNotNull null
-                copy.copy(accountId = accountId)
+                copy.copy(accountId = accountId, accountGeneration = accountGeneration)
             }
             if (copies.isEmpty()) return null
             return file.copy(destinations = copies, localEncryptedObjectId = null)

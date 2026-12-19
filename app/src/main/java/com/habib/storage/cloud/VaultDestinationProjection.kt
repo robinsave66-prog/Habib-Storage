@@ -37,6 +37,7 @@ fun buildVaultDestinationSections(
         val verifiedFiles = files.filter { file ->
             file.destinations.any { copy ->
                 copy.accountId == account.id &&
+                    copy.accountGeneration == account.vaultBackupGeneration &&
                     copy.status == VaultRemoteCopyStatus.VERIFIED &&
                     copy.remoteObjectId != null &&
                     copy.actualRemoteSizeBytes != null &&
@@ -45,7 +46,7 @@ fun buildVaultDestinationSections(
         }
         val storedBytes = verifiedFiles.sumOf { file ->
             file.destinations.first { copy ->
-                copy.accountId == account.id && copy.status == VaultRemoteCopyStatus.VERIFIED
+                copy.accountId == account.id && copy.accountGeneration == account.vaultBackupGeneration && copy.status == VaultRemoteCopyStatus.VERIFIED
             }.actualRemoteSizeBytes ?: 0L
         }
         VaultDestinationSection(

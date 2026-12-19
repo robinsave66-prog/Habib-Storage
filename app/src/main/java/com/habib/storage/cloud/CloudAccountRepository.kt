@@ -19,11 +19,14 @@ data class CloudAccount(
     val accountHint: String? = null,
     /** Stable provider-issued account identity; never use displayName as identity. */
     val providerAccountId: String? = null,
-    val connectedAtEpochMillis: Long? = null
+    val connectedAtEpochMillis: Long? = null,
+    /** Incremented whenever the Telegram identity in this account slot is invalidated. */
+    val vaultBackupGeneration: Long = 0L
 ) {
     init {
         require(id.isNotBlank()) { "Account id must not be blank." }
         require(displayName.isNotBlank()) { "Account display name must not be blank." }
+        require(vaultBackupGeneration >= 0L) { "Vault backup generation cannot be negative." }
     }
 
     companion object {
@@ -137,6 +140,7 @@ class SharedPreferencesCloudAccountRepository(context: Context) : CloudAccountRe
         put("accountHint", accountHint ?: JSONObject.NULL)
         put("providerAccountId", providerAccountId ?: JSONObject.NULL)
         put("connectedAtEpochMillis", connectedAtEpochMillis ?: JSONObject.NULL)
+        put("vaultBackupGeneration", vaultBackupGeneration)
     }
 
     private fun JSONObject.toCloudAccount(): CloudAccount = CloudAccount(
@@ -148,7 +152,8 @@ class SharedPreferencesCloudAccountRepository(context: Context) : CloudAccountRe
         accountHint = if (isNull("accountHint")) null else getString("accountHint"),
         providerAccountId = if (!has("providerAccountId") || isNull("providerAccountId")) null else getString("providerAccountId"),
         connectedAtEpochMillis = if (isNull("connectedAtEpochMillis")) null
-            else getLong("connectedAtEpochMillis")
+            else getLong("connectedAtEpochMillis"),
+        vaultBackupGeneration = if (has("vaultBackupGeneration")) getLong("vaultBackupGeneration") else 0L
     )
 
     private companion object {

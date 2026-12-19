@@ -33,7 +33,8 @@ class EncryptedVaultCatalogStoreTest {
                             status = VaultRemoteCopyStatus.VERIFIED,
                             uploadedBytes = 12_500,
                             actualRemoteSizeBytes = 12_500,
-                            lastVerifiedAtEpochMillis = 1_800_000_000_100
+                            lastVerifiedAtEpochMillis = 1_800_000_000_100,
+                            accountGeneration = 3L
                         ),
                         VaultDestinationCopy(
                             accountId = "drive-account-1",
@@ -56,6 +57,7 @@ class EncryptedVaultCatalogStoreTest {
         val restored = store.load("a long enough vault passphrase".toCharArray())
         assertEquals(catalog.files.single().fileId, restored.files.single().fileId)
         assertEquals(catalog.files.single().destinations, restored.files.single().destinations)
+        assertEquals(3L, restored.files.single().destinations.first().accountGeneration)
         assertTrue(catalog.files.single().contentFingerprintHmac!!.contentEquals(
             restored.files.single().contentFingerprintHmac!!
         ))

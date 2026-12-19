@@ -77,4 +77,16 @@ class SharedPreferencesCloudAccountRepositoryTest {
         }
         assertTrue(rejected)
     }
+    @Test
+    fun persistsVaultBackupGenerationAcrossAccountReload() {
+        val repository = SharedPreferencesCloudAccountRepository(context)
+        val account = CloudAccount.new(CloudProvider.TELEGRAM, "Telegram Account 01")
+            .copy(vaultBackupGeneration = 3L)
+        repository.saveAccount(account)
+
+        val restored = SharedPreferencesCloudAccountRepository(context).getAccounts().single()
+
+        assertEquals(3L, restored.vaultBackupGeneration)
+    }
+
 }

@@ -13,13 +13,15 @@ class VaultDestinationProjectionTest {
         id: String,
         provider: CloudProvider = CloudProvider.TELEGRAM,
         enabled: Boolean = true,
-        state: CloudConnectionState = CloudConnectionState.CONNECTED
+        state: CloudConnectionState = CloudConnectionState.CONNECTED,
+        generation: Long = 0L
     ) = CloudAccount(
         id = id,
         provider = provider,
         displayName = id,
         enabled = enabled,
-        connectionState = state
+        connectionState = state,
+        vaultBackupGeneration = generation
     )
 
     private fun file(id: String, vararg copies: VaultDestinationCopy) = VaultCatalogFile(
@@ -31,13 +33,14 @@ class VaultDestinationProjectionTest {
         destinations = copies.toList()
     )
 
-    private fun verified(accountId: String, size: Long) = VaultDestinationCopy(
+    private fun verified(accountId: String, size: Long, generation: Long = 0L) = VaultDestinationCopy(
         accountId = accountId,
         remoteObjectId = "opaque-$accountId",
         status = VaultRemoteCopyStatus.VERIFIED,
         uploadedBytes = size,
         actualRemoteSizeBytes = size,
-        lastVerifiedAtEpochMillis = 10L
+        lastVerifiedAtEpochMillis = 10L,
+        accountGeneration = generation
     )
 
     @Test
@@ -116,4 +119,18 @@ class VaultDestinationProjectionTest {
         assertEquals(0, sections.single().verifiedFileCount)
         assertEquals(0L, sections.single().storedBytes)
     }
+    @Test
+    fun previousIdentityGenerationIsNotCountedAfterTelegramAccountChanges() {
+        val sections = buildVaultDestinationSections(
+            accounts = listOf(account("tg-1", generation = 1L)),
+            files = listOf(
+                file("old-backup", verified("tg-1", 100L, generation = 0L)),
+                file("new-backup", verified("tg-1", 200L, generation = 1L))
+            )
+        )
+
+        assertEquals(listOf("new-backup"), sections.single().files.map { it.fileId })
+        assertEquals(200L, sections.single().storedBytes)
+    }
+
 }
