@@ -1207,6 +1207,38 @@ class AndroidVaultImportServiceFactory(context: Context) {
         }
     }
 
+    /**
+     * Removes every decrypted preview from the dedicated app-private cache.
+     * Called on app start and Vault lock so process-death leftovers cannot survive a session.
+     */
+    fun clearPreviewCache() {
+        val cacheRoot = appContext.cacheDir.canonicalFile
+        val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
+        if (!directory.exists()) {
+            activePreviewPaths.clear()
+            return
+        }
+        check(!java.nio.file.Files.isSymbolicLink(directory.toPath())) {
+            "Vault preview cache is not a safe directory."
+        }
+        val safeDirectory = directory.canonicalFile
+        check(safeDirectory.parentFile == cacheRoot && safeDirectory.isDirectory) {
+            "Vault preview cache escaped app-private storage."
+        }
+        safeDirectory.listFiles().orEmpty().forEach { entry ->
+            val safeEntry = entry.canonicalFile
+            if (
+                safeEntry.parentFile == safeDirectory &&
+                entry.isFile &&
+                !java.nio.file.Files.isSymbolicLink(entry.toPath()) &&
+                entry.name.startsWith("vault-")
+            ) {
+                check(entry.delete()) { "Could not remove a decrypted Vault preview." }
+            }
+        }
+        activePreviewPaths.clear()
+    }
+
     /** Releases a decrypted preview only when it belongs to this app's private preview cache. */
     fun releasePreviewFile(preview: File) {
         val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
