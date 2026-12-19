@@ -43,11 +43,12 @@ class LocalVaultRecoveryArchiveTest {
 
         // Simulate a newly created, still-empty Vault that has its own encrypted catalogue.
         assertTrue(targetRoot.mkdirs())
+        val newEmptyVaultPassword = "new empty vault password".toCharArray()
         EncryptedVaultCatalogStore(File(targetRoot, "catalog.enc"))
-            .save(VaultCatalog(), password.copyOf())
+            .save(VaultCatalog(), newEmptyVaultPassword.copyOf())
         assertTrue(File(targetRoot, "staged").mkdirs())
         val restored = LocalVaultRecoveryArchive(targetRoot, VaultKind.ORIGINAL)
-            .restore(ByteArrayInputStream(archive.toByteArray()), password.copyOf(), password.copyOf())
+            .restore(ByteArrayInputStream(archive.toByteArray()), password.copyOf(), newEmptyVaultPassword.copyOf())
         assertEquals(4, restored.fileCount)
 
         assertFalse(restored.usedRecoveryCode)
