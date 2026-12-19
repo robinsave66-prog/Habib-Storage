@@ -60,6 +60,9 @@ class TelegramCloudFilePreviewService(context: Context) {
             )
             client.awaitReady()
 
+            check(stagingDirectory.mkdirs() || stagingDirectory.isDirectory) {
+                "Could not create private temporary storage for Telegram Cloud preview."
+            }
             val candidates = client.discoverPrivateCloudPasswordVerifierChannels()
             check(candidates.isNotEmpty()) { "No Habib Storage Cloud channel was found in this Telegram account." }
             val matching = mutableListOf<com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate>()
@@ -99,9 +102,6 @@ class TelegramCloudFilePreviewService(context: Context) {
                 "This Cloud file changed after the gallery was loaded. Refresh before previewing it."
             }
 
-            check(stagingDirectory.mkdirs() || stagingDirectory.isDirectory) {
-                "Could not create private temporary storage for Telegram Cloud preview."
-            }
             encryptedFile = File(stagingDirectory, "encrypted-" + UUID.randomUUID() + ".tmp")
             val downloaded = client.downloadVerifiedCloudDocument(
                 channelId = channelId,
