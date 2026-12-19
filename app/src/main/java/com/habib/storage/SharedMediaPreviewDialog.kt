@@ -95,6 +95,7 @@ fun SharedMediaPreviewDialog(
     onCopyToGallery: (() -> Unit)? = null,
     onMove: (() -> Unit)? = null,
     onHide: (() -> Unit)? = null,
+    isHideInProgress: Boolean = false,
     onWallpaper: (() -> Unit)? = null,
     onRecycleBin: (() -> Unit)? = null
 ) {
@@ -719,8 +720,9 @@ fun SharedMediaPreviewDialog(
                                         onClick = { moreExpanded = false; onMove() }
                                     )
                                     if (onHide != null) DropdownMenuItem(
-                                        text = { Text("Hide") },
+                                        text = { Text(if (isHideInProgress) "Transferring…" else "Hide") },
                                         leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
+                                        enabled = !isHideInProgress,
                                         onClick = { moreExpanded = false; confirmVaultTransfer = true }
                                     )
                                     if (onWallpaper != null && isImage) DropdownMenuItem(
@@ -759,7 +761,10 @@ fun SharedMediaPreviewDialog(
                     title = { Text("Transfer to Vault?") },
                     text = { Text(if (isVideo) "Do you want to transfer this video to Private Vault?" else "Do you want to transfer this photo to Private Vault?") },
                     confirmButton = {
-                        TextButton(onClick = { confirmVaultTransfer = false; onHide?.invoke() }) { Text("Yes") }
+                        TextButton(
+                            enabled = !isHideInProgress,
+                            onClick = { confirmVaultTransfer = false; onHide?.invoke() }
+                        ) { Text(if (isHideInProgress) "Transferring…" else "Yes") }
                     },
                     dismissButton = {
                         TextButton(onClick = { confirmVaultTransfer = false }) { Text("No") }
