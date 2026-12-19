@@ -46,7 +46,7 @@ internal fun shouldClearTelegramAccountData(
     authenticatedTelegramUserId: String
 ): Boolean {
     val previous = previousTelegramUserId?.takeIf { it.isNotBlank() }
-    return previous != authenticatedTelegramUserId
+    return previous != null && previous != authenticatedTelegramUserId
 }
 
 internal fun findDuplicateTelegramAccount(
