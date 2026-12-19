@@ -64,6 +64,16 @@ class AppLockRepositoryTest {
     }
 
     @Test
+    fun repeatedWrongPasswordsTriggerTemporaryLockout() {
+        repository.setup("secure-pass-123".toCharArray(), "secure-pass-123".toCharArray())
+        repeat(5) { assertFalse(repository.verify("incorrect-pass".toCharArray())) }
+        assertTrue(repository.isTemporarilyLockedOut())
+        assertTrue(repository.remainingLockoutMillis() in 1L..30_000L)
+        // Correct credentials are not evaluated until the lockout expires.
+        assertFalse(repository.verify("secure-pass-123".toCharArray()))
+    }
+
+    @Test
     fun setupAfterIntentionalDisableReEnablesAppLock() {
         repository.setup("first-pass".toCharArray(), "first-pass".toCharArray())
         repository.disable("first-pass".toCharArray())

@@ -46,15 +46,34 @@ class AppLockRepository(context: Context) {
 
     fun verify(password: CharArray): Boolean {
         return try {
-            verifySecret(
-                password,
-                KEY_SALT,
-                KEY_VERIFIER,
-                APP_LOCK_CONTEXT
-            )
+            if (remainingLockoutMillis() > 0L) return false
+            val valid = verifySecret(password, KEY_SALT, KEY_VERIFIER, APP_LOCK_CONTEXT)
+            if (valid) clearFailedAttempts() else recordFailedAttempt()
+            valid
         } finally {
             password.fill('\u0000')
         }
+    }
+
+    fun remainingLockoutMillis(): Long =
+        (preferences.getLong(KEY_LOCKOUT_UNTIL, 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
+
+    fun isTemporarilyLockedOut(): Boolean = remainingLockoutMillis() > 0L
+
+    private fun recordFailedAttempt() {
+        val failures = preferences.getInt(KEY_FAILED_ATTEMPTS, 0) + 1
+        if (failures < MAX_FAILED_ATTEMPTS) {
+            preferences.edit().putInt(KEY_FAILED_ATTEMPTS, failures).commit()
+            return
+        }
+        val level = (preferences.getInt(KEY_LOCKOUT_COUNT, 0) + 1).coerceAtMost(MAX_LOCKOUT_LEVEL)
+        val duration = (BASE_LOCKOUT_MILLIS * (1L shl (level - 1))).coerceAtMost(MAX_LOCKOUT_MILLIS)
+        preferences.edit().putInt(KEY_FAILED_ATTEMPTS, 0).putInt(KEY_LOCKOUT_COUNT, level)
+            .putLong(KEY_LOCKOUT_UNTIL, System.currentTimeMillis() + duration).commit()
+    }
+
+    private fun clearFailedAttempts() {
+        preferences.edit().remove(KEY_FAILED_ATTEMPTS).remove(KEY_LOCKOUT_COUNT).remove(KEY_LOCKOUT_UNTIL).commit()
     }
 
     /** Change App Lock only after authenticating the current App Lock password. */
@@ -147,6 +166,7 @@ class AppLockRepository(context: Context) {
                 .putBoolean(KEY_DISABLED_BY_USER, false)
                 .commit()
             check(saved) { "Unable to securely save the new App Lock password." }
+            clearFailedAttempts()
         } finally {
             salt.fill(0)
             verifier.fill(0)
@@ -173,6 +193,7 @@ class AppLockRepository(context: Context) {
                 .putBoolean(KEY_DISABLED_BY_USER, false)
                 .commit()
             check(saved) { "Unable to securely save App Lock credentials." }
+            clearFailedAttempts()
         } finally {
             passwordVerifier.fill(0)
             recoveryVerifier.fill(0)
@@ -246,6 +267,13 @@ class AppLockRepository(context: Context) {
         private const val KEY_RECOVERY_VERIFIER = "recovery_verifier_v1"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled_v1"
         private const val KEY_DISABLED_BY_USER = "disabled_by_user_v1"
+        private const val KEY_FAILED_ATTEMPTS = "failed_attempts_v1"
+        private const val KEY_LOCKOUT_COUNT = "lockout_count_v1"
+        private const val KEY_LOCKOUT_UNTIL = "lockout_until_v1"
+        private const val MAX_FAILED_ATTEMPTS = 5
+        private const val BASE_LOCKOUT_MILLIS = 30_000L
+        private const val MAX_LOCKOUT_MILLIS = 15 * 60_000L
+        private const val MAX_LOCKOUT_LEVEL = 5
         private const val APP_LOCK_CONTEXT = "HabibStorage/AppEntryLock/v1"
         private const val RECOVERY_CONTEXT = "HabibStorage/AppEntryLockRecovery/v1"
     }

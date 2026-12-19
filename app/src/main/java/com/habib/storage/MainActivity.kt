@@ -390,7 +390,7 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
                                     recoveryInput = ""
                                     result.onSuccess { value ->
                                         when {
-                                            value == null -> error = "Incorrect password. Try again."
+                                            value == null -> error = if (repository.isTemporarilyLockedOut()) "Too many incorrect attempts. Try again in ${kotlin.math.ceil(repository.remainingLockoutMillis() / 1000.0).toInt()} seconds." else "Incorrect password. Try again."
                                             value == "UNLOCKED" -> onUnlocked()
                                             else -> {
                                                 configured = true
@@ -1364,19 +1364,19 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
             Text("Add Storage Account", color = Ink, fontWeight = FontWeight.Bold)
             Text("You can add more than one account from the same provider.", color = Muted, fontSize = 12.sp)
             Spacer(Modifier.height(10.dp))
-            listOf(
-                CloudProvider.TELEGRAM,
-                CloudProvider.GOOGLE_DRIVE,
-                CloudProvider.DROPBOX,
-                CloudProvider.ONE_DRIVE
-            ).forEach { provider ->
-                OutlinedButton(
-                    onClick = { addAccount(provider) },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add ${providerLabel(provider)} Account")
+            OutlinedButton(onClick = { addAccount(CloudProvider.TELEGRAM) }, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Add Telegram Account")
+            }
+            listOf("Google Drive", "Dropbox", "OneDrive").forEach { providerName ->
+                Card(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFF2F5FA))) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Cloud, contentDescription = null, tint = Muted)
+                        Spacer(Modifier.width(8.dp))
+                        Text(providerName, color = Ink, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        Text("Coming soon", color = Blue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
@@ -1428,14 +1428,14 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    val status = when (account.connectionState) {
+                                    val status = if (account.provider != CloudProvider.TELEGRAM) "Coming soon" else when (account.connectionState) {
                                         CloudConnectionState.CONNECTED -> "Connected"
                                         CloudConnectionState.NEEDS_REAUTHENTICATION -> "Sign-in required"
                                         CloudConnectionState.ERROR -> "Connection error"
                                         CloudConnectionState.DISCONNECTED -> "Not connected yet"
                                     }
                                     Text(
-                                        "$status · ${if (account.enabled) "Destination enabled" else "Destination disabled"}",
+                                        if (account.provider == CloudProvider.TELEGRAM) "$status · ${if (account.enabled) "Destination enabled" else "Destination disabled"}" else status,
                                         color = if (account.connectionState == CloudConnectionState.CONNECTED) Green else Muted,
                                         fontSize = 11.sp,
                                         maxLines = 1,
@@ -1452,8 +1452,11 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                                     TextButton(onClick = { onOpenTelegram(account.id) }) {
                                         Text(if (account.connectionState == CloudConnectionState.CONNECTED) "Manage" else "Sign in")
                                     }
+                                } else {
+                                    Text("Coming soon", color = Blue, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp))
                                 }
                                 Switch(
+                                    enabled = account.provider == CloudProvider.TELEGRAM,
                                     checked = account.enabled,
                                     onCheckedChange = { enabled ->
                                         repository.setEnabled(account.id, enabled)
@@ -1870,7 +1873,7 @@ private fun StorageManagementScreen() {
                             if (provider == CloudProvider.TELEGRAM)
                                 "Telegram does not expose a total account quota through this integration. The 2 GB standard / 4 GB Premium values are per-file upload limits, not total storage."
                             else
-                                "Provider OAuth and quota APIs are not integrated yet. No storage figures are estimated or fabricated.",
+                                "Coming soon. This provider is not connected yet, so storage figures are not available.",
                             color = Muted,
                             fontSize = 11.sp
                         )

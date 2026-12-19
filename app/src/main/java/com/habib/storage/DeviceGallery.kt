@@ -905,7 +905,8 @@ internal fun DeviceGalleryScreen(
                                             val coverItem = albumItems.firstOrNull()
                                             if (coverItem != null) {
                                                 AsyncImage(
-                                                    model = coverItem.uri,
+                                                    model = if (coverItem.isVideo) ImageRequest.Builder(context).data(coverItem.uri).videoFrameMillis(1_000).crossfade(true).build() else coverItem.uri,
+                                                    imageLoader = videoImageLoader,
                                                     contentDescription = "$albumName album cover",
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize()
