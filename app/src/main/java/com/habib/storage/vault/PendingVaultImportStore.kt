@@ -20,6 +20,10 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal object VaultGalleryHidePolicy {
+    fun canRequestOriginalRemoval(isVaultCopyVerified: Boolean): Boolean = isVaultCopyVerified
+}
+
 internal object PendingVaultImportBatchPolicy {
     /** A single bad queue item must not prevent later independent imports. */
     fun <T> forEachContinuing(items: Iterable<T>, action: (T) -> Unit) {
