@@ -51,21 +51,38 @@ object TelegramTdLibSessionRegistry {
         // Never create a new TDLib client during deletion. If this process owns a
         // live client, close it and wait for AuthorizationStateClosed before touching
         // its database, downloaded files, or Keystore key.
-        val client = clients[accountId]
+        val registeredClient = clients[accountId]
+        // Preserve the existing behavior of revoking Telegram authorization even
+        // when this process has not opened the account yet. This temporary client is
+        // deliberately not registered, so the deletion barrier cannot be bypassed.
+        val client = registeredClient ?: if (accountDirectory.exists()) {
+            TdLibTelegramPersonalAccountClient(
+                app,
+                AndroidKeystoreTelegramDatabaseKeyProvider(app)
+            ).also { temporary ->
+                runCatching {
+                    temporary.start(
+                        TelegramApiCredentials.fromBuildConfig(),
+                        TelegramSessionLocation.forAccount(accountId)
+                    )
+                }
+            }
+        } else null
+
         if (client != null) {
             val logoutFailure = runCatching { client.logOutAndClose() }.exceptionOrNull()
             if (logoutFailure != null) {
                 try {
                     client.closeAndWait()
                 } catch (closeFailure: Exception) {
-                    // Keep the client registered and preserve every local secret/file.
+                    // Keep any registered client and preserve every local secret/file.
                     throw IllegalStateException(
                         "TDLib could not be confirmed closed; account data was preserved for a safe retry.",
                         closeFailure
                     )
                 }
             }
-            clients.remove(accountId, client)
+            if (registeredClient != null) clients.remove(accountId, registeredClient)
         }
 
         if (accountDirectory.exists()) {
