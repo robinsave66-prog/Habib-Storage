@@ -195,6 +195,7 @@ class TdLibTelegramPersonalAccountClient(
                     is TelegramAuthorizationState.WaitingForRegistration ->
                         error("Telegram sign-in is required. Open the Telegram account screen and complete sign-in.")
                     TelegramAuthorizationState.LoggingOut,
+                    TelegramAuthorizationState.Closing,
                     TelegramAuthorizationState.Closed ->
                         error("Telegram session is not connected.")
                     null -> delay(200L)
