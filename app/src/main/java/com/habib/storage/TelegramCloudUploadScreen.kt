@@ -161,7 +161,7 @@ internal fun TelegramCloudUploadScreen(
         onUploadStateChanged(uploading)
     }
 
-    BackHandler(enabled = uploading) { showLeaveUploadConfirmation = true }
+    BackHandler(enabled = UploadNavigationPolicy.shouldShowLeaveConfirmation(uploading)) { showLeaveUploadConfirmation = true }
     if (showLeaveUploadConfirmation) {
         AlertDialog(
             onDismissRequest = { showLeaveUploadConfirmation = false },
@@ -801,7 +801,7 @@ internal fun TelegramCloudUploadScreen(
                             uploadPaused = false
                         }
                         if (successfullyUploadedUris.isNotEmpty()) {
-                            val remainingFiles = selectedFiles.filterNot { it.uri in successfullyUploadedUris }
+                            val remainingFiles = UploadNavigationPolicy.remainingItemsAfterSuccessfulUploads(selectedFiles) { it.uri in successfullyUploadedUris }
                             selectedFiles = remainingFiles
                             // Persist the unfinished queue before leaving or disposing this screen.
                             onPendingFilesChanged(remainingFiles.map { it.uri })
