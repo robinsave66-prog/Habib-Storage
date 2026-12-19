@@ -1,6 +1,7 @@
 package com.habib.storage.cloud
 
 import com.habib.storage.telegram.TelegramCloudCatalogLocator
+import com.habib.storage.telegram.TelegramRemoteDocument
 import com.habib.storage.telegram.TdLibTelegramPersonalAccountClient
 import java.io.File
 import java.io.FileOutputStream
