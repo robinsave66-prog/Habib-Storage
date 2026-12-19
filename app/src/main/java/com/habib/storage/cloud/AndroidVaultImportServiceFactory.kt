@@ -608,6 +608,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
                     !copy.remoteObjectId.isNullOrBlank() &&
                     accounts.getAccounts().any {
                         it.id == copy.accountId &&
+                            it.vaultBackupGeneration == copy.accountGeneration &&
                             it.provider == CloudProvider.TELEGRAM &&
                             it.enabled &&
                             it.connectionState == CloudConnectionState.CONNECTED
@@ -673,7 +674,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
             val remoteCopy = file.destinations.firstOrNull { copy ->
                 copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
                     !copy.remoteObjectId.isNullOrBlank() &&
-                    accounts.getAccounts().any { it.id == copy.accountId && it.provider == CloudProvider.TELEGRAM && it.enabled }
+                    accounts.getAccounts().any { it.id == copy.accountId && it.vaultBackupGeneration == copy.accountGeneration && it.provider == CloudProvider.TELEGRAM && it.enabled }
             } ?: throw IllegalStateException("No verified Telegram backup is available for this file.")
             val account = accounts.getAccounts().first { it.id == remoteCopy.accountId }
             check(account.connectionState == CloudConnectionState.CONNECTED) {
