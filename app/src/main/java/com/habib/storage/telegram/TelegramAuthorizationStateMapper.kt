@@ -33,7 +33,8 @@ internal object TelegramAuthorizationStateMapper {
             TelegramAuthorizationState.Ready
         is TdApi.AuthorizationStateLoggingOut ->
             TelegramAuthorizationState.LoggingOut
-        is TdApi.AuthorizationStateClosing,
+        is TdApi.AuthorizationStateClosing ->
+            TelegramAuthorizationState.Closing
         is TdApi.AuthorizationStateClosed ->
             TelegramAuthorizationState.Closed
         else -> null
