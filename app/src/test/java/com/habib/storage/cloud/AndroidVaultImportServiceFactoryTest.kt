@@ -226,4 +226,28 @@ class AndroidVaultImportServiceFactoryTest {
         assertTrue(preview.delete())
         assertFalse(preview.exists())
     }
+    @Test
+    fun clearPreviewCacheRemovesActiveAndAbandonedDecryptedCopies() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val payload = ByteArray(256) { it.toByte() }
+        val imported = factory.create().import(
+            source = ByteArrayInputStream(payload),
+            displayName = "cache-cleanup.jpg",
+            mimeType = "image/jpeg",
+            vaultPassphrase = "correct horse battery".toCharArray()
+        )
+        val catalog = factory.openCatalog("correct horse battery".toCharArray())
+        val objectId = requireNotNull(catalog.files.single { it.fileId == imported.fileId }.localEncryptedObjectId)
+        val active = factory.decryptImagePreview(objectId, "jpg", "correct horse battery".toCharArray())
+        val directory = File(context.cacheDir, "private_vault_previews")
+        val thumbnail = File(directory, "vault-thumbnail.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+
+        factory.clearPreviewCache()
+
+        assertFalse("Lock/startup cleanup must remove the active decrypted preview.", active.exists())
+        assertFalse("All decrypted thumbnail copies must also be removed.", thumbnail.exists())
+        assertTrue(directory.isDirectory)
+    }
+
 }
