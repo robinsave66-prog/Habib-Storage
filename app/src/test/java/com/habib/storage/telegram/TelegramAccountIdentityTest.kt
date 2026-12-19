@@ -17,9 +17,9 @@ class TelegramAccountIdentityTest {
     )
 
     @Test
-    fun missingPreviousIdentityStillClearsStaleSlotDataBeforeFirstNewLogin() {
-        assertEquals(true, shouldClearTelegramAccountData(null, "telegram-user-123"))
-        assertEquals(true, shouldClearTelegramAccountData("", "telegram-user-123"))
+    fun aNewSlotWithoutPreviousIdentityDoesNotClearItsInitialSettings() {
+        assertEquals(false, shouldClearTelegramAccountData(null, "telegram-user-123"))
+        assertEquals(false, shouldClearTelegramAccountData("", "telegram-user-123"))
         assertEquals(false, shouldClearTelegramAccountData("telegram-user-123", "telegram-user-123"))
     }
 
