@@ -221,8 +221,13 @@ class TelegramCloudCatalogRemoteStore(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
         password: CharArray
-    ): TelegramCloudCatalogSnapshot? =
-        loadSnapshotOutcome(client, channelId, password).snapshot
+    ): TelegramCloudCatalogSnapshot? {
+        val result = loadSnapshotOutcome(client, channelId, password)
+        check(result.warning == null) {
+            result.warning ?: "The Telegram Cloud file list could not be read safely. No changes were made."
+        }
+        return result.snapshot
+    }
 
     private suspend fun loadSnapshotOutcome(
         client: TdLibTelegramPersonalAccountClient,
