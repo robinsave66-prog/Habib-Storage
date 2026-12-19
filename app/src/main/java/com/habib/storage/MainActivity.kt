@@ -133,7 +133,8 @@ class MainActivity : FragmentActivity() {
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF && AppLockRepository(this@MainActivity).isConfigured()) {
-                // Lock the app when the device screen turns off; ordinary app switching is unaffected.
+                // Lock the app and wipe any decrypted Vault previews before showing the lock gate.
+                AndroidVaultImportServiceFactory(this@MainActivity).clearPreviewCache()
                 appUnlocked = false
             }
         }
@@ -142,6 +143,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         CloudGalleryCrashLog.install(this)
         super.onCreate(savedInstanceState)
+        // Remove decrypted Vault previews left in app-private cache by a previous session/process.
+        AndroidVaultImportServiceFactory(this).clearPreviewCache()
         // Recover any encrypted Telegram uploads left queued by a previous process.
         TelegramCloudUploadScheduler.reconcile(this)
         val screenOffFilter = IntentFilter(Intent.ACTION_SCREEN_OFF)
