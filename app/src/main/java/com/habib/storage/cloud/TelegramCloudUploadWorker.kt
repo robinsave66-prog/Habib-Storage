@@ -77,7 +77,11 @@ internal class TelegramCloudUploadWorker(
 
             val stagingDirectory = File(applicationContext.filesDir, "telegram_cloud_upload_staging").canonicalFile
             val stagedFile = File(job.stagingPath).canonicalFile
-            require(stagedFile.parentFile == stagingDirectory &&
+            val stagedParent = stagedFile.parentFile
+            val validLegacyPath = stagedParent == stagingDirectory
+            val validJobPath = stagedParent?.parentFile == stagingDirectory &&
+                stagedParent.name == "job-${job.jobId}"
+            require((validLegacyPath || validJobPath) &&
                 stagedFile.name == job.opaqueFileName &&
                 stagedFile.name.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$")) &&
                 !java.nio.file.Files.isSymbolicLink(stagedFile.toPath()) &&
@@ -162,6 +166,9 @@ internal class TelegramCloudUploadWorker(
                 ))
                 check(stagedFile.delete() || !stagedFile.exists()) {
                     "The verified encrypted staging file could not be removed; it will be checked again."
+                }
+                if (validJobPath) check(stagedParent?.delete() != false) {
+                    "The isolated encrypted staging directory could not be removed."
                 }
                 store.release(jobId, owner)
                 store.remove(jobId)
