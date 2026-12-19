@@ -8,6 +8,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -82,5 +84,35 @@ class AppLockRepositoryTest {
         assertTrue(repository.isConfigured())
         assertFalse(repository.isDisabledByUser())
         assertTrue(repository.verify("second-pass".toCharArray()))
+    }
+
+    @Test
+    fun lockoutEscalatesToFifteenMinutesAndRemainsCapped() {
+        repository.setup("secure-pass-123".toCharArray(), "secure-pass-123".toCharArray())
+        val expectedDurations = listOf(
+            30_000L,
+            60_000L,
+            120_000L,
+            240_000L,
+            480_000L,
+            900_000L
+        )
+
+        expectedDurations.forEach { expectedDuration ->
+            repeat(5) {
+                assertFalse(repository.verify("incorrect-pass".toCharArray()))
+            }
+            assertTrue(
+                "Expected lockout near $expectedDuration ms, got ${repository.remainingLockoutMillis()} ms",
+                repository.remainingLockoutMillis() in (expectedDuration - 1_000L)..expectedDuration
+            )
+            ShadowSystemClock.advanceBy(Duration.ofMillis(expectedDuration + 1_000L))
+        }
+
+        // Further lockouts stay at the configured 15-minute ceiling.
+        repeat(5) {
+            assertFalse(repository.verify("incorrect-pass".toCharArray()))
+        }
+        assertTrue(repository.remainingLockoutMillis() in 899_000L..900_000L)
     }
 }
