@@ -126,8 +126,8 @@ class OriginalVaultPasswordManagerTest {
             assertEquals(2, catalogStore.load(oldPassword.copyOf()).recycleBin.size)
             assertThrows(Exception::class.java) { catalogStore.load(newPassword.copyOf()) }
         } finally {
-            oldPassword.fill('\\u0000')
-            newPassword.fill('\\u0000')
+            oldPassword.fill('\u0000')
+            newPassword.fill('\u0000')
             root.deleteRecursively()
         }
     }
