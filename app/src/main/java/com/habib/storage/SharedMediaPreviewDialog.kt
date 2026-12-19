@@ -95,9 +95,9 @@ fun SharedMediaPreviewDialog(
     onCopyToGallery: (() -> Unit)? = null,
     onMove: (() -> Unit)? = null,
     onHide: (() -> Unit)? = null,
-    isHideInProgress: Boolean = false,
     onWallpaper: (() -> Unit)? = null,
-    onRecycleBin: (() -> Unit)? = null
+    onRecycleBin: (() -> Unit)? = null,
+    isHideInProgress: Boolean = false
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var controlsVisible by remember(source) { mutableStateOf(true) }
