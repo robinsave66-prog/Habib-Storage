@@ -33,4 +33,19 @@ class BackupDestinationRepositoryTest {
 
         assertEquals(setOf("telegram-1"), repository.getSelectedAccountIds())
     }
+    @Test
+    fun onlyTelegramAccountsAreShownAsAutomaticBackupDestinations() {
+        val accounts = listOf(
+            CloudAccount.new(CloudProvider.TELEGRAM, "Telegram Account 01"),
+            CloudAccount.new(CloudProvider.GOOGLE_DRIVE, "Old Drive"),
+            CloudAccount.new(CloudProvider.DROPBOX, "Old Dropbox"),
+            CloudAccount.new(CloudProvider.ONE_DRIVE, "Old OneDrive")
+        )
+
+        assertEquals(
+            listOf("Telegram Account 01"),
+            supportedAutomaticBackupAccounts(accounts).map { it.displayName }
+        )
+    }
+
 }

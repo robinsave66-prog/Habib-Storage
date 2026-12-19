@@ -88,6 +88,10 @@ class TelegramCloudFileUploadService(context: Context) {
         var remoteVerifier: ByteArray? = null
         var originalSizeBytes = 0L
         var sourceSha256 = ""
+        fun reportProgress(message: String) {
+            onProgress(message)
+            TelegramCloudUploadNotifications.showProgress(appContext, message)
+        }
         try {
             val targetFolderPath = normalizeTelegramCloudFolderPath(folderPath)
             require(password.size in 6..128) {
@@ -134,7 +138,7 @@ class TelegramCloudFileUploadService(context: Context) {
                 "Could not create the private Telegram Cloud upload staging directory."
             }
             encryptedSource = File(stagingDirectory, "source-" + UUID.randomUUID().toString().replace("-", "") + ".hsc")
-            onProgress("Encrypting a temporary copy of " + displayName + "…")
+            reportProgress("Encrypting a temporary copy of " + displayName + "…")
             val input = resolver.openInputStream(sourceUri)
                 ?: error("Android could not open the selected source file.")
             input.use { source ->
@@ -179,7 +183,7 @@ class TelegramCloudFileUploadService(context: Context) {
                 val leaseOwner = "foreground-" + UUID.randomUUID().toString()
                 var destinationCopy: File? = null
                 try {
-                    onProgress("Preparing " + account.displayName + "…")
+                    reportProgress("Preparing " + account.displayName + "…")
                     val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
                     client.start(
                         TelegramApiCredentials.fromBuildConfig(),
@@ -281,7 +285,7 @@ class TelegramCloudFileUploadService(context: Context) {
                     // The worker is durable recovery; the foreground upload keeps the lease.
                     // If the process dies, the worker resumes after the lease expires.
                     runCatching { TelegramCloudUploadScheduler.enqueue(appContext, initialJob.jobId) }
-                    onProgress("Uploading encrypted copy to " + account.displayName + "…")
+                    reportProgress("Uploading encrypted copy to " + account.displayName + "…")
                     val remote = client.uploadEncryptedDocument(
                         channelId,
                         accountStagingFile,
@@ -308,7 +312,7 @@ class TelegramCloudFileUploadService(context: Context) {
                             uploadQueue.save(updated)
                             queuedJob = updated
                             val percent = (uploaded * 100L / safeTotal).coerceIn(0L, 100L)
-                            onProgress("Uploading to " + account.displayName + "… " + percent + "%")
+                            reportProgress("Uploading to " + account.displayName + "… " + percent + "%")
                         }
                     )
 
@@ -400,8 +404,21 @@ class TelegramCloudFileUploadService(context: Context) {
                         message = error.message ?: "Upload failed."
                     )
                 }
+            }.also { uploadResults ->
+                val succeeded = uploadResults.isNotEmpty() && uploadResults.all { it.success }
+                TelegramCloudUploadNotifications.showResult(
+                    appContext,
+                    if (succeeded) "Telegram upload complete" else "Telegram upload finished",
+                    if (succeeded) "All selected encrypted files were uploaded and verified."
+                    else "Upload finished with one or more destination errors."
+                )
             }
         } catch (cancelled: CancellationException) {
+            TelegramCloudUploadNotifications.showResult(
+                appContext,
+                "Telegram upload stopped",
+                "The current operation was interrupted. Unfinished encrypted staging is retained for recovery."
+            )
             throw cancelled
         } finally {
             encryptedSource?.delete()
