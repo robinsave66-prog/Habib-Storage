@@ -67,7 +67,7 @@ class TelegramAuthorizationStateMapperTest {
     }
 
     @Test
-    fun onlyReadyMapsToReadyAndClosingMapsToClosed() {
+    fun readyLoggingOutClosingAndClosedStatesRemainDistinct() {
         assertEquals(
             TelegramAuthorizationState.Ready,
             TelegramAuthorizationStateMapper.map(TdApi.AuthorizationStateReady())
@@ -77,7 +77,7 @@ class TelegramAuthorizationStateMapperTest {
             TelegramAuthorizationStateMapper.map(TdApi.AuthorizationStateLoggingOut())
         )
         assertEquals(
-            TelegramAuthorizationState.Closed,
+            TelegramAuthorizationState.Closing,
             TelegramAuthorizationStateMapper.map(TdApi.AuthorizationStateClosing())
         )
         assertEquals(

@@ -3,9 +3,9 @@ package com.habib.storage.cloud
 import android.content.Context
 
 /**
- * Durable account-scoped barrier used while a Telegram identity is being removed.
- * A failed cleanup intentionally leaves the barrier in place so background work
- * cannot recreate data before the user retries deletion.
+ * Durable account-scoped barrier used during Telegram account deletion, logout,
+ * and identity replacement. A failed transition intentionally leaves the barrier
+ * in place so background work cannot recreate stale account data.
  */
 internal object TelegramAccountDeletionGate {
     private const val PREFERENCES = "telegram_account_deletion_gate_v1"
