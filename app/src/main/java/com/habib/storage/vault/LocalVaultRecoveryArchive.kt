@@ -289,6 +289,13 @@ class LocalVaultRecoveryArchive(
 
             val finalStage = File(vaultRoot, stagedName())
             if (referencedIds.isNotEmpty()) {
+                // The old catalogue was authenticated as empty above. Remove it before
+                // writing the marker so every interrupted state is recoverable without
+                // mistaking that old empty catalogue for the new committed one.
+                val oldEmptyCatalog = File(vaultRoot, catalogName())
+                if (oldEmptyCatalog.exists() && !oldEmptyCatalog.delete()) {
+                    throw IOException("Could not prepare the empty Vault for recovery.")
+                }
                 val catalogHash = sha256(catalogFile)
                 try {
                     FileOutputStream(pendingMarker).use { markerOutput ->
@@ -298,13 +305,6 @@ class LocalVaultRecoveryArchive(
                     ownsPendingMarker = true
                 } finally {
                     catalogHash.fill(0)
-                }
-                // Once the archive is fully authenticated, remove only the previously
-                // authenticated empty catalogue. If the process stops now, the marker
-                // lets recovery discard the incomplete stage and recreate an empty Vault.
-                val oldEmptyCatalog = File(vaultRoot, catalogName())
-                if (oldEmptyCatalog.exists() && !oldEmptyCatalog.delete()) {
-                    throw IOException("Could not prepare the empty Vault for recovery.")
                 }
                 try {
                     // work and vaultRoot share the same private filesystem, so this is an
