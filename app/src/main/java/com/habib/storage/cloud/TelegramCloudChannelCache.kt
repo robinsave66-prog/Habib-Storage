@@ -60,6 +60,17 @@ internal class TelegramCloudChannelCache(context: Context) {
         }
     }
 
+    /**
+     * Clears a saved channel reference when fresh TDLib discovery no longer returns it.
+     */
+    fun invalidateIfMissing(
+        accountId: String,
+        cachedChannelId: Long?,
+        discoveredChannelIds: Collection<Long>
+    ): Boolean {
+        if (!shouldInvalidateCachedCloudChannel(cachedChannelId, discoveredChannelIds)) return false
+        return remove(accountId)
+    }
     fun remove(accountId: String): Boolean {
         val destination = fileFor(accountId)
         val temporary = File(root, destination.name + ".tmp")
@@ -75,3 +86,9 @@ internal class TelegramCloudChannelCache(context: Context) {
         return File(root, "$accountId.channel")
     }
 }
+
+/** Shared stale-reference policy for Cloud Gallery and Cloud Upload. */
+internal fun shouldInvalidateCachedCloudChannel(
+    cachedChannelId: Long?,
+    discoveredChannelIds: Collection<Long>
+): Boolean = cachedChannelId != null && cachedChannelId !in discoveredChannelIds

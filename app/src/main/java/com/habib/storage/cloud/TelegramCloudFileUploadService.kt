@@ -20,8 +20,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-/** Stores the private Cloud Storage channel separately from the Private Vault channel. */
-class TelegramCloudUploadChannelRepository(context: Context) {
+/**
+ * Reads the pre-unification upload channel preference only for one-time migration.
+ * New channel references are stored in TelegramCloudChannelCache, shared with Gallery.
+ */
+internal class TelegramCloudLegacyChannelRepository(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
         "telegram_cloud_upload_channels_v1",
         Context.MODE_PRIVATE
@@ -31,14 +34,6 @@ class TelegramCloudUploadChannelRepository(context: Context) {
     fun getChannelId(accountId: String): Long? {
         require(accountId.isNotBlank())
         return preferences.getString(key(accountId), null)?.toLongOrNull()?.takeIf { it != 0L }
-    }
-
-    @Synchronized
-    fun saveChannelId(accountId: String, channelId: Long) {
-        require(accountId.isNotBlank() && channelId != 0L)
-        check(preferences.edit().putString(key(accountId), channelId.toString()).commit()) {
-            "Could not save the Telegram Cloud Storage channel reference."
-        }
     }
 
     @Synchronized
@@ -67,7 +62,8 @@ data class TelegramCloudUploadResult(
 class TelegramCloudFileUploadService(context: Context) {
     private val appContext = context.applicationContext
     private val accountRepository = SharedPreferencesCloudAccountRepository(appContext)
-    private val channels = TelegramCloudUploadChannelRepository(appContext)
+    private val channelCache = TelegramCloudChannelCache(appContext)
+    private val legacyChannels = TelegramCloudLegacyChannelRepository(appContext)
     private val uploadQueue = TelegramCloudUploadQueueStore(appContext)
     private val passwordManager = TelegramCloudPasswordManager(
         File(appContext.noBackupFilesDir, "telegram_cloud_password")
@@ -417,13 +413,29 @@ class TelegramCloudFileUploadService(context: Context) {
         password: CharArray
     ): Long {
         try {
-            channels.getChannelId(accountId)?.let { return it }
-            val candidates = client.discoverPrivateCloudPasswordVerifierChannels()
+            // Gallery and Upload share this encrypted channel cache. Read the old
+            // upload preference only as a migration hint; validate it through TDLib.
+            val cachedChannelId = channelCache.load(accountId, password.copyOf())
+                ?: legacyChannels.getChannelId(accountId)
+            val candidates = client.discoverPrivateCloudPasswordVerifierChannels(
+                preferredChatId = cachedChannelId
+            )
+            if (shouldInvalidateCachedCloudChannel(cachedChannelId, candidates.map { it.chatId })) {
+                check(channelCache.remove(accountId)) {
+                    "The stale Telegram Cloud channel reference could not be cleared. Retry before uploading."
+                }
+                check(legacyChannels.removeChannelId(accountId)) {
+                    "The legacy Telegram Cloud channel reference could not be cleared. Retry before uploading."
+                }
+            }
             if (candidates.isEmpty()) {
                 return client.createPrivateVaultChannel(
                     title = "Habib Storage Cloud Storage",
                     description = "Private Habib Storage encrypted cloud files. File contents and names are encrypted before upload."
-                ).also { channels.saveChannelId(accountId, it) }
+                ).also { createdChannelId ->
+                    channelCache.save(accountId, createdChannelId, password.copyOf())
+                    legacyChannels.removeChannelId(accountId)
+                }
             }
 
             val matches = mutableListOf<Long>()
@@ -458,7 +470,12 @@ class TelegramCloudFileUploadService(context: Context) {
                     "More than one Habib Storage Cloud channel matches this password. Resolve duplicate channels before uploading."
                 }
             }
-            return matches.single().also { channels.saveChannelId(accountId, it) }
+            return matches.single().also { channelId ->
+                channelCache.save(accountId, channelId, password.copyOf())
+                check(legacyChannels.removeChannelId(accountId)) {
+                    "The legacy Telegram Cloud channel reference could not be cleared."
+                }
+            }
         } finally {
             password.fill('\u0000')
         }
