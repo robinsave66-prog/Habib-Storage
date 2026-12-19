@@ -169,6 +169,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                                 withContext(Dispatchers.IO) {
                                     TelegramTdLibSessionRegistry.clearAccountSession(context, accountId)
                                 }
+                                lastInteractiveState = null
                             }.onFailure { failure ->
                                 error = "$reason Session cleanup also needs attention: ${failure.message ?: "unknown error"}"
                             }
