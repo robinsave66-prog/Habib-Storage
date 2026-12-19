@@ -239,17 +239,19 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
      * folder. A ZIP stream is synthesized through a bounded pipe so the complete
      * backup is not duplicated into a second temporary archive on the phone.
      */
-    fun restore(treeUri: Uri, passwordOrRecoveryCode: CharArray): LocalVaultRecoveryArchive.RestoreResult {
+    fun restore(treeUri: Uri, passwordOrRecoveryCode: CharArray, existingVaultPassphrase: CharArray? = null): LocalVaultRecoveryArchive.RestoreResult {
         try {
-            return restoreInternal(treeUri, passwordOrRecoveryCode)
+            return restoreInternal(treeUri, passwordOrRecoveryCode, existingVaultPassphrase)
         } finally {
             passwordOrRecoveryCode.fill('\u0000')
+            existingVaultPassphrase?.fill('\u0000')
         }
     }
 
     private fun restoreInternal(
         treeUri: Uri,
-        passwordOrRecoveryCode: CharArray
+        passwordOrRecoveryCode: CharArray,
+        existingVaultPassphrase: CharArray?
     ): LocalVaultRecoveryArchive.RestoreResult {
         require(treeUri.scheme == "content" &&
             treeUri.authority == "com.android.externalstorage.documents" &&
@@ -323,7 +325,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             return LocalVaultRecoveryArchive(
                 File(context.noBackupFilesDir, "private_vault"),
                 VaultKind.ORIGINAL
-            ).restore(BufferedInputStream(pipeIn), passwordOrRecoveryCode)
+            ).restore(BufferedInputStream(pipeIn), passwordOrRecoveryCode, existingVaultPassphrase)
         } catch (failure: Throwable) {
             restoreFailure = failure
             throw failure
