@@ -159,6 +159,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                             ))
                         }
                         identityVerified = false
+                        lastInteractiveState = null
                         val reason = "This Telegram account is already added as ${duplicate.displayName}. Use the existing account instead."
                         error = reason
                         authState = TelegramAuthorizationState.Failed(reason)
