@@ -627,7 +627,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 "Downloaded Telegram backup does not match the Vault catalogue size."
             }
 
-            val exportMimeType = VaultGalleryExportPolicy.resolveMimeType(
+            val exportMimeType = com.habib.storage.vault.VaultPhoneExportPolicy.resolveMimeType(
                 entry.encryptedMimeType,
                 entry.encryptedName
             )
