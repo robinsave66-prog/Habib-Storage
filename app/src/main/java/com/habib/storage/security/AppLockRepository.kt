@@ -273,7 +273,7 @@ class AppLockRepository(context: Context) {
         private const val MAX_FAILED_ATTEMPTS = 5
         private const val BASE_LOCKOUT_MILLIS = 30_000L
         private const val MAX_LOCKOUT_MILLIS = 15 * 60_000L
-        private const val MAX_LOCKOUT_LEVEL = 5
+        private const val MAX_LOCKOUT_LEVEL = 6
         private const val APP_LOCK_CONTEXT = "HabibStorage/AppEntryLock/v1"
         private const val RECOVERY_CONTEXT = "HabibStorage/AppEntryLockRecovery/v1"
     }
