@@ -1,6 +1,7 @@
 package com.habib.storage.cloud
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -26,6 +27,7 @@ internal object TelegramCloudUploadNotifications {
         return "Upload progress notifications are enabled."
     }
 
+    @SuppressLint("MissingPermission")
     fun showProgress(context: Context, message: String) {
         ensureChannel(context)
         if (!canPost(context)) return
@@ -41,6 +43,7 @@ internal object TelegramCloudUploadNotifications {
         runCatching { NotificationManagerCompat.from(context).notify(MANUAL_NOTIFICATION_ID, notification) }
     }
 
+    @SuppressLint("MissingPermission")
     fun showResult(context: Context, title: String, message: String) {
         ensureChannel(context)
         if (!canPost(context)) return
