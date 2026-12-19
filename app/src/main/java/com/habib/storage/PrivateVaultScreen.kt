@@ -852,7 +852,13 @@ fun VaultScreen() {
             "Apps" -> "application/vnd.android.package-archive"
             else -> "*/*"
         }
-        picker.launch(arrayOf(mime))
+        val mimeTypes = if (root == "Apps") {
+            // Vault Apps accepts both the app-backup archive and individual APK files.
+            arrayOf("application/zip", "application/vnd.android.package-archive")
+        } else {
+            arrayOf(mime)
+        }
+        picker.launch(mimeTypes)
     }
 
     fun persistCatalog(updated: VaultCatalog, successMessage: String, afterSave: (() -> Unit)? = null) {

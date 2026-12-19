@@ -332,30 +332,34 @@ internal fun DeviceGalleryScreen(
         pendingDeleteConfirmationTargets = emptyList()
         pendingDeleteConfirmationAction = null
         if (targets.isNotEmpty() && action != null) {
-            runCatching {
-                pendingTrashTargets = targets
-                pendingTrashAction = action
-                val pending = if (action == "trash") {
-                    MediaStore.createTrashRequest(
-                        context.contentResolver,
-                        targets.map { it.uri }.distinct(),
-                        true
-                    )
-                } else {
-                    MediaStore.createDeleteRequest(
-                        context.contentResolver,
-                        targets.map { it.uri }.distinct()
-                    )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    pendingTrashTargets = targets
+                    pendingTrashAction = action
+                    val pending = if (action == "trash") {
+                        MediaStore.createTrashRequest(
+                            context.contentResolver,
+                            targets.map { it.uri }.distinct(),
+                            true
+                        )
+                    } else {
+                        MediaStore.createDeleteRequest(
+                            context.contentResolver,
+                            targets.map { it.uri }.distinct()
+                        )
+                    }
+                    trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                }.onFailure {
+                    pendingTrashTargets = emptyList()
+                    pendingTrashAction = null
+                    galleryActionMessage = if (action == "trash") {
+                        "Could not move files to Recycle Bin: ${it.message ?: "Unknown error"}. No files were deleted."
+                    } else {
+                        "Could not request permanent deletion: ${it.message ?: "Unknown error"}"
+                    }
                 }
-                trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
-            }.onFailure {
-                pendingTrashTargets = emptyList()
-                pendingTrashAction = null
-                galleryActionMessage = if (action == "trash") {
-                    "Could not move files to Recycle Bin: ${it.message ?: "Unknown error"}. No files were deleted."
-                } else {
-                    "Could not request permanent deletion: ${it.message ?: "Unknown error"}"
-                }
+            } else {
+                galleryActionMessage = "This Gallery action requires Android 11 or newer. Your files remain unchanged."
             }
         }
     }
@@ -898,12 +902,22 @@ internal fun DeviceGalleryScreen(
                                     Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .82f)),
                                             contentAlignment = Alignment.Center) {
-                                            Icon(folderIcon, contentDescription = null, tint = when {
-                                                "camera" in folderKey -> Color(0xFF2689E8)
-                                                "download" in folderKey -> Color(0xFF20A66A)
-                                                albumItems.all { it.isVideo } -> Color(0xFF9B59D0)
-                                                else -> Color(0xFFE59A2F)
-                                            }, modifier = Modifier.size(27.dp))
+                                            val coverItem = albumItems.firstOrNull()
+                                            if (coverItem != null) {
+                                                AsyncImage(
+                                                    model = coverItem.uri,
+                                                    contentDescription = "$albumName album cover",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Icon(folderIcon, contentDescription = null, tint = when {
+                                                    "camera" in folderKey -> Color(0xFF2689E8)
+                                                    "download" in folderKey -> Color(0xFF20A66A)
+                                                    albumItems.all { it.isVideo } -> Color(0xFF9B59D0)
+                                                    else -> Color(0xFFE59A2F)
+                                                }, modifier = Modifier.size(27.dp))
+                                            }
                                         }
                                         Spacer(Modifier.width(11.dp))
                                         Column(Modifier.weight(1f)) {

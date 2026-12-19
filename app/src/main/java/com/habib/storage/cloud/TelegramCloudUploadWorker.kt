@@ -17,6 +17,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.habib.storage.R
+import com.habib.storage.AppUserPreferences
 import com.habib.storage.telegram.TelegramApiCredentials
 import com.habib.storage.telegram.TelegramSessionLocation
 import com.habib.storage.telegram.TelegramTdLibSessionRegistry
@@ -258,6 +259,7 @@ internal class TelegramCloudUploadWorker(
         completed: Boolean
     ) = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
         .setSmallIcon(android.R.drawable.stat_sys_upload)
+        .setSilent(!AppUserPreferences(applicationContext).areUploadNotificationAlertsEnabled())
         .setContentTitle(if (completed) "Telegram upload complete" else "Habib Storage · Telegram Cloud")
         .setContentText(
             if (completed) "Encrypted file uploaded. Catalogue sync will finish when Habib Storage is unlocked."

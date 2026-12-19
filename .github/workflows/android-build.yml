@@ -2,7 +2,7 @@ name: Android Build
 
 on:
   push:
-    branches: [ "main", "feature/private-cloud-gallery", "feat/gallery-favorites-virtual-folder", "feature/dual-real-fake-vault", "feature/**", "feat/**" ]
+    branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -61,6 +61,8 @@ jobs:
           name: Habib-Storage-unit-test-diagnostics
           path: app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
+      - name: Run Android Lint
+        run: gradle --no-daemon :app:lintDebug --stacktrace
       - name: Validate release R8 shrinking
         run: gradle --no-daemon :app:minifyReleaseWithR8 --stacktrace
       - name: Build debug APK

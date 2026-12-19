@@ -18,8 +18,9 @@ android {
         applicationId = "com.habib.storage"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
-        versionName = "2.0.3"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 48
+        versionName = "2.0.4"
         buildConfigField("int", "TELEGRAM_API_ID", telegramApiId.toString())
         buildConfigField("String", "TELEGRAM_API_HASH", "\"$telegramApiHash\"")
     }
@@ -82,11 +83,20 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("org.apache.poi:poi:5.5.1")
     implementation("org.apache.poi:poi-scratchpad:5.5.1")
     // RFC 9106 Argon2id implementation (pure Java LTS distribution).
     implementation("org.bouncycastle:bcprov-lts8on:2.73.14")
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.02.00"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.test:core:1.6.1")

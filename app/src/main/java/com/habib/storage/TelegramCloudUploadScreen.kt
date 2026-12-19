@@ -1,6 +1,9 @@
 package com.habib.storage
 
 import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import java.io.File
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -67,6 +70,8 @@ import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudFileUploadService
 import com.habib.storage.cloud.TelegramCloudUploadResult
 import com.habib.storage.cloud.TelegramCloudUploadChannelRepository
+import com.habib.storage.TelegramFileLimitPolicy
+import kotlinx.coroutines.delay
 import com.habib.storage.telegram.TelegramApiCredentials
 import com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate
 import com.habib.storage.telegram.TelegramSessionLocation
@@ -113,6 +118,29 @@ internal fun TelegramCloudUploadScreen(
     var passwordConfirmation by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
+    var uploadPaused by remember { mutableStateOf(false) }
+    var cancelAfterCurrentFile by remember { mutableStateOf(false) }
+    val userPreferences = remember(context) { AppUserPreferences(context) }
+    var premiumAccountIds by remember(context) {
+        mutableStateOf(accounts.filter { userPreferences.isTelegramPremiumDeclared(it.id) }.map { it.id }.toSet())
+    }
+    var notificationPermissionStatus by remember { mutableStateOf<String?>(null) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationPermissionStatus = if (granted) {
+            "Upload notifications are allowed."
+        } else {
+            "Notification permission was denied. Uploads can continue, but Android may hide progress notifications."
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     var progress by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf(emptyList<TelegramCloudUploadResult>()) }
@@ -278,8 +306,23 @@ internal fun TelegramCloudUploadScreen(
                             Text(account.displayName, color = UploadInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("Connected Telegram account", color = UploadMuted, fontSize = 10.sp)
                         }
+                        TextButton(
+                            onClick = {
+                                val premium = account.id !in premiumAccountIds
+                                userPreferences.setTelegramPremiumDeclared(account.id, premium)
+                                premiumAccountIds = if (premium) premiumAccountIds + account.id else premiumAccountIds - account.id
+                            },
+                            enabled = !uploading
+                        ) {
+                            Text(if (account.id in premiumAccountIds) "Premium plan" else "Standard plan", fontSize = 10.sp)
+                        }
                     }
                 }
+                Text(
+                    "Plan selection is user-declared and cannot currently be verified from Telegram. The 2 GB standard / 4 GB Premium per-file limit is checked before any selected destination receives the file.",
+                    color = UploadMuted,
+                    fontSize = 10.sp
+                )
             }
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
@@ -636,9 +679,27 @@ internal fun TelegramCloudUploadScreen(
                 ) { Text("Import & Restore") }
             }
             Spacer(Modifier.size(12.dp))
+            notificationPermissionStatus?.let { Text(it, color = UploadMuted, fontSize = 11.sp) }
+            if (uploading) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { uploadPaused = !uploadPaused },
+                        enabled = !cancelAfterCurrentFile,
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (uploadPaused) "Resume" else "Pause after current file") }
+                    OutlinedButton(
+                        onClick = { cancelAfterCurrentFile = true; uploadPaused = false },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Cancel") }
+                }
+                if (uploadPaused) Text("Paused before the next file. The current file is allowed to finish safely.", color = UploadMuted, fontSize = 11.sp)
+                if (cancelAfterCurrentFile) Text("Cancellation requested. The current file will finish; remaining files will not start.", color = UploadMuted, fontSize = 11.sp)
+            }
             Button(
                 onClick = {
                     uploading = true
+                    uploadPaused = false
+                    cancelAfterCurrentFile = false
                     progress = "Preparing encrypted uploads…"
                     message = null
                     results = emptyList()
@@ -658,12 +719,16 @@ internal fun TelegramCloudUploadScreen(
                                 failure = "Incorrect Cloud Storage password. Use the recovery code if you have forgotten it."
                             } else {
                                 for ((index, file) in filesToUpload.withIndex()) {
+                                    if (cancelAfterCurrentFile) break
+                                    while (uploadPaused && !cancelAfterCurrentFile) delay(250)
+                                    if (cancelAfterCurrentFile) break
                                     progress = "Encrypting and uploading file ${index + 1} of ${filesToUpload.size}…"
                                     try {
                                         val fileResults = uploadService.upload(
                                         sourceUri = file.uri,
                                         selectedAccountIds = destinations,
                                         password = credential.toCharArray(),
+                                        premiumAccountIds = premiumAccountIds,
                                         onProgress = { update ->
                                             scope.launch(Dispatchers.Main) { progress = update }
                                         }
@@ -685,12 +750,15 @@ internal fun TelegramCloudUploadScreen(
                             password = ""
                             progress = null
                             uploading = false
+                            uploadPaused = false
                         }
                         if (successfullyUploadedUris.isNotEmpty()) {
                             selectedFiles = selectedFiles.filterNot { it.uri in successfullyUploadedUris }
                         }
                         results = collected
-                        message = failure ?: if (collected.isNotEmpty() && collected.all { it.success }) {
+                        message = failure ?: if (cancelAfterCurrentFile) {
+                            "Upload cancelled after the current file. Remaining files were not started."
+                        } else if (collected.isNotEmpty() && collected.all { it.success }) {
                             "All selected files were uploaded and verified."
                         } else if (collected.isEmpty()) {
                             "No files were uploaded."

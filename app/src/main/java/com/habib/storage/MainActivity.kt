@@ -96,14 +96,34 @@ import com.habib.storage.telegram.TelegramAccountScreen
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
-private val Blue = Color(0xFF0866E8)
-private val DeepBlue = Color(0xFF0645B5)
+private var Blue by mutableStateOf(Color(0xFF0866E8))
+private var DeepBlue by mutableStateOf(Color(0xFF0645B5))
 private val Gold = Color(0xFFFFC928)
 private val Ink = Color(0xFF17243A)
 private val Muted = Color(0xFF5B6B82)
 private val MutedIcon = Color(0xFF718096)
-private val Pale = Color(0xFFF3F7FF)
+private var Pale by mutableStateOf(Color(0xFFF3F7FF))
 private val Green = Color(0xFF0B7A55)
+
+private fun applyAccentPalette(accent: AppAccent) {
+    when (accent) {
+        AppAccent.BLUE -> {
+            Blue = Color(0xFF0866E8)
+            DeepBlue = Color(0xFF0645B5)
+            Pale = Color(0xFFF3F7FF)
+        }
+        AppAccent.PURPLE -> {
+            Blue = Color(0xFF7048C8)
+            DeepBlue = Color(0xFF4D2B99)
+            Pale = Color(0xFFF5F0FF)
+        }
+        AppAccent.TEAL -> {
+            Blue = Color(0xFF00796B)
+            DeepBlue = Color(0xFF00574F)
+            Pale = Color(0xFFEAF7F5)
+        }
+    }
+}
 
 class MainActivity : FragmentActivity() {
     private var appUnlocked by mutableStateOf(false)
@@ -444,6 +464,12 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     var tab by remember { mutableIntStateOf(0) }
     var pendingUploadUris by remember { mutableStateOf(emptyList<Uri>()) }
     val activityContext = LocalContext.current
+    val appPreferences = remember(activityContext) { AppUserPreferences(activityContext) }
+    var selectedAccent by remember(appPreferences) { mutableStateOf(appPreferences.getAccent()) }
+    LaunchedEffect(selectedAccent) {
+        applyAccentPalette(selectedAccent)
+        appPreferences.setAccent(selectedAccent)
+    }
     val navigateTo: (String) -> Unit = { destination ->
         if (destination == "Home") {
             // Home is the navigation root: discard visited-page history so Back exits the app.
@@ -543,18 +569,14 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     )
                     page == "Backup" -> BackupScreen { navigateTo(it) }
                     page == "Settings" -> SettingsScreen { navigateTo(it) }
-                    page == "Storage Management" -> SettingsInfoScreen(
-                        title = "Storage Management",
-                        description = "Your on-device Habib Storage app-data usage is available on the Home dashboard. Cloud provider quota details are not currently available through connected integrations."
+                    page == "Storage Management" -> StorageManagementScreen()
+                    page == "Notifications" -> NotificationsSettingsScreen()
+                    page == "Appearance" -> AppearanceSettingsScreen(
+                        selectedAccent = selectedAccent,
+                        onAccentChange = { selectedAccent = it }
                     )
-                    page == "Notifications" -> SettingsInfoScreen(
-                        title = "Notifications",
-                        description = "Notification preferences are not configurable in this version. Android and the app continue to manage required upload and backup status notifications."
-                    )
-                    page == "Appearance" -> SettingsInfoScreen(
-                        title = "Appearance",
-                        description = "Appearance customization is not available yet. Habib Storage currently uses its standard blue and white theme."
-                    )
+                    page == "People & Faces" -> FaceGroupingScreen()
+                    page == "Installed App Backup" -> InstalledAppBackupScreen()
                     page == "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
                     page == "Cloud Accounts" -> CloudAccountsScreen(onOpenTelegram = { accountId -> navigateTo("Telegram Account:$accountId") })
                     page.startsWith("Telegram Account:") -> TelegramAccountScreen(
@@ -1801,6 +1823,121 @@ private fun VaultPlaceholderScreen() {
 }
 
 @Composable
+private fun StorageManagementScreen() {
+    val context = LocalContext.current
+    val accounts = remember(context) { SharedPreferencesCloudAccountRepository(context).getAccounts() }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PageHeader("Storage Management", "Provider usage and available capacity")
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("Phone Storage", color = Ink, fontWeight = FontWeight.Bold)
+                    Text("Current device usage is shown on the Home dashboard and is measured from Android storage APIs.", color = Muted, fontSize = 12.sp)
+                }
+            }
+            CloudProvider.values().forEach { provider ->
+                val providerAccounts = accounts.filter { it.provider == provider }
+                val title = when (provider) {
+                    CloudProvider.TELEGRAM -> "Telegram"
+                    CloudProvider.GOOGLE_DRIVE -> "Google Drive"
+                    CloudProvider.DROPBOX -> "Dropbox"
+                    CloudProvider.ONE_DRIVE -> "OneDrive"
+                }
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text(title, color = Ink, fontWeight = FontWeight.Bold)
+                        Text("${providerAccounts.count { it.connectionState == CloudConnectionState.CONNECTED }} connected / ${providerAccounts.size} saved accounts", color = Muted, fontSize = 11.sp)
+                        Text("Used capacity: Not available", color = Ink, fontSize = 12.sp)
+                        Text("Free capacity: Not available", color = Ink, fontSize = 12.sp)
+                        Text(
+                            if (provider == CloudProvider.TELEGRAM)
+                                "Telegram does not expose a total account quota through this integration. The 2 GB standard / 4 GB Premium values are per-file upload limits, not total storage."
+                            else
+                                "Provider OAuth and quota APIs are not integrated yet. No storage figures are estimated or fabricated.",
+                            color = Muted,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationsSettingsScreen() {
+    val context = LocalContext.current
+    val preferences = remember(context) { AppUserPreferences(context) }
+    var alertsEnabled by remember(preferences) {
+        mutableStateOf(preferences.areUploadNotificationAlertsEnabled())
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PageHeader("Notifications", "Control upload notification alerts")
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Upload notification alerts", color = Ink, fontWeight = FontWeight.SemiBold)
+                        Text("Allow sound and alert behavior for upload progress notifications.", color = Muted, fontSize = 12.sp)
+                    }
+                    Switch(
+                        checked = alertsEnabled,
+                        onCheckedChange = {
+                            alertsEnabled = it
+                            preferences.setUploadNotificationAlertsEnabled(it)
+                        }
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Android requires an ongoing foreground-service notification while an upload is running. This setting makes that notification silent; it cannot hide the required system notification. Android 13+ notification permission is requested when Upload Manager is opened.",
+                    color = Muted,
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceSettingsScreen(
+    selectedAccent: AppAccent,
+    onAccentChange: (AppAccent) -> Unit
+) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PageHeader("Appearance", "Choose your app accent theme")
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("Accent theme", color = Ink, fontWeight = FontWeight.Bold)
+                Text("Your selection is saved on this device and applied across the app's blue accent elements.", color = Muted, fontSize = 12.sp)
+                listOf(
+                    AppAccent.BLUE to "Classic Blue",
+                    AppAccent.PURPLE to "Royal Purple",
+                    AppAccent.TEAL to "Ocean Teal"
+                ).forEach { (accent, label) ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onAccentChange(accent) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = selectedAccent == accent, onClick = { onAccentChange(accent) })
+                        Spacer(Modifier.width(8.dp))
+                        Text(label, color = Ink, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsInfoScreen(title: String, description: String) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader(title, "Habib Storage settings")
@@ -1839,6 +1976,8 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
                 "Security & Privacy" to Icons.Default.Security,
                 "Notifications" to Icons.Default.Notifications,
                 "Appearance" to Icons.Default.Palette,
+                "People & Faces" to Icons.Default.Face,
+                "Installed App Backup" to Icons.Default.Apps,
                 "Private Vault" to Icons.Default.Lock
             )
             rows.forEach { item ->
@@ -1851,6 +1990,8 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
                         "Security & Privacy" -> "Security & Privacy"
                         "Notifications" -> "Notifications"
                         "Appearance" -> "Appearance"
+                        "People & Faces" -> "People & Faces"
+                        "Installed App Backup" -> "Installed App Backup"
                         "Private Vault" -> "Private Vault"
                         else -> "Settings"
                     })
