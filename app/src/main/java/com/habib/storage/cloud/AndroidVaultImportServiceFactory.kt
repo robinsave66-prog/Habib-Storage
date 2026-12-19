@@ -446,7 +446,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
             channels = TelegramVaultChannelRepository(appContext),
             cacheDirectory = appContext.cacheDir,
             vaultPassphraseProvider = { vaultPassphrase.copyOf() },
-                isPremiumAccount = AppUserPreferences(appContext)::isTelegramPremiumDeclared
+            isPremiumAccount = AppUserPreferences(appContext)::isTelegramPremiumDeclared
         )
         val coordinator = VaultUploadOperationCoordinator(
             catalog = EncryptedVaultUploadCatalogAccess(
