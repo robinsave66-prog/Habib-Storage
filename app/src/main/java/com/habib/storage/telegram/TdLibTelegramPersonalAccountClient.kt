@@ -786,6 +786,23 @@ class TdLibTelegramPersonalAccountClient(
         }
     }
 
+    /** Returns the opaque filename for a previously recorded encrypted Vault message after size validation. */
+    suspend fun findEncryptedDocumentFileName(
+        channelId: Long,
+        messageId: Long,
+        expectedSizeBytes: Long
+    ): String? {
+        if (channelId == 0L || messageId <= 0L || expectedSizeBytes <= 0L) return null
+        val message = runCatching {
+            sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
+        }.getOrNull() ?: return null
+        val document = (message.content as? TdApi.MessageDocument)?.document ?: return null
+        if (document.document.size != expectedSizeBytes) return null
+        val name = document.fileName
+        if (!name.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$"))) return null
+        return name
+    }
+
     /**
      * Uploads an already-encrypted Cloud/Vault object as an opaque Telegram document.
      *
