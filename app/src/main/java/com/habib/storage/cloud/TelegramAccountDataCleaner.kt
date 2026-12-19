@@ -24,14 +24,81 @@ class TelegramAccountDataCleaner(context: Context) {
 
     suspend fun deleteAccount(accountId: String) {
         require(accountId.isNotBlank())
-        // Persist the barrier first. Workers, schedulers, and TDLib session access
-        // must refuse this identity until the UI confirms the account record is gone.
+        // Keep the account-scoped work barrier active until the account record is
+        // removed by the caller. A failed shutdown/cleanup remains safely blocked.
         TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
         cancelAccountWorkAndAwait(accountId)
-        // A failure here intentionally leaves the account record and deletion barrier
-        // intact, allowing a later retry without permitting background recreation.
         TelegramTdLibSessionRegistry.clearAccountSession(app, accountId)
         clearIdentityScopedData(accountId)
+    }
+
+    /** Pause all account-owned workers before a user changes the Telegram identity. */
+    suspend fun beginIdentityChange(accountId: String) {
+        require(accountId.isNotBlank())
+        TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
+        cancelAccountWorkAndAwait(accountId)
+    }
+
+    /** Finish a phone-number change while the account work barrier is still active. */
+    suspend fun finishIdentityChange(accountId: String) {
+        require(TelegramAccountDeletionGate.isDeleting(app, accountId)) {
+            "Telegram account work must be paused before its identity can be changed."
+        }
+        clearIdentityScopedData(accountId)
+        val account = accounts.getAccounts().firstOrNull { it.id == accountId }
+            ?: error("Telegram account was not found.")
+        accounts.saveAccount(
+            account.copy(
+                providerAccountId = null,
+                accountHint = null,
+                connectionState = CloudConnectionState.DISCONNECTED,
+                connectedAtEpochMillis = null
+            )
+        )
+        TelegramAccountDeletionGate.complete(app, accountId)
+        VaultCloudBackupScheduler.reconcile(app)
+    }
+
+    /** Replace stale slot data before committing a newly authenticated Telegram identity. */
+    suspend fun replaceIdentity(accountId: String, authenticatedTelegramUserId: String) {
+        require(accountId.isNotBlank())
+        require(authenticatedTelegramUserId.isNotBlank())
+        TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
+        cancelAccountWorkAndAwait(accountId)
+        clearIdentityScopedData(accountId)
+        val account = accounts.getAccounts().firstOrNull { it.id == accountId }
+            ?: error("Telegram account was not found.")
+        accounts.saveAccount(
+            account.copy(
+                providerAccountId = authenticatedTelegramUserId,
+                accountHint = null,
+                connectionState = CloudConnectionState.CONNECTED,
+                connectedAtEpochMillis = System.currentTimeMillis()
+            )
+        )
+        TelegramAccountDeletionGate.complete(app, accountId)
+        VaultCloudBackupScheduler.reconcile(app)
+    }
+
+    /** Clear a duplicate slot and sign it out without allowing queued work to recreate its data. */
+    suspend fun rejectDuplicateIdentity(accountId: String) {
+        require(accountId.isNotBlank())
+        TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
+        cancelAccountWorkAndAwait(accountId)
+        TelegramTdLibSessionRegistry.clearAccountSession(app, accountId)
+        clearIdentityScopedData(accountId)
+        val account = accounts.getAccounts().firstOrNull { it.id == accountId }
+            ?: error("Telegram account was not found.")
+        accounts.saveAccount(
+            account.copy(
+                providerAccountId = null,
+                accountHint = null,
+                connectionState = CloudConnectionState.ERROR,
+                connectedAtEpochMillis = null
+            )
+        )
+        TelegramAccountDeletionGate.complete(app, accountId)
+        VaultCloudBackupScheduler.reconcile(app)
     }
 
     private suspend fun cancelAccountWorkAndAwait(accountId: String) {
@@ -45,6 +112,9 @@ class TelegramAccountDataCleaner(context: Context) {
     }
 
     suspend fun logoutAccount(accountId: String) {
+        require(accountId.isNotBlank())
+        TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
+        cancelAccountWorkAndAwait(accountId)
         TelegramTdLibSessionRegistry.clearAccountSession(app, accountId)
         clearIdentityScopedData(accountId)
         val account = accounts.getAccounts().firstOrNull { it.id == accountId }
@@ -57,6 +127,8 @@ class TelegramAccountDataCleaner(context: Context) {
                 connectedAtEpochMillis = null
             )
         )
+        TelegramAccountDeletionGate.complete(app, accountId)
+        VaultCloudBackupScheduler.reconcile(app)
     }
 
     /** Clears identity-scoped records independently so one failure cannot skip later cleanup. */
