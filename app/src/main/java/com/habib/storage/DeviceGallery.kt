@@ -1031,7 +1031,7 @@ internal fun DeviceGalleryScreen(
             },
             onHide = {
                 scope.launch {
-                    if (vaultImportFactory.isGallerySourceVerified(item.uri)) {
+                    if (com.habib.storage.vault.VaultGalleryHidePolicy.canRequestOriginalRemoval(vaultImportFactory.isGallerySourceVerified(item.uri))) {
                         // The original may be removed only after the encrypted Vault object
                         // and its catalogue entry were committed successfully on Vault unlock.
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
