@@ -114,6 +114,9 @@ class VaultUploadOperationCoordinator(
             val automaticDestinations = if (mode == VaultUploadOperationMode.AUTOMATIC) {
                 automaticDestinationIdsProvider()
             } else emptySet()
+            val currentAccounts = accounts.getAccounts()
+            val accountById = currentAccounts.associateBy { it.id }
+            val destinationGenerations = currentAccounts.associate { it.id to it.vaultBackupGeneration }
             val initial = catalog.load(vaultPassphrase.copyOf())
             require(initial.uploadsAllowed) { "Uploads are disabled for this Vault." }
             val selectedFile = initial.files.firstOrNull { it.fileId == fileId }
@@ -128,7 +131,8 @@ class VaultUploadOperationCoordinator(
                 automaticDestinationIds = automaticDestinations,
                 // A persisted UPLOADING state may belong to a process killed before
                 // the provider completed. This execution reclaims it from local staging.
-                retryInterruptedUploads = true
+                retryInterruptedUploads = true,
+                destinationGenerations = destinationGenerations
             )
             val tasks = plan.tasks.filter { it.fileId == fileId }
             val selectedDestinations = when (mode) {
@@ -144,6 +148,7 @@ class VaultUploadOperationCoordinator(
             // Existing verified copies count as complete for this selected operation.
             selectedFile.destinations.filter {
                 it.accountId in selectedDestinations &&
+                    it.accountGeneration == (destinationGenerations[it.accountId] ?: 0L) &&
                     it.status == VaultRemoteCopyStatus.VERIFIED &&
                     !it.remoteObjectId.isNullOrBlank() &&
                     it.actualRemoteSizeBytes == selectedFile.encryptedObjectSizeBytes &&
@@ -151,7 +156,7 @@ class VaultUploadOperationCoordinator(
             }.forEach { verified += it.accountId }
 
             tasks.forEach { task ->
-                val account = accounts.getAccounts().firstOrNull { it.id == task.destinationAccountId }
+                val account = accountById[task.destinationAccountId]
                 if (account == null || !account.enabled ||
                     account.connectionState != CloudConnectionState.CONNECTED) {
                     failed += task.destinationAccountId
@@ -161,7 +166,8 @@ class VaultUploadOperationCoordinator(
                             accountId = task.destinationAccountId,
                             remoteObjectId = null,
                             status = VaultRemoteCopyStatus.FAILED,
-                            lastErrorCode = "DESTINATION_NOT_CONNECTED"
+                            lastErrorCode = "DESTINATION_NOT_CONNECTED",
+                            accountGeneration = destinationGenerations[task.destinationAccountId] ?: 0L
                         ),
                         vaultPassphrase
                     )
@@ -176,7 +182,8 @@ class VaultUploadOperationCoordinator(
                             accountId = account.id,
                             remoteObjectId = null,
                             status = VaultRemoteCopyStatus.FAILED,
-                            lastErrorCode = "PROVIDER_NOT_IMPLEMENTED"
+                            lastErrorCode = "PROVIDER_NOT_IMPLEMENTED",
+                            accountGeneration = account.vaultBackupGeneration
                         ),
                         vaultPassphrase
                     )
@@ -188,7 +195,8 @@ class VaultUploadOperationCoordinator(
                     VaultDestinationCopy(
                         accountId = account.id,
                         remoteObjectId = null,
-                        status = VaultRemoteCopyStatus.UPLOADING
+                        status = VaultRemoteCopyStatus.UPLOADING,
+                        accountGeneration = account.vaultBackupGeneration
                     ),
                     vaultPassphrase
                 )
@@ -212,7 +220,7 @@ class VaultUploadOperationCoordinator(
                     require(receipt.lastVerifiedAtEpochMillis != null) {
                         "Verified receipt has no verification timestamp."
                     }
-                    persistCopy(fileId, account.id, receipt, vaultPassphrase)
+                    persistCopy(fileId, account.id, receipt.copy(accountGeneration = account.vaultBackupGeneration), vaultPassphrase)
                     verified += account.id
                 } catch (error: Exception) {
                     failed += account.id
@@ -222,7 +230,8 @@ class VaultUploadOperationCoordinator(
                             accountId = account.id,
                             remoteObjectId = null,
                             status = VaultRemoteCopyStatus.FAILED,
-                            lastErrorCode = error.javaClass.simpleName.take(80)
+                            lastErrorCode = error.javaClass.simpleName.take(80),
+                            accountGeneration = account.vaultBackupGeneration
                         ),
                         vaultPassphrase
                     )
