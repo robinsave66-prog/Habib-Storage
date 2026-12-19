@@ -140,6 +140,9 @@ internal fun TelegramCloudGalleryScreen(
     var batchDeleteDialog by remember { mutableStateOf(false) }
     var batchDeletePassword by remember { mutableStateOf("") }
     var batchDeleteBusy by remember { mutableStateOf(false) }
+    // Consume Back while any Cloud Gallery operation is active so the parent
+    // Vault screen cannot be dismissed underneath an in-flight operation.
+    val cloudGalleryBusy = busy || previewBusy || renameBusy || deleteBusy || batchDeleteBusy
     var batchDeleteError by remember { mutableStateOf<String?>(null) }
 
     // Selection must never survive a change in account or visible gallery location.
@@ -267,10 +270,12 @@ internal fun TelegramCloudGalleryScreen(
         }
     }
     BackHandler(
-        enabled = catalog != null &&
+        enabled = cloudGalleryBusy || (catalog != null &&
             (selectionMode || normalizedSearch.isNotEmpty() ||
-                recentOnly || currentFolder.isNotEmpty() || mediaCategory != null)
-    ) { navigateBackWithinGallery() }
+                recentOnly || currentFolder.isNotEmpty() || mediaCategory != null))
+    ) {
+        if (!cloudGalleryBusy) navigateBackWithinGallery()
+    }
 
     Column(
         Modifier.fillMaxSize()
@@ -288,7 +293,7 @@ internal fun TelegramCloudGalleryScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) {
-                    IconButton(onClick = {
+                    IconButton(enabled = !cloudGalleryBusy, onClick = {
                         if (catalog != null && (
                                 selectionMode || normalizedSearch.isNotEmpty() ||
                                     recentOnly || currentFolder.isNotEmpty() || mediaCategory != null
@@ -472,7 +477,7 @@ internal fun TelegramCloudGalleryScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (currentFolder.isNotEmpty() || recentOnly || mediaCategory != null) {
-                        IconButton(onClick = navigateBackWithinGallery) {
+                        IconButton(enabled = !cloudGalleryBusy, onClick = navigateBackWithinGallery) {
                             Icon(Icons.Default.ArrowBack, contentDescription = "Back")
                         }
                     }
