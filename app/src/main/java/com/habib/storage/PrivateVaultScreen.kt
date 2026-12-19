@@ -169,30 +169,6 @@ fun VaultScreen() {
     var passwordConfirmation by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var showLockConfirmation by remember { mutableStateOf(false) }
-    val lockVault: () -> Unit = {
-        clearVaultThumbnails()
-        previewContentFile?.let(factory::releasePreviewFile)
-        previewContentFile = null
-        previewFile = null
-        previewPassword = ""
-        factory.clearPreviewCache()
-        sessionPassphrase?.fill('\\u0000')
-        sessionPassphrase = null
-        sessionVaultKind = null
-        catalog = null
-        connectedCloudAccounts = emptyList()
-        currentFolder = null
-        showRecycleBin = false
-        fileToPurge = null
-        showEmptyRecycleBinConfirmation = false
-        message = null
-        error = null
-        showLockConfirmation = false
-    }
-    BackHandler(enabled = catalog != null && currentFolder == null && selectedCloudGalleryAccountId == null && !showRecycleBin) {
-        if (!busy) showLockConfirmation = true
-    }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val phoneExportFolderPicker = rememberLauncherForActivityResult(
@@ -234,6 +210,30 @@ fun VaultScreen() {
     // The Vault credential exists only in memory for the current unlocked session.
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
+    var showLockConfirmation by remember { mutableStateOf(false) }
+    val lockVault: () -> Unit = {
+        clearVaultThumbnails()
+        previewContentFile?.let(factory::releasePreviewFile)
+        previewContentFile = null
+        previewFile = null
+        previewPassword = ""
+        factory.clearPreviewCache()
+        sessionPassphrase?.fill(0.toChar())
+        sessionPassphrase = null
+        sessionVaultKind = null
+        catalog = null
+        connectedCloudAccounts = emptyList()
+        currentFolder = null
+        showRecycleBin = false
+        fileToPurge = null
+        showEmptyRecycleBinConfirmation = false
+        message = null
+        error = null
+        showLockConfirmation = false
+    }
+    BackHandler(enabled = catalog != null && currentFolder == null && selectedCloudGalleryAccountId == null && !showRecycleBin) {
+        if (!busy) showLockConfirmation = true
+    }
     // The account-level Telegram gallery belongs only to the Original Vault.
     // Clear any stale selection whenever the Fake Vault (or locked state) is active.
     LaunchedEffect(sessionVaultKind) {

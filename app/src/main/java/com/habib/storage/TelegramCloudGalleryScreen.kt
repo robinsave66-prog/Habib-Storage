@@ -288,8 +288,14 @@ internal fun TelegramCloudGalleryScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back to Private Vault", tint = CloudGalleryBlue)
+                    IconButton(onClick = {
+                        if (catalog != null && (
+                                selectionMode || normalizedSearch.isNotEmpty() ||
+                                    recentOnly || currentFolder.isNotEmpty() || mediaCategory != null
+                            )
+                        ) navigateBackWithinGallery() else onBack?.invoke()
+                    }) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = CloudGalleryBlue)
                     }
                 } else {
                     Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(if (catalog == null) 30.dp else 22.dp))
