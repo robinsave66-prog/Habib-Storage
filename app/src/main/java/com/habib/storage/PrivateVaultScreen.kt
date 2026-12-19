@@ -151,14 +151,19 @@ fun VaultScreen() {
     ) { uri ->
         if (uri != null) {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
-            val displayName = DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder"
-            runCatching {
-                downloadLocationRepository.saveLocation(uri, displayName)
-                savedDownloadLocation = downloadLocationRepository.getLocation()
-                message = "Phone save location set to $displayName."
-            }.onFailure { failure ->
-                error = failure.message ?: "Could not save the selected phone folder."
+            val permission = runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+            if (permission.isFailure) {
+                error = permission.exceptionOrNull()?.message
+                    ?: "Android could not keep permission for the selected phone folder."
+            } else {
+                val displayName = DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder"
+                runCatching {
+                    downloadLocationRepository.saveLocation(uri, displayName)
+                    savedDownloadLocation = downloadLocationRepository.getLocation()
+                    message = "Phone save location set to $displayName."
+                }.onFailure { failure ->
+                    error = failure.message ?: "Could not save the selected phone folder."
+                }
             }
         }
     }
@@ -1235,11 +1240,11 @@ fun VaultScreen() {
         val downloadFile = fileToDownload!!
         AlertDialog(
             onDismissRequest = { if (!busy) fileToDownload = null },
-            title = { Text("Download Telegram File") },
+            title = { Text("Save Vault File to Phone") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Save an unencrypted copy of this Vault file to a folder on your phone.", color = VaultInk, fontSize = 13.sp)
-                    Text("Download to Vault keeps an encrypted copy inside Private Vault.", color = VaultMuted, fontSize = 12.sp)
+                    if (downloadFile.localEncryptedObjectId.isNullOrBlank()) {\n                        Text("Download to Vault keeps an encrypted copy inside Private Vault.", color = VaultMuted, fontSize = 12.sp)\n                    }
                     Text(
                         savedDownloadLocation?.let { "Phone folder: ${it.displayName}" }
                             ?: "Choose a phone folder to continue. The encrypted Vault original will remain unchanged.",
