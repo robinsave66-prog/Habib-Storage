@@ -178,16 +178,20 @@ class AndroidVaultImportServiceFactory(context: Context) {
                             )
                         },
                         onImported = { metadata ->
-                            val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
-                            val sourceUri = prefs.getString("$PENDING_SOURCE_PREFIX${metadata.queueId}", null)
-                            if (sourceUri != null) {
-                                val verified = prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet())
-                                    .orEmpty().toMutableSet()
-                                verified += sourceUri
-                                prefs.edit()
-                                    .remove("$PENDING_SOURCE_PREFIX${metadata.queueId}")
-                                    .putStringSet(VERIFIED_GALLERY_SOURCES, verified)
-                                    .apply()
+                            synchronized(galleryImportLock) {
+                                val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
+                                val sourceUri = prefs.getString("$PENDING_SOURCE_PREFIX${metadata.queueId}", null)
+                                if (sourceUri != null) {
+                                    val verified = prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet())
+                                        .orEmpty().toMutableSet()
+                                    verified += sourceUri
+                                    check(
+                                        prefs.edit()
+                                            .remove("$PENDING_SOURCE_PREFIX${metadata.queueId}")
+                                            .putStringSet(VERIFIED_GALLERY_SOURCES, verified)
+                                            .commit()
+                                    ) { "Imported Vault file could not be marked as verified in Gallery." }
+                                }
                             }
                         }
                     )
