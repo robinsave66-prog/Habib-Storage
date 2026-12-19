@@ -14,13 +14,15 @@ import org.robolectric.annotation.Config
 class AppLockRepositoryTest {
     private lateinit var repository: AppLockRepository
     private lateinit var context: Context
+    private var nowMillis: Long = 1_700_000_000_000L
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("habib_storage_app_lock", Context.MODE_PRIVATE)
             .edit().clear().commit()
-        repository = AppLockRepository(context)
+        nowMillis = 1_700_000_000_000L
+        repository = AppLockRepository(context) { nowMillis }
     }
 
     @Test
@@ -82,5 +84,35 @@ class AppLockRepositoryTest {
         assertTrue(repository.isConfigured())
         assertFalse(repository.isDisabledByUser())
         assertTrue(repository.verify("second-pass".toCharArray()))
+    }
+
+    @Test
+    fun lockoutEscalatesToFifteenMinutesAndRemainsCapped() {
+        repository.setup("secure-pass-123".toCharArray(), "secure-pass-123".toCharArray())
+        val expectedDurations = listOf(
+            30_000L,
+            60_000L,
+            120_000L,
+            240_000L,
+            480_000L,
+            900_000L
+        )
+
+        expectedDurations.forEach { expectedDuration ->
+            repeat(5) {
+                assertFalse(repository.verify("incorrect-pass".toCharArray()))
+            }
+            assertTrue(
+                "Expected lockout near $expectedDuration ms, got ${repository.remainingLockoutMillis()} ms",
+                repository.remainingLockoutMillis() in (expectedDuration - 1_000L)..expectedDuration
+            )
+            nowMillis += expectedDuration + 1_000L
+        }
+
+        // Further lockouts stay at the configured 15-minute ceiling.
+        repeat(5) {
+            assertFalse(repository.verify("incorrect-pass".toCharArray()))
+        }
+        assertTrue(repository.remainingLockoutMillis() in 899_000L..900_000L)
     }
 }
