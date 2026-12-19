@@ -305,9 +305,8 @@ fun VaultScreen() {
     fun runGalleryMove(file: VaultCatalogFile) {
         val exportCredential = sessionPassphrase?.copyOf()
         val catalogCredential = sessionPassphrase?.copyOf()
-        val currentCatalog = catalog
         val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
-        if (exportCredential == null || catalogCredential == null || currentCatalog == null) {
+        if (exportCredential == null || catalogCredential == null) {
             exportCredential?.fill('\u0000')
             catalogCredential?.fill('\u0000')
             error = "Unlock the Vault before moving media to Gallery."
@@ -322,9 +321,12 @@ fun VaultScreen() {
                 val result = withContext(Dispatchers.IO) {
                     try {
                         factory.copyToGallery(file, exportCredential, activeKind)
-                        val updated = VaultCatalogMutations.removeLocalEntry(currentCatalog, file.fileId)
-                        val orphanedObjects = VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterActiveRemoval(currentCatalog, file.fileId)
-                        factory.saveCatalog(updated, catalogCredential, activeKind)
+                        var orphanedObjects: Set<String> = emptySet()
+                        val updated = factory.updateCatalog(catalogCredential, activeKind) { latest ->
+                            orphanedObjects = VaultCatalogMutations
+                                .orphanedLocalEncryptedObjectIdsAfterActiveRemoval(latest, file.fileId)
+                            VaultCatalogMutations.removeLocalEntry(latest, file.fileId)
+                        }
                         val cleanupFailed = orphanedObjects.any { objectId ->
                             runCatching { factory.deleteLocalEncryptedObject(objectId, activeKind) }.isFailure
                         }
@@ -878,11 +880,15 @@ fun VaultScreen() {
         picker.launch(mimeTypes)
     }
 
-    fun persistCatalog(updated: VaultCatalog, successMessage: String, afterSave: (() -> Unit)? = null) {
+    fun persistCatalog(
+        successMessage: String,
+        mutation: (VaultCatalog) -> VaultCatalog,
+        afterSave: (() -> Unit)? = null
+    ) {
         val credential = sessionPassphrase?.copyOf()
         if (credential == null) { error = "Unlock the Vault before changing files."; return }
-        // Capture the active namespace before launching asynchronous work. The user
-        // can switch/lock Vault sessions while this save is queued or running.
+        // The mutation is applied to the latest committed catalogue while the
+        // storage lock is held; never persist a stale Compose snapshot.
         val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
         busy = true
         error = null
@@ -892,13 +898,13 @@ fun VaultScreen() {
                     runCatching {
                         val saveCredential = credential.copyOf()
                         try {
-                            factory.saveCatalog(updated, saveCredential, activeKind)
+                            factory.updateCatalog(saveCredential, activeKind, mutation)
                         } finally {
                             saveCredential.fill('\u0000')
                         }
                     }
                 }
-                result.onSuccess { catalog = updated; message = successMessage; afterSave?.invoke() }
+                result.onSuccess { latest -> catalog = latest; message = successMessage; afterSave?.invoke() }
                     .onFailure { error = it.message ?: "Unable to save Vault changes." }
             } finally {
                 credential.fill('\u0000')
@@ -915,8 +921,10 @@ fun VaultScreen() {
             error = failure.message ?: "Could not prepare Recycle Bin cleanup."
             return
         }
-        val updated = current.copy(recycleBin = current.recycleBin.filterNot { it.file.fileId in fileIds })
-        persistCatalog(updated, successMessage) {
+        persistCatalog(
+            successMessage,
+            mutation = { latest -> latest.copy(recycleBin = latest.recycleBin.filterNot { it.file.fileId in fileIds }) }
+        ) {
             scope.launch {
                 val cleanup = withContext(Dispatchers.IO) {
                     objectIds.mapNotNull { objectId ->
@@ -1860,8 +1868,12 @@ fun VaultScreen() {
                                             enabled = !busy,
                                             onClick = {
                                                 try {
-                                                    val updated = VaultCatalogMutations.restoreFromRecycleBin(catalog!!, entry.file.fileId)
-                                                    persistCatalog(updated, "File restored to its original folder.")
+                                                    persistCatalog(
+                                                        "File restored to its original folder.",
+                                                        mutation = { latest ->
+                                                            VaultCatalogMutations.restoreFromRecycleBin(latest, entry.file.fileId)
+                                                        }
+                                                    )
                                                 } catch (failure: Exception) {
                                                     error = failure.message ?: "Could not restore this file."
                                                 }
@@ -2117,8 +2129,10 @@ fun VaultScreen() {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                 } },                confirmButton = { TextButton(enabled = newFolderName.isNotBlank() && !busy, onClick = {
                     try {
-                        val updated = VaultCatalogMutations.createFolder(catalog!!, currentFolder, newFolderName)
-                        persistCatalog(updated, "Folder created.")
+                        persistCatalog(
+                            "Folder created.",
+                            mutation = { latest -> VaultCatalogMutations.createFolder(latest, currentFolder, newFolderName) }
+                        )
                         showCreateFolderDialog = false; newFolderName = ""
                     } catch (failure: Exception) { error = failure.message ?: "Could not create folder." }
                 }) { Text("Create") } },
@@ -2136,10 +2150,17 @@ fun VaultScreen() {
                         TextButton(onClick = {
                             try {
                                 val selected = selectedFileForAction!!
-                                val updated = if (folderAction == "Move")
-                                    VaultCatalogMutations.moveFile(catalog!!, selected.fileId, destination)
-                                else VaultCatalogMutations.copyFile(catalog!!, selected.fileId, destination)
-                                persistCatalog(updated, if (folderAction == "Move") "File moved." else "File copied inside Vault.")
+                                val action = folderAction
+                                persistCatalog(
+                                    if (action == "Move") "File moved." else "File copied inside Vault.",
+                                    mutation = { latest ->
+                                        if (action == "Move") {
+                                            VaultCatalogMutations.moveFile(latest, selected.fileId, destination)
+                                        } else {
+                                            VaultCatalogMutations.copyFile(latest, selected.fileId, destination)
+                                        }
+                                    }
+                                )
                                 showDestinationDialog = false; selectedFileForAction = null
                             } catch (failure: Exception) { error = failure.message ?: "File operation failed." }
                         }, modifier = Modifier.fillMaxWidth()) { Text(destination) }
@@ -2176,10 +2197,14 @@ fun VaultScreen() {
                 } },
                 confirmButton = { TextButton(enabled = !busy, onClick = {
                     try {
-                        val updated = VaultCatalogMutations.moveToRecycleBin(
-                            catalog!!, selected.fileId, System.currentTimeMillis()
-                        )
-                        persistCatalog(updated, "File moved to Recycle Bin.") {
+                        persistCatalog(
+                            "File moved to Recycle Bin.",
+                            mutation = { latest ->
+                                VaultCatalogMutations.moveToRecycleBin(
+                                    latest, selected.fileId, System.currentTimeMillis()
+                                )
+                            }
+                        ) {
                             thumbnailCache.remove(selected.fileId)?.let(factory::releasePreviewFile)
                         }
                         fileToDelete = null
@@ -2266,8 +2291,10 @@ fun VaultScreen() {
                 },
                 confirmButton = { TextButton(enabled = !busy && renamedFileName.trim().isNotEmpty(), onClick = {
                     try {
-                        val updated = VaultCatalogMutations.renameFile(catalog!!, selected.fileId, renamedFileName)
-                        persistCatalog(updated, "File renamed.")
+                        persistCatalog(
+                            "File renamed.",
+                            mutation = { latest -> VaultCatalogMutations.renameFile(latest, selected.fileId, renamedFileName) }
+                        )
                         fileToRename = null
                         renamedFileName = ""
                     } catch (failure: Exception) { error = failure.message ?: "Could not rename file." }
@@ -2297,8 +2324,10 @@ fun VaultScreen() {
                     enabled = !busy && renamedFolderName.trim().isNotEmpty(),
                     onClick = {
                         try {
-                            val updated = VaultCatalogMutations.renameFolder(catalog!!, selected, renamedFolderName)
-                            persistCatalog(updated, "Folder renamed.")
+                            persistCatalog(
+                                "Folder renamed.",
+                                mutation = { latest -> VaultCatalogMutations.renameFolder(latest, selected, renamedFolderName) }
+                            )
                             folderToRename = null
                             renamedFolderName = ""
                         } catch (failure: Exception) {
@@ -2323,8 +2352,10 @@ fun VaultScreen() {
                 } },
                 confirmButton = { TextButton(enabled = !busy, onClick = {
                     try {
-                        val updated = VaultCatalogMutations.deleteFolder(catalog!!, selected, true)
-                        persistCatalog(updated, "Empty folder tree deleted.")
+                        persistCatalog(
+                            "Empty folder tree deleted.",
+                            mutation = { latest -> VaultCatalogMutations.deleteFolder(latest, selected, true) }
+                        )
                     } catch (failure: Exception) {
                         error = failure.message ?: "Could not delete folder."
                     }
