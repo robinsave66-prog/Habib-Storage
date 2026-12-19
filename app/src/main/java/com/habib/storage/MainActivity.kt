@@ -92,6 +92,7 @@ import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudUploadScheduler
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.TelegramAccountDataCleaner
+import com.habib.storage.cloud.TelegramAccountDeletionGate
 import com.habib.storage.telegram.TelegramAccountScreen
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
