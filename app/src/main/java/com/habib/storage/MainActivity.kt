@@ -390,7 +390,7 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
                                     recoveryInput = ""
                                     result.onSuccess { value ->
                                         when {
-                                            value == null -> error = "Incorrect password. Try again."
+                                            value == null -> error = if (repository.isTemporarilyLockedOut()) "Too many incorrect attempts. Try again in ${kotlin.math.ceil(repository.remainingLockoutMillis() / 1000.0).toInt()} seconds." else "Incorrect password. Try again."
                                             value == "UNLOCKED" -> onUnlocked()
                                             else -> {
                                                 configured = true
