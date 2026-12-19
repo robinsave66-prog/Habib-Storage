@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.documentfile.provider.DocumentFile
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.sync.Semaphore
@@ -145,6 +146,22 @@ fun VaultScreen() {
     var fileToDownload by remember { mutableStateOf<VaultCatalogFile?>(null) }
     val downloadLocationRepository = remember(context) { CloudDownloadLocationRepository(context) }
     var savedDownloadLocation by remember(context) { mutableStateOf(downloadLocationRepository.getLocation()) }
+    val phoneExportFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+            val displayName = DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder"
+            runCatching {
+                downloadLocationRepository.saveLocation(uri, displayName)
+                savedDownloadLocation = downloadLocationRepository.getLocation()
+                message = "Phone save location set to $displayName."
+            }.onFailure { failure ->
+                error = failure.message ?: "Could not save the selected phone folder."
+            }
+        }
+    }
     var selectedTelegramBackupAccountIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var folderAction by remember { mutableStateOf("Move") }
     var showDestinationDialog by remember { mutableStateOf(false) }
@@ -1176,7 +1193,12 @@ fun VaultScreen() {
             try {
                 if (saveOutsideVault) {
                     withContext(Dispatchers.IO) {
-                        factory.exportFileFromTelegram(target.fileId, downloadCredential, destination!!.treeUri)
+                        factory.exportFileToPhone(
+                            target,
+                            downloadCredential,
+                            destination!!.treeUri,
+                            sessionVaultKind ?: VaultKind.ORIGINAL
+                        )
                     }
                     message = "File saved to ${destination!!.displayName}. The Telegram copy was not changed."
                 } else {
@@ -1208,11 +1230,11 @@ fun VaultScreen() {
             title = { Text("Download Telegram File") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Choose where to save this verified Telegram file.", color = VaultInk, fontSize = 13.sp)
+                    Text("Save an unencrypted copy of this Vault file to a folder on your phone.", color = VaultInk, fontSize = 13.sp)
                     Text("Download to Vault keeps an encrypted copy inside Private Vault.", color = VaultMuted, fontSize = 12.sp)
                     Text(
                         savedDownloadLocation?.let { "Phone folder: ${it.displayName}" }
-                            ?: "To save outside the Vault, first choose a folder in Cloud Download Location.",
+                            ?: "Choose a phone folder to continue. The encrypted Vault original will remain unchanged.",
                         color = VaultMuted,
                         fontSize = 12.sp
                     )
@@ -1220,16 +1242,24 @@ fun VaultScreen() {
             },
             confirmButton = {
                 Column(Modifier.fillMaxWidth()) {
+                    if (downloadFile.localEncryptedObjectId.isNullOrBlank()) {
+                        TextButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy,
+                            onClick = { performTelegramDownload(downloadFile, saveOutsideVault = false) }
+                        ) { Text("Download to Vault") }
+                    }
                     TextButton(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !busy,
-                        onClick = { performTelegramDownload(downloadFile, saveOutsideVault = false) }
-                    ) { Text("Download to Vault") }
-                    TextButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy && savedDownloadLocation != null,
-                        onClick = { performTelegramDownload(downloadFile, saveOutsideVault = true) }
-                    ) { Text("Save to Phone") }
+                        onClick = {
+                            if (savedDownloadLocation == null) {
+                                phoneExportFolderPicker.launch(null)
+                            } else {
+                                performTelegramDownload(downloadFile, saveOutsideVault = true)
+                            }
+                        }
+                    ) { Text(if (savedDownloadLocation == null) "Choose Folder" else "Save to Phone") }
                 }
             },
             dismissButton = {
@@ -2011,9 +2041,8 @@ fun VaultScreen() {
                             vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL,
                             cachedThumbnail = thumbnailCache[file.fileId],
                             actionsEnabled = !busy,
-                            canDownload = sessionVaultKind == VaultKind.ORIGINAL &&
-                                file.localEncryptedObjectId.isNullOrBlank() &&
-                                file.destinations.any { copy ->
+                            canDownload = !file.localEncryptedObjectId.isNullOrBlank() ||
+                                (sessionVaultKind == VaultKind.ORIGINAL && file.destinations.any { copy ->
                                     copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
                                         !copy.remoteObjectId.isNullOrBlank() &&
                                         connectedCloudAccounts.any { account ->
@@ -2021,7 +2050,7 @@ fun VaultScreen() {
                                                 account.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM &&
                                                 account.enabled
                                         }
-                                },
+                                }),
                             onThumbnailReady = { thumbnail ->
                                 if (thumbnailCache.containsKey(file.fileId)) factory.releasePreviewFile(thumbnail)
                                 else thumbnailCache[file.fileId] = thumbnail
@@ -2551,7 +2580,7 @@ private fun VaultFileRow(
                         }
                         if (canDownload) {
                             DropdownMenuItem(
-                                text = { Text("Download") },
+                                text = { Text("Save to Phone") },
                                 onClick = { showFileActionsMenu = false; onDownload() },
                                 enabled = actionsEnabled
                             )
