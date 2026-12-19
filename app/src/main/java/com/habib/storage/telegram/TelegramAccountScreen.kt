@@ -49,6 +49,16 @@ internal fun shouldClearTelegramAccountData(
     return previous != null && previous != authenticatedTelegramUserId
 }
 
+internal fun findDuplicateTelegramAccount(
+    accounts: List<com.habib.storage.cloud.CloudAccount>,
+    currentAccountId: String,
+    authenticatedTelegramUserId: String
+): com.habib.storage.cloud.CloudAccount? = accounts.firstOrNull { account ->
+    account.provider == CloudProvider.TELEGRAM &&
+        account.id != currentAccountId &&
+        account.providerAccountId == authenticatedTelegramUserId
+}
+
 private val TelegramBlue = Color(0xFF1477A8)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,8 +139,32 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
             TelegramAuthorizationState.Ready -> {
                 try {
                     val telegramUserId = withContext(Dispatchers.IO) { client.getAuthenticatedUserId() }
-                    val latest = repository.getAccounts().firstOrNull { it.id == accountId }
-                    if (shouldClearTelegramAccountData(latest?.providerAccountId, telegramUserId)) {
+                    val beforeLogin = repository.getAccounts().firstOrNull { it.id == accountId }
+                    val duplicate = findDuplicateTelegramAccount(
+                        repository.getAccounts(),
+                        accountId,
+                        telegramUserId
+                    )
+                    if (duplicate != null) {
+                        withContext(Dispatchers.IO) {
+                            TelegramAccountDataCleaner(context).clearIdentityScopedData(accountId)
+                            TelegramTdLibSessionRegistry.clearAccountSession(context, accountId)
+                        }
+                        repository.getAccounts().firstOrNull { it.id == accountId }?.let { current ->
+                            repository.saveAccount(current.copy(
+                                providerAccountId = null,
+                                accountHint = null,
+                                connectionState = CloudConnectionState.ERROR,
+                                connectedAtEpochMillis = null
+                            ))
+                        }
+                        identityVerified = false
+                        val reason = "This Telegram account is already added as ${duplicate.displayName}. Use the existing account instead."
+                        error = reason
+                        authState = TelegramAuthorizationState.Failed(reason)
+                        return@LaunchedEffect
+                    }
+                    if (shouldClearTelegramAccountData(beforeLogin?.providerAccountId, telegramUserId)) {
                         withContext(Dispatchers.IO) {
                             TelegramAccountDataCleaner(context).clearIdentityScopedData(accountId)
                         }
@@ -138,6 +172,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                         recoverySearchComplete = false
                         recoveryMessage = "A different Telegram account was detected. Previous account-specific restore and upload details were cleared."
                     }
+                    val latest = repository.getAccounts().firstOrNull { it.id == accountId }
                     if (latest != null) repository.saveAccount(
                         latest.copy(
                             providerAccountId = telegramUserId,
