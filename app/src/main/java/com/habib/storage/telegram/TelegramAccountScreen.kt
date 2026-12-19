@@ -122,7 +122,8 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                 try {
                     val telegramUserId = withContext(Dispatchers.IO) { client.getAuthenticatedUserId() }
                     val latest = repository.getAccounts().firstOrNull { it.id == accountId }
-                    if (latest != null && latest.providerAccountId != telegramUserId) {
+                    val previousTelegramUserId = latest?.providerAccountId?.takeIf { it.isNotBlank() }
+                    if (previousTelegramUserId != null && previousTelegramUserId != telegramUserId) {
                         withContext(Dispatchers.IO) {
                             TelegramAccountDataCleaner(context).clearIdentityScopedData(accountId)
                         }
