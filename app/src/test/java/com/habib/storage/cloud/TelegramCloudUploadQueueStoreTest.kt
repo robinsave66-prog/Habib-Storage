@@ -77,6 +77,26 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
     @Test
+    fun acceptsDistinctIsolatedStagingFilesForTwoAccountsUploadingTheSameFile() {
+        val root = File(context.filesDir, "telegram_cloud_upload_staging")
+        val firstId = java.util.UUID.randomUUID().toString()
+        val secondId = java.util.UUID.randomUUID().toString()
+        val firstDirectory = File(root, "job-$firstId").apply { mkdirs() }
+        val secondDirectory = File(root, "job-$secondId").apply { mkdirs() }
+        val firstFile = File(firstDirectory, "0123456789abcdef0123456789abcdef.hsv")
+            .apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val secondFile = File(secondDirectory, firstFile.name)
+            .apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val store = TelegramCloudUploadQueueStore(context)
+
+        store.save(job(firstFile, "telegram-account-1").copy(jobId = firstId))
+        store.save(job(secondFile, "telegram-account-2").copy(jobId = secondId))
+
+        assertEquals(2, store.getAll().size)
+        assertTrue(firstFile.canonicalPath != secondFile.canonicalPath)
+    }
+
+    @Test
     fun rejectsStagingPathsOutsidePrivateCloudDirectory() {
         val outside = File(context.cacheDir, "0123456789abcdef0123456789abcdef.hsv")
             .apply { writeBytes(byteArrayOf(1)) }
