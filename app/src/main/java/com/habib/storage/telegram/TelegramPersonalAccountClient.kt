@@ -102,6 +102,7 @@ sealed interface TelegramAuthorizationState {
     data class WaitingForRegistration(val termsOfServiceText: String?, val minimumAge: Int, val showPopup: Boolean) : TelegramAuthorizationState
     data object Ready : TelegramAuthorizationState
     data object LoggingOut : TelegramAuthorizationState
+    data object Closing : TelegramAuthorizationState
     data object Closed : TelegramAuthorizationState
     data class Failed(val reason: String) : TelegramAuthorizationState
 }
