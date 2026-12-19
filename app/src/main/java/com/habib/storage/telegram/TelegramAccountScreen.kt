@@ -46,7 +46,7 @@ internal fun shouldClearTelegramAccountData(
     authenticatedTelegramUserId: String
 ): Boolean {
     val previous = previousTelegramUserId?.takeIf { it.isNotBlank() }
-    return previous != null && previous != authenticatedTelegramUserId
+    return previous != authenticatedTelegramUserId
 }
 
 internal fun findDuplicateTelegramAccount(
@@ -132,7 +132,8 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     }
 
     LaunchedEffect(authState) {
-        if (authState != null && authState !is TelegramAuthorizationState.Failed && authState != TelegramAuthorizationState.Closed) {
+        if (authState != null && authState !is TelegramAuthorizationState.Failed &&
+            authState != TelegramAuthorizationState.Closing && authState != TelegramAuthorizationState.Closed) {
             lastInteractiveState = authState
         }
         when (authState) {
@@ -156,18 +157,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                         scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
-                                    TelegramAccountDataCleaner(context).clearIdentityScopedData(accountId)
-                                }
-                                repository.getAccounts().firstOrNull { it.id == accountId }?.let { current ->
-                                    repository.saveAccount(current.copy(
-                                        providerAccountId = null,
-                                        accountHint = null,
-                                        connectionState = CloudConnectionState.ERROR,
-                                        connectedAtEpochMillis = null
-                                    ))
-                                }
-                                withContext(Dispatchers.IO) {
-                                    TelegramTdLibSessionRegistry.clearAccountSession(context, accountId)
+                                    TelegramAccountDataCleaner(context).rejectDuplicateIdentity(accountId)
                                 }
                                 lastInteractiveState = null
                             }.onFailure { failure ->
@@ -179,7 +169,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                     }
                     if (shouldClearTelegramAccountData(beforeLogin?.providerAccountId, telegramUserId)) {
                         withContext(Dispatchers.IO) {
-                            TelegramAccountDataCleaner(context).clearIdentityScopedData(accountId)
+                            TelegramAccountDataCleaner(context).replaceIdentity(accountId, telegramUserId)
                         }
                         recoveryCandidates = emptyList()
                         recoverySearchComplete = false
@@ -290,6 +280,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
         is TelegramAuthorizationState.WaitingForRegistration -> "Complete Telegram profile"
         TelegramAuthorizationState.Ready -> "Telegram connected"
         TelegramAuthorizationState.LoggingOut -> "Signing out"
+        TelegramAuthorizationState.Closing -> "Closing Telegram session…"
         TelegramAuthorizationState.Closed -> "Session closed"
         is TelegramAuthorizationState.Failed -> "Sign-in needs attention"
         null -> "Connecting to Telegram…"
@@ -317,7 +308,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
             }
 
             when (val state = displayedState) {
-                null -> CircularProgressIndicator()
+                null, TelegramAuthorizationState.Closing -> CircularProgressIndicator()
                 TelegramAuthorizationState.WaitingForPhoneNumber -> {
                     OutlinedTextField(phone, { phone = it }, Modifier.fillMaxWidth(), label = { Text("Phone number (+country code)") }, singleLine = true)
                     Button(onClick = { perform { client.submitPhoneNumber(phone) } }, enabled = !busy && phone.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Continue with phone") }
@@ -496,19 +487,14 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                     onClick = {
                         showChangePhoneConfirmation = false
                         perform {
+                            val cleaner = TelegramAccountDataCleaner(context)
+                            withContext(Dispatchers.IO) {
+                                cleaner.beginIdentityChange(accountId)
+                            }
                             client.changePhoneNumber()
                             withContext(Dispatchers.IO) {
-                                TelegramAccountDataCleaner(context).clearIdentityScopedData(accountId)
+                                cleaner.finishIdentityChange(accountId)
                             }
-                            val latest = repository.getAccounts().firstOrNull { it.id == accountId }
-                            if (latest != null) repository.saveAccount(
-                                latest.copy(
-                                    providerAccountId = null,
-                                    accountHint = null,
-                                    connectionState = CloudConnectionState.DISCONNECTED,
-                                    connectedAtEpochMillis = null
-                                )
-                            )
                             phone = ""
                             code = ""
                             recoveryCandidates = emptyList()
