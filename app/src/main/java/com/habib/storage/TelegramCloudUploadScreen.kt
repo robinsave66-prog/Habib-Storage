@@ -69,7 +69,7 @@ import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudFileUploadService
 import com.habib.storage.cloud.TelegramCloudUploadResult
-import com.habib.storage.cloud.TelegramCloudUploadChannelRepository
+import com.habib.storage.cloud.TelegramCloudChannelCache
 import com.habib.storage.TelegramFileLimitPolicy
 import kotlinx.coroutines.delay
 import com.habib.storage.telegram.TelegramApiCredentials
@@ -518,8 +518,11 @@ internal fun TelegramCloudUploadScreen(
                                                         "The password matches Telegram but not this device's local recovery package. Import the matching recovery package or resolve the password mismatch before selecting this channel."
                                                     }
                                                 }
-                                                TelegramCloudUploadChannelRepository(context)
-                                                    .saveChannelId(selection.accountId, selection.candidate.chatId)
+                                                TelegramCloudChannelCache(context).save(
+                                                    selection.accountId,
+                                                    selection.candidate.chatId,
+                                                    enteredPassword.toCharArray()
+                                                )
                                             }
                                             verifierCandidates = verifierCandidates.filterNot {
                                                 it.accountId == selection.accountId &&
