@@ -141,11 +141,12 @@ class TelegramVaultUploadProvider(
             val previousChatId = parts.getOrNull(0)?.toLongOrNull()
             val previousMessageId = parts.getOrNull(1)?.toLongOrNull()
             if (previousChatId == channelId && previousMessageId != null && previousMessageId > 0L) {
-                client.findEncryptedDocumentFileName(channelId, previousMessageId, file.encryptedObjectSizeBytes)
-                    ?.let { previousName ->
-                        opaqueName = previousName
-                        existingMessageId = previousMessageId
-                    }
+                runBlocking(Dispatchers.IO) {
+                    client.findEncryptedDocumentFileName(channelId, previousMessageId, file.encryptedObjectSizeBytes)
+                }?.let { previousName ->
+                    opaqueName = previousName
+                    existingMessageId = previousMessageId
+                }
             }
         }
         val (stagingDirectory, temporary) =
