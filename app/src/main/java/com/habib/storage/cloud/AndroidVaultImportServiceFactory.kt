@@ -185,12 +185,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
                                     val verified = prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet())
                                         .orEmpty().toMutableSet()
                                     verified += sourceUri
-                                    check(
-                                        prefs.edit()
-                                            .remove("$PENDING_SOURCE_PREFIX${metadata.queueId}")
-                                            .putStringSet(VERIFIED_GALLERY_SOURCES, verified)
-                                            .commit()
-                                    ) { "Imported Vault file could not be marked as verified in Gallery." }
+                                    prefs.edit()
+                                        .remove("$PENDING_SOURCE_PREFIX${metadata.queueId}")
+                                        .putStringSet(VERIFIED_GALLERY_SOURCES, verified)
+                                        .apply()
                                 }
                             }
                         }
