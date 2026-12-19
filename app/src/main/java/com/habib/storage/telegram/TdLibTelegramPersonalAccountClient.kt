@@ -336,6 +336,14 @@ class TdLibTelegramPersonalAccountClient(
         active.send(TdApi.Close(), null)
     }
 
+    /** Requests local TDLib shutdown and waits briefly before account files are removed. */
+    suspend fun closeAndWait(timeoutMillis: Long = 10_000L) {
+        close()
+        withTimeout(timeoutMillis) {
+            while (tdClient != null) delay(100L)
+        }
+    }
+
     private fun handleAuthorizationUpdate(state: TdApi.AuthorizationState) {
         if (state is TdApi.AuthorizationStateWaitRegistration) {
             termsOfServiceRequired = state.termsOfService != null
