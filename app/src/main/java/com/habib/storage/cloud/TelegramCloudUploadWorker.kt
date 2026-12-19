@@ -27,6 +27,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.delay
 
 /** Resumes one already-encrypted Telegram Cloud upload without needing the user's password. */
 internal class TelegramCloudUploadWorker(
@@ -44,6 +46,9 @@ internal class TelegramCloudUploadWorker(
             return@withContext Result.failure(workDataOf(KEY_ERROR to (failure.message ?: "Upload queue is unreadable.")))
         } ?: return@withContext Result.success()
 
+        if (TelegramAccountDeletionGate.isDeleting(applicationContext, queued.accountId)) {
+            return@withContext Result.success()
+        }
         if (queued.state == TelegramCloudUploadJobState.CATALOG_PENDING) {
             // The remote file is complete. Only an unlocked foreground session can publish
             // its encrypted catalogue entry using the Cloud password.
@@ -62,6 +67,10 @@ internal class TelegramCloudUploadWorker(
             ?: return@withContext Result.retry()
 
         try {
+            if (TelegramAccountDeletionGate.isDeleting(applicationContext, job.accountId)) {
+                store.release(jobId, owner)
+                return@withContext Result.success()
+            }
             val account = SharedPreferencesCloudAccountRepository(applicationContext)
                 .getAccounts().firstOrNull { it.id == job.accountId }
             if (account == null || account.provider != CloudProvider.TELEGRAM ||
@@ -293,6 +302,8 @@ internal object TelegramCloudUploadScheduler {
     fun enqueue(context: Context, jobId: String) {
         require(jobId.isNotBlank())
         val app = context.applicationContext
+        val queued = runCatching { TelegramCloudUploadQueueStore(app).get(jobId) }.getOrNull()
+        if (queued == null || TelegramAccountDeletionGate.isDeleting(app, queued.accountId)) return
         val request = OneTimeWorkRequestBuilder<TelegramCloudUploadWorker>()
             .setInputData(workDataOf(TelegramCloudUploadWorker.KEY_JOB_ID to jobId))
             .setConstraints(
@@ -312,6 +323,24 @@ internal object TelegramCloudUploadScheduler {
     fun cancel(context: Context, jobId: String) {
         require(jobId.isNotBlank())
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(UNIQUE_PREFIX + jobId)
+    }
+
+    suspend fun cancelAndAwait(context: Context, jobId: String) {
+        require(jobId.isNotBlank())
+        val workManager = WorkManager.getInstance(context.applicationContext)
+        val name = UNIQUE_PREFIX + jobId
+        withTimeout(30_000L) {
+            withContext(Dispatchers.IO) {
+                workManager.cancelUniqueWork(name).result.get()
+            }
+            while (true) {
+                val infos = withContext(Dispatchers.IO) {
+                    workManager.getWorkInfosForUniqueWork(name).get()
+                }
+                if (infos.isEmpty() || infos.all { it.state.isFinished }) return@withTimeout
+                delay(100L)
+            }
+        }
     }
 
     fun reconcile(context: Context) {
