@@ -132,20 +132,6 @@ fun VaultScreen() {
     var showRecycleBin by remember { mutableStateOf(false) }
     // Declare busy before BackHandlers so their lambdas can reference it.
     var busy by remember { mutableStateOf(false) }
-    // System Back first returns from an account's cloud gallery to the Vault.
-    BackHandler(enabled = selectedCloudGalleryAccountId != null) {
-        if (!busy) selectedCloudGalleryAccountId = null
-    }
-    // System Back inside a Vault folder navigates to its parent. The folder
-    // handler stays disabled while a child Cloud Gallery or Recycle Bin is open.
-    BackHandler(
-        enabled = catalog != null && currentFolder != null &&
-            selectedCloudGalleryAccountId == null && !showRecycleBin
-    ) {
-        if (!busy) {
-            currentFolder = currentFolder?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }
-        }
-    }
     var importTargetFolder by remember { mutableStateOf("Files") }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
@@ -158,10 +144,6 @@ fun VaultScreen() {
     var folderAction by remember { mutableStateOf("Move") }
     var showDestinationDialog by remember { mutableStateOf(false) }
     var fileToDelete by remember { mutableStateOf<VaultCatalogFile?>(null) }
-    // Recycle Bin is a Vault sub-screen: Back returns to the unlocked Vault.
-    BackHandler(enabled = catalog != null && showRecycleBin && selectedCloudGalleryAccountId == null) {
-        if (!busy) showRecycleBin = false
-    }
     var fileToPurge by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var showEmptyRecycleBinConfirmation by remember { mutableStateOf(false) }
     var fileToRename by remember { mutableStateOf<VaultCatalogFile?>(null) }
@@ -214,6 +196,26 @@ fun VaultScreen() {
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
     var showLockConfirmation by remember { mutableStateOf(false) }
+
+    // One Back reducer keeps every nested Vault destination from escaping
+    // while a protected operation is running.
+    BackHandler(enabled = catalog != null) {
+        when (resolveVaultBackAction(
+            isBusy = busy,
+            isUnlocked = catalog != null,
+            currentFolder = currentFolder,
+            cloudGalleryOpen = selectedCloudGalleryAccountId != null,
+            recycleBinOpen = showRecycleBin
+        )) {
+            VaultBackAction.CLOUD_GALLERY -> selectedCloudGalleryAccountId = null
+            VaultBackAction.RECYCLE_BIN -> showRecycleBin = false
+            VaultBackAction.PARENT_FOLDER -> {
+                currentFolder = currentFolder?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }
+            }
+            VaultBackAction.LOCK_CONFIRMATION -> showLockConfirmation = true
+            VaultBackAction.NONE -> Unit
+        }
+    }
     // The account-level Telegram gallery belongs only to the Original Vault.
     // Clear any stale selection whenever the Fake Vault (or locked state) is active.
     LaunchedEffect(sessionVaultKind) {
@@ -272,8 +274,7 @@ fun VaultScreen() {
         previewFile = null
         previewPassword = ""
         factory.clearPreviewCache()
-        sessionPassphrase?.fill(0.toChar())
-        sessionPassphrase = null
+        sessionPassphrase = clearVaultSessionPassphrase(sessionPassphrase)
         sessionVaultKind = null
         catalog = null
         connectedCloudAccounts = emptyList()
@@ -284,9 +285,6 @@ fun VaultScreen() {
         message = null
         error = null
         showLockConfirmation = false
-    }
-    BackHandler(enabled = catalog != null && currentFolder == null && selectedCloudGalleryAccountId == null && !showRecycleBin) {
-        if (!busy) showLockConfirmation = true
     }
 
     DisposableEffect(Unit) {
@@ -1005,8 +1003,7 @@ fun VaultScreen() {
 
     DisposableEffect(Unit) {
         onDispose {
-            sessionPassphrase?.fill('\u0000')
-            sessionPassphrase = null
+            sessionPassphrase = clearVaultSessionPassphrase(sessionPassphrase)
         }
     }
 
