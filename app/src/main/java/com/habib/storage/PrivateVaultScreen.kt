@@ -132,7 +132,7 @@ fun VaultScreen() {
     var showRecycleBin by remember { mutableStateOf(false) }
     // System Back first returns from an account's cloud gallery to the Vault.
     BackHandler(enabled = selectedCloudGalleryAccountId != null) {
-        selectedCloudGalleryAccountId = null
+        if (!busy) selectedCloudGalleryAccountId = null
     }
     // System Back inside a Vault folder navigates to its parent. The folder
     // handler stays disabled while a child Cloud Gallery or Recycle Bin is open.
@@ -140,7 +140,9 @@ fun VaultScreen() {
         enabled = catalog != null && currentFolder != null &&
             selectedCloudGalleryAccountId == null && !showRecycleBin
     ) {
-        currentFolder = currentFolder?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }
+        if (!busy) {
+            currentFolder = currentFolder?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }
+        }
     }
     var importTargetFolder by remember { mutableStateOf("Files") }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
@@ -156,7 +158,7 @@ fun VaultScreen() {
     var fileToDelete by remember { mutableStateOf<VaultCatalogFile?>(null) }
     // Recycle Bin is a Vault sub-screen: Back returns to the unlocked Vault.
     BackHandler(enabled = catalog != null && showRecycleBin && selectedCloudGalleryAccountId == null) {
-        showRecycleBin = false
+        if (!busy) showRecycleBin = false
     }
     var fileToPurge by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var showEmptyRecycleBinConfirmation by remember { mutableStateOf(false) }
