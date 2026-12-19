@@ -393,14 +393,16 @@ class TdLibTelegramPersonalAccountClient(
             val root = appContext.filesDir.canonicalFile
             val databaseDirectory = safeSessionDirectory(root, location.databaseDirectoryName)
             val filesDirectory = safeSessionDirectory(root, location.filesDirectoryName)
-            databaseKey = databaseKeys.getOrCreateKey(location.accountId)
-            require(databaseKey.isNotEmpty()) { "A secure Telegram database key is required." }
-            tdlibDatabaseKey = databaseKey.copyOf()
+            val key = databaseKeys.getOrCreateKey(location.accountId)
+            databaseKey = key
+            require(key.isNotEmpty()) { "A secure Telegram database key is required." }
+            val tdlibKey = key.copyOf()
+            tdlibDatabaseKey = tdlibKey
             val parameters = TdApi.SetTdlibParameters().apply {
                 useTestDc = false
                 this.databaseDirectory = databaseDirectory.absolutePath
                 this.filesDirectory = filesDirectory.absolutePath
-                databaseEncryptionKey = tdlibDatabaseKey
+                databaseEncryptionKey = tdlibKey
                 useFileDatabase = true
                 useChatInfoDatabase = true
                 useMessageDatabase = true
@@ -414,7 +416,7 @@ class TdLibTelegramPersonalAccountClient(
                     .getPackageInfo(appContext.packageName, 0).versionName ?: "1.0"
             }
             active.send(parameters, Client.ResultHandler { result ->
-                tdlibDatabaseKey.fill(0)
+                tdlibKey.fill(0)
                 if (tdClient !== active) return@ResultHandler
                 if (result is TdApi.Error) {
                     parametersSubmissionGate.fail()
