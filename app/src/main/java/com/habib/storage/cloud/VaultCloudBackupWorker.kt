@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.delay
 
 /** Uploads enrolled Original Vault files using the opt-in Keystore-protected password. */
 internal class VaultCloudBackupWorker(
@@ -153,6 +155,23 @@ internal object VaultCloudBackupScheduler {
             ExistingWorkPolicy.APPEND_OR_REPLACE,
             request
         )
+    }
+
+    suspend fun cancelAndAwait(context: Context) {
+        val workManager = WorkManager.getInstance(context.applicationContext)
+        val name = VaultCloudBackupWorker.UNIQUE_WORK_NAME
+        withTimeout(30_000L) {
+            withContext(Dispatchers.IO) {
+                workManager.cancelUniqueWork(name).result.get()
+            }
+            while (true) {
+                val infos = withContext(Dispatchers.IO) {
+                    workManager.getWorkInfosForUniqueWork(name).get()
+                }
+                if (infos.isEmpty() || infos.all { it.state.isFinished }) return@withTimeout
+                delay(100L)
+            }
+        }
     }
 
     @Synchronized
