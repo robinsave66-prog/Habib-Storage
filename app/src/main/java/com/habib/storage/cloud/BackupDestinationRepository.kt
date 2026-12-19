@@ -35,3 +35,8 @@ class BackupDestinationRepository(context: Context) {
         private const val KEY_SELECTED_IDS = "automatic_backup_account_ids_v1"
     }
 }
+
+
+/** Only Telegram destinations are currently supported by automatic Vault backup. */
+internal fun supportedAutomaticBackupAccounts(accounts: List<CloudAccount>): List<CloudAccount> =
+    accounts.filter { it.provider == CloudProvider.TELEGRAM }

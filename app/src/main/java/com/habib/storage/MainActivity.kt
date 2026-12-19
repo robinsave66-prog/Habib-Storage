@@ -89,6 +89,7 @@ import com.habib.storage.cloud.BackupSettingsRepository
 import com.habib.storage.cloud.VaultCloudBackupCredentialStore
 import com.habib.storage.cloud.VaultCloudBackupScheduler
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
+import com.habib.storage.cloud.supportedAutomaticBackupAccounts
 import com.habib.storage.cloud.TelegramCloudUploadScheduler
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.TelegramAccountDataCleaner
@@ -626,13 +627,16 @@ private fun HomeScreen(navigate: (String) -> Unit) {
             val currentAccounts = accountRepository.getAccounts()
             val settings = backupSettingsRepository.getSettings()
             val selectedIds = backupDestinationRepository.getSelectedAccountIds()
-            val selectedConnected = currentAccounts.filter {
-                it.id in selectedIds && it.enabled && it.connectionState == CloudConnectionState.CONNECTED
+            val supportedSelectedIds = selectedIds.intersect(
+                supportedAutomaticBackupAccounts(currentAccounts).map { it.id }.toSet()
+            )
+            val selectedConnected = supportedAutomaticBackupAccounts(currentAccounts).filter {
+                it.id in supportedSelectedIds && it.enabled && it.connectionState == CloudConnectionState.CONNECTED
             }
             val status = when {
                 !settings.automaticBackupEnabled -> "Manual backup only"
-                selectedIds.isEmpty() -> "Select backup destination"
-                selectedConnected.isEmpty() -> "Connect backup destination"
+                supportedSelectedIds.isEmpty() -> "Select Telegram backup destination"
+                selectedConnected.isEmpty() -> "Connect Telegram backup destination"
                 !VaultCloudBackupCredentialStore(context).hasCredential() -> "Unlock Vault to enable"
                 else -> "Automatic backup enabled"
             }
@@ -1547,7 +1551,7 @@ private fun BackupScreen(navigate: (String) -> Unit) {
     val accountRepository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     val destinationRepository = remember(context) { BackupDestinationRepository(context) }
     val settingsRepository = remember(context) { BackupSettingsRepository(context) }
-    val accounts = remember(context) { accountRepository.getAccounts() }
+    val accounts = remember(context) { supportedAutomaticBackupAccounts(accountRepository.getAccounts()) }
     var selectedIds by remember {
         mutableStateOf(destinationRepository.getSelectedAccountIds())
     }

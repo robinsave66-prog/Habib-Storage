@@ -68,6 +68,7 @@ import com.habib.storage.cloud.CloudConnectionState
 import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudFileUploadService
+import com.habib.storage.cloud.TelegramCloudUploadNotifications
 import com.habib.storage.cloud.TelegramCloudUploadResult
 import com.habib.storage.cloud.TelegramCloudChannelCache
 import com.habib.storage.TelegramFileLimitPolicy
@@ -128,14 +129,11 @@ internal fun TelegramCloudUploadScreen(
     var notificationPermissionStatus by remember { mutableStateOf<String?>(null) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        notificationPermissionStatus = if (granted) {
-            "Upload notifications are allowed."
-        } else {
-            "Notification permission was denied. Uploads can continue, but Android may hide progress notifications."
-        }
+    ) { _ ->
+        notificationPermissionStatus = TelegramCloudUploadNotifications.permissionStatus(context)
     }
     LaunchedEffect(Unit) {
+        notificationPermissionStatus = TelegramCloudUploadNotifications.permissionStatus(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -709,10 +707,10 @@ internal fun TelegramCloudUploadScreen(
                     OutlinedButton(
                         onClick = { cancelAfterCurrentFile = true; uploadPaused = false },
                         modifier = Modifier.weight(1f)
-                    ) { Text("Cancel") }
+                    ) { Text("Stop after current file") }
                 }
                 if (uploadPaused) Text("Paused before the next file. The current file is allowed to finish safely.", color = UploadMuted, fontSize = 11.sp)
-                if (cancelAfterCurrentFile) Text("Cancellation requested. The current file will finish; remaining files will not start.", color = UploadMuted, fontSize = 11.sp)
+                if (cancelAfterCurrentFile) Text("Stop requested. The current file will finish; remaining files will not start.", color = UploadMuted, fontSize = 11.sp)
             }
             Button(
                 onClick = {
@@ -777,7 +775,7 @@ internal fun TelegramCloudUploadScreen(
                         }
                         results = collected
                         message = failure ?: if (cancelAfterCurrentFile) {
-                            "Upload cancelled after the current file. Remaining files were not started."
+                            "Upload stopped after the current file. Remaining files were not started."
                         } else if (collected.isNotEmpty() && collected.all { it.success }) {
                             "All selected files were uploaded and verified."
                         } else if (collected.isEmpty()) {
