@@ -475,6 +475,18 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     var tab by remember { mutableIntStateOf(0) }
     var pendingUploadUris by remember { mutableStateOf(emptyList<Uri>()) }
     val activityContext = LocalContext.current
+    val uploadQueuePreferences = remember(activityContext) {
+        activityContext.getSharedPreferences("upload_manager_queue", Context.MODE_PRIVATE)
+    }
+    var retainedUploadUris by remember(uploadQueuePreferences) {
+        mutableStateOf(
+            uploadQueuePreferences.getStringSet("selected_uris", emptySet())
+                .orEmpty()
+                .mapNotNull { value -> runCatching { Uri.parse(value) }.getOrNull() }
+        )
+    }
+    var uploadInProgress by remember { mutableStateOf(false) }
+    var showUploadNavigationWarning by remember { mutableStateOf(false) }
     val appPreferences = remember(activityContext) { AppUserPreferences(activityContext) }
     var selectedAccent by remember(appPreferences) { mutableStateOf(appPreferences.getAccent()) }
     LaunchedEffect(selectedAccent) {
@@ -482,17 +494,22 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
         appPreferences.setAccent(selectedAccent)
     }
     val navigateToTab: (String) -> Unit = { destination ->
-        // Bottom tabs are roots, not a history stack. Repeated taps never add entries.
-        backStack.clear()
-        backStack.add(destination)
-        page = destination
-        tab = when (destination) {
-            "Home" -> 0
-            "Gallery" -> 1
-            "Folders" -> 2
-            "Backup" -> 3
-            "Settings" -> 4
-            else -> tab
+        if (uploadInProgress) {
+            // Keep Upload Manager composed until its current file is safely finished.
+            showUploadNavigationWarning = true
+        } else {
+            // Bottom tabs are roots, not a history stack. Repeated taps never add entries.
+            backStack.clear()
+            backStack.add(destination)
+            page = destination
+            tab = when (destination) {
+                "Home" -> 0
+                "Gallery" -> 1
+                "Folders" -> 2
+                "Backup" -> 3
+                "Settings" -> 4
+                else -> tab
+            }
         }
     }
     val navigateTo: (String) -> Unit = { destination ->
@@ -516,7 +533,9 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     }
     MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold, background = Color(0xFFF7F9FE), surface = Color.White)) {
         BackHandler {
-            if (backStack.size > 1) {
+            if (uploadInProgress) {
+                showUploadNavigationWarning = true
+            } else if (backStack.size > 1) {
                 backStack.removeAt(backStack.lastIndex)
                 page = backStack.last()
                 tab = when (page) {
@@ -531,6 +550,16 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                 // Only Back from the root Home screen exits the app.
                 (activityContext as? ComponentActivity)?.finish()
             }
+        }
+        if (showUploadNavigationWarning) {
+            AlertDialog(
+                onDismissRequest = { showUploadNavigationWarning = false },
+                title = { Text("Upload is in progress") },
+                text = { Text("Stay in Upload Manager until the current file finishes, or use the Upload Manager Back confirmation to stop safely and keep the remaining selected files.") },
+                confirmButton = {
+                    TextButton(onClick = { showUploadNavigationWarning = false }) { Text("Stay") }
+                }
+            )
         }
         Scaffold(
             containerColor = Color(0xFFF7F9FE),
@@ -614,8 +643,15 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     )
                     page == "Cloud Download Location" -> CloudDownloadLocationScreen()
                     page == "Upload Manager" -> TelegramCloudUploadScreen(
-                        initialFileUris = pendingUploadUris,
+                        initialFileUris = pendingUploadUris + retainedUploadUris,
                         onInitialFilesConsumed = { pendingUploadUris = emptyList() },
+                        onPendingFilesChanged = { uris ->
+                            retainedUploadUris = uris.distinct()
+                            uploadQueuePreferences.edit()
+                                .putStringSet("selected_uris", retainedUploadUris.map { it.toString() }.toSet())
+                                .apply()
+                        },
+                        onUploadStateChanged = { uploadInProgress = it },
                         onBack = {
                             if (backStack.size > 1) {
                                 backStack.removeAt(backStack.lastIndex)
