@@ -71,6 +71,11 @@ internal suspend fun <T> findTelegramHistoryMarker(
     }
 }
 
+internal fun shouldContinueCloudCatalogHistoryScan(
+    includeOlderSnapshots: Boolean,
+    foundCatalogSnapshot: Boolean
+): Boolean = includeOlderSnapshots || !foundCatalogSnapshot
+
 class TdLibTelegramPersonalAccountClient(
     context: Context,
     private val databaseKeys: TelegramDatabaseKeyProvider
@@ -1021,7 +1026,10 @@ class TdLibTelegramPersonalAccountClient(
      * Catalog documents use a reserved opaque filename namespace and are never confused
      * with ordinary user files or the separate Private Vault manifest.
      */
-    suspend fun findPrivateCloudCatalogDocuments(channelId: Long): List<TelegramRemoteDocument> {
+    suspend fun findPrivateCloudCatalogDocuments(
+        channelId: Long,
+        includeOlderSnapshots: Boolean = false
+    ): List<TelegramRemoteDocument> {
         awaitReady()
         require(channelId != 0L)
         requirePrivateChannel(channelId)
@@ -1033,13 +1041,11 @@ class TdLibTelegramPersonalAccountClient(
                 TdApi.GetChatHistory(channelId, fromMessageId, 0, 100, false)
             ) as? TdApi.Messages ?: error("Telegram did not return Cloud channel history.")
             if (history.messages.isEmpty()) break
-            history.messages.forEach { message ->
-                val document = (message.content as? TdApi.MessageDocument)?.document ?: return@forEach
-                if (!TelegramCloudCatalogLocator.isCatalogFileName(document.fileName)) return@forEach
+            for (message in history.messages) {
+                val document = (message.content as? TdApi.MessageDocument)?.document ?: continue
+                if (!TelegramCloudCatalogLocator.isCatalogFileName(document.fileName)) continue
                 val remote = document.document
-                if (!remote.remote.isUploadingCompleted || remote.remote.id.isBlank() || remote.size <= 0L) {
-                    return@forEach
-                }
+                if (!remote.remote.isUploadingCompleted || remote.remote.id.isBlank() || remote.size <= 0L) continue
                 found += TelegramRemoteDocument(
                     chatId = channelId,
                     messageId = message.id,
@@ -1047,14 +1053,16 @@ class TdLibTelegramPersonalAccountClient(
                     sizeBytes = remote.size,
                     opaqueFileName = document.fileName
                 )
+                if (!includeOlderSnapshots) break
             }
+            if (!shouldContinueCloudCatalogHistoryScan(includeOlderSnapshots, found.isNotEmpty())) break
             val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
             if (oldestMessageId <= 0L ||
                 (fromMessageId != 0L && oldestMessageId >= fromMessageId)) break
             fromMessageId = oldestMessageId
             pageCount += 1
             check(pageCount <= 10_000) {
-                "Telegram Cloud catalog discovery exceeded the safety page limit."
+                "Telegram Cloud catalog recovery exceeded the safety page limit."
             }
         }
         return found.sortedByDescending { it.messageId }

@@ -81,6 +81,7 @@ class TelegramCloudFileUploadService(context: Context) {
         selectedAccountIds: Set<String>,
         password: CharArray,
         premiumAccountIds: Set<String> = emptySet(),
+        folderPath: String = "",
         onProgress: (String) -> Unit = {}
     ): List<TelegramCloudUploadResult> = withContext(Dispatchers.IO) {
         var encryptedSource: File? = null
@@ -88,6 +89,7 @@ class TelegramCloudFileUploadService(context: Context) {
         var originalSizeBytes = 0L
         var sourceSha256 = ""
         try {
+            val targetFolderPath = normalizeTelegramCloudFolderPath(folderPath)
             require(password.size in 6..128) {
                 "Enter the Telegram Cloud Storage encryption password (at least 6 characters)."
             }
@@ -324,7 +326,7 @@ class TelegramCloudFileUploadService(context: Context) {
                         ).toString(),
                         displayName = catalogDisplayName,
                         mimeType = catalogMimeType,
-                        folderPath = "",
+                        folderPath = targetFolderPath,
                         originalSizeBytes = originalSizeBytes,
                         encryptedSizeBytes = remote.sizeBytes,
                         opaqueFileName = opaqueName,

@@ -36,6 +36,25 @@ data class TelegramCloudCatalogSnapshot(
 )
 
 /**
+ * Validates a user-selected Cloud folder path before it is encrypted into the catalogue.
+ * Empty means the root folder; nested paths use forward slashes.
+ */
+internal fun normalizeTelegramCloudFolderPath(path: String): String {
+    val normalized = path.trim()
+    require(normalized.length <= 1024 && !normalized.startsWith("/") &&
+        !normalized.endsWith("/") && '\\' !in normalized &&
+        normalized.none { it.code < 0x20 || it.code == 0x7f }) {
+        "Cloud folder path is invalid."
+    }
+    if (normalized.isNotEmpty()) {
+        require(normalized.split('/').all { it.isNotBlank() && it != "." && it != ".." }) {
+            "Cloud folder path contains an unsafe folder name."
+        }
+    }
+    return normalized
+}
+
+/**
  * Versioned encrypted metadata codec for ordinary Telegram Cloud Storage.
  *
  * Only ciphertext is suitable for Telegram upload or durable remote storage.

@@ -70,6 +70,7 @@ import com.habib.storage.cloud.TelegramCloudCatalogAccessService
 import com.habib.storage.cloud.TelegramCloudFilePreviewService
 import com.habib.storage.cloud.TelegramCloudCatalogEntry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -417,6 +418,10 @@ internal fun TelegramCloudGalleryScreen(
                                             previewSessionPassword = sessionSecret
                                             keepSessionSecret = true
                                             currentFolder = ""
+                                        }
+                                    } catch (timeout: TimeoutCancellationException) {
+                                        if (selectedAccountId == refreshAccountId) {
+                                            error = "Cloud Gallery refresh timed out while waiting for Telegram. Your unlocked gallery remains available; check your connection and retry."
                                         }
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
