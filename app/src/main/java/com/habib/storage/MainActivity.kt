@@ -1435,7 +1435,7 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                                         CloudConnectionState.DISCONNECTED -> "Not connected yet"
                                     }
                                     Text(
-                                        "$status · ${if (account.enabled) "Destination enabled" else "Destination disabled"}",
+                                        if (account.provider == CloudProvider.TELEGRAM) "$status · ${if (account.enabled) "Destination enabled" else "Destination disabled"}" else status,
                                         color = if (account.connectionState == CloudConnectionState.CONNECTED) Green else Muted,
                                         fontSize = 11.sp,
                                         maxLines = 1,
