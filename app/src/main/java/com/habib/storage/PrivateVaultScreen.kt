@@ -109,6 +109,7 @@ fun VaultScreen() {
     var connectedCloudAccounts by remember { mutableStateOf<List<CloudAccount>>(emptyList()) }
     var pendingTelegramRecoveries by remember { mutableStateOf<List<Pair<String, TelegramVaultChannelCandidate>>>(emptyList()) }
     LaunchedEffect(context) {
+        withContext(Dispatchers.IO) { factory.clearPreviewCache() }
         connectedCloudAccounts = runCatching { SharedPreferencesCloudAccountRepository(context).getAccounts() }.getOrDefault(emptyList())
     }
     LaunchedEffect(connectedCloudAccounts) {
@@ -2113,6 +2114,11 @@ fun VaultScreen() {
             }
             TextButton(onClick = {
                 clearVaultThumbnails()
+                previewContentFile?.let(factory::releasePreviewFile)
+                previewContentFile = null
+                previewFile = null
+                previewPassword = ""
+                factory.clearPreviewCache()
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = null
                 sessionVaultKind = null
