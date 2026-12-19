@@ -166,6 +166,7 @@ class AppLockRepository(context: Context) {
                 .putBoolean(KEY_DISABLED_BY_USER, false)
                 .commit()
             check(saved) { "Unable to securely save the new App Lock password." }
+            clearFailedAttempts()
         } finally {
             salt.fill(0)
             verifier.fill(0)
@@ -192,6 +193,7 @@ class AppLockRepository(context: Context) {
                 .putBoolean(KEY_DISABLED_BY_USER, false)
                 .commit()
             check(saved) { "Unable to securely save App Lock credentials." }
+            clearFailedAttempts()
         } finally {
             passwordVerifier.fill(0)
             recoveryVerifier.fill(0)
