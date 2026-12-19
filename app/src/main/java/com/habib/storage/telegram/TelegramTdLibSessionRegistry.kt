@@ -51,38 +51,49 @@ object TelegramTdLibSessionRegistry {
         // Never create a new TDLib client during deletion. If this process owns a
         // live client, close it and wait for AuthorizationStateClosed before touching
         // its database, downloaded files, or Keystore key.
-        val registeredClient = clients[accountId]
-        // Preserve the existing behavior of revoking Telegram authorization even
-        // when this process has not opened the account yet. This temporary client is
-        // deliberately not registered, so the deletion barrier cannot be bypassed.
-        val client = registeredClient ?: if (accountDirectory.exists()) {
-            TdLibTelegramPersonalAccountClient(
-                app,
-                AndroidKeystoreTelegramDatabaseKeyProvider(app)
-            ).also { temporary ->
+        // Keep a temporary client registered too: if shutdown fails, its native
+        // TDLib handle must remain strongly reachable so a later retry can close it.
+        val clientAndNeedsStart = synchronized(clients) {
+            val existing = clients[accountId]
+            when {
+                existing != null -> existing to false
+                accountDirectory.exists() -> {
+                    val created = TdLibTelegramPersonalAccountClient(
+                        app,
+                        AndroidKeystoreTelegramDatabaseKeyProvider(app)
+                    )
+                    clients[accountId] = created
+                    created to true
+                }
+                else -> null
+            }
+        }
+        if (clientAndNeedsStart != null) {
+            val client = clientAndNeedsStart.first
+            if (clientAndNeedsStart.second) {
+                // Preserve remote logout even when this process had not opened the
+                // account yet. If startup fails, closeAndWait below still verifies
+                // whether TDLib created a native handle before files are removed.
                 runCatching {
-                    temporary.start(
+                    client.start(
                         TelegramApiCredentials.fromBuildConfig(),
                         TelegramSessionLocation.forAccount(accountId)
                     )
                 }
             }
-        } else null
-
-        if (client != null) {
             val logoutFailure = runCatching { client.logOutAndClose() }.exceptionOrNull()
             if (logoutFailure != null) {
                 try {
                     client.closeAndWait()
                 } catch (closeFailure: Exception) {
-                    // Keep any registered client and preserve every local secret/file.
+                    // Keep the client registered and preserve every local secret/file.
                     throw IllegalStateException(
                         "TDLib could not be confirmed closed; account data was preserved for a safe retry.",
                         closeFailure
                     )
                 }
             }
-            if (registeredClient != null) clients.remove(accountId, registeredClient)
+            clients.remove(accountId, client)
         }
 
         if (accountDirectory.exists()) {
