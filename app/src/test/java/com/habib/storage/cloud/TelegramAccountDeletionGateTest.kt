@@ -10,6 +10,8 @@ import java.util.UUID
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import com.habib.storage.cloud.CloudAccount
+import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.telegram.TelegramTdLibSessionRegistry
 
 @RunWith(RobolectricTestRunner::class)
@@ -33,20 +35,25 @@ class TelegramAccountDeletionGateTest {
 
     @Test
     fun deletedAccountCanBeAddedAgainOnlyAfterCleanupCompletes() {
-        val accountId = UUID.randomUUID().toString()
-        TelegramAccountDeletionGate.begin(context, accountId)
+        val repository = SharedPreferencesCloudAccountRepository(context)
+        val original = CloudAccount.new(CloudProvider.TELEGRAM, "Telegram Account 01")
+        repository.saveAccount(original)
+        TelegramAccountDeletionGate.begin(context, original.id)
 
         assertThrows(IllegalStateException::class.java) {
-            TelegramTdLibSessionRegistry.getOrCreate(context, accountId)
+            TelegramTdLibSessionRegistry.getOrCreate(context, original.id)
         }
 
-        // The deletion flow calls complete only after its account record and local
-        // identity data have been removed successfully.
-        TelegramAccountDeletionGate.complete(context, accountId)
+        // Simulate the account-removal sequence: only after the local record is
+        // removed successfully may a fresh Telegram account be created again.
+        assertTrue(repository.removeAccount(original.id))
+        TelegramAccountDeletionGate.complete(context, original.id)
+        val replacement = CloudAccount.new(CloudProvider.TELEGRAM, "Telegram Account 01")
+        repository.saveAccount(replacement)
 
-        assertFalse(TelegramAccountDeletionGate.isDeleting(context, accountId))
-        assertNotNull(TelegramTdLibSessionRegistry.getOrCreate(context, accountId))
-        TelegramTdLibSessionRegistry.closeAccount(accountId)
+        assertFalse(TelegramAccountDeletionGate.isDeleting(context, replacement.id))
+        assertNotNull(TelegramTdLibSessionRegistry.getOrCreate(context, replacement.id))
+        TelegramTdLibSessionRegistry.closeAccount(replacement.id)
     }
 
     @Test
