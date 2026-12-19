@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogCodec
@@ -133,7 +134,11 @@ class AndroidVaultImportServiceFactory(context: Context) {
                     }
                 }
             }
-            return if (processPendingImports) store.load(vaultPassphrase.copyOf()) else opened
+            val result = if (processPendingImports) store.load(vaultPassphrase.copyOf()) else opened
+            if (kind == VaultKind.ORIGINAL) {
+                retryPendingTelegramManifest(result, vaultPassphrase.copyOf())
+            }
+            return result
         } finally {
             vaultPassphrase.fill('\u0000')
         }
@@ -245,19 +250,69 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
             ).save(catalog, vaultPassphrase.copyOf())
             if (kind == VaultKind.ORIGINAL) {
-                // Includes rename, move, recycle-bin and folder metadata changes.
+                // Local metadata changes are authoritative. A Telegram manifest is a
+                // secondary index and must never turn a committed phone change into failure.
                 LocalVaultBackupScheduler.enqueue(appContext)
-                publishTelegramManifestsForCatalog(catalog, vaultPassphrase)
+                publishAndTrackTelegramManifest(catalog, vaultPassphrase)
             }
         } finally {
             vaultPassphrase.fill(0.toChar())
         }
     }
 
-    private fun publishTelegramManifestsForCatalog(
+    /**
+     * Applies a metadata change to the latest on-disk catalogue under its cross-process
+     * lock. This prevents stale UI snapshots from overwriting backup/upload updates.
+     */
+    fun updateCatalog(
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL,
+        mutation: (VaultCatalog) -> VaultCatalog
+    ): VaultCatalog {
+        try {
+            val updated = EncryptedVaultCatalogStore(
+                File(privateRoot(), catalogFileName(kind)),
+                VaultFileCrypto(),
+                uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
+            ).update(vaultPassphrase.copyOf(), mutation)
+            if (kind == VaultKind.ORIGINAL) {
+                LocalVaultBackupScheduler.enqueue(appContext)
+                publishAndTrackTelegramManifest(updated, vaultPassphrase)
+            }
+            return updated
+        } finally {
+            vaultPassphrase.fill(0.toChar())
+        }
+    }
+
+    private fun publishAndTrackTelegramManifest(
         catalog: VaultCatalog,
         vaultPassphrase: CharArray
     ) {
+        val published = runCatching {
+            publishTelegramManifestsForCatalog(catalog, vaultPassphrase.copyOf())
+        }.getOrDefault(false)
+        appContext.getSharedPreferences(MANIFEST_RETRY_PREFERENCES, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(MANIFEST_RETRY_PENDING, !published)
+            .apply()
+        if (!published) {
+            // Automatic backup has its own durable retry/backoff policy when enabled.
+            // Manual-only Vaults retry the pending manifest on the next unlock or edit.
+            runCatching { VaultCloudBackupScheduler.enqueue(appContext) }
+        }
+    }
+
+    private fun retryPendingTelegramManifest(catalog: VaultCatalog, vaultPassphrase: CharArray) {
+        val preferences = appContext.getSharedPreferences(MANIFEST_RETRY_PREFERENCES, Context.MODE_PRIVATE)
+        if (!preferences.getBoolean(MANIFEST_RETRY_PENDING, false)) return
+        publishAndTrackTelegramManifest(catalog, vaultPassphrase)
+    }
+
+    private fun publishTelegramManifestsForCatalog(
+        catalog: VaultCatalog,
+        vaultPassphrase: CharArray
+    ): Boolean {
         val eligibleAccountIds = (catalog.files.map { it.destinations } +
             catalog.recycleBin.map { it.file.destinations })
             .flatten()
@@ -267,7 +322,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
             }
             .map { it.accountId }
             .toSet()
-        if (eligibleAccountIds.isEmpty()) return
+        if (eligibleAccountIds.isEmpty()) return true
 
         val connectedAccounts = SharedPreferencesCloudAccountRepository(appContext)
             .getAccounts()
@@ -277,7 +332,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
                     it.enabled &&
                     it.connectionState == CloudConnectionState.CONNECTED
             }
-        if (connectedAccounts.isEmpty()) return
+        if (connectedAccounts.isEmpty()) return false
 
         val publisher = TelegramVaultManifestPublisher(
             clients = RegisteredTelegramTdLibClientResolver(appContext),
@@ -287,6 +342,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
         connectedAccounts.forEach { account ->
             publisher.publish(catalog, account, vaultPassphrase.copyOf())
         }
+        return true
     }
 
     /**
@@ -490,6 +546,50 @@ class AndroidVaultImportServiceFactory(context: Context) {
      * into the user's selected SAF folder. No plaintext cache file is created.
      * The remote Telegram message and every cloud copy remain unchanged.
      */
+    /**
+     * Saves any Vault file into the user's chosen SAF folder. Local encrypted objects
+     * are decrypted directly into the destination; Telegram-only entries stream from
+     * their verified remote replica without creating a plaintext cache file.
+     */
+    fun exportFileToPhone(
+        file: VaultCatalogFile,
+        vaultPassphrase: CharArray,
+        treeUri: Uri,
+        kind: VaultKind = VaultKind.ORIGINAL
+    ): Uri {
+        val objectId = file.localEncryptedObjectId
+        if (objectId.isNullOrBlank()) {
+            require(kind == VaultKind.ORIGINAL) {
+                "This Fake Vault file has no local encrypted copy to save."
+            }
+            return exportFileFromTelegram(file.fileId, vaultPassphrase, treeUri)
+        }
+        try {
+            val mimeType = file.encryptedMimeType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+                    file.encryptedName.substringAfterLast('.', "").lowercase()
+                )
+                ?: "application/octet-stream"
+            val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
+            return CloudDownloadExportService(appContext).exportGenerated(
+                treeUri = treeUri,
+                displayName = file.encryptedName,
+                mimeType = mimeType,
+                expectedSizeBytes = file.originalSizeBytes,
+                subfolderName = CloudDownloadFolderPolicy.folderNameFor(mimeType)
+            ) { destination ->
+                staged.openEncrypted(objectId).use { encrypted ->
+                    VaultFileCrypto().decrypt(encrypted, destination, vaultPassphrase.copyOf())
+                }
+            }
+        } finally {
+            vaultPassphrase.fill(0.toChar())
+        }
+    }
+
     fun exportFileFromTelegram(
         fileId: String,
         vaultPassphrase: CharArray,
@@ -1142,6 +1242,8 @@ class AndroidVaultImportServiceFactory(context: Context) {
         const val FAKE_STAGED_DIRECTORY = "decoy_staged"
         const val FAKE_RECOVERY_FILE = "decoy_recovery.enc"
         const val PREVIEW_DIRECTORY = "private_vault_previews"
+        const val MANIFEST_RETRY_PREFERENCES = "vault_manifest_retry"
+        const val MANIFEST_RETRY_PENDING = "manifest_retry_pending"
         const val ABANDONED_PREVIEW_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         private val activePreviewPaths: MutableSet<String> =
             java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
