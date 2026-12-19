@@ -230,4 +230,32 @@ class VaultUploadOperationCoordinatorTest {
             catalog.value.files.single().destinations.single().remoteObjectId
         )
     }
+    @Test
+    fun keepsPreviousRemoteReferenceWhenRetryFails() {
+        val original = initialCatalog().files.single().copy(
+            destinations = listOf(
+                VaultDestinationCopy(
+                    accountId = "telegram-1",
+                    remoteObjectId = "123456:789",
+                    status = VaultRemoteCopyStatus.FAILED,
+                    lastErrorCode = "INTERRUPTED",
+                    accountGeneration = 0L
+                )
+            )
+        )
+        val catalog = FakeCatalog(VaultCatalog(files = listOf(original)))
+        val result = coordinator(catalog, FakeStagedFiles(), failAccount = "telegram-1").execute(
+            fileId = "file-1",
+            mode = VaultUploadOperationMode.MANUAL,
+            manualDestinationIds = setOf("telegram-1"),
+            vaultPassphrase = charArrayOf('v', 'a', 'u', 'l', 't')
+        )
+
+        assertEquals(setOf("telegram-1"), result.failedDestinationIds)
+        val retained = catalog.value.files.single().destinations.single()
+        assertEquals("123456:789", retained.remoteObjectId)
+        assertEquals(VaultRemoteCopyStatus.FAILED, retained.status)
+    }
+
+
 }
