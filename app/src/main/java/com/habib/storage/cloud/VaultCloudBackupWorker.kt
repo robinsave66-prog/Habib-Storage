@@ -129,8 +129,9 @@ internal object VaultCloudBackupScheduler {
 
         val selected = BackupDestinationRepository(app).getSelectedAccountIds()
         val telegramAvailable = SharedPreferencesCloudAccountRepository(app).getAccounts().any {
-            it.id in selected && it.provider == CloudProvider.TELEGRAM &&
-                it.enabled && it.connectionState == CloudConnectionState.CONNECTED
+            it.id in selected && !TelegramAccountDeletionGate.isDeleting(app, it.id) &&
+                it.provider == CloudProvider.TELEGRAM && it.enabled &&
+                it.connectionState == CloudConnectionState.CONNECTED
         }
         if (!telegramAvailable) return
 
