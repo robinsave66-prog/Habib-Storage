@@ -58,7 +58,7 @@ internal fun FaceGroupingScreen() {
     val scope = rememberCoroutineScope()
     val detector = remember(context) { OnDeviceFaceDetection(context) }
     val groupStore = remember(context) { FaceGroupStore(context) }
-    var photos by remember(groupStore) { mutableStateOf(groupStore.getSelectedUris().map { saved -> val uri = Uri.parse(saved); FacePhotoResult(uri = uri, group = groupStore.getGroup(uri)) }) }
+    var photos by remember(groupStore) { mutableStateOf(groupStore.getSelectedUris().map { saved -> val uri = Uri.parse(saved); FacePhotoResult(uri = uri, faceCount = groupStore.getFaceCount(uri), group = groupStore.getGroup(uri), error = groupStore.getScanError(uri)) }) }
     var scanning by remember { mutableStateOf(false) }
     var scanStatus by remember { mutableStateOf<String?>(null) }
 
@@ -130,8 +130,15 @@ internal fun FaceGroupingScreen() {
                                     photos = photos.map { current ->
                                         if (current.uri == photo.uri) {
                                             result.fold(
-                                                onSuccess = { current.copy(faceCount = it, error = null) },
-                                                onFailure = { current.copy(error = it.message ?: "Face detection failed.") }
+                                                onSuccess = {
+                                                    groupStore.setScanResult(photo.uri, it)
+                                                    current.copy(faceCount = it, error = null)
+                                                },
+                                                onFailure = {
+                                                    val message = it.message ?: "Face detection failed."
+                                                    groupStore.setScanResult(photo.uri, null, message)
+                                                    current.copy(faceCount = null, error = message)
+                                                }
                                             )
                                         } else current
                                     }
