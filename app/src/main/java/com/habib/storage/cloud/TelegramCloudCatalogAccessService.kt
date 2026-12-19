@@ -130,8 +130,14 @@ class TelegramCloudCatalogAccessService(context: Context) {
             onProgress("Cloud password verified. Loading encrypted file catalogue…")
             var uploadRecoveryWarning: String? = null
             val pendingJobs = try {
-                TelegramCloudUploadQueueStore(appContext).getAll()
-                    .filter { it.accountId == account.id }
+                TelegramCloudUploadQueueStore(appContext).getAll().filter { job ->
+                    job.accountId == account.id && job.state in setOf(
+                        TelegramCloudUploadJobState.QUEUED,
+                        TelegramCloudUploadJobState.UPLOADING,
+                        TelegramCloudUploadJobState.FAILED,
+                        TelegramCloudUploadJobState.CATALOG_PENDING
+                    )
+                }
             } catch (failure: Exception) {
                 uploadRecoveryWarning = "Cloud Gallery is unlocked, but the pending upload queue could not be read: ${failure.message ?: "unknown queue error"}."
                 emptyList()
@@ -142,6 +148,18 @@ class TelegramCloudCatalogAccessService(context: Context) {
                     TelegramCloudFileUploadService(appContext).resumePendingUploads(
                         account.id, password.copyOf()
                     )
+                    val unresolvedJobs = TelegramCloudUploadQueueStore(appContext).getAll().filter { job ->
+                        job.accountId == account.id &&
+                            job.state in setOf(
+                                TelegramCloudUploadJobState.FAILED,
+                                TelegramCloudUploadJobState.CATALOG_PENDING
+                            ) &&
+                            !job.lastError.isNullOrBlank()
+                    }
+                    if (unresolvedJobs.isNotEmpty()) {
+                        val reason = unresolvedJobs.first().lastError
+                        uploadRecoveryWarning = "${unresolvedJobs.size} pending upload(s) still need attention: ${reason ?: "retry is required"}. Cloud Gallery is unlocked; retry uploads later."
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
