@@ -18,16 +18,19 @@ internal class TelegramCloudUploadCatalogMetadataStore(
         displayName: String,
         mimeType: String,
         originalSizeBytes: Long,
-        password: CharArray
+        password: CharArray,
+        folderPath: String = ""
     ): String {
         require(jobId.isNotBlank() && displayName.isNotBlank() && mimeType.isNotBlank())
         require(originalSizeBytes > 0L)
+        val safeFolderPath = normalizeTelegramCloudFolderPath(folderPath)
         val file = File(directory, "catalog-meta-" + UUID.nameUUIDFromBytes(jobId.toByteArray()).toString() + ".hsc")
         val json = JSONObject().apply {
             put("version", 1)
             put("displayName", displayName)
             put("mimeType", mimeType)
             put("originalSizeBytes", originalSizeBytes)
+            put("folderPath", safeFolderPath)
         }.toString().toByteArray(Charsets.UTF_8)
         try {
             check(directory.mkdirs() || directory.isDirectory) { "Could not create private upload metadata storage." }
@@ -59,7 +62,8 @@ internal class TelegramCloudUploadCatalogMetadataStore(
                 val result = Metadata(
                     displayName = json.getString("displayName"),
                     mimeType = json.getString("mimeType"),
-                    originalSizeBytes = json.getLong("originalSizeBytes")
+                    originalSizeBytes = json.getLong("originalSizeBytes"),
+                    folderPath = normalizeTelegramCloudFolderPath(json.optString("folderPath", ""))
                 )
                 require(result.displayName.isNotBlank() && result.displayName.length <= 255)
                 require(result.mimeType.isNotBlank() && result.mimeType.length <= 255)
@@ -85,5 +89,10 @@ internal class TelegramCloudUploadCatalogMetadataStore(
     private fun expectedName(jobId: String) =
         "catalog-meta-" + UUID.nameUUIDFromBytes(jobId.toByteArray()).toString() + ".hsc"
 
-    data class Metadata(val displayName: String, val mimeType: String, val originalSizeBytes: Long)
+    data class Metadata(
+        val displayName: String,
+        val mimeType: String,
+        val originalSizeBytes: Long,
+        val folderPath: String = ""
+    )
 }

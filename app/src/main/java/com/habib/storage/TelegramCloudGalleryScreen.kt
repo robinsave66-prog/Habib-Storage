@@ -70,6 +70,7 @@ import com.habib.storage.cloud.TelegramCloudCatalogAccessService
 import com.habib.storage.cloud.TelegramCloudFilePreviewService
 import com.habib.storage.cloud.TelegramCloudCatalogEntry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -418,6 +419,10 @@ internal fun TelegramCloudGalleryScreen(
                                             keepSessionSecret = true
                                             currentFolder = ""
                                         }
+                                    } catch (timeout: TimeoutCancellationException) {
+                                        if (selectedAccountId == unlockAccountId) {
+                                            error = "Cloud Gallery unlock timed out while waiting for Telegram or reading the encrypted catalogue. Check your connection and try again."
+                                        }
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
                                     } catch (failure: OutOfMemoryError) {
@@ -529,6 +534,10 @@ internal fun TelegramCloudGalleryScreen(
                                         if (selectedAccountId == refreshAccountId) {
                                             catalog = refreshedCatalog
                                             selectedEntryIds = emptySet()
+                                        }
+                                    } catch (timeout: TimeoutCancellationException) {
+                                        if (selectedAccountId == refreshAccountId) {
+                                            error = "Cloud Gallery refresh timed out while waiting for Telegram. Your unlocked gallery remains available; check your connection and retry."
                                         }
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled

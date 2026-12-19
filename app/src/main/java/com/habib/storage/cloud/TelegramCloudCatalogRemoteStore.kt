@@ -1,6 +1,7 @@
 package com.habib.storage.cloud
 
 import com.habib.storage.telegram.TelegramCloudCatalogLocator
+import com.habib.storage.telegram.TelegramRemoteDocument
 import com.habib.storage.telegram.TdLibTelegramPersonalAccountClient
 import java.io.File
 import java.io.FileOutputStream
@@ -253,24 +254,31 @@ class TelegramCloudCatalogRemoteStore(
             }
 
             ensureStagingDirectory()
-            val recovered = recoverFirstReadableCloudSnapshot(
-                documents.sortedByDescending { it.messageId }
-            ) { document ->
-                val downloaded = File(stagingDirectory, "catalog-read-" + UUID.randomUUID() + ".tmp")
-                try {
-                    val actualSize = client.downloadEncryptedDocument(channelId, document.messageId, downloaded)
-                    check(actualSize == document.sizeBytes && downloaded.length() == document.sizeBytes) {
-                        "Downloaded Telegram Cloud catalogue failed its remote size check."
-                    }
-                    val encrypted = downloaded.readBytes()
+            suspend fun recover(documentsToRead: List<TelegramRemoteDocument>) =
+                recoverFirstReadableCloudSnapshot(documentsToRead.sortedByDescending { it.messageId }) { document ->
+                    val downloaded = File(stagingDirectory, "catalog-read-" + UUID.randomUUID() + ".tmp")
                     try {
-                        codec.decode(encrypted, password.copyOf())
+                        val actualSize = client.downloadEncryptedDocument(channelId, document.messageId, downloaded)
+                        check(actualSize == document.sizeBytes && downloaded.length() == document.sizeBytes) {
+                            "Downloaded Telegram Cloud catalogue failed its remote size check."
+                        }
+                        val encrypted = downloaded.readBytes()
+                        try {
+                            codec.decode(encrypted, password.copyOf())
+                        } finally {
+                            encrypted.fill(0)
+                        }
                     } finally {
-                        encrypted.fill(0)
+                        downloaded.delete()
                     }
-                } finally {
-                    downloaded.delete()
                 }
+            var recovered = recover(documents)
+            if (recovered.value == null && documents.isNotEmpty()) {
+                val olderHistory = client.findPrivateCloudCatalogDocuments(
+                    channelId,
+                    includeOlderSnapshots = true
+                )
+                recovered = recover(olderHistory)
             }
             if (recovered.value != null) {
                 return TelegramCloudCatalogLoadResult(

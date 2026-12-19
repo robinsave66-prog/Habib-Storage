@@ -114,6 +114,7 @@ internal fun TelegramCloudUploadScreen(
     var accounts by remember { mutableStateOf(accountRepository.getAccounts()) }
     var selectedAccountIds by remember { mutableStateOf(emptySet<String>()) }
     var selectedFiles by remember { mutableStateOf(emptyList<TelegramUploadSelection>()) }
+    var folderPath by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordConfirmation by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
@@ -365,6 +366,21 @@ internal fun TelegramCloudUploadScreen(
                     }
                 }
             }
+
+            OutlinedTextField(
+                value = folderPath,
+                onValueChange = { folderPath = it },
+                enabled = !uploading,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Cloud folder (optional)") },
+                placeholder = { Text("e.g. Photos/2026 or Work/Documents") }
+            )
+            Text(
+                "Choose where uploaded files appear in Cloud Gallery. Leave empty for the root folder; a new folder path is created automatically.",
+                color = UploadMuted,
+                fontSize = 11.sp
+            )
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             Text("Cloud Storage Password", color = UploadInk, fontWeight = FontWeight.Bold)
@@ -732,6 +748,7 @@ internal fun TelegramCloudUploadScreen(
                                         selectedAccountIds = destinations,
                                         password = credential.toCharArray(),
                                         premiumAccountIds = premiumAccountIds,
+                                        folderPath = folderPath,
                                         onProgress = { update ->
                                             scope.launch(Dispatchers.Main) { progress = update }
                                         }
