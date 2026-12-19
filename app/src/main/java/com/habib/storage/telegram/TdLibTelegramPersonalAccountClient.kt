@@ -29,6 +29,21 @@ private const val MAX_CLOUD_DISCOVERY_CHAT_PAGES = 50
 private const val MAX_CLOUD_DISCOVERY_CHATS = 2_000
 private const val MAX_CLOUD_DISCOVERY_CHANNELS = 200
 
+internal class TdlibParametersSubmissionGate {
+    private var submitted = false
+    private var inFlight = false
+
+    @Synchronized fun begin(): Boolean {
+        if (submitted || inFlight) return false
+        inFlight = true
+        return true
+    }
+
+    @Synchronized fun complete() { inFlight = false; submitted = true }
+    @Synchronized fun fail() { inFlight = false }
+    @Synchronized fun reset() { submitted = false; inFlight = false }
+}
+
 internal fun isTelegramMessageAlreadyMissing(description: String): Boolean {
     val normalized = description.lowercase(Locale.ROOT)
     return "(404)" in normalized ||
@@ -74,8 +89,7 @@ class TdLibTelegramPersonalAccountClient(
     @Volatile
     private var sessionLocation: TelegramSessionLocation? = null
 
-    @Volatile
-    private var parametersSubmitted = false
+    private val parametersSubmissionGate = TdlibParametersSubmissionGate()
 
     @Volatile
     private var termsOfServiceRequired = false
@@ -114,7 +128,7 @@ class TdLibTelegramPersonalAccountClient(
             require(location.accountId.isNotBlank())
             apiCredentials = credentials
             sessionLocation = location
-            parametersSubmitted = false
+            parametersSubmissionGate.reset()
             termsOfServiceRequired = false
             lastAuthorizationState = null
             uploadMessageIdMappings.clear()
@@ -366,20 +380,22 @@ class TdLibTelegramPersonalAccountClient(
 
     @Synchronized
     private fun submitTdlibParametersIfNeeded() {
-        if (parametersSubmitted) return
-        val active = tdClient ?: return
-        val credentials = apiCredentials ?: return
-        val location = sessionLocation ?: return
-        parametersSubmitted = true
-
-        val root = appContext.filesDir.canonicalFile
-        val databaseDirectory = safeSessionDirectory(root, location.databaseDirectoryName)
-        val filesDirectory = safeSessionDirectory(root, location.filesDirectoryName)
-        val databaseKey = databaseKeys.getOrCreateKey(location.accountId)
-        require(databaseKey.isNotEmpty()) { "A secure Telegram database key is required." }
-
-        val tdlibDatabaseKey = databaseKey.copyOf()
+        if (!parametersSubmissionGate.begin()) return
+        val active = tdClient
+        val credentials = apiCredentials
+        val location = sessionLocation
+        var databaseKey: ByteArray? = null
+        var tdlibDatabaseKey: ByteArray? = null
         try {
+            check(active != null && credentials != null && location != null) {
+                "Telegram session initialization is incomplete. Retry the connection."
+            }
+            val root = appContext.filesDir.canonicalFile
+            val databaseDirectory = safeSessionDirectory(root, location.databaseDirectoryName)
+            val filesDirectory = safeSessionDirectory(root, location.filesDirectoryName)
+            databaseKey = databaseKeys.getOrCreateKey(location.accountId)
+            require(databaseKey.isNotEmpty()) { "A secure Telegram database key is required." }
+            tdlibDatabaseKey = databaseKey.copyOf()
             val parameters = TdApi.SetTdlibParameters().apply {
                 useTestDc = false
                 this.databaseDirectory = databaseDirectory.absolutePath
@@ -399,13 +415,23 @@ class TdLibTelegramPersonalAccountClient(
             }
             active.send(parameters, Client.ResultHandler { result ->
                 tdlibDatabaseKey.fill(0)
-                if (result is TdApi.Error) publishFailure(errorDescription(result))
+                if (tdClient !== active) return@ResultHandler
+                if (result is TdApi.Error) {
+                    parametersSubmissionGate.fail()
+                    publishFailure(errorDescription(result))
+                } else {
+                    parametersSubmissionGate.complete()
+                }
             })
         } catch (error: Exception) {
-            tdlibDatabaseKey.fill(0)
-            throw error
+            tdlibDatabaseKey?.fill(0)
+            parametersSubmissionGate.fail()
+            publishFailure(
+                "Could not initialize Telegram connection parameters: " +
+                    (error.message ?: error.javaClass.simpleName).take(200)
+            )
         } finally {
-            databaseKey.fill(0)
+            databaseKey?.fill(0)
         }
     }
 
