@@ -813,6 +813,9 @@ private fun FoldersScreen(
     onUploadSelected: ((List<Uri>) -> Unit)? = null
 ) {
     var showManualFolders by remember { mutableStateOf(false) }
+    BackHandler(enabled = showManualFolders) {
+        showManualFolders = false
+    }
     if (showManualFolders) {
         Column(Modifier.fillMaxSize()) {
             Row(
@@ -841,8 +844,12 @@ private fun ManualFoldersScreen() {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("device_folder_browser", android.content.Context.MODE_PRIVATE) }
     var treeUri by remember { mutableStateOf(preferences.getString("tree_uri", null)?.let(Uri::parse)) }
-    var currentDocumentId by remember(treeUri) {
-        mutableStateOf(treeUri?.let { runCatching { android.provider.DocumentsContract.getTreeDocumentId(it) }.getOrNull() })
+    val rootDocumentId = remember(treeUri) {
+        treeUri?.let { runCatching { android.provider.DocumentsContract.getTreeDocumentId(it) }.getOrNull() }
+    }
+    var currentDocumentId by remember(treeUri) { mutableStateOf(rootDocumentId) }
+    var documentHistory by remember(treeUri) {
+        mutableStateOf(rootDocumentId?.let { listOf(it) }.orEmpty())
     }
     var entries by remember { mutableStateOf<List<DeviceDocumentEntry>>(emptyList()) }
     var folderSearch by remember { mutableStateOf("") }
@@ -863,7 +870,10 @@ private fun ManualFoldersScreen() {
             }
             treeUri = uri
             preferences.edit().putString("tree_uri", uri.toString()).apply()
-            currentDocumentId = runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+            val selectedRoot = runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+            currentDocumentId = selectedRoot
+            documentHistory = selectedRoot?.let { listOf(it) }.orEmpty()
+            folderSearch = ""
             errorMessage = null
         }
     }
@@ -904,6 +914,17 @@ private fun ManualFoldersScreen() {
         } else emptyList()
     }
 
+    BackHandler(
+        enabled = folderSearch.isNotBlank() || documentHistory.size > 1
+    ) {
+        if (folderSearch.isNotBlank()) {
+            folderSearch = ""
+        } else if (documentHistory.size > 1) {
+            documentHistory = documentHistory.dropLast(1)
+            currentDocumentId = documentHistory.lastOrNull()
+        }
+    }
+
     val visibleEntries = entries.filter { it.name.contains(folderSearch.trim(), ignoreCase = true) }
         .sortedWith(
             compareByDescending<DeviceDocumentEntry> { it.isDirectory }
@@ -930,10 +951,15 @@ private fun ManualFoldersScreen() {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
                     val root = runCatching { android.provider.DocumentsContract.getTreeDocumentId(treeUri!!) }.getOrNull()
-                    if (currentDocumentId != root) currentDocumentId = root
-                    else {
+                    if (currentDocumentId != root) {
+                        currentDocumentId = root
+                        documentHistory = root?.let { listOf(it) }.orEmpty()
+                        folderSearch = ""
+                    } else {
                         treeUri = null
                         currentDocumentId = null
+                        documentHistory = emptyList()
+                        folderSearch = ""
                         preferences.edit().remove("tree_uri").apply()
                     }
                 }) { Text("Root / Change folder") }
@@ -977,6 +1003,8 @@ private fun ManualFoldersScreen() {
                             Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
                                 if (entry.isDirectory) {
                                     currentDocumentId = entry.documentId
+                                    documentHistory = documentHistory + entry.documentId
+                                    folderSearch = ""
                                     errorMessage = null
                                 } else {
                                     previewEntry = entry
