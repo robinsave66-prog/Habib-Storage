@@ -466,6 +466,44 @@ class EncryptedVaultCatalogStore(
         }
     }
 
+    /**
+     * Applies a catalogue mutation to the latest committed state while holding
+     * the cross-process lock for the complete read-modify-write transaction.
+     */
+    fun update(passphrase: CharArray, mutation: (VaultCatalog) -> VaultCatalog): VaultCatalog {
+        var decoded: ByteArray? = null
+        var plaintext: ByteArray? = null
+        try {
+            return withCatalogLock(createParent = true) {
+                val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
+                val current = if (encryptedInput != null) {
+                    val output = WipingByteArrayOutputStream()
+                    val decryptPassphrase = passphrase.copyOf()
+                    try {
+                        encryptedInput.use { input -> crypto.decrypt(input, output, decryptPassphrase) }
+                        decoded = output.copyBytes()
+                        VaultCatalogCodec.decode(requireNotNull(decoded))
+                    } finally {
+                        decryptPassphrase.fill(0.toChar())
+                        output.wipe()
+                    }
+                } else {
+                    VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
+                }
+                val updated = mutation(current)
+                plaintext = VaultCatalogCodec.encode(updated)
+                storage.writeAtomically { output ->
+                    crypto.encrypt(ByteArrayInputStream(requireNotNull(plaintext)), output, passphrase)
+                }
+                updated
+            }
+        } finally {
+            decoded?.fill(0)
+            plaintext?.fill(0)
+            passphrase.fill(0.toChar())
+        }
+    }
+
     fun save(catalog: VaultCatalog, passphrase: CharArray) {
         var plaintext: ByteArray? = null
         try {

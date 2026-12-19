@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.documentfile.provider.DocumentFile
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.sync.Semaphore
@@ -163,6 +164,27 @@ fun VaultScreen() {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    val phoneExportFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            val permission = runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+            if (permission.isFailure) {
+                error = permission.exceptionOrNull()?.message
+                    ?: "Android could not keep permission for the selected phone folder."
+            } else {
+                val displayName = DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder"
+                runCatching {
+                    downloadLocationRepository.saveLocation(uri, displayName)
+                    savedDownloadLocation = downloadLocationRepository.getLocation()
+                    message = "Phone save location set to $displayName."
+                }.onFailure { failure ->
+                    error = failure.message ?: "Could not save the selected phone folder."
+                }
+            }
+        }
+    }
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showVaultGalleryPicker by remember { mutableStateOf(false) }
     var pendingSourceDeleteUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
@@ -288,9 +310,8 @@ fun VaultScreen() {
     fun runGalleryMove(file: VaultCatalogFile) {
         val exportCredential = sessionPassphrase?.copyOf()
         val catalogCredential = sessionPassphrase?.copyOf()
-        val currentCatalog = catalog
         val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
-        if (exportCredential == null || catalogCredential == null || currentCatalog == null) {
+        if (exportCredential == null || catalogCredential == null) {
             exportCredential?.fill('\u0000')
             catalogCredential?.fill('\u0000')
             error = "Unlock the Vault before moving media to Gallery."
@@ -305,9 +326,12 @@ fun VaultScreen() {
                 val result = withContext(Dispatchers.IO) {
                     try {
                         factory.copyToGallery(file, exportCredential, activeKind)
-                        val updated = VaultCatalogMutations.removeLocalEntry(currentCatalog, file.fileId)
-                        val orphanedObjects = VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterActiveRemoval(currentCatalog, file.fileId)
-                        factory.saveCatalog(updated, catalogCredential, activeKind)
+                        var orphanedObjects: Set<String> = emptySet()
+                        val updated = factory.updateCatalog(catalogCredential, activeKind) { latest ->
+                            orphanedObjects = VaultCatalogMutations
+                                .orphanedLocalEncryptedObjectIdsAfterActiveRemoval(latest, file.fileId)
+                            VaultCatalogMutations.removeLocalEntry(latest, file.fileId)
+                        }
                         val cleanupFailed = orphanedObjects.any { objectId ->
                             runCatching { factory.deleteLocalEncryptedObject(objectId, activeKind) }.isFailure
                         }
@@ -861,11 +885,15 @@ fun VaultScreen() {
         picker.launch(mimeTypes)
     }
 
-    fun persistCatalog(updated: VaultCatalog, successMessage: String, afterSave: (() -> Unit)? = null) {
+    fun persistCatalog(
+        successMessage: String,
+        mutation: (VaultCatalog) -> VaultCatalog,
+        afterSave: (() -> Unit)? = null
+    ) {
         val credential = sessionPassphrase?.copyOf()
         if (credential == null) { error = "Unlock the Vault before changing files."; return }
-        // Capture the active namespace before launching asynchronous work. The user
-        // can switch/lock Vault sessions while this save is queued or running.
+        // The mutation is applied to the latest committed catalogue while the
+        // storage lock is held; never persist a stale Compose snapshot.
         val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
         busy = true
         error = null
@@ -875,13 +903,13 @@ fun VaultScreen() {
                     runCatching {
                         val saveCredential = credential.copyOf()
                         try {
-                            factory.saveCatalog(updated, saveCredential, activeKind)
+                            factory.updateCatalog(saveCredential, activeKind, mutation)
                         } finally {
                             saveCredential.fill('\u0000')
                         }
                     }
                 }
-                result.onSuccess { catalog = updated; message = successMessage; afterSave?.invoke() }
+                result.onSuccess { latest -> catalog = latest; message = successMessage; afterSave?.invoke() }
                     .onFailure { error = it.message ?: "Unable to save Vault changes." }
             } finally {
                 credential.fill('\u0000')
@@ -898,8 +926,10 @@ fun VaultScreen() {
             error = failure.message ?: "Could not prepare Recycle Bin cleanup."
             return
         }
-        val updated = current.copy(recycleBin = current.recycleBin.filterNot { it.file.fileId in fileIds })
-        persistCatalog(updated, successMessage) {
+        persistCatalog(
+            successMessage,
+            mutation = { latest -> latest.copy(recycleBin = latest.recycleBin.filterNot { it.file.fileId in fileIds }) }
+        ) {
             scope.launch {
                 val cleanup = withContext(Dispatchers.IO) {
                     objectIds.mapNotNull { objectId ->
@@ -1176,7 +1206,12 @@ fun VaultScreen() {
             try {
                 if (saveOutsideVault) {
                     withContext(Dispatchers.IO) {
-                        factory.exportFileFromTelegram(target.fileId, downloadCredential, destination!!.treeUri)
+                        factory.exportFileToPhone(
+                            target,
+                            downloadCredential,
+                            destination!!.treeUri,
+                            sessionVaultKind ?: VaultKind.ORIGINAL
+                        )
                     }
                     message = "File saved to ${destination!!.displayName}. The Telegram copy was not changed."
                 } else {
@@ -1205,14 +1240,16 @@ fun VaultScreen() {
         val downloadFile = fileToDownload!!
         AlertDialog(
             onDismissRequest = { if (!busy) fileToDownload = null },
-            title = { Text("Download Telegram File") },
+            title = { Text("Save Vault File to Phone") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Choose where to save this verified Telegram file.", color = VaultInk, fontSize = 13.sp)
-                    Text("Download to Vault keeps an encrypted copy inside Private Vault.", color = VaultMuted, fontSize = 12.sp)
+                    Text("Save an unencrypted copy of this Vault file to a folder on your phone.", color = VaultInk, fontSize = 13.sp)
+                    if (downloadFile.localEncryptedObjectId.isNullOrBlank()) {
+                        Text("Download to Vault keeps an encrypted copy inside Private Vault.", color = VaultMuted, fontSize = 12.sp)
+                    }
                     Text(
                         savedDownloadLocation?.let { "Phone folder: ${it.displayName}" }
-                            ?: "To save outside the Vault, first choose a folder in Cloud Download Location.",
+                            ?: "Choose a phone folder to continue. The encrypted Vault original will remain unchanged.",
                         color = VaultMuted,
                         fontSize = 12.sp
                     )
@@ -1220,16 +1257,24 @@ fun VaultScreen() {
             },
             confirmButton = {
                 Column(Modifier.fillMaxWidth()) {
+                    if (downloadFile.localEncryptedObjectId.isNullOrBlank()) {
+                        TextButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy,
+                            onClick = { performTelegramDownload(downloadFile, saveOutsideVault = false) }
+                        ) { Text("Download to Vault") }
+                    }
                     TextButton(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !busy,
-                        onClick = { performTelegramDownload(downloadFile, saveOutsideVault = false) }
-                    ) { Text("Download to Vault") }
-                    TextButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy && savedDownloadLocation != null,
-                        onClick = { performTelegramDownload(downloadFile, saveOutsideVault = true) }
-                    ) { Text("Save to Phone") }
+                        onClick = {
+                            if (savedDownloadLocation == null) {
+                                phoneExportFolderPicker.launch(null)
+                            } else {
+                                performTelegramDownload(downloadFile, saveOutsideVault = true)
+                            }
+                        }
+                    ) { Text(if (savedDownloadLocation == null) "Choose Folder" else "Save to Phone") }
                 }
             },
             dismissButton = {
@@ -1830,8 +1875,12 @@ fun VaultScreen() {
                                             enabled = !busy,
                                             onClick = {
                                                 try {
-                                                    val updated = VaultCatalogMutations.restoreFromRecycleBin(catalog!!, entry.file.fileId)
-                                                    persistCatalog(updated, "File restored to its original folder.")
+                                                    persistCatalog(
+                                                        "File restored to its original folder.",
+                                                        mutation = { latest ->
+                                                            VaultCatalogMutations.restoreFromRecycleBin(latest, entry.file.fileId)
+                                                        }
+                                                    )
                                                 } catch (failure: Exception) {
                                                     error = failure.message ?: "Could not restore this file."
                                                 }
@@ -2011,9 +2060,8 @@ fun VaultScreen() {
                             vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL,
                             cachedThumbnail = thumbnailCache[file.fileId],
                             actionsEnabled = !busy,
-                            canDownload = sessionVaultKind == VaultKind.ORIGINAL &&
-                                file.localEncryptedObjectId.isNullOrBlank() &&
-                                file.destinations.any { copy ->
+                            canDownload = !file.localEncryptedObjectId.isNullOrBlank() ||
+                                (sessionVaultKind == VaultKind.ORIGINAL && file.destinations.any { copy ->
                                     copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
                                         !copy.remoteObjectId.isNullOrBlank() &&
                                         connectedCloudAccounts.any { account ->
@@ -2021,7 +2069,7 @@ fun VaultScreen() {
                                                 account.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM &&
                                                 account.enabled
                                         }
-                                },
+                                }),
                             onThumbnailReady = { thumbnail ->
                                 if (thumbnailCache.containsKey(file.fileId)) factory.releasePreviewFile(thumbnail)
                                 else thumbnailCache[file.fileId] = thumbnail
@@ -2088,8 +2136,10 @@ fun VaultScreen() {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                 } },                confirmButton = { TextButton(enabled = newFolderName.isNotBlank() && !busy, onClick = {
                     try {
-                        val updated = VaultCatalogMutations.createFolder(catalog!!, currentFolder, newFolderName)
-                        persistCatalog(updated, "Folder created.")
+                        persistCatalog(
+                            "Folder created.",
+                            mutation = { latest -> VaultCatalogMutations.createFolder(latest, currentFolder, newFolderName) }
+                        )
                         showCreateFolderDialog = false; newFolderName = ""
                     } catch (failure: Exception) { error = failure.message ?: "Could not create folder." }
                 }) { Text("Create") } },
@@ -2107,10 +2157,17 @@ fun VaultScreen() {
                         TextButton(onClick = {
                             try {
                                 val selected = selectedFileForAction!!
-                                val updated = if (folderAction == "Move")
-                                    VaultCatalogMutations.moveFile(catalog!!, selected.fileId, destination)
-                                else VaultCatalogMutations.copyFile(catalog!!, selected.fileId, destination)
-                                persistCatalog(updated, if (folderAction == "Move") "File moved." else "File copied inside Vault.")
+                                val action = folderAction
+                                persistCatalog(
+                                    if (action == "Move") "File moved." else "File copied inside Vault.",
+                                    mutation = { latest ->
+                                        if (action == "Move") {
+                                            VaultCatalogMutations.moveFile(latest, selected.fileId, destination)
+                                        } else {
+                                            VaultCatalogMutations.copyFile(latest, selected.fileId, destination)
+                                        }
+                                    }
+                                )
                                 showDestinationDialog = false; selectedFileForAction = null
                             } catch (failure: Exception) { error = failure.message ?: "File operation failed." }
                         }, modifier = Modifier.fillMaxWidth()) { Text(destination) }
@@ -2147,10 +2204,14 @@ fun VaultScreen() {
                 } },
                 confirmButton = { TextButton(enabled = !busy, onClick = {
                     try {
-                        val updated = VaultCatalogMutations.moveToRecycleBin(
-                            catalog!!, selected.fileId, System.currentTimeMillis()
-                        )
-                        persistCatalog(updated, "File moved to Recycle Bin.") {
+                        persistCatalog(
+                            "File moved to Recycle Bin.",
+                            mutation = { latest ->
+                                VaultCatalogMutations.moveToRecycleBin(
+                                    latest, selected.fileId, System.currentTimeMillis()
+                                )
+                            }
+                        ) {
                             thumbnailCache.remove(selected.fileId)?.let(factory::releasePreviewFile)
                         }
                         fileToDelete = null
@@ -2237,8 +2298,10 @@ fun VaultScreen() {
                 },
                 confirmButton = { TextButton(enabled = !busy && renamedFileName.trim().isNotEmpty(), onClick = {
                     try {
-                        val updated = VaultCatalogMutations.renameFile(catalog!!, selected.fileId, renamedFileName)
-                        persistCatalog(updated, "File renamed.")
+                        persistCatalog(
+                            "File renamed.",
+                            mutation = { latest -> VaultCatalogMutations.renameFile(latest, selected.fileId, renamedFileName) }
+                        )
                         fileToRename = null
                         renamedFileName = ""
                     } catch (failure: Exception) { error = failure.message ?: "Could not rename file." }
@@ -2268,8 +2331,10 @@ fun VaultScreen() {
                     enabled = !busy && renamedFolderName.trim().isNotEmpty(),
                     onClick = {
                         try {
-                            val updated = VaultCatalogMutations.renameFolder(catalog!!, selected, renamedFolderName)
-                            persistCatalog(updated, "Folder renamed.")
+                            persistCatalog(
+                                "Folder renamed.",
+                                mutation = { latest -> VaultCatalogMutations.renameFolder(latest, selected, renamedFolderName) }
+                            )
                             folderToRename = null
                             renamedFolderName = ""
                         } catch (failure: Exception) {
@@ -2294,8 +2359,10 @@ fun VaultScreen() {
                 } },
                 confirmButton = { TextButton(enabled = !busy, onClick = {
                     try {
-                        val updated = VaultCatalogMutations.deleteFolder(catalog!!, selected, true)
-                        persistCatalog(updated, "Empty folder tree deleted.")
+                        persistCatalog(
+                            "Empty folder tree deleted.",
+                            mutation = { latest -> VaultCatalogMutations.deleteFolder(latest, selected, true) }
+                        )
                     } catch (failure: Exception) {
                         error = failure.message ?: "Could not delete folder."
                     }
@@ -2551,7 +2618,7 @@ private fun VaultFileRow(
                         }
                         if (canDownload) {
                             DropdownMenuItem(
-                                text = { Text("Download") },
+                                text = { Text("Save to Phone") },
                                 onClick = { showFileActionsMenu = false; onDownload() },
                                 enabled = actionsEnabled
                             )

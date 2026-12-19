@@ -1,5 +1,40 @@
 package com.habib.storage.vault
 
+/**
+ * MIME type policy for explicit Save to Phone exports. Unlike Gallery routing,
+ * this accepts documents, archives, APKs and unknown binary file types.
+ */
+object VaultPhoneExportPolicy {
+    private val documentMimeTypes = mapOf(
+        "pdf" to "application/pdf",
+        "txt" to "text/plain",
+        "md" to "text/markdown",
+        "rtf" to "application/rtf",
+        "csv" to "text/csv",
+        "json" to "application/json",
+        "xml" to "application/xml",
+        "html" to "text/html",
+        "htm" to "text/html",
+        "doc" to "application/msword",
+        "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" to "application/vnd.ms-excel",
+        "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" to "application/vnd.ms-powerpoint",
+        "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "zip" to "application/zip",
+        "apk" to "application/vnd.android.package-archive"
+    )
+
+    fun resolveMimeType(declaredMimeType: String?, displayName: String): String {
+        val declared = declaredMimeType?.substringBefore(';')?.trim()?.lowercase()
+        if (!declared.isNullOrBlank() && declared != "application/octet-stream") return declared
+        val extension = displayName.substringAfterLast('.', "").lowercase()
+        return documentMimeTypes[extension]
+            ?: VaultGalleryExportPolicy.resolveMimeType(null, displayName)
+            ?: "application/octet-stream"
+    }
+}
+
 /** Safe routing policy for exporting media out of an unlocked Local Vault. */
 enum class VaultGalleryMediaKind(val publicDirectory: String) {
     IMAGE("Pictures"),

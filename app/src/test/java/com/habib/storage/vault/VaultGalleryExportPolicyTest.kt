@@ -26,6 +26,16 @@ class VaultGalleryExportPolicyTest {
     }
 
     @Test
+    fun resolvesDocumentsAndGenericFilesForSaveToPhone() {
+        assertEquals("application/pdf", VaultPhoneExportPolicy.resolveMimeType("application/octet-stream", "report.pdf"))
+        assertEquals("text/plain", VaultPhoneExportPolicy.resolveMimeType(null, "notes.txt"))
+        assertEquals("application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            VaultPhoneExportPolicy.resolveMimeType(null, "letter.docx"))
+        assertEquals("application/zip", VaultPhoneExportPolicy.resolveMimeType(null, "archive.zip"))
+        assertEquals("application/octet-stream", VaultPhoneExportPolicy.resolveMimeType(null, "unknown.blob"))
+    }
+
+    @Test
     fun stripsPathAndControlCharactersFromExportedDisplayName() {
         assertEquals("photo.jpg", VaultGalleryExportPolicy.safeDisplayName("../private/photo.jpg"))
         assertEquals("track.mp3", VaultGalleryExportPolicy.safeDisplayName("C:\\private\\track.mp3"))

@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultFileCrypto
+import com.habib.storage.vault.VaultDestinationCopy
+import com.habib.storage.vault.VaultKind
+import com.habib.storage.vault.VaultRemoteCopyStatus
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -51,6 +54,40 @@ class AndroidVaultImportServiceFactoryTest {
         assertEquals("private-photo.jpg", saved.encryptedName)
         assertEquals("image/jpeg", saved.encryptedMimeType)
         assertEquals(25L, saved.originalSizeBytes)
+    }
+
+    @Test
+    fun localVaultRenameSucceedsAndPersistsWhenTelegramAccountIsOffline() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val factory = AndroidVaultImportServiceFactory(context)
+        factory.create().import(
+            source = ByteArrayInputStream("offline rename fixture".toByteArray()),
+            displayName = "before.pdf",
+            mimeType = "application/pdf",
+            vaultPassphrase = "correct horse battery".toCharArray()
+        )
+
+        val remoteCopy = VaultDestinationCopy(
+            accountId = "offline-telegram-account",
+            remoteObjectId = "123:456",
+            status = VaultRemoteCopyStatus.VERIFIED,
+            uploadedBytes = 64L,
+            actualRemoteSizeBytes = 64L,
+            lastVerifiedAtEpochMillis = 1L
+        )
+        val updated = factory.updateCatalog(
+            "correct horse battery".toCharArray(),
+            VaultKind.ORIGINAL
+        ) { latest ->
+            latest.copy(files = latest.files.map { file ->
+                file.copy(encryptedName = "renamed.pdf", destinations = listOf(remoteCopy))
+            })
+        }
+
+        assertEquals("renamed.pdf", updated.files.single().encryptedName)
+        val reopened = factory.verifyOriginalVaultPassword("correct horse battery".toCharArray())
+        assertEquals("renamed.pdf", reopened.files.single().encryptedName)
+        assertEquals("offline-telegram-account", reopened.files.single().destinations.single().accountId)
     }
 
     @Test
