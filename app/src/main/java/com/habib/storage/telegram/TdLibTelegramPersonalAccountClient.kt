@@ -336,6 +336,14 @@ class TdLibTelegramPersonalAccountClient(
         active.send(TdApi.Close(), null)
     }
 
+    /** Requests local TDLib shutdown and waits briefly before account files are removed. */
+    suspend fun closeAndWait(timeoutMillis: Long = 10_000L) {
+        close()
+        withTimeout(timeoutMillis) {
+            while (tdClient != null) delay(100L)
+        }
+    }
+
     private fun handleAuthorizationUpdate(state: TdApi.AuthorizationState) {
         if (state is TdApi.AuthorizationStateWaitRegistration) {
             termsOfServiceRequired = state.termsOfService != null
@@ -776,6 +784,26 @@ class TdLibTelegramPersonalAccountClient(
                 File(markerDirectory, markerName).delete()
             }
         }
+    }
+
+    /** Returns the opaque filename for a previously recorded encrypted Vault message after size validation. */
+    suspend fun findEncryptedDocumentFileName(
+        channelId: Long,
+        messageId: Long,
+        expectedSizeBytes: Long
+    ): String? {
+        if (channelId == 0L || messageId <= 0L || expectedSizeBytes <= 0L) return null
+        val message = try {
+            sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
+        } catch (failure: Exception) {
+            if (isTelegramMessageNotFound(failure)) return null
+            throw failure
+        } ?: return null
+        val document = (message.content as? TdApi.MessageDocument)?.document ?: return null
+        if (document.document.size != expectedSizeBytes) return null
+        val name = document.fileName
+        if (!name.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$"))) return null
+        return name
     }
 
     /**

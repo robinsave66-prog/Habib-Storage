@@ -68,6 +68,14 @@ fun interface VaultUploadProvider {
         file: VaultCatalogFile,
         encryptedBytes: InputStream
     ): VaultDestinationCopy
+
+    /** Retry hook: providers may resume a previously recorded remote object instead of creating a copy. */
+    fun uploadAndVerify(
+        account: CloudAccount,
+        file: VaultCatalogFile,
+        encryptedBytes: InputStream,
+        previousRemoteObjectId: String?
+    ): VaultDestinationCopy = uploadAndVerify(account, file, encryptedBytes)
 }
 
 fun interface VaultUploadProviderResolver {
@@ -156,6 +164,10 @@ class VaultUploadOperationCoordinator(
             }.forEach { verified += it.accountId }
 
             tasks.forEach { task ->
+                val previousCopy = selectedFile.destinations.firstOrNull {
+                    it.accountId == task.destinationAccountId &&
+                        it.accountGeneration == (destinationGenerations[task.destinationAccountId] ?: 0L)
+                }
                 val account = accountById[task.destinationAccountId]
                 if (account == null || !account.enabled ||
                     account.connectionState != CloudConnectionState.CONNECTED) {
@@ -164,7 +176,7 @@ class VaultUploadOperationCoordinator(
                         fileId, task.destinationAccountId,
                         VaultDestinationCopy(
                             accountId = task.destinationAccountId,
-                            remoteObjectId = null,
+                            remoteObjectId = previousCopy?.remoteObjectId,
                             status = VaultRemoteCopyStatus.FAILED,
                             lastErrorCode = "DESTINATION_NOT_CONNECTED",
                             accountGeneration = destinationGenerations[task.destinationAccountId] ?: 0L
@@ -180,7 +192,7 @@ class VaultUploadOperationCoordinator(
                         fileId, account.id,
                         VaultDestinationCopy(
                             accountId = account.id,
-                            remoteObjectId = null,
+                            remoteObjectId = previousCopy?.remoteObjectId,
                             status = VaultRemoteCopyStatus.FAILED,
                             lastErrorCode = "PROVIDER_NOT_IMPLEMENTED",
                             accountGeneration = account.vaultBackupGeneration
@@ -194,7 +206,7 @@ class VaultUploadOperationCoordinator(
                     fileId, account.id,
                     VaultDestinationCopy(
                         accountId = account.id,
-                        remoteObjectId = null,
+                        remoteObjectId = previousCopy?.remoteObjectId,
                         status = VaultRemoteCopyStatus.UPLOADING,
                         accountGeneration = account.vaultBackupGeneration
                     ),
@@ -207,7 +219,7 @@ class VaultUploadOperationCoordinator(
                     val localId = currentFile.localEncryptedObjectId
                         ?: throw IllegalStateException("Local encrypted original is unavailable.")
                     val receipt = stagedFiles.openEncrypted(localId).use { input ->
-                        provider.uploadAndVerify(account, currentFile, input)
+                        provider.uploadAndVerify(account, currentFile, input, previousCopy?.remoteObjectId)
                     }
                     require(receipt.accountId == account.id) { "Provider returned a receipt for another account." }
                     require(receipt.status == VaultRemoteCopyStatus.VERIFIED) {
@@ -228,7 +240,7 @@ class VaultUploadOperationCoordinator(
                         fileId, account.id,
                         VaultDestinationCopy(
                             accountId = account.id,
-                            remoteObjectId = null,
+                            remoteObjectId = previousCopy?.remoteObjectId,
                             status = VaultRemoteCopyStatus.FAILED,
                             lastErrorCode = error.javaClass.simpleName.take(80),
                             accountGeneration = account.vaultBackupGeneration

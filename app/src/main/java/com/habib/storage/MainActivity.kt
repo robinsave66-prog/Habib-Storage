@@ -1487,9 +1487,14 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                                 accountActionError = null
                                 scope.launch {
                                     try {
+                                        var cleanupWarning: String? = null
                                         if (accountToDelete.provider == CloudProvider.TELEGRAM) {
-                                            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                TelegramAccountDataCleaner(context).deleteAccount(accountToDelete.id)
+                                            try {
+                                                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                    TelegramAccountDataCleaner(context).deleteAccount(accountToDelete.id)
+                                                }
+                                            } catch (cleanupFailure: Exception) {
+                                                cleanupWarning = cleanupFailure.message
                                             }
                                         }
                                         check(repository.removeAccount(accountToDelete.id)) {
@@ -1497,6 +1502,9 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                                         }
                                         accounts = repository.getAccounts()
                                         pendingDeleteAccount = null
+                                        if (cleanupWarning != null) {
+                                            accountActionError = "Account removed, but some local cleanup needs attention: $cleanupWarning"
+                                        }
                                     } catch (failure: Exception) {
                                         accountActionError = failure.message ?: "Could not completely delete this account."
                                     } finally {

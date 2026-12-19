@@ -230,7 +230,12 @@ class TelegramCloudFileUploadService(context: Context) {
 
                     // TDLib consumes/renames its input file. Give each destination its own
                     // disposable copy so mirrored uploads remain independent.
-                    val accountStagingFile = File(stagingDirectory, opaqueName)
+                    val jobId = UUID.randomUUID().toString()
+                    val jobStagingDirectory = File(stagingDirectory, "job-$jobId")
+                    check(jobStagingDirectory.mkdirs() || jobStagingDirectory.isDirectory) {
+                        "Could not create isolated encrypted staging for this Telegram upload job."
+                    }
+                    val accountStagingFile = File(jobStagingDirectory, opaqueName)
                     destinationCopy = accountStagingFile
                     if (accountStagingFile.exists()) {
                         check(accountStagingFile.isFile && accountStagingFile.length() == encryptedSource!!.length()) {
@@ -248,6 +253,7 @@ class TelegramCloudFileUploadService(context: Context) {
                         "The encrypted destination copy is incomplete."
                     }
                     val jobIdentity = TelegramCloudUploadJob(
+                        jobId = jobId,
                         accountId = account.id,
                         channelId = channelId,
                         opaqueFileName = opaqueName,
@@ -343,6 +349,9 @@ class TelegramCloudFileUploadService(context: Context) {
                     check(destinationCopy!!.delete() || !destinationCopy!!.exists()) {
                         "The verified encrypted staging copy could not be cleaned up."
                     }
+                    check(destinationCopy!!.parentFile?.delete() != false) {
+                        "The isolated encrypted staging directory could not be cleaned up."
+                    }
                     queuedJob?.let { job ->
                         uploadQueue.release(job.jobId, leaseOwner)
                         uploadQueue.remove(job.jobId)
@@ -365,6 +374,10 @@ class TelegramCloudFileUploadService(context: Context) {
                     }
                     throw cancelled
                 } catch (error: Exception) {
+                    if (queuedJob == null) {
+                        destinationCopy?.delete()
+                        destinationCopy?.parentFile?.delete()
+                    }
                     queuedJob?.let { job ->
                         uploadQueue.save(job.copy(
                             state = TelegramCloudUploadJobState.FAILED,
@@ -529,11 +542,18 @@ class TelegramCloudFileUploadService(context: Context) {
             catalogStore.appendEntry(client, job.channelId, account.id, entry, password.copyOf())
             val staged = File(job.stagingPath).canonicalFile
             val stagingRoot = File(appContext.filesDir, "telegram_cloud_upload_staging").canonicalFile
-            check(staged.parentFile == stagingRoot && staged.name == job.opaqueFileName) {
+            val stagedParent = staged.parentFile
+            val validLegacyPath = stagedParent == stagingRoot
+            val validJobPath = stagedParent?.parentFile == stagingRoot &&
+                stagedParent.name == "job-${job.jobId}"
+            check((validLegacyPath || validJobPath) && staged.name == job.opaqueFileName) {
                 "Pending encrypted upload staging path failed validation."
             }
             check(staged.delete() || !staged.exists()) {
                 "Catalogue was synced, but encrypted staging cleanup failed. Retry to finish cleanup."
+            }
+            if (validJobPath) check(stagedParent?.delete() != false) {
+                "Catalogue was synced, but isolated staging directory cleanup failed. Retry to finish cleanup."
             }
             uploadQueue.remove(job.jobId)
             catalogMetadataStore.delete(metadataPath, job.jobId)

@@ -97,11 +97,18 @@ class TelegramVaultUploadProvider(
     private val vaultPassphraseProvider: (() -> CharArray)? = null
 ) : VaultUploadProvider {
 
-    @Synchronized
     override fun uploadAndVerify(
         account: CloudAccount,
         file: VaultCatalogFile,
         encryptedBytes: InputStream
+    ): VaultDestinationCopy = uploadAndVerify(account, file, encryptedBytes, null)
+
+    @Synchronized
+    override fun uploadAndVerify(
+        account: CloudAccount,
+        file: VaultCatalogFile,
+        encryptedBytes: InputStream,
+        previousRemoteObjectId: String?
     ): VaultDestinationCopy {
         require(account.provider == CloudProvider.TELEGRAM) {
             "Telegram upload provider received a non-Telegram account."
@@ -124,7 +131,24 @@ class TelegramVaultUploadProvider(
             passphraseProvider = vaultPassphraseProvider
         )
 
-        val opaqueName = UUID.randomUUID().toString().replace("-", "") + ".hsv"
+        // Stable per file/account generation: a retry finds and resumes the same Telegram
+        // message instead of creating a second opaque document.
+        var opaqueName = telegramVaultOpaqueFileName(
+            account.id, account.vaultBackupGeneration, file.fileId
+        )
+        var existingMessageId: Long? = null
+        previousRemoteObjectId?.split(':')?.let { parts ->
+            val previousChatId = parts.getOrNull(0)?.toLongOrNull()
+            val previousMessageId = parts.getOrNull(1)?.toLongOrNull()
+            if (previousChatId == channelId && previousMessageId != null && previousMessageId > 0L) {
+                runBlocking(Dispatchers.IO) {
+                    client.findEncryptedDocumentFileName(channelId, previousMessageId, file.encryptedObjectSizeBytes)
+                }?.let { previousName ->
+                    opaqueName = previousName
+                    existingMessageId = previousMessageId
+                }
+            }
+        }
         val (stagingDirectory, temporary) =
             createTelegramUploadStagingFile(cacheDirectory, opaqueName)
         try {
@@ -138,7 +162,12 @@ class TelegramVaultUploadProvider(
 
             val uploaded = runBlocking(Dispatchers.IO) {
                 client.awaitReady()
-                client.uploadEncryptedDocument(channelId, temporary, opaqueName)
+                client.uploadEncryptedDocument(
+                    channelId,
+                    temporary,
+                    opaqueName,
+                    existingMessageId = existingMessageId
+                )
             }
             check(uploaded.chatId == channelId)
             check(uploaded.sizeBytes == file.encryptedObjectSizeBytes)
@@ -412,4 +441,17 @@ internal object TelegramVaultManifestRecoveryMapper {
             }
         )
     }
+
+}
+
+/** Deterministic opaque locator ensures interrupted retries find the same Telegram document. */
+internal fun telegramVaultOpaqueFileName(
+    accountId: String,
+    accountGeneration: Long,
+    fileId: String
+): String {
+    require(accountId.isNotBlank() && accountGeneration >= 0L && fileId.isNotBlank())
+    return UUID.nameUUIDFromBytes(
+        "$accountId:$accountGeneration:$fileId".toByteArray(Charsets.UTF_8)
+    ).toString() + ".hsv"
 }

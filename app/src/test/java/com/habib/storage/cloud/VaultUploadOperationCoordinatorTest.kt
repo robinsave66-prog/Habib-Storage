@@ -230,4 +230,45 @@ class VaultUploadOperationCoordinatorTest {
             catalog.value.files.single().destinations.single().remoteObjectId
         )
     }
+    @Test
+    fun telegramVaultRetryUsesTheSameOpaqueRemoteObjectName() {
+        val firstAttempt = telegramVaultOpaqueFileName("account-1", 4L, "vault-file-123")
+        val retryAttempt = telegramVaultOpaqueFileName("account-1", 4L, "vault-file-123")
+        val otherAccount = telegramVaultOpaqueFileName("account-2", 4L, "vault-file-123")
+        val newGeneration = telegramVaultOpaqueFileName("account-1", 5L, "vault-file-123")
+
+        assertEquals(firstAttempt, retryAttempt)
+        assertTrue(firstAttempt != otherAccount)
+        assertTrue(firstAttempt != newGeneration)
+        assertTrue(firstAttempt.endsWith(".hsv"))
+    }
+
+    @Test
+    fun keepsPreviousRemoteReferenceWhenRetryFails() {
+        val original = initialCatalog().files.single().copy(
+            destinations = listOf(
+                VaultDestinationCopy(
+                    accountId = "telegram-1",
+                    remoteObjectId = "123456:789",
+                    status = VaultRemoteCopyStatus.FAILED,
+                    lastErrorCode = "INTERRUPTED",
+                    accountGeneration = 0L
+                )
+            )
+        )
+        val catalog = FakeCatalog(VaultCatalog(files = listOf(original)))
+        val result = coordinator(catalog, FakeStagedFiles(), failAccount = "telegram-1").execute(
+            fileId = "file-1",
+            mode = VaultUploadOperationMode.MANUAL,
+            manualDestinationIds = setOf("telegram-1"),
+            vaultPassphrase = charArrayOf('v', 'a', 'u', 'l', 't')
+        )
+
+        assertEquals(setOf("telegram-1"), result.failedDestinationIds)
+        val retained = catalog.value.files.single().destinations.single()
+        assertEquals("123456:789", retained.remoteObjectId)
+        assertEquals(VaultRemoteCopyStatus.FAILED, retained.status)
+    }
+
+
 }

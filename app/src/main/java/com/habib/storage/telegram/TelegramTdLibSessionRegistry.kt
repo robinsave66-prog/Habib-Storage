@@ -38,26 +38,43 @@ object TelegramTdLibSessionRegistry {
             "Telegram account directory escaped app-private storage."
         }
 
+        val failures = mutableListOf<String>()
         val existing = clients[accountId]
         if (existing != null || accountDirectory.exists()) {
             val client = existing ?: getOrCreate(app, accountId)
             if (existing == null) {
-                client.start(
-                    TelegramApiCredentials.fromBuildConfig(),
-                    TelegramSessionLocation.forAccount(accountId)
-                )
+                runCatching {
+                    client.start(
+                        TelegramApiCredentials.fromBuildConfig(),
+                        TelegramSessionLocation.forAccount(accountId)
+                    )
+                }.onFailure { failures += "Could not initialize Telegram session for logout: ${it.message}" }
             }
-            client.logOutAndClose()
+            val logout = runCatching { client.logOutAndClose() }
+            if (logout.isFailure) {
+                // Remote logout can fail offline. Still close TDLib and remove local secrets.
+                runCatching { client.closeAndWait() }
+                    .onFailure { failures += "TDLib shutdown: ${it.message ?: it.javaClass.simpleName}" }
+            }
             clients.remove(accountId, client)
         }
 
-        if (accountDirectory.exists()) {
-            check(accountDirectory.deleteRecursively()) {
-                "Could not remove the Telegram session and downloaded files for this account."
+        runCatching {
+            if (accountDirectory.exists()) {
+                check(accountDirectory.deleteRecursively()) {
+                    "Could not remove the Telegram session and downloaded files for this account."
+                }
             }
-        }
-        check(AndroidKeystoreTelegramDatabaseKeyProvider(app).removeKey(accountId)) {
-            "Could not remove the Telegram database encryption key for this account."
+        }.onFailure { failures += "Telegram local files: ${it.message ?: it.javaClass.simpleName}" }
+
+        runCatching {
+            check(AndroidKeystoreTelegramDatabaseKeyProvider(app).removeKey(accountId)) {
+                "Could not remove the Telegram database encryption key for this account."
+            }
+        }.onFailure { failures += "Telegram encryption key: ${it.message ?: it.javaClass.simpleName}" }
+
+        if (failures.isNotEmpty()) {
+            throw IllegalStateException("Local Telegram session cleanup failed: ${failures.joinToString("; ")}")
         }
     }
 
