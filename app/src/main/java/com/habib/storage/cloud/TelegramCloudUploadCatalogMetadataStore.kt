@@ -18,8 +18,8 @@ internal class TelegramCloudUploadCatalogMetadataStore(
         displayName: String,
         mimeType: String,
         originalSizeBytes: Long,
-        folderPath: String = "",
-        password: CharArray
+        password: CharArray,
+        folderPath: String = ""
     ): String {
         require(jobId.isNotBlank() && displayName.isNotBlank() && mimeType.isNotBlank())
         require(originalSizeBytes > 0L)
