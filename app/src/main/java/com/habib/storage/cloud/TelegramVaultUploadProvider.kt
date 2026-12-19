@@ -442,6 +442,8 @@ internal object TelegramVaultManifestRecoveryMapper {
         )
     }
 
+}
+
 /** Deterministic opaque locator ensures interrupted retries find the same Telegram document. */
 internal fun telegramVaultOpaqueFileName(
     accountId: String,
@@ -452,6 +454,4 @@ internal fun telegramVaultOpaqueFileName(
     return UUID.nameUUIDFromBytes(
         "$accountId:$accountGeneration:$fileId".toByteArray(Charsets.UTF_8)
     ).toString() + ".hsv"
-}
-
 }
