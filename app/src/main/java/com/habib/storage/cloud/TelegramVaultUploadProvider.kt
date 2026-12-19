@@ -133,9 +133,9 @@ class TelegramVaultUploadProvider(
 
         // Stable per file/account generation: a retry finds and resumes the same Telegram
         // message instead of creating a second opaque document.
-        var opaqueName = UUID.nameUUIDFromBytes(
-            "${account.id}:${account.vaultBackupGeneration}:${file.fileId}".toByteArray(Charsets.UTF_8)
-        ).toString() + ".hsv"
+        var opaqueName = telegramVaultOpaqueFileName(
+            account.id, account.vaultBackupGeneration, file.fileId
+        )
         var existingMessageId: Long? = null
         previousRemoteObjectId?.split(':')?.let { parts ->
             val previousChatId = parts.getOrNull(0)?.toLongOrNull()
@@ -440,4 +440,17 @@ internal object TelegramVaultManifestRecoveryMapper {
             }
         )
     }
+
+/** Deterministic opaque locator ensures interrupted retries find the same Telegram document. */
+internal fun telegramVaultOpaqueFileName(
+    accountId: String,
+    accountGeneration: Long,
+    fileId: String
+): String {
+    require(accountId.isNotBlank() && accountGeneration >= 0L && fileId.isNotBlank())
+    return UUID.nameUUIDFromBytes(
+        "$accountId:$accountGeneration:$fileId".toByteArray(Charsets.UTF_8)
+    ).toString() + ".hsv"
+}
+
 }
