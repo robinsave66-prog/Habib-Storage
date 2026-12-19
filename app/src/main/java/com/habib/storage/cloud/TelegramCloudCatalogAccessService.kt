@@ -219,6 +219,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
 
             val cachedChannelId = channelCache.load(account.id, password.copyOf())
             val candidates = client.discoverPrivateCloudPasswordVerifierChannels(cachedChannelId)
+            channelCache.invalidateIfMissing(account.id, cachedChannelId, candidates.map { it.chatId })
             check(candidates.isNotEmpty()) {
                 "No Habib Storage Cloud channel was found in this Telegram account."
             }
