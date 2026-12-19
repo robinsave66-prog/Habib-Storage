@@ -793,9 +793,12 @@ class TdLibTelegramPersonalAccountClient(
         expectedSizeBytes: Long
     ): String? {
         if (channelId == 0L || messageId <= 0L || expectedSizeBytes <= 0L) return null
-        val message = runCatching {
+        val message = try {
             sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
-        }.getOrNull() ?: return null
+        } catch (failure: Exception) {
+            if (isTelegramMessageNotFound(failure)) return null
+            throw failure
+        } ?: return null
         val document = (message.content as? TdApi.MessageDocument)?.document ?: return null
         if (document.document.size != expectedSizeBytes) return null
         val name = document.fileName
