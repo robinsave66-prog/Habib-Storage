@@ -1,0 +1,92 @@
+name: Validate MobileFaceNet Artifact
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - ".github/workflows/validate-mobilefacenet.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download pinned Qualcomm ONNX release
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-all-errors \
+            "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/mobile_facenet/releases/v0.69.0/mobile_facenet-onnx-float.zip" \
+            --output /tmp/mobile_facenet.zip
+          sha256sum /tmp/mobile_facenet.zip | tee /tmp/model-sha256.txt
+          unzip -t /tmp/mobile_facenet.zip
+          mkdir -p /tmp/mobile-facenet
+          unzip -q /tmp/mobile_facenet.zip -d /tmp/mobile-facenet
+      - name: Inspect ONNX graph and run CPU inference smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check onnx==1.17.0 onnxruntime==1.20.1 numpy
+          python - <<'PY'
+          import glob, json, os
+          import numpy as np
+          import onnx
+          import onnxruntime as ort
+
+          paths = glob.glob("/tmp/mobile-facenet/**/*.onnx", recursive=True)
+          if not paths:
+              raise SystemExit("No ONNX model found in Qualcomm release archive.")
+          report = {"onnx_files": [], "runtime": ort.__version__, "provider": "CPUExecutionProvider"}
+          for path in paths:
+              model = onnx.load(path)
+              onnx.checker.check_model(model)
+              session = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+              if session.get_providers()[0] != "CPUExecutionProvider":
+                  raise SystemExit("ONNX Runtime did not select CPUExecutionProvider.")
+              feeds = {}
+              input_report = []
+              for item in session.get_inputs():
+                  shape = [d if isinstance(d, int) and d > 0 else 1 for d in item.shape]
+                  type_map = {
+                      "tensor(float)": np.float32,
+                      "tensor(float16)": np.float16,
+                      "tensor(double)": np.float64,
+                      "tensor(int64)": np.int64,
+                      "tensor(int32)": np.int32,
+                      "tensor(uint8)": np.uint8,
+                      "tensor(int8)": np.int8,
+                  }
+                  if item.type not in type_map:
+                      raise SystemExit(f"Unsupported input tensor type: {item.name} {item.type}")
+                  dtype = type_map[item.type]
+                  feeds[item.name] = np.zeros(shape, dtype=dtype)
+                  input_report.append({"name": item.name, "shape": shape, "type": item.type})
+              outputs = session.run(None, feeds)
+              output_report = []
+              for index, value in enumerate(outputs):
+                  array = np.asarray(value)
+                  if not np.isfinite(array).all():
+                      raise SystemExit(f"Non-finite output in {os.path.basename(path)}")
+                  output_report.append({"index": index, "shape": list(array.shape), "dtype": str(array.dtype)})
+              report["onnx_files"].append({
+                  "file": os.path.basename(path),
+                  "inputs": input_report,
+                  "outputs": output_report,
+                  "opsets": [{"domain": x.domain, "version": x.version} for x in model.opset_import],
+                  "cpu_smoke_test": "passed"
+              })
+          with open("mobilefacenet-validation-report.json", "w") as f:
+              json.dump(report, f, indent=2)
+          print(json.dumps(report, indent=2))
+          PY
+      - name: Upload validation report only
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobilefacenet-validation-report
+          path: mobilefacenet-validation-report.json
+          if-no-files-found: error
+          retention-days: 7
