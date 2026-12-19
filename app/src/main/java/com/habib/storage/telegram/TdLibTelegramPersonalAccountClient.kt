@@ -372,7 +372,7 @@ class TdLibTelegramPersonalAccountClient(
                 tdClient = null
                 apiCredentials = null
                 sessionLocation = null
-                parametersSubmitted = false
+                parametersSubmissionGate.reset()
                 termsOfServiceRequired = false
             }
         }
