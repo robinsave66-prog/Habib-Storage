@@ -8,21 +8,21 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowSystemClock
-import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class AppLockRepositoryTest {
     private lateinit var repository: AppLockRepository
     private lateinit var context: Context
+    private var nowMillis: Long = 1_700_000_000_000L
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("habib_storage_app_lock", Context.MODE_PRIVATE)
             .edit().clear().commit()
-        repository = AppLockRepository(context)
+        nowMillis = 1_700_000_000_000L
+        repository = AppLockRepository(context) { nowMillis }
     }
 
     @Test
@@ -106,7 +106,7 @@ class AppLockRepositoryTest {
                 "Expected lockout near $expectedDuration ms, got ${repository.remainingLockoutMillis()} ms",
                 repository.remainingLockoutMillis() in (expectedDuration - 1_000L)..expectedDuration
             )
-            ShadowSystemClock.advanceBy(Duration.ofMillis(expectedDuration + 1_000L))
+            nowMillis += expectedDuration + 1_000L
         }
 
         // Further lockouts stay at the configured 15-minute ceiling.
