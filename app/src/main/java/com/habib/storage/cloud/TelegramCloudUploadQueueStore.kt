@@ -191,7 +191,12 @@ class TelegramCloudUploadQueueStore(context: Context) {
     private fun validateStagingPath(path: String) {
         val candidate = File(path).canonicalFile
         val prefix = stagingDirectory.path + File.separator
+        val parent = candidate.parentFile
+        val isLegacyPath = parent == stagingDirectory
+        val isJobPath = parent?.parentFile == stagingDirectory &&
+            parent.name.matches(Regex("^job-[0-9a-fA-F-]{36}$"))
         require(candidate.path.startsWith(prefix) &&
+            (isLegacyPath || isJobPath) &&
             candidate.name.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$"))) {
             "Upload queue accepts only opaque encrypted files inside private Cloud staging."
         }
