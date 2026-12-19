@@ -210,12 +210,15 @@ fun SharedMediaPreviewDialog(
                                 val current = player
                                 if (current != null && durationMs > 0) {
                                     val left = tap.x < size.width / 2f
-                                    val target = (current.currentPosition + if (left) -10_000 else 10_000)
-                                        .coerceIn(0, durationMs)
+                                    val target = videoSeekTarget(
+                                        currentPositionMs = current.currentPosition,
+                                        durationMs = durationMs,
+                                        seekBackward = left
+                                    )
                                     current.seekTo(target)
                                     positionMs = target
                                     seekLeft = left
-                                    seekText = if (left) "−10 seconds" else "+10 seconds"
+                                    seekText = if (left) "−5 seconds" else "+5 seconds"
                                     seekKey++
                                 }
                             }
