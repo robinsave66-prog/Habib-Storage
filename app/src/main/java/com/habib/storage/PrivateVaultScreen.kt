@@ -210,6 +210,7 @@ fun VaultScreen() {
     // The Vault credential exists only in memory for the current unlocked session.
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
+    var showLockConfirmation by remember { mutableStateOf(false) }
     // The account-level Telegram gallery belongs only to the Original Vault.
     // Clear any stale selection whenever the Fake Vault (or locked state) is active.
     LaunchedEffect(sessionVaultKind) {
@@ -259,6 +260,30 @@ fun VaultScreen() {
     fun clearVaultThumbnails() {
         thumbnailCache.values.toList().forEach(factory::releasePreviewFile)
         thumbnailCache.clear()
+    }
+
+    val lockVault: () -> Unit = {
+        clearVaultThumbnails()
+        previewContentFile?.let(factory::releasePreviewFile)
+        previewContentFile = null
+        previewFile = null
+        previewPassword = ""
+        factory.clearPreviewCache()
+        sessionPassphrase?.fill(0.toChar())
+        sessionPassphrase = null
+        sessionVaultKind = null
+        catalog = null
+        connectedCloudAccounts = emptyList()
+        currentFolder = null
+        showRecycleBin = false
+        fileToPurge = null
+        showEmptyRecycleBinConfirmation = false
+        message = null
+        error = null
+        showLockConfirmation = false
+    }
+    BackHandler(enabled = catalog != null && currentFolder == null && selectedCloudGalleryAccountId == null && !showRecycleBin) {
+        if (!busy) showLockConfirmation = true
     }
 
     DisposableEffect(Unit) {
@@ -1646,6 +1671,16 @@ fun VaultScreen() {
         )
     }
 
+    if (showLockConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showLockConfirmation = false },
+            title = { Text("Lock Private Vault?") },
+            text = { Text("Lock the Vault and close the current session?") },
+            confirmButton = { TextButton(enabled = !busy, onClick = lockVault) { Text("Lock Vault") } },
+            dismissButton = { TextButton(onClick = { showLockConfirmation = false }) { Text("Cancel") } }
+        )
+    }
+
     Column(
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))
@@ -2122,25 +2157,7 @@ fun VaultScreen() {
                     }
                 }
             }
-            TextButton(onClick = {
-                clearVaultThumbnails()
-                previewContentFile?.let(factory::releasePreviewFile)
-                previewContentFile = null
-                previewFile = null
-                previewPassword = ""
-                factory.clearPreviewCache()
-                sessionPassphrase?.fill('\u0000')
-                sessionPassphrase = null
-                sessionVaultKind = null
-                catalog = null
-                connectedCloudAccounts = emptyList()
-                currentFolder = null
-                showRecycleBin = false
-                fileToPurge = null
-                showEmptyRecycleBinConfirmation = false
-                message = null
-                error = null
-            }, enabled = !busy) { Text("Lock Vault", color = Color.White) }
+            TextButton(onClick = { showLockConfirmation = true }, enabled = !busy) { Text("Lock Vault", color = Color.White) }
         }
 
         if (showCreateFolderDialog && catalog != null) {

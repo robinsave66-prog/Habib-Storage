@@ -256,34 +256,21 @@ internal fun TelegramCloudGalleryScreen(
         }.distinct().sorted()
     }
 
-    // System Back navigates within the Cloud Gallery before allowing the parent screen to close.
+    // One shared action keeps the header arrow and system Back in sync.
+    val navigateBackWithinGallery: () -> Unit = {
+        when {
+            selectionMode -> { selectionMode = false; selectedEntryIds = emptySet() }
+            normalizedSearch.isNotEmpty() -> search = ""
+            recentOnly -> { recentOnly = false; search = "" }
+            currentFolder.isNotEmpty() -> currentFolder = currentFolder.substringBeforeLast('/', "")
+            mediaCategory != null -> { mediaCategory = null; currentFolder = ""; search = "" }
+        }
+    }
     BackHandler(
         enabled = catalog != null &&
             (selectionMode || normalizedSearch.isNotEmpty() ||
                 recentOnly || currentFolder.isNotEmpty() || mediaCategory != null)
-    ) {
-        when {
-            selectionMode -> {
-                selectionMode = false
-                selectedEntryIds = emptySet()
-            }
-            normalizedSearch.isNotEmpty() -> {
-                search = ""
-            }
-            recentOnly -> {
-                recentOnly = false
-                search = ""
-            }
-            currentFolder.isNotEmpty() -> {
-                currentFolder = currentFolder.substringBeforeLast('/', "")
-            }
-            mediaCategory != null -> {
-                mediaCategory = null
-                currentFolder = ""
-                search = ""
-            }
-        }
-    }
+    ) { navigateBackWithinGallery() }
 
     Column(
         Modifier.fillMaxSize()
@@ -301,8 +288,14 @@ internal fun TelegramCloudGalleryScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back to Private Vault", tint = CloudGalleryBlue)
+                    IconButton(onClick = {
+                        if (catalog != null && (
+                                selectionMode || normalizedSearch.isNotEmpty() ||
+                                    recentOnly || currentFolder.isNotEmpty() || mediaCategory != null
+                            )
+                        ) navigateBackWithinGallery() else onBack?.invoke()
+                    }) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = CloudGalleryBlue)
                     }
                 } else {
                     Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(if (catalog == null) 30.dp else 22.dp))
@@ -479,13 +472,9 @@ internal fun TelegramCloudGalleryScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (currentFolder.isNotEmpty() || recentOnly || mediaCategory != null) {
-                        IconButton(onClick = {
-                            when {
-                                recentOnly -> recentOnly = false
-                                currentFolder.isNotEmpty() -> currentFolder = currentFolder.substringBeforeLast('/', "")
-                                else -> mediaCategory = null
-                            }
-                        }) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+                        IconButton(onClick = navigateBackWithinGallery) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        }
                     }
                     Column(Modifier.weight(1f)) {
                         Text(

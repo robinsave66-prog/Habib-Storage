@@ -481,6 +481,20 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
         applyAccentPalette(selectedAccent)
         appPreferences.setAccent(selectedAccent)
     }
+    val navigateToTab: (String) -> Unit = { destination ->
+        // Bottom tabs are roots, not a history stack. Repeated taps never add entries.
+        backStack.clear()
+        backStack.add(destination)
+        page = destination
+        tab = when (destination) {
+            "Home" -> 0
+            "Gallery" -> 1
+            "Folders" -> 2
+            "Backup" -> 3
+            "Settings" -> 4
+            else -> tab
+        }
+    }
     val navigateTo: (String) -> Unit = { destination ->
         if (destination == "Home") {
             // Home is the navigation root: discard visited-page history so Back exits the app.
@@ -530,7 +544,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         names.forEachIndexed { i, name ->
                             NavigationBarItem(
                                 selected = if (i == 0) page == "Home" else tab == i,
-                                onClick = { navigateTo(name) },
+                                onClick = { navigateToTab(name) },
                                 icon = { Icon(icons[i], contentDescription = name) },
                                 label = { Text(name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
                                 colors = NavigationBarItemDefaults.colors(
@@ -601,7 +615,13 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     page == "Cloud Download Location" -> CloudDownloadLocationScreen()
                     page == "Upload Manager" -> TelegramCloudUploadScreen(
                         initialFileUris = pendingUploadUris,
-                        onInitialFilesConsumed = { pendingUploadUris = emptyList() }
+                        onInitialFilesConsumed = { pendingUploadUris = emptyList() },
+                        onBack = {
+                            if (backStack.size > 1) {
+                                backStack.removeAt(backStack.lastIndex)
+                                page = backStack.last()
+                            } else (activityContext as? ComponentActivity)?.finish()
+                        }
                     )
                     page == "Private Vault" -> VaultScreen()
                     else -> HomeScreen { navigateTo(it) }
