@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.DataInputStream
+import java.io.EOFException
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -35,18 +36,21 @@ class PendingVaultImportStore(context: Context) {
     data class PendingMetadata(
         val displayName: String,
         val mimeType: String?,
-        val folder: String
+        val folder: String,
+        val sourceUri: String? = null
     )
 
     fun enqueue(
         source: InputStream,
         displayName: String,
         mimeType: String?,
-        folder: String
+        folder: String,
+        sourceUri: String? = null
     ): String {
         require(displayName.isNotBlank())
         require(folder in setOf(PICTURES_FOLDER, VIDEOS_FOLDER, AUDIO_FOLDER, PHOTOS_FOLDER))
         require(mimeType == null || mimeType.isNotBlank())
+        require(sourceUri == null || sourceUri.isNotBlank())
         val id = UUID.randomUUID().toString()
         ensureDirectory()
         val target = pendingFile(id)
@@ -67,6 +71,8 @@ class PendingVaultImportStore(context: Context) {
                     encrypted.writeBoolean(mimeType != null)
                     if (mimeType != null) encrypted.writeUTF(mimeType.take(MAX_METADATA_CHARS))
                     encrypted.writeUTF(folder)
+                    encrypted.writeBoolean(sourceUri != null)
+                    if (sourceUri != null) encrypted.writeUTF(sourceUri.take(MAX_METADATA_CHARS))
                     source.use { it.copyTo(encrypted, BUFFER_SIZE) }
                 }
                 fileOutput.fd.sync()
@@ -84,7 +90,8 @@ class PendingVaultImportStore(context: Context) {
 
     /** Imports every queued item. Failed items remain encrypted for a later retry. */
     fun importAll(
-        importOne: (InputStream, PendingMetadata) -> Unit
+        importOne: (InputStream, PendingMetadata) -> Unit,
+        onImported: (PendingMetadata) -> Unit = {}
     ): Int {
         ensureDirectory()
         var imported = 0
@@ -92,30 +99,43 @@ class PendingVaultImportStore(context: Context) {
             .filter { it.isFile && it.name.endsWith(EXTENSION) }
             .sortedBy { it.name }
             .forEach { file ->
-                val id = file.name.removeSuffix(EXTENSION)
-                pendingFile(id) // validates the UUID and canonical parent
-                FileInputStream(file).use { encryptedFile ->
-                    val nonce = ByteArray(NONCE_BYTES)
-                    DataInputStream(encryptedFile).readFully(nonce)
-                    val cipher = Cipher.getInstance(TRANSFORMATION).apply {
-                        init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, nonce))
+                // A malformed or unauthenticated queue item is retained for inspection/retry,
+                // but it must not prevent later independent transfers from being imported.
+                try {
+                    val id = file.name.removeSuffix(EXTENSION)
+                    pendingFile(id) // validates the UUID and canonical parent
+                    val metadata = FileInputStream(file).use { encryptedFile ->
+                        val nonce = ByteArray(NONCE_BYTES)
+                        DataInputStream(encryptedFile).readFully(nonce)
+                        val cipher = Cipher.getInstance(TRANSFORMATION).apply {
+                            init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, nonce))
+                        }
+                        nonce.fill(0)
+                        val decrypted = CipherInputStream(encryptedFile, cipher)
+                        val metadataInput = DataInputStream(decrypted)
+                        val displayName = metadataInput.readUTF()
+                        val mimeType = if (metadataInput.readBoolean()) metadataInput.readUTF() else null
+                        val folder = metadataInput.readUTF()
+                        val sourceUri = try {
+                            if (metadataInput.readBoolean()) metadataInput.readUTF() else null
+                        } catch (_: EOFException) {
+                            // Existing encrypted queue items predate source-URI tracking.
+                            null
+                        }
+                        val parsed = PendingMetadata(displayName, mimeType, folder, sourceUri)
+                        require(parsed.folder in setOf(PICTURES_FOLDER, VIDEOS_FOLDER, AUDIO_FOLDER, PHOTOS_FOLDER)) {
+                            "Invalid pending Vault destination."
+                        }
+                        // importOne consumes this stream fully; GCM authentication is checked at EOF.
+                        importOne(metadataInput, parsed)
+                        parsed
                     }
-                    nonce.fill(0)
-                    val decrypted = CipherInputStream(encryptedFile, cipher)
-                    val metadataInput = DataInputStream(decrypted)
-                    val metadata = PendingMetadata(
-                        displayName = metadataInput.readUTF(),
-                        mimeType = if (metadataInput.readBoolean()) metadataInput.readUTF() else null,
-                        folder = metadataInput.readUTF()
-                    )
-                    require(metadata.folder in setOf(PICTURES_FOLDER, VIDEOS_FOLDER, AUDIO_FOLDER, PHOTOS_FOLDER)) {
-                        "Invalid pending Vault destination."
-                    }
-                    // importOne consumes this stream fully; GCM authentication is checked at EOF.
-                    importOne(metadataInput, metadata)
+                    if (!file.delete()) throw IOException("Imported Vault item could not be removed from the pending queue.")
+                    onImported(metadata)
+                    imported++
+                } catch (_: Exception) {
+                    // Keep this encrypted item. Continue processing the remaining queue.
                 }
-                if (!file.delete()) throw IOException("Imported Vault item could not be removed from the pending queue.")
-                imported++
             }
         return imported
     }
