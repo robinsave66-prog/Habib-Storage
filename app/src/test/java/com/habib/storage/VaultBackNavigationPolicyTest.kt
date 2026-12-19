@@ -2,9 +2,18 @@ package com.habib.storage
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VaultBackNavigationPolicyTest {
+    @Test
+    fun interceptsBackWhileVaultIsUnlockedOrAnUnlockOperationIsBusy() {
+        assertTrue(shouldInterceptVaultBack(isBusy = false, isUnlocked = true))
+        assertTrue(shouldInterceptVaultBack(isBusy = true, isUnlocked = false))
+        assertFalse(shouldInterceptVaultBack(isBusy = false, isUnlocked = false))
+    }
+
     @Test
     fun busyOperationConsumesBackWithoutChangingAnyVaultDestination() {
         val states = listOf(
