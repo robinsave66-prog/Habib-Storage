@@ -19,8 +19,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 65
-        versionName = "2.0.21"
+        versionCode = 66
+        versionName = "2.0.22"
         buildConfigField("int", "TELEGRAM_API_ID", telegramApiId.toString())
         buildConfigField("String", "TELEGRAM_API_HASH", "\"$telegramApiHash\"")
     }
@@ -51,6 +51,13 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                // Robolectric downloads Android framework runtime JARs outside Gradle's
+                // dependency cache. Use Google's Maven Central mirror to reduce 429s.
+                it.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://maven-central.storage-download.googleapis.com/maven2"
+                )
+                it.systemProperty("robolectric.dependency.repo.id", "google-maven-central-mirror")
                 it.testLogging {
                     events("failed")
                     exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
