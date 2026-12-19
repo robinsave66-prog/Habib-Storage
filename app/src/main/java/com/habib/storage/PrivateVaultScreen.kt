@@ -130,6 +130,8 @@ fun VaultScreen() {
     var currentFolder by remember { mutableStateOf<String?>(null) }
     var selectedCloudGalleryAccountId by remember { mutableStateOf<String?>(null) }
     var showRecycleBin by remember { mutableStateOf(false) }
+    // Declare busy before BackHandlers so their lambdas can reference it.
+    var busy by remember { mutableStateOf(false) }
     // System Back first returns from an account's cloud gallery to the Vault.
     BackHandler(enabled = selectedCloudGalleryAccountId != null) {
         if (!busy) selectedCloudGalleryAccountId = null
@@ -170,7 +172,6 @@ fun VaultScreen() {
     var password by remember { mutableStateOf("") }
     var passwordConfirmation by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val phoneExportFolderPicker = rememberLauncherForActivityResult(
