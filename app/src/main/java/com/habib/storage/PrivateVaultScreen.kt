@@ -199,7 +199,7 @@ fun VaultScreen() {
 
     // One Back reducer keeps every nested Vault destination from escaping
     // while a protected operation is running.
-    BackHandler(enabled = catalog != null) {
+    BackHandler(enabled = shouldInterceptVaultBack(isBusy = busy, isUnlocked = catalog != null)) {
         when (resolveVaultBackAction(
             isBusy = busy,
             isUnlocked = catalog != null,
