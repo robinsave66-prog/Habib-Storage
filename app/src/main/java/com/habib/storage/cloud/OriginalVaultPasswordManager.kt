@@ -34,12 +34,18 @@ internal class OriginalVaultPasswordManager(private val root: File) {
             check(catalogFile.isFile) { "Original Vault was not found." }
             val oldCatalog = EncryptedVaultCatalogStore(catalogFile, crypto).load(current.copyOf())
             check(oldCatalog.uploadsAllowed) { "Original Vault security policy is invalid." }
+            check(oldCatalog.recycleBin.none { entry ->
+                entry.file.destinations.any { it.status != VaultRemoteCopyStatus.DELETED }
+            }) {
+                "Password change is blocked because the Recycle Bin contains cloud backups or pending uploads encrypted under the current Vault password. Restore or permanently delete those Recycle Bin entries and resolve their cloud copies before changing the password."
+            }
             check(oldCatalog.files.none { file ->
                 file.destinations.any { it.status != VaultRemoteCopyStatus.DELETED }
             }) {
                 "Password change is paused because this Vault has cloud replicas or pending uploads. Re-encrypting local files alone would make remote backups unreadable. Keep the current password until cloud-replica migration is supported."
             }
-            val referenced = oldCatalog.files.mapNotNull { it.localEncryptedObjectId }.toSet()
+            val allCatalogFiles = oldCatalog.files + oldCatalog.recycleBin.map { it.file }
+            val referenced = allCatalogFiles.mapNotNull { it.localEncryptedObjectId }.toSet()
             check(referenced.all { id ->
                 val f = File(stagedDir, "$id.vault")
                 runCatching { f.isFile && !Files.isSymbolicLink(f.toPath()) &&
@@ -204,19 +210,27 @@ internal class OriginalVaultPasswordManager(private val root: File) {
 
     private fun sameCatalog(a: VaultCatalog, b: VaultCatalog): Boolean =
         a.uploadsAllowed == b.uploadsAllowed && a.folders == b.folders &&
-            a.files.size == b.files.size && a.files.zip(b.files).all { (x, y) ->
-                x.fileId == y.fileId && x.encryptedName == y.encryptedName &&
-                x.encryptedFolder == y.encryptedFolder && x.encryptedMimeType == y.encryptedMimeType &&
-                x.createdAtEpochMillis == y.createdAtEpochMillis &&
-                x.originalSizeBytes == y.originalSizeBytes &&
-                x.encryptedObjectSizeBytes == y.encryptedObjectSizeBytes &&
-                ((x.contentFingerprintHmac == null && y.contentFingerprintHmac == null) ||
-                    (x.contentFingerprintHmac != null && y.contentFingerprintHmac != null &&
-                        x.contentFingerprintHmac.contentEquals(y.contentFingerprintHmac))) &&
-                x.destinations == y.destinations &&
-                x.automaticEnrollmentGenerationAtAdd == y.automaticEnrollmentGenerationAtAdd &&
-                x.localEncryptedObjectId == y.localEncryptedObjectId
+            a.files.size == b.files.size && a.files.zip(b.files).all { (x, y) -> sameFile(x, y) } &&
+            a.recycleBin.size == b.recycleBin.size &&
+            a.recycleBin.zip(b.recycleBin).all { (x, y) ->
+                x.originalFolder == y.originalFolder &&
+                    x.deletedAtEpochMillis == y.deletedAtEpochMillis &&
+                    sameFile(x.file, y.file)
             }
+
+    private fun sameFile(x: com.habib.storage.vault.VaultCatalogFile,
+                         y: com.habib.storage.vault.VaultCatalogFile): Boolean =
+        x.fileId == y.fileId && x.encryptedName == y.encryptedName &&
+            x.encryptedFolder == y.encryptedFolder && x.encryptedMimeType == y.encryptedMimeType &&
+            x.createdAtEpochMillis == y.createdAtEpochMillis &&
+            x.originalSizeBytes == y.originalSizeBytes &&
+            x.encryptedObjectSizeBytes == y.encryptedObjectSizeBytes &&
+            ((x.contentFingerprintHmac == null && y.contentFingerprintHmac == null) ||
+                (x.contentFingerprintHmac != null && y.contentFingerprintHmac != null &&
+                    x.contentFingerprintHmac.contentEquals(y.contentFingerprintHmac))) &&
+            x.destinations == y.destinations &&
+            x.automaticEnrollmentGenerationAtAdd == y.automaticEnrollmentGenerationAtAdd &&
+            x.localEncryptedObjectId == y.localEncryptedObjectId
 
     private fun move(from: File, to: File) {
         check(from.exists()) { "A required migration file is missing." }
