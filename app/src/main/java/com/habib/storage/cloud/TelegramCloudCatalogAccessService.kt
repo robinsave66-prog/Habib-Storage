@@ -127,22 +127,41 @@ class TelegramCloudCatalogAccessService(context: Context) {
             }
 
             val selected = matching.single()
-            onProgress("Cloud password verified. Recovering pending uploads and loading encrypted file catalogue…")
-            TelegramCloudFileUploadService(appContext).resumePendingUploads(
-                account.id, password.copyOf()
-            )
+            onProgress("Cloud password verified. Loading encrypted file catalogue…")
+            var uploadRecoveryWarning: String? = null
+            val pendingJobs = try {
+                TelegramCloudUploadQueueStore(appContext).getAll()
+                    .filter { it.accountId == account.id }
+            } catch (failure: Exception) {
+                uploadRecoveryWarning = "Cloud Gallery is unlocked, but the pending upload queue could not be read: ${failure.message ?: "unknown queue error"}."
+                emptyList()
+            }
+            if (pendingJobs.isNotEmpty()) {
+                onProgress("Cloud password verified. Resuming ${pendingJobs.size} pending upload(s)…")
+                try {
+                    TelegramCloudFileUploadService(appContext).resumePendingUploads(
+                        account.id, password.copyOf()
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    uploadRecoveryWarning = "Cloud Gallery is unlocked. ${pendingJobs.size} pending upload(s) could not be completed now: ${failure.message ?: "upload recovery failed"}. You can retry them later."
+                }
+            }
             runCatching { channelCache.save(account.id, selected.chatId, password.copyOf()) }
+            onProgress("Loading encrypted Cloud file catalogue…")
             val loadResult = catalogStore.loadSnapshotWithStatus(
                 client = client,
                 channelId = selected.chatId,
                 accountId = account.id,
                 password = password.copyOf()
             )
+            val warnings = listOfNotNull(loadResult.warning, uploadRecoveryWarning)
             TelegramCloudAccountCatalog(
                 accountId = account.id,
                 accountName = account.displayName,
                 snapshot = loadResult.snapshot,
-                warning = loadResult.warning
+                warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" ")
             )
         } finally {
             password.fill('\u0000')
