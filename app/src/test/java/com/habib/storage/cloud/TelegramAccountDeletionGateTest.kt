@@ -3,10 +3,12 @@ package com.habib.storage.cloud
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import com.habib.storage.telegram.TelegramTdLibSessionRegistry
 
 @RunWith(RobolectricTestRunner::class)
 class TelegramAccountDeletionGateTest {
@@ -33,5 +35,8 @@ class TelegramAccountDeletionGateTest {
 
         assertTrue(TelegramAccountDeletionGate.isDeleting(context, "telegram-account-a"))
         assertFalse(TelegramAccountDeletionGate.isDeleting(context, "telegram-account-b"))
+        assertThrows(IllegalStateException::class.java) {
+            TelegramTdLibSessionRegistry.getOrCreate(context, "telegram-account-a")
+        }
     }
 }
