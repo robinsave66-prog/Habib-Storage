@@ -1364,19 +1364,19 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
             Text("Add Storage Account", color = Ink, fontWeight = FontWeight.Bold)
             Text("You can add more than one account from the same provider.", color = Muted, fontSize = 12.sp)
             Spacer(Modifier.height(10.dp))
-            listOf(
-                CloudProvider.TELEGRAM,
-                CloudProvider.GOOGLE_DRIVE,
-                CloudProvider.DROPBOX,
-                CloudProvider.ONE_DRIVE
-            ).forEach { provider ->
-                OutlinedButton(
-                    onClick = { addAccount(provider) },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add ${providerLabel(provider)} Account")
+            OutlinedButton(onClick = { addAccount(CloudProvider.TELEGRAM) }, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Add Telegram Account")
+            }
+            listOf("Google Drive", "Dropbox", "OneDrive").forEach { providerName ->
+                Card(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFF2F5FA))) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Cloud, contentDescription = null, tint = Muted)
+                        Spacer(Modifier.width(8.dp))
+                        Text(providerName, color = Ink, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        Text("Coming soon", color = Blue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
@@ -1870,7 +1870,7 @@ private fun StorageManagementScreen() {
                             if (provider == CloudProvider.TELEGRAM)
                                 "Telegram does not expose a total account quota through this integration. The 2 GB standard / 4 GB Premium values are per-file upload limits, not total storage."
                             else
-                                "Provider OAuth and quota APIs are not integrated yet. No storage figures are estimated or fabricated.",
+                                "Coming soon. This provider is not connected yet, so storage figures are not available.",
                             color = Muted,
                             fontSize = 11.sp
                         )
