@@ -166,6 +166,14 @@ class TelegramCloudFileUploadService(context: Context) {
                 val premium = oversizedDestination?.let { it.id in premiumAccountIds } == true
                 "The selected file exceeds the ${if (premium) "4 GB Premium" else "2 GB standard"} per-file limit for ${oversizedDestination?.displayName ?: "a selected Telegram account"}. No destination was uploaded."
             }
+            val oversizedEncryptedDestination = destinations.firstOrNull { account ->
+                encryptedSource!!.length() >
+                    TelegramFileLimitPolicy.maximumBytes(account.id in premiumAccountIds)
+            }
+            require(oversizedEncryptedDestination == null) {
+                val premium = oversizedEncryptedDestination?.let { it.id in premiumAccountIds } == true
+                "The encrypted copy exceeds the ${if (premium) "4 GB Premium" else "2 GB standard"} per-file Telegram limit for ${oversizedEncryptedDestination?.displayName ?: "a selected account"}. No destination was uploaded."
+            }
 
             destinations.map { account ->
                 currentCoroutineContext().ensureActive()
