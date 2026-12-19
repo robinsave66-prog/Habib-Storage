@@ -494,7 +494,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
         appPreferences.setAccent(selectedAccent)
     }
     val navigateToTab: (String) -> Unit = { destination ->
-        if (uploadInProgress) {
+        if (UploadNavigationPolicy.shouldShowNavigationWarning(uploadInProgress)) {
             // Keep Upload Manager composed until its current file is safely finished.
             showUploadNavigationWarning = true
         } else {
@@ -533,7 +533,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     }
     MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold, background = Color(0xFFF7F9FE), surface = Color.White)) {
         BackHandler {
-            if (uploadInProgress) {
+            if (UploadNavigationPolicy.shouldShowNavigationWarning(uploadInProgress)) {
                 showUploadNavigationWarning = true
             } else if (backStack.size > 1) {
                 backStack.removeAt(backStack.lastIndex)
