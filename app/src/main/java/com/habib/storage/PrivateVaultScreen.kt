@@ -2066,6 +2066,7 @@ fun VaultScreen() {
                                         !copy.remoteObjectId.isNullOrBlank() &&
                                         connectedCloudAccounts.any { account ->
                                             account.id == copy.accountId &&
+                                                account.vaultBackupGeneration == copy.accountGeneration &&
                                                 account.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM &&
                                                 account.enabled
                                         }
