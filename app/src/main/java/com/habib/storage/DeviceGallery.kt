@@ -154,15 +154,6 @@ internal fun DeviceGalleryScreen(
     }
     var selectedMediaKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    BackHandler(enabled = vaultImportMode || (selectedTab == "Albums" && selectedAlbum != null)) {
-        if (vaultImportMode && selectedAlbum == null) {
-            onCancelVaultImport?.invoke()
-        } else {
-            selectedAlbum = null
-            selectionMode = vaultImportMode
-            selectedMediaKeys = emptySet()
-        }
-    }
     var showDeleteUnavailable by remember { mutableStateOf(false) }
     var pendingDeleteConfirmationTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     var pendingDeleteConfirmationAction by remember { mutableStateOf<String?>(null) }
@@ -186,6 +177,37 @@ internal fun DeviceGalleryScreen(
     }
 
     var searchExpanded by remember { mutableStateOf(false) }
+
+    // Back follows the same layered navigation as Cloud Gallery: selection,
+    // search, album, then the containing screen. Vault import keeps its
+    // existing cancel behavior after leaving any open album.
+    BackHandler(
+        enabled = (vaultImportMode && selectedAlbum == null) ||
+            (!vaultImportMode && (selectionMode || searchExpanded || searchQuery.isNotBlank() || selectedAlbum != null))
+    ) {
+        when {
+            vaultImportMode && selectedAlbum != null -> {
+                selectedAlbum = null
+                selectionMode = true
+                selectedMediaKeys = emptySet()
+            }
+            vaultImportMode -> onCancelVaultImport?.invoke()
+            selectionMode -> {
+                selectionMode = false
+                selectedMediaKeys = emptySet()
+            }
+            searchExpanded || searchQuery.isNotBlank() -> {
+                searchExpanded = false
+                searchQuery = ""
+                selectedMediaKeys = emptySet()
+            }
+            selectedAlbum != null -> {
+                selectedAlbum = null
+                selectedMediaKeys = emptySet()
+            }
+        }
+    }
+
     var showGalleryMore by remember { mutableStateOf(false) }
     var dateFilter by remember { mutableStateOf("All time") }
     var refreshKey by remember { mutableIntStateOf(0) }
