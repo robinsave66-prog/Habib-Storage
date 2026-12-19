@@ -364,20 +364,25 @@ class AndroidVaultImportServiceFactory(context: Context) {
             val settings = BackupSettingsRepository(appContext).getSettings()
             require(settings.automaticBackupEnabled) { "Automatic Vault backup is disabled." }
             val accounts = SharedPreferencesCloudAccountRepository(appContext)
+            val connectedTelegramAccounts = accounts.getAccounts().filter {
+                it.provider == CloudProvider.TELEGRAM &&
+                    it.enabled &&
+                    it.connectionState == CloudConnectionState.CONNECTED
+            }
             val selectedTelegramIds = BackupDestinationRepository(appContext)
                 .getSelectedAccountIds()
-                .intersect(accounts.getAccounts().filter {
-                    it.provider == CloudProvider.TELEGRAM &&
-                        it.enabled &&
-                        it.connectionState == CloudConnectionState.CONNECTED
-                }.map { it.id }.toSet())
+                .intersect(connectedTelegramAccounts.map { it.id }.toSet())
+            val destinationGenerations = connectedTelegramAccounts.associate {
+                it.id to it.vaultBackupGeneration
+            }
             if (selectedTelegramIds.isEmpty()) return emptyList()
 
             val plan = VaultUploadQueuePlanner.createPlan(
                 catalog = catalog,
                 settings = settings,
                 automaticDestinationIds = selectedTelegramIds,
-                retryInterruptedUploads = true
+                retryInterruptedUploads = true,
+                destinationGenerations = destinationGenerations
             )
             val fileIds = plan.tasks.map { it.fileId }.distinct()
             if (fileIds.isEmpty()) {
