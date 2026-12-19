@@ -584,7 +584,6 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         selectedAccent = selectedAccent,
                         onAccentChange = { selectedAccent = it }
                     )
-                    page == "People & Faces" -> FaceGroupingScreen()
                     page == "Installed App Backup" -> InstalledAppBackupScreen()
                     page == "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
                     page == "Cloud Accounts" -> CloudAccountsScreen(onOpenTelegram = { accountId -> navigateTo("Telegram Account:$accountId") })
@@ -1996,7 +1995,6 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
                 "Security & Privacy" to Icons.Default.Security,
                 "Notifications" to Icons.Default.Notifications,
                 "Appearance" to Icons.Default.Palette,
-                "People & Faces" to Icons.Default.Face,
                 "Installed App Backup" to Icons.Default.Apps,
                 "Private Vault" to Icons.Default.Lock
             )
@@ -2010,7 +2008,6 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
                         "Security & Privacy" -> "Security & Privacy"
                         "Notifications" -> "Notifications"
                         "Appearance" -> "Appearance"
-                        "People & Faces" -> "People & Faces"
                         "Installed App Backup" -> "Installed App Backup"
                         "Private Vault" -> "Private Vault"
                         else -> "Settings"
