@@ -414,17 +414,19 @@ class AndroidVaultImportServiceFactoryTest {
     fun galleryHideProofSurvivesVaultRenameAndIsClearedWhenEntryIsRemoved() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val factory = AndroidVaultImportServiceFactory(context)
-        val sourceUri = Uri.parse("content://media/external/images/media/${System.nanoTime()}")
+        val fixtureId = System.nanoTime()
+        val sourceUri = Uri.parse("content://media/external/images/media/$fixtureId")
+        val originalName = "gallery-source-$fixtureId.jpg"
 
         factory.enqueueLockedImport(
             source = ByteArrayInputStream("gallery source fixture".toByteArray()),
-            displayName = "gallery-source.jpg",
+            displayName = originalName,
             mimeType = "image/jpeg",
             isVideo = false,
             sourceUri = sourceUri
         )
         val importedCatalog = factory.openCatalog("correct horse battery".toCharArray())
-        val imported = importedCatalog.files.single { it.encryptedName == "gallery-source.jpg" }
+        val imported = importedCatalog.files.single { it.encryptedName == originalName }
         assertTrue(factory.isGallerySourceVerified(sourceUri))
 
         val renamed = factory.updateCatalog("correct horse battery".toCharArray(), VaultKind.ORIGINAL) { latest ->
