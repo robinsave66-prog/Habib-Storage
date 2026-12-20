@@ -88,7 +88,15 @@ internal class OriginalVaultPasswordManager(private val root: File) {
     /** Prevent a rotated Original credential from making the Fake Vault namespace unreachable. */
     private fun rejectFakeVaultPasswordCollision(next: CharArray) {
         val fakeCatalog = File(root, FAKE_CATALOG)
-        if (!fakeCatalog.isFile) return
+        if (!fakeCatalog.isFile) {
+            val fakeStaged = File(root, FAKE_STAGED)
+            val fakeDataExists = File(root, FAKE_RECOVERY).exists() ||
+                (fakeStaged.isDirectory && fakeStaged.listFiles().orEmpty().isNotEmpty())
+            check(!fakeDataExists) {
+                "Fake Vault data exists but its catalogue is unavailable. The new password cannot be checked safely, so no password change was made."
+            }
+            return
+        }
         try {
             EncryptedVaultCatalogStore(fakeCatalog, crypto, uploadsAllowedIfNew = false)
                 .load(next.copyOf())
@@ -269,6 +277,8 @@ internal class OriginalVaultPasswordManager(private val root: File) {
     companion object {
         private const val CATALOG = "catalog.enc"
         private const val FAKE_CATALOG = "decoy_catalog.enc"
+        private const val FAKE_STAGED = "decoy_staged"
+        private const val FAKE_RECOVERY = "decoy_recovery.enc"
         private const val STAGED = "staged"
         private const val FAKE_RECOVERY = "decoy_recovery.enc"
         private const val SUFFIX = ".vault"
