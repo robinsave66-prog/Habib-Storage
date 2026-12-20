@@ -171,6 +171,21 @@ class TelegramCloudCatalogAccessService(context: Context) {
                 }
             }
             runCatching { channelCache.save(account.id, selected.chatId, password.copyOf()) }
+            var migrationWarning: String? = null
+            try {
+                onProgress("Checking older Cloud file names for secure migration…")
+                catalogStore.migrateLegacyNamedEntries(
+                    client = client,
+                    channelId = selected.chatId,
+                    accountId = account.id,
+                    password = password.copyOf(),
+                    onProgress = onProgress
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                migrationWarning = "Some older Cloud file names could not yet be secured: ${failure.message ?: "migration interrupted"}. Original files were preserved; reopen Cloud Gallery to retry."
+            }
             onProgress("Loading encrypted Cloud file catalogue…")
             val loadResult = catalogStore.loadSnapshotWithStatus(
                 client = client,
@@ -178,7 +193,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
                 accountId = account.id,
                 password = password.copyOf()
             )
-            val warnings = listOfNotNull(loadResult.warning, uploadRecoveryWarning)
+            val warnings = listOfNotNull(loadResult.warning, uploadRecoveryWarning, migrationWarning)
             TelegramCloudAccountCatalog(
                 accountId = account.id,
                 accountName = account.displayName,
