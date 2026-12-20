@@ -152,8 +152,20 @@ class AndroidVaultImportServiceFactory(
     }
 
     fun isGallerySourceVerified(uri: Uri): Boolean = synchronized(galleryImportLock) {
-        uri.toString() in appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
-            .getStringSet(VERIFIED_GALLERY_SOURCES, emptySet()).orEmpty()
+        val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
+        // Legacy URI-only flags cannot prove that the encrypted Vault entry still exists.
+        !prefs.getString(VERIFIED_SOURCE_FILE_PREFIX + uri.toString(), null).isNullOrBlank()
+    }
+
+    fun reconcileVerifiedGallerySources(catalog: VaultCatalog) = synchronized(galleryImportLock) {
+        val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
+        val retainedIds = (catalog.files.map { it.fileId } + catalog.recycleBin.map { it.file.fileId }).toSet()
+        val editor = prefs.edit()
+        prefs.all.keys.filter { it.startsWith(VERIFIED_SOURCE_FILE_PREFIX) }.forEach { key ->
+            val fileId = prefs.getString(key, null)
+            if (fileId.isNullOrBlank() || fileId !in retainedIds) editor.remove(key)
+        }
+        editor.apply()
     }
 
     fun markGallerySourceRemoved(uri: Uri) {
@@ -196,28 +208,30 @@ class AndroidVaultImportServiceFactory(
                 // The legacy gallery transfer queue belongs only to the Original Vault.
                 // Decoy unlocks must never consume or expose these queued items.
                 runCatching {
+                    val importedFileIdsByQueue = mutableMapOf<String, String>()
                     pendingImports.importAll(
                         importOne = { encryptedInput, metadata ->
-                            create(VaultKind.ORIGINAL).import(
+                            val imported = create(VaultKind.ORIGINAL).import(
                                 source = encryptedInput,
                                 displayName = metadata.displayName,
                                 mimeType = metadata.mimeType,
                                 vaultPassphrase = vaultPassphrase.copyOf(),
                                 folder = metadata.folder
                             )
+                            importedFileIdsByQueue[metadata.queueId] = imported.fileId
                         },
                         onImported = { metadata ->
                             synchronized(galleryImportLock) {
                                 val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
                                 val sourceUri = prefs.getString("$PENDING_SOURCE_PREFIX${metadata.queueId}", null)
-                                if (sourceUri != null) {
-                                    val verified = prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet())
-                                        .orEmpty().toMutableSet()
-                                    verified += sourceUri
+                                val importedFileId = importedFileIdsByQueue[metadata.queueId]
+                                if (sourceUri != null && !importedFileId.isNullOrBlank()) {
                                     prefs.edit()
                                         .remove("$PENDING_SOURCE_PREFIX${metadata.queueId}")
-                                        .putStringSet(VERIFIED_GALLERY_SOURCES, verified)
+                                        .putString(VERIFIED_SOURCE_FILE_PREFIX + sourceUri, importedFileId)
                                         .apply()
+                                } else if (sourceUri != null) {
+                                    prefs.edit().remove("$PENDING_SOURCE_PREFIX${metadata.queueId}").apply()
                                 }
                             }
                         }
@@ -225,6 +239,7 @@ class AndroidVaultImportServiceFactory(
                 }
             }
             val result = if (processPendingImports) store.load(vaultPassphrase.copyOf()) else opened
+            if (kind == VaultKind.ORIGINAL) reconcileVerifiedGallerySources(result)
             if (kind == VaultKind.ORIGINAL) {
                 retryPendingTelegramManifest(result, vaultPassphrase.copyOf())
             }
@@ -1493,6 +1508,7 @@ class AndroidVaultImportServiceFactory(
         const val PENDING_SOURCE_PREFIX = "pending_source_"
         private val galleryImportLock = Any()
         const val VERIFIED_GALLERY_SOURCES = "verified_gallery_sources"
+        const val VERIFIED_SOURCE_FILE_PREFIX = "verified_source_file_"
         const val ABANDONED_PREVIEW_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         private val activePreviewPaths: MutableSet<String> =
             java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
