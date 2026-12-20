@@ -243,4 +243,65 @@ class TelegramCloudUploadQueueStoreTest {
         assertEquals(null, restored?.leaseOwner)
         assertEquals(null, restored?.leaseExpiresAtEpochMillis)
     }
+
+    @Test
+    fun staleQueueSnapshotCannotOverwriteNewerProgressOrState() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        store.save(queued)
+        val latest = queued.copy(
+            uploadedBytes = 4L,
+            state = TelegramCloudUploadJobState.UPLOADING,
+            updatedAtEpochMillis = queued.createdAtEpochMillis + 10L
+        )
+        store.save(latest)
+        store.save(queued.copy(
+            uploadedBytes = 1L,
+            state = TelegramCloudUploadJobState.QUEUED,
+            updatedAtEpochMillis = queued.createdAtEpochMillis + 2L
+        ))
+
+        val restored = store.get(queued.jobId)
+        assertEquals(4L, restored?.uploadedBytes)
+        assertEquals(TelegramCloudUploadJobState.UPLOADING, restored?.state)
+    }
+
+    @Test
+    fun pausedJobSurvivesStoreRecreationAndIsNotClaimedUntilExplicitResume() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        store.save(queued)
+
+        store.pauseForAccounts(setOf(queued.accountId))
+        val restored = TelegramCloudUploadQueueStore(context).get(queued.jobId)
+        assertEquals(TelegramCloudUploadJobState.PAUSED, restored?.state)
+        assertEquals(null, store.claim(queued.jobId, "worker", 500L, System.currentTimeMillis()))
+
+        val resumed = store.resumePausedForAccounts(setOf(queued.accountId)).single()
+        assertEquals(TelegramCloudUploadJobState.QUEUED, resumed.state)
+        assertEquals("worker", store.claim(queued.jobId, "worker", 500L, System.currentTimeMillis())?.leaseOwner)
+    }
+
+    @Test
+    fun repeatedFailuresStopAfterConfiguredRetryLimit() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        store.save(queued)
+
+        var current = store.claim(queued.jobId, "worker", 500L, 1_000L)!!
+        repeat(TelegramCloudUploadQueueStore.MAX_RETRIES) { attempt ->
+            current = store.recordFailure(queued.jobId, "worker", "network unavailable")!!
+            assertEquals(attempt + 1, current.retryCount)
+            if (attempt < TelegramCloudUploadQueueStore.MAX_RETRIES - 1) {
+                current = store.claim(queued.jobId, "worker", 500L, 2_000L + attempt * 1_000L)!!
+            }
+        }
+
+        assertEquals(TelegramCloudUploadJobState.FAILED, current.state)
+        assertTrue(current.lastError!!.contains("Stopped after"))
+        assertEquals(null, store.claim(queued.jobId, "worker-again", 500L, 10_000L))
+    }
 }
