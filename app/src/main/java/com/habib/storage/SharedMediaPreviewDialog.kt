@@ -97,7 +97,8 @@ fun SharedMediaPreviewDialog(
     onHide: (() -> Unit)? = null,
     onWallpaper: (() -> Unit)? = null,
     onRecycleBin: (() -> Unit)? = null,
-    isHideInProgress: Boolean = false
+    isHideInProgress: Boolean = false,
+    sourceMimeType: String? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var controlsVisible by remember(source) { mutableStateOf(true) }
@@ -106,12 +107,12 @@ fun SharedMediaPreviewDialog(
     var showFileInfo by remember(source) { mutableStateOf(false) }
     val extension = if (source is PreviewMediaSource.FileSource) source.file.extension.lowercase()
         else displayName.substringAfterLast('.', "").lowercase()
-    val mimeType = remember(source) {
+    val mimeType = remember(source, sourceMimeType) {
         when (source) {
             is PreviewMediaSource.UriSource -> runCatching {
                 context.contentResolver.getType(source.uri)?.lowercase()
             }.getOrNull()
-            is PreviewMediaSource.FileSource -> null
+            is PreviewMediaSource.FileSource -> sourceMimeType?.substringBefore(';')?.trim()?.lowercase()
         }
     }
     val isPdf = mimeType == "application/pdf" || extension == "pdf"
