@@ -313,7 +313,7 @@ class TelegramCloudCatalogRemoteStore(
                 } else null
             )
         } finally {
-            password.fill('\\u0000')
+            password.fill('\u0000')
         }
     }
 
