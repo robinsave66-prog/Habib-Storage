@@ -154,9 +154,10 @@ class AndroidVaultImportServiceFactory(
     fun isGallerySourceVerified(uri: Uri): Boolean = synchronized(galleryImportLock) {
         val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
         // A proof is valid only while its referenced encrypted local Vault object still exists.
-        val fileId = prefs.getString(VERIFIED_SOURCE_FILE_PREFIX + uri.toString(), null)
-        !fileId.isNullOrBlank() && runCatching {
-            VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY)).containsObject(fileId)
+        val proof = prefs.getString(VERIFIED_SOURCE_FILE_PREFIX + uri.toString(), null)
+        val proofParts = proof?.split('|', limit = 2).orEmpty()
+        proofParts.size == 2 && proofParts[0].isNotBlank() && proofParts[1].isNotBlank() && runCatching {
+            VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY)).containsObject(proofParts[1])
         }.getOrDefault(false)
     }
 
@@ -165,8 +166,13 @@ class AndroidVaultImportServiceFactory(
         val retainedIds = (catalog.files.map { it.fileId } + catalog.recycleBin.map { it.file.fileId }).toSet()
         val editor = prefs.edit()
         prefs.all.keys.filter { it.startsWith(VERIFIED_SOURCE_FILE_PREFIX) }.forEach { key ->
-            val fileId = prefs.getString(key, null)
-            if (fileId.isNullOrBlank() || fileId !in retainedIds) editor.remove(key)
+            val proofParts = prefs.getString(key, null)?.split('|', limit = 2).orEmpty()
+            if (proofParts.size != 2 || proofParts[0].isBlank() || proofParts[1].isBlank() ||
+                proofParts[0] !in retainedIds ||
+                !runCatching {
+                    VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY)).containsObject(proofParts[1])
+                }.getOrDefault(false)
+            ) editor.remove(key)
         }
         check(editor.commit()) { "Could not persist Gallery source verification reconciliation." }
     }
@@ -229,17 +235,18 @@ class AndroidVaultImportServiceFactory(
                                 vaultPassphrase = vaultPassphrase.copyOf(),
                                 folder = metadata.folder
                             )
-                            importedFileIdsByQueue[metadata.queueId] = imported.fileId
+                            importedFileIdsByQueue[metadata.queueId] =
+                                imported.fileId + "|" + requireNotNull(imported.localEncryptedObjectId)
                         },
                         onImported = { metadata ->
                             synchronized(galleryImportLock) {
                                 val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
                                 val sourceUri = prefs.getString("$PENDING_SOURCE_PREFIX${metadata.queueId}", null)
-                                val importedFileId = importedFileIdsByQueue[metadata.queueId]
-                                if (sourceUri != null && !importedFileId.isNullOrBlank()) {
+                                val proof = importedFileIdsByQueue[metadata.queueId]
+                                if (sourceUri != null && !proof.isNullOrBlank()) {
                                     prefs.edit()
                                         .remove("$PENDING_SOURCE_PREFIX${metadata.queueId}")
-                                        .putString(VERIFIED_SOURCE_FILE_PREFIX + sourceUri, importedFileId)
+                                        .putString(VERIFIED_SOURCE_FILE_PREFIX + sourceUri, proof)
                                         .apply()
                                 } else if (sourceUri != null) {
                                     prefs.edit().remove("$PENDING_SOURCE_PREFIX${metadata.queueId}").apply()
