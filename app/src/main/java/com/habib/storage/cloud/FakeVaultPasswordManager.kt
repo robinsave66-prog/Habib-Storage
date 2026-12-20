@@ -333,6 +333,37 @@ internal class FakeVaultPasswordManager(
         }
     }
 
+    /** Reject a restored Original password that would make an existing Fake Vault inaccessible. */
+    fun requirePasswordDoesNotMatchFake(candidate: CharArray) = synchronized(MigrationLock) {
+        try {
+            recoverInterruptedMigration()
+            if (!catalogFile.isFile) {
+                val fakeDataExists = recoveryFile.exists() ||
+                    (stagedDir.isDirectory && stagedDir.listFiles().orEmpty().any { it.isFile || it.isDirectory })
+                check(!fakeDataExists) {
+                    "Fake Vault data exists but its catalogue is missing. The restore password cannot be checked safely, so restore was stopped and existing data was preserved."
+                }
+                return@synchronized
+            }
+            try {
+                EncryptedVaultCatalogStore(catalogFile, crypto, uploadsAllowedIfNew = false)
+                    .load(candidate.copyOf())
+                throw IllegalArgumentException(
+                    "This restore password matches your Fake Vault password. Choose a different Original Vault password; Fake Vault data must remain separately accessible."
+                )
+            } catch (collision: IllegalArgumentException) {
+                if (collision.message.orEmpty().contains("matches your Fake Vault password")) throw collision
+                throw IllegalStateException("Fake Vault credentials could not be safely checked. Restore was stopped and no data was changed.", collision)
+            } catch (_: SecurityException) {
+                // The candidate does not authenticate the Fake Vault catalogue.
+            } catch (failure: Exception) {
+                throw IllegalStateException("Fake Vault credentials could not be safely checked. Restore was stopped and no data was changed.", failure)
+            }
+        } finally {
+            candidate.fill('\\u0000')
+        }
+    }
+
     private fun verifyOriginal(password: CharArray) {
         val original = File(root, ORIGINAL_CATALOG)
         check(original.isFile) { "Original Vault was not found." }
