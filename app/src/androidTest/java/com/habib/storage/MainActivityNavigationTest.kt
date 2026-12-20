@@ -48,7 +48,6 @@ class MainActivityNavigationTest {
             .fetchSemanticsNodes()
             .isNotEmpty()
         if (needsSetup) {
-            tap("Create password")
             composeRule.onAllNodesWithText("Create password", substring = false, useUnmergedTree = true)
                 .onFirst()
                 .performTextInput("StorageTest!23")
