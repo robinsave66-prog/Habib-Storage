@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.provider.Settings
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -13,7 +15,7 @@ import com.habib.storage.AppUserPreferences
 
 /** Posts foreground upload progress and reports the actual Android notification state. */
 internal object TelegramCloudUploadNotifications {
-    const val CHANNEL_ID = "telegram_cloud_upload_progress"
+    const val CHANNEL_ID = "telegram_cloud_upload_alerts_v2"
     private const val MANUAL_NOTIFICATION_ID = 71001
 
     fun permissionStatus(context: Context): String {
@@ -23,6 +25,7 @@ internal object TelegramCloudUploadNotifications {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = context.getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL_ID)
             if (channel == null || channel.importance == NotificationManager.IMPORTANCE_NONE) return "Telegram upload notifications are disabled. Enable this notification channel in Android Settings."
+            if (channel.sound == null) return "Telegram upload notification sound is disabled. Enable sound for this channel in Android Settings."
         }
         return "Upload progress notifications are enabled."
     }
@@ -39,7 +42,9 @@ internal object TelegramCloudUploadNotifications {
             .setProgress(100, percent?.coerceIn(0, 100) ?: 0, percent == null)
             .setOngoing(true).setOnlyAlertOnce(true)
             .setSilent(!AppUserPreferences(context).areUploadNotificationAlertsEnabled())
-            .setPriority(NotificationCompat.PRIORITY_LOW).build()
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT).also { builder ->
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) builder.setSound(Settings.System.DEFAULT_NOTIFICATION_URI)
+            }.build()
         runCatching { NotificationManagerCompat.from(context).notify(MANUAL_NOTIFICATION_ID, notification) }
     }
 
@@ -70,8 +75,13 @@ internal object TelegramCloudUploadNotifications {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Telegram Cloud uploads", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Progress of encrypted Telegram Cloud uploads."
+            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Telegram Cloud upload alerts", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Sound and alerts for encrypted Telegram Cloud upload progress and results."
+                setSound(
+                    Settings.System.DEFAULT_NOTIFICATION_URI,
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build()
+                )
+                enableVibration(true)
                 setShowBadge(false)
             })
         }
