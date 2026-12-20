@@ -18,6 +18,7 @@ import com.habib.storage.vault.VaultGalleryExportPolicy
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
 import com.habib.storage.vault.LocalVaultRecoveryArchive
+import com.habib.storage.vault.LocalVaultIncrementalBackupStore
 import com.habib.storage.vault.LocalVaultBackupScheduler
 import com.habib.storage.vault.LocalVaultBackupConfiguration
 import com.habib.storage.vault.LocalVaultBackupStatus
@@ -992,6 +993,20 @@ class AndroidVaultImportServiceFactory(
         }
     }
 
+    private inline fun <T> withRestoreLockout(action: () -> T): T {
+        unlockLockout.requireUnlocked()
+        return try {
+            action().also { unlockLockout.recordSuccess() }
+        } catch (failure: SecurityException) {
+            unlockLockout.recordFailure()
+            throw failure
+        }
+    }
+
+    private fun validateRestoredOriginalPassword(passphrase: CharArray) {
+        fakePasswordManager.requirePasswordDoesNotMatchFake(passphrase)
+    }
+
     /** Writes a passphrase-recoverable encrypted archive without changing local Vault data. */
     fun exportLocalRecovery(
         output: java.io.OutputStream,
@@ -1006,8 +1021,23 @@ class AndroidVaultImportServiceFactory(
         passphrase: CharArray,
         kind: VaultKind = VaultKind.ORIGINAL,
         existingVaultPassphrase: CharArray? = null
-    ): LocalVaultRecoveryArchive.RestoreResult =
-        LocalVaultRecoveryArchive(privateRoot(), kind).restore(input, passphrase, existingVaultPassphrase)
+    ): LocalVaultRecoveryArchive.RestoreResult = withRestoreLockout {
+        LocalVaultRecoveryArchive(privateRoot(), kind).restore(
+            input, passphrase, existingVaultPassphrase,
+            beforePublish = if (kind == VaultKind.ORIGINAL) ::validateRestoredOriginalPassword else null
+        )
+    }
+
+    /** Restores a phone-local incremental set with the same password throttling and pre-publish guard. */
+    fun restoreLocalIncrementalBackup(
+        treeUri: Uri,
+        passphrase: CharArray,
+        existingVaultPassphrase: CharArray? = null
+    ): LocalVaultRecoveryArchive.RestoreResult = withRestoreLockout {
+        LocalVaultIncrementalBackupStore(appContext).restore(
+            treeUri, passphrase, existingVaultPassphrase, ::validateRestoredOriginalPassword
+        )
+    }
 
     /**
      * Restores a Telegram-only Vault from a selected private channel's encrypted manifest.
@@ -1017,11 +1047,20 @@ class AndroidVaultImportServiceFactory(
         accountId: String,
         candidate: TelegramVaultChannelCandidate,
         vaultPassphrase: CharArray
+    ): VaultCatalog = withRestoreLockout {
+        restoreTelegramVaultManifestUnlocked(accountId, candidate, vaultPassphrase)
+    }
+
+    private fun restoreTelegramVaultManifestUnlocked(
+        accountId: String,
+        candidate: TelegramVaultChannelCandidate,
+        vaultPassphrase: CharArray
     ): VaultCatalog {
         var encryptedManifest: File? = null
         var plaintextManifest: ByteArray? = null
         try {
             require(accountId.isNotBlank())
+            validateRestoredOriginalPassword(vaultPassphrase.copyOf())
             val account = SharedPreferencesCloudAccountRepository(appContext)
                 .getAccounts().firstOrNull {
                     it.id == accountId && it.provider == CloudProvider.TELEGRAM &&
