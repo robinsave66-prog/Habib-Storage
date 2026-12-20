@@ -281,7 +281,7 @@ fun SharedMediaPreviewDialog(
                             IconButton(
                                 onClick = playVideo,
                                 modifier = Modifier.align(Alignment.Center).size(68.dp)
-                                    .background(Color(0xCC0866E8), CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.8f), CircleShape)
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(38.dp))
                             }
