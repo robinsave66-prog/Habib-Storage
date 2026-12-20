@@ -303,7 +303,9 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
         }
     }
 
-    HabibStorageTheme(AppUserPreferences(context).getAccent()) {
+    val selectedAccent = remember(context) { AppUserPreferences(context).getAccent() }
+    LaunchedEffect(selectedAccent) { applyAccentPalette(selectedAccent) }
+    HabibStorageTheme(selectedAccent) {
         Box(
             Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))).padding(16.dp).imePadding().verticalScroll(rememberScrollState()),
             contentAlignment = Alignment.Center
