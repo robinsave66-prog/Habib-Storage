@@ -11,6 +11,26 @@ class VaultGallerySelectionPolicyTest {
     )
 
     @Test
+    fun keepsVaultImportSelectionWhenNavigatingBetweenAlbums() {
+        val selected = setOf("camera-2", "downloads-1")
+
+        assertEquals(
+            selected,
+            VaultGallerySelectionPolicy.selectionAfterAlbumNavigation(
+                selected,
+                preserveForVaultImport = true
+            )
+        )
+        assertEquals(
+            emptySet<String>(),
+            VaultGallerySelectionPolicy.selectionAfterAlbumNavigation(
+                selected,
+                preserveForVaultImport = false
+            )
+        )
+    }
+
+    @Test
     fun combinesSelectionsFromDifferentAlbumsIntoOneVaultImportBatch() {
         val media = listOf(
             GalleryItem("camera-1", "Camera", "content://media/camera-1"),
