@@ -174,13 +174,17 @@ class TelegramCloudCatalogAccessService(context: Context) {
             var migrationWarning: String? = null
             try {
                 onProgress("Checking older Cloud file names for secure migration…")
-                catalogStore.migrateLegacyNamedEntries(
-                    client = client,
-                    channelId = selected.chatId,
-                    accountId = account.id,
-                    password = password.copyOf(),
-                    onProgress = onProgress
-                )
+                // First pass creates durable journals; the second resumes them
+                // immediately so a normal Gallery open performs the migration.
+                repeat(2) {
+                    catalogStore.migrateLegacyNamedEntries(
+                        client = client,
+                        channelId = selected.chatId,
+                        accountId = account.id,
+                        password = password.copyOf(),
+                        onProgress = onProgress
+                    )
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
