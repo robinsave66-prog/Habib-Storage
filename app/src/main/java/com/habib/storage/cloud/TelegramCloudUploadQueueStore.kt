@@ -30,6 +30,7 @@ data class TelegramCloudUploadJob(
     val expectedSizeBytes: Long,
     val messageId: Long? = null,
     val uploadedBytes: Long = 0L,
+    val retryCount: Int = 0,
     val state: TelegramCloudUploadJobState = TelegramCloudUploadJobState.QUEUED,
     val lastError: String? = null,
     val leaseOwner: String? = null,
@@ -49,6 +50,7 @@ data class TelegramCloudUploadJob(
         require(expectedSizeBytes > 0L)
         require(messageId == null || messageId > 0L)
         require(uploadedBytes in 0L..expectedSizeBytes)
+        require(retryCount >= 0)
         require((leaseOwner == null) == (leaseExpiresAtEpochMillis == null))
         require(leaseOwner == null || leaseOwner.isNotBlank())
         require(remoteSizeBytes == null || remoteSizeBytes > 0L)
@@ -118,12 +120,114 @@ class TelegramCloudUploadQueueStore(context: Context) {
                 previous.expectedSizeBytes == job.expectedSizeBytes) {
                 "A queued upload's identity and encrypted staging file cannot be replaced."
             }
-            jobs[index] = job
+            // Reject stale snapshots. Progress and retry counters are monotonic, and a
+            // persisted pause cannot be undone by an older worker/foreground callback.
+            if (job.updatedAtEpochMillis < previous.updatedAtEpochMillis) return@synchronized
+            val terminal = setOf(
+                TelegramCloudUploadJobState.VERIFIED,
+                TelegramCloudUploadJobState.CATALOG_PENDING,
+                TelegramCloudUploadJobState.CANCELLED
+            )
+            val merged = when {
+                previous.state in terminal && job.state !in terminal -> previous
+                previous.state == TelegramCloudUploadJobState.PAUSED &&
+                    job.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) -> previous.copy(
+                        uploadedBytes = maxOf(previous.uploadedBytes, job.uploadedBytes),
+                        retryCount = maxOf(previous.retryCount, job.retryCount),
+                        lastError = job.lastError ?: previous.lastError,
+                        updatedAtEpochMillis = maxOf(previous.updatedAtEpochMillis, job.updatedAtEpochMillis)
+                    )
+                job.updatedAtEpochMillis == previous.updatedAtEpochMillis &&
+                    statePriority(job.state) < statePriority(previous.state) -> previous
+                else -> job.copy(
+                    uploadedBytes = maxOf(previous.uploadedBytes, job.uploadedBytes),
+                    retryCount = maxOf(previous.retryCount, job.retryCount),
+                    messageId = job.messageId ?: previous.messageId,
+                    remoteFileId = job.remoteFileId ?: previous.remoteFileId,
+                    remoteSizeBytes = job.remoteSizeBytes ?: previous.remoteSizeBytes,
+                    uploadedAtEpochMillis = job.uploadedAtEpochMillis ?: previous.uploadedAtEpochMillis
+                )
+            }
+            jobs[index] = merged
         } else {
             jobs += job
         }
         persist(jobs)
     }
+
+    fun pauseForAccounts(accountIds: Set<String>): List<TelegramCloudUploadJob> = synchronized(processLock) {
+        if (accountIds.isEmpty()) return@synchronized emptyList()
+        val jobs = readAll().toMutableList()
+        val paused = mutableListOf<TelegramCloudUploadJob>()
+        val now = System.currentTimeMillis()
+        jobs.indices.forEach { index ->
+            val current = jobs[index]
+            if (current.accountId in accountIds && current.state in setOf(
+                    TelegramCloudUploadJobState.QUEUED,
+                    TelegramCloudUploadJobState.UPLOADING
+                )) {
+                val updated = current.copy(
+                    state = TelegramCloudUploadJobState.PAUSED,
+                    lastError = "Paused by the user.",
+                    updatedAtEpochMillis = now
+                )
+                jobs[index] = updated
+                paused += updated
+            }
+        }
+        if (paused.isNotEmpty()) persist(jobs)
+        paused
+    }
+
+    /** Resume is explicit: app startup and queue reconciliation never call this. */
+    fun resumePausedForAccounts(accountIds: Set<String>): List<TelegramCloudUploadJob> = synchronized(processLock) {
+        if (accountIds.isEmpty()) return@synchronized emptyList()
+        val jobs = readAll().toMutableList()
+        val resumed = mutableListOf<TelegramCloudUploadJob>()
+        val now = System.currentTimeMillis()
+        jobs.indices.forEach { index ->
+            val current = jobs[index]
+            if (current.accountId in accountIds && current.state == TelegramCloudUploadJobState.PAUSED) {
+                val updated = current.copy(
+                    state = TelegramCloudUploadJobState.QUEUED,
+                    retryCount = 0,
+                    lastError = null,
+                    updatedAtEpochMillis = now
+                )
+                jobs[index] = updated
+                resumed += updated
+            }
+        }
+        if (resumed.isNotEmpty()) persist(jobs)
+        resumed
+    }
+
+    /** Records one failed attempt atomically with its lease release. */
+    fun recordFailure(jobId: String, owner: String, reason: String): TelegramCloudUploadJob? =
+        synchronized(processLock) {
+            val jobs = readAll().toMutableList()
+            val index = jobs.indexOfFirst { it.jobId == jobId }
+            if (index < 0 || jobs[index].leaseOwner != owner) return@synchronized null
+            val current = jobs[index]
+            val attempts = current.retryCount + 1
+            val exhausted = attempts >= MAX_RETRIES
+            val updated = current.copy(
+                retryCount = attempts,
+                state = when {
+                    exhausted -> TelegramCloudUploadJobState.FAILED
+                    current.state == TelegramCloudUploadJobState.PAUSED -> TelegramCloudUploadJobState.PAUSED
+                    else -> TelegramCloudUploadJobState.QUEUED
+                },
+                lastError = if (exhausted) "Stopped after $MAX_RETRIES failed attempts: $reason".take(240)
+                    else reason.take(240),
+                leaseOwner = null,
+                leaseExpiresAtEpochMillis = null,
+                updatedAtEpochMillis = System.currentTimeMillis()
+            )
+            jobs[index] = updated
+            persist(jobs)
+            updated
+        }
 
     fun removeForAccount(accountId: String): List<TelegramCloudUploadJob> = synchronized(processLock) {
         require(accountId.isNotBlank())
@@ -149,9 +253,13 @@ class TelegramCloudUploadQueueStore(context: Context) {
             val index = jobs.indexOfFirst { it.jobId == jobId }
             if (index < 0) return@synchronized null
             val current = jobs[index]
-            if (current.state == TelegramCloudUploadJobState.VERIFIED ||
-                current.state == TelegramCloudUploadJobState.CATALOG_PENDING ||
-                current.state == TelegramCloudUploadJobState.CANCELLED) return@synchronized null
+            if (current.state in setOf(
+                    TelegramCloudUploadJobState.PAUSED,
+                    TelegramCloudUploadJobState.FAILED,
+                    TelegramCloudUploadJobState.VERIFIED,
+                    TelegramCloudUploadJobState.CATALOG_PENDING,
+                    TelegramCloudUploadJobState.CANCELLED
+                )) return@synchronized null
             if (current.leaseOwner != null &&
                 (current.leaseExpiresAtEpochMillis ?: 0L) > nowEpochMillis &&
                 current.leaseOwner != owner) return@synchronized null
@@ -229,6 +337,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         put("expectedSizeBytes", expectedSizeBytes)
         put("messageId", messageId ?: JSONObject.NULL)
         put("uploadedBytes", uploadedBytes)
+        put("retryCount", retryCount)
         put("state", state.name)
         put("lastError", lastError ?: JSONObject.NULL)
         put("leaseOwner", leaseOwner ?: JSONObject.NULL)
@@ -250,6 +359,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         expectedSizeBytes = getLong("expectedSizeBytes"),
         messageId = if (isNull("messageId")) null else getLong("messageId"),
         uploadedBytes = getLong("uploadedBytes"),
+        retryCount = if (has("retryCount")) getInt("retryCount") else 0,
         state = TelegramCloudUploadJobState.valueOf(getString("state")),
         lastError = if (isNull("lastError")) null else getString("lastError"),
         leaseOwner = if (!has("leaseOwner") || isNull("leaseOwner")) null else getString("leaseOwner"),
@@ -262,7 +372,18 @@ class TelegramCloudUploadQueueStore(context: Context) {
         updatedAtEpochMillis = getLong("updatedAtEpochMillis")
     )
 
-    private companion object {
+    private fun statePriority(state: TelegramCloudUploadJobState): Int = when (state) {
+        TelegramCloudUploadJobState.QUEUED -> 0
+        TelegramCloudUploadJobState.UPLOADING -> 1
+        TelegramCloudUploadJobState.PAUSED -> 2
+        TelegramCloudUploadJobState.FAILED -> 3
+        TelegramCloudUploadJobState.CATALOG_PENDING -> 4
+        TelegramCloudUploadJobState.VERIFIED -> 5
+        TelegramCloudUploadJobState.CANCELLED -> 6
+    }
+
+    internal companion object {
+        const val MAX_RETRIES = 3
         const val KEY_JOBS = "jobs_v1"
         const val DEFAULT_LEASE_MILLIS = 5 * 60 * 1000L
         val processLock = Any()
