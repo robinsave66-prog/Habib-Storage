@@ -71,6 +71,8 @@ import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudFileUploadService
 import com.habib.storage.cloud.TelegramCloudUploadNotifications
+import com.habib.storage.cloud.TelegramCloudUploadQueueStore
+import com.habib.storage.cloud.TelegramCloudUploadScheduler
 import com.habib.storage.cloud.TelegramCloudUploadResult
 import com.habib.storage.cloud.TelegramCloudChannelCache
 import com.habib.storage.TelegramFileLimitPolicy
@@ -108,6 +110,7 @@ internal fun TelegramCloudUploadScreen(
     val scope = rememberCoroutineScope()
     val accountRepository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     val uploadService = remember(context) { TelegramCloudFileUploadService(context) }
+    val uploadQueue = remember(context) { TelegramCloudUploadQueueStore(context) }
     val passwordManager = remember(context) {
         TelegramCloudPasswordManager(File(context.noBackupFilesDir, "telegram_cloud_password"))
     }
@@ -730,7 +733,19 @@ internal fun TelegramCloudUploadScreen(
             if (uploading) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
-                        onClick = { uploadPaused = !uploadPaused },
+                        onClick = {
+                            uploadPaused = !uploadPaused
+                            val targetAccounts = selectedAccountIds.toSet()
+                            if (uploadPaused) {
+                                scope.launch(Dispatchers.IO) { uploadQueue.pauseForAccounts(targetAccounts) }
+                            } else {
+                                scope.launch(Dispatchers.IO) {
+                                    uploadQueue.resumePausedForAccounts(targetAccounts).forEach { job ->
+                                        TelegramCloudUploadScheduler.enqueue(context, job.jobId)
+                                    }
+                                }
+                            }
+                        },
                         enabled = !cancelAfterCurrentFile,
                         modifier = Modifier.weight(1f)
                     ) { Text(if (uploadPaused) "Resume" else "Pause after current file") }
