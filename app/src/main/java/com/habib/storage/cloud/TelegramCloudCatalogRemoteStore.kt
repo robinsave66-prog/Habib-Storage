@@ -461,6 +461,11 @@ class TelegramCloudCatalogRemoteStore(
                     // encrypted size again before deleting only this metadata message.
                     runCatching { client.deleteVerifiedCloudCatalogSnapshot(obsolete) }
                 }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Compaction is maintenance after a verified publish. A cleanup/network
+            // failure must not turn a committed upload/rename/delete into a failed one.
         } finally {
             password.fill('\u0000')
         }
