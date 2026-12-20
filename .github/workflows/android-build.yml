@@ -67,6 +67,14 @@ jobs:
         run: gradle --no-daemon :app:minifyReleaseWithR8 --stacktrace
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
+      - name: Run Android screen navigation tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: gradle --no-daemon :app:connectedDebugAndroidTest --stacktrace
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
