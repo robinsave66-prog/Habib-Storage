@@ -350,9 +350,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
         catalog: VaultCatalog,
         vaultPassphrase: CharArray
     ) {
-        val published = runCatching {
+        val failedAccounts = runCatching {
             publishTelegramManifestsForCatalog(catalog, vaultPassphrase.copyOf())
-        }.getOrDefault(false)
+        }.getOrElse { setOf(MANIFEST_RETRY_UNKNOWN_ACCOUNT) }
+        val published = failedAccounts.isEmpty()
         appContext.getSharedPreferences(MANIFEST_RETRY_PREFERENCES, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(MANIFEST_RETRY_PENDING, !published)
@@ -372,8 +373,9 @@ class AndroidVaultImportServiceFactory(context: Context) {
 
     private fun publishTelegramManifestsForCatalog(
         catalog: VaultCatalog,
-        vaultPassphrase: CharArray
-    ): Boolean {
+        vaultPassphrase: CharArray,
+        targetAccountIds: Set<String>? = null
+    ): Set<String> {
         val eligibleAccountIds = (catalog.files.map { it.destinations } +
             catalog.recycleBin.map { it.file.destinations })
             .flatten()
@@ -383,27 +385,36 @@ class AndroidVaultImportServiceFactory(context: Context) {
             }
             .map { it.accountId }
             .toSet()
-        if (eligibleAccountIds.isEmpty()) return true
+            .let { ids -> if (targetAccountIds == null) ids else ids.intersect(targetAccountIds) }
+        if (eligibleAccountIds.isEmpty()) return emptySet()
 
-        val connectedAccounts = SharedPreferencesCloudAccountRepository(appContext)
+        val eligibleAccounts = SharedPreferencesCloudAccountRepository(appContext)
             .getAccounts()
-            .filter {
-                it.id in eligibleAccountIds &&
-                    it.provider == CloudProvider.TELEGRAM &&
-                    it.enabled &&
-                    it.connectionState == CloudConnectionState.CONNECTED
-            }
-        if (connectedAccounts.isEmpty()) return false
-
+            .filter { it.id in eligibleAccountIds && it.provider == CloudProvider.TELEGRAM }
+        val failedAccountIds = linkedSetOf<String>()
         val publisher = TelegramVaultManifestPublisher(
             clients = RegisteredTelegramTdLibClientResolver(appContext),
             channels = TelegramVaultChannelRepository(appContext),
             cacheDirectory = appContext.cacheDir
         )
-        connectedAccounts.forEach { account ->
-            publisher.publish(catalog, account, vaultPassphrase.copyOf())
+        eligibleAccountIds.forEach { accountId ->
+            val account = eligibleAccounts.firstOrNull { it.id == accountId }
+            if (account == null || !account.enabled ||
+                account.connectionState != CloudConnectionState.CONNECTED) {
+                failedAccountIds += accountId
+                return@forEach
+            }
+            try {
+                publisher.publish(catalog, account, vaultPassphrase.copyOf())
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep account outcomes independent: one offline or failed account
+                // must not hide the status of other selected Telegram destinations.
+                failedAccountIds += accountId
+            }
         }
-        return true
+        return failedAccountIds
     }
 
     /**
@@ -426,17 +437,20 @@ class AndroidVaultImportServiceFactory(context: Context) {
             val settings = BackupSettingsRepository(appContext).getSettings()
             require(settings.automaticBackupEnabled) { "Automatic Vault backup is disabled." }
             val accounts = SharedPreferencesCloudAccountRepository(appContext)
-            val connectedTelegramAccounts = accounts.getAccounts().filter {
-                it.provider == CloudProvider.TELEGRAM &&
-                    it.enabled &&
-                    it.connectionState == CloudConnectionState.CONNECTED
+            val selectedTelegramAccounts = accounts.getAccounts().filter {
+                it.provider == CloudProvider.TELEGRAM && it.enabled &&
+                    it.id in BackupDestinationRepository(appContext).getSelectedAccountIds()
             }
-            val selectedTelegramIds = BackupDestinationRepository(appContext)
-                .getSelectedAccountIds()
-                .intersect(connectedTelegramAccounts.map { it.id }.toSet())
-            val destinationGenerations = connectedTelegramAccounts.associate {
+            // Keep selected but disconnected accounts in the operation's destination set.
+            // The coordinator records their failures so WorkManager can retry them.
+            val selectedTelegramIds = selectedTelegramAccounts.map { it.id }.toSet()
+            val destinationGenerations = selectedTelegramAccounts.associate {
                 it.id to it.vaultBackupGeneration
             }
+            val disconnectedSelectedIds = selectedTelegramAccounts
+                .filter { it.connectionState != CloudConnectionState.CONNECTED }
+                .map { it.id }
+                .toSet()
             if (selectedTelegramIds.isEmpty()) return emptyList()
 
             val plan = VaultUploadQueuePlanner.createPlan(
@@ -450,8 +464,19 @@ class AndroidVaultImportServiceFactory(context: Context) {
             if (fileIds.isEmpty()) {
                 // Even when every file is already verified, publish a fresh manifest so
                 // a second automatic-backup pass refreshes the recovery snapshot.
-                publishTelegramManifestsForCatalog(catalog, vaultPassphrase.copyOf())
-                return emptyList()
+                val manifestFailures = publishTelegramManifestsForCatalog(
+                    catalog,
+                    vaultPassphrase.copyOf(),
+                    selectedTelegramIds
+                )
+                return (disconnectedSelectedIds + manifestFailures).map { accountId ->
+                    VaultUploadOperationResult(
+                        selectedDestinationIds = setOf(accountId),
+                        verifiedDestinationIds = emptySet(),
+                        failedDestinationIds = setOf(accountId),
+                        skippedDestinationIds = emptySet()
+                    )
+                }
             }
 
             val telegramProvider = TelegramVaultUploadProvider(
@@ -482,8 +507,21 @@ class AndroidVaultImportServiceFactory(context: Context) {
             // Publish the latest snapshot after every attempt, including retries that
             // failed, so the remote manifest never remains behind the local catalogue.
             val latestCatalog = catalogStore.load(vaultPassphrase.copyOf())
-            publishTelegramManifestsForCatalog(latestCatalog, vaultPassphrase.copyOf())
-            return results
+            val manifestFailures = publishTelegramManifestsForCatalog(
+                latestCatalog,
+                vaultPassphrase.copyOf(),
+                selectedTelegramIds
+            )
+            val alreadyReportedFailures = results.flatMap { it.failedDestinationIds }.toSet()
+            val additionalFailures = (disconnectedSelectedIds + manifestFailures) - alreadyReportedFailures
+            return results + additionalFailures.map { accountId ->
+                VaultUploadOperationResult(
+                    selectedDestinationIds = setOf(accountId),
+                    verifiedDestinationIds = emptySet(),
+                    failedDestinationIds = setOf(accountId),
+                    skippedDestinationIds = emptySet()
+                )
+            }
         } finally {
             vaultPassphrase.fill(0.toChar())
         }
@@ -533,7 +571,11 @@ class AndroidVaultImportServiceFactory(context: Context) {
                     File(root, CATALOG_FILE),
                     crypto
                 ).load(vaultPassphrase.copyOf())
-                publishTelegramManifestsForCatalog(latestCatalog, vaultPassphrase)
+                publishTelegramManifestsForCatalog(
+                    latestCatalog,
+                    vaultPassphrase,
+                    destinationAccountIds
+                )
             }
             return result
         } finally {
