@@ -152,8 +152,8 @@ class OriginalVaultPasswordManagerTest {
             assertFalse(EncryptedVaultCatalogStore(File(root, "decoy_catalog.enc"), uploadsAllowedIfNew = false)
                 .load(fake.copyOf()).uploadsAllowed)
         } finally {
-            original.fill('\\u0000')
-            fake.fill('\\u0000')
+            original.fill('\u0000')
+            fake.fill('\u0000')
             root.deleteRecursively()
         }
     }
