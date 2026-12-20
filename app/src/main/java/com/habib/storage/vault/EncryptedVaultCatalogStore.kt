@@ -439,8 +439,7 @@ class EncryptedVaultCatalogStore(
         try {
             withCatalogLock(createParent = true) {
                 val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
-                    ?: throw IOException("Vault catalogue is missing. Restore your previous Vault backup before adding files.")
-                val existing = run {
+                val existing = if (encryptedInput != null) {
                     val output = WipingByteArrayOutputStream()
                     val decryptPassphrase = passphrase.copyOf()
                     try {
@@ -454,6 +453,9 @@ class EncryptedVaultCatalogStore(
                         decryptPassphrase.fill(0.toChar())
                         output.wipe()
                     }
+                }
+                } else {
+                    VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 }
                 val updated = VaultCatalogMutations.putFile(existing, file)
                 plaintext = VaultCatalogCodec.encode(updated)
@@ -478,8 +480,7 @@ class EncryptedVaultCatalogStore(
         try {
             return withCatalogLock(createParent = true) {
                 val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
-                    ?: throw IOException("Vault catalogue is missing. Restore your previous Vault backup before changing Vault data.")
-                val current = run {
+                val current = if (encryptedInput != null) {
                     val output = WipingByteArrayOutputStream()
                     val decryptPassphrase = passphrase.copyOf()
                     try {
@@ -490,6 +491,9 @@ class EncryptedVaultCatalogStore(
                         decryptPassphrase.fill(0.toChar())
                         output.wipe()
                     }
+                }
+                } else {
+                    VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 }
                 val updated = mutation(current)
                 plaintext = VaultCatalogCodec.encode(updated)
