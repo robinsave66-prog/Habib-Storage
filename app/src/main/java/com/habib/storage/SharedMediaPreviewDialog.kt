@@ -102,6 +102,8 @@ fun SharedMediaPreviewDialog(
     sourceMimeType: String? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
+    val latestOnSwipePrevious by rememberUpdatedState(onSwipePrevious)
     var controlsVisible by remember(source) { mutableStateOf(true) }
     var moreExpanded by remember(source) { mutableStateOf(false) }
     var confirmVaultTransfer by remember(source) { mutableStateOf(false) }
@@ -546,7 +548,7 @@ fun SharedMediaPreviewDialog(
                                         onDragEnd = {
                                             val distance = swipeOffset
                                             if (kotlin.math.abs(distance) >= size.width * 0.22f) {
-                                                if (distance > 0f) onSwipeNext?.invoke() else onSwipePrevious?.invoke()
+                                                if (distance > 0f) latestOnSwipeNext?.invoke() else latestOnSwipePrevious?.invoke()
                                             }
                                             swipeScope.launch {
                                                 val animation = Animatable(swipeOffset)
