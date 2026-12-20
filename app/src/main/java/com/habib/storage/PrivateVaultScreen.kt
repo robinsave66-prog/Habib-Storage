@@ -302,6 +302,7 @@ fun VaultScreen() {
         busy = true
         error = null
         scope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
                 val exportedUri = withContext(Dispatchers.IO) {
                     factory.copyToGallery(file, credential, sessionVaultKind ?: VaultKind.ORIGINAL)
@@ -312,6 +313,7 @@ fun VaultScreen() {
                 error = failure.message ?: "Could not copy this Vault file to Gallery."
                 pendingGalleryCopyFile = null
             } finally {
+                activeTask.close()
                 busy = false
             }
         }
@@ -356,6 +358,7 @@ fun VaultScreen() {
         busy = true
         error = null
         scope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
                 val result = withContext(Dispatchers.IO) {
                     try {
@@ -389,6 +392,7 @@ fun VaultScreen() {
                 pendingGalleryMoveFile = null
                 fileToMoveToGallery = null
             } finally {
+                activeTask.close()
                 busy = false
             }
         }
@@ -468,6 +472,7 @@ fun VaultScreen() {
         busy = true
         error = null
         scope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
                 val result = withContext(Dispatchers.IO) {
                     val output = context.contentResolver.openOutputStream(uri, "w")
@@ -480,6 +485,7 @@ fun VaultScreen() {
                 runCatching { context.contentResolver.delete(uri, null, null) }
                 error = failure.message ?: "Could not create the Vault recovery backup."
             } finally {
+                activeTask.close()
                 credential.fill('\u0000')
                 busy = false
             }
@@ -496,6 +502,7 @@ fun VaultScreen() {
         error = null
         message = null
         scope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
                 val searchResults = withContext(Dispatchers.IO) {
                     accounts.map { account ->
@@ -527,6 +534,7 @@ fun VaultScreen() {
             } catch (failure: Exception) {
                 error = failure.message ?: "Could not search Telegram for an encrypted Vault backup."
             } finally {
+                activeTask.close()
                 busy = false
             }
         }
@@ -536,6 +544,7 @@ fun VaultScreen() {
         busy = true
         error = null
         scope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
                 val restored = withContext(Dispatchers.IO) {
                     factory.restoreTelegramVaultManifest(candidate.first, candidate.second, passphrase.copyOf())
@@ -562,6 +571,7 @@ fun VaultScreen() {
             } catch (failure: Exception) {
                 error = failure.message ?: "Telegram Vault recovery failed. Existing local Vault data was not overwritten."
             } finally {
+                activeTask.close()
                 passphrase.fill('\u0000')
                 busy = false
             }
@@ -576,6 +586,7 @@ fun VaultScreen() {
         // the old backup credential entered in the recovery dialog.
         val existingVaultCredential = sessionPassphrase?.copyOf()
         scope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             var restoredPassphrase: CharArray? = null
             try {
                 val restoreFromLocalFolder = pendingRecoveryIsLocalFolder
@@ -635,6 +646,7 @@ fun VaultScreen() {
             } finally {
                 restoredPassphrase?.fill('\u0000')
                 enteredCredential.fill('\u0000')
+                activeTask.close()
                 existingVaultCredential?.fill('\u0000')
                 passphrase.fill('\u0000')
                 busy = false
@@ -648,6 +660,7 @@ fun VaultScreen() {
         error = null
         message = null
         scope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -778,6 +791,7 @@ fun VaultScreen() {
             }
             } finally {
                 // Clear the UI-owned password buffer even if the coroutine is cancelled.
+                activeTask.close()
                 passphrase.fill('\u0000')
                 busy = false
             }
@@ -1053,6 +1067,7 @@ fun VaultScreen() {
                 } else null
                 val entered = activePassphrase.copyOf()
                 val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
+                val activeTask = AppLockActiveTaskTracker.begin()
                 try {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
@@ -1102,6 +1117,7 @@ fun VaultScreen() {
                         previewError = it.message ?: "Unable to download or decrypt this file preview."
                     }
                 } finally {
+                    activeTask.close()
                     entered.fill('\u0000')
                     previewing = false
                 }
@@ -1281,6 +1297,7 @@ fun VaultScreen() {
         }
         fileToDownload = null
         scope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             busy = true
             try {
                 if (saveOutsideVault) {
@@ -1308,6 +1325,7 @@ fun VaultScreen() {
                 refreshCredential?.fill('\u0000')
                 error = failure.message ?: "Could not download this Telegram file."
             } finally {
+                activeTask.close()
                 downloadCredential.fill('\u0000')
                 refreshCredential?.fill('\u0000')
                 busy = false
