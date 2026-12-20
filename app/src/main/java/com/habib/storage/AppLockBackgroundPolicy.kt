@@ -59,6 +59,12 @@ internal object AppLockActiveTaskTracker {
 internal object AppLockBackgroundPolicy {
     const val TIMEOUT_MILLIS = 10 * 60 * 1000L
 
+    /** Uses monotonic timestamps for both ordinary backgrounding and external pickers. */
+    fun hasTimedOut(startedAtElapsedRealtime: Long, nowElapsedRealtime: Long): Boolean =
+        startedAtElapsedRealtime > 0L &&
+            (nowElapsedRealtime < startedAtElapsedRealtime ||
+                nowElapsedRealtime - startedAtElapsedRealtime >= TIMEOUT_MILLIS)
+
     fun hasActiveWork(context: Context): Boolean {
         if (AppLockActiveTaskTracker.hasActiveTasks()) return true
         val query = WorkQuery.fromStates(listOf(WorkInfo.State.RUNNING))
