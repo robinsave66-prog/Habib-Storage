@@ -549,17 +549,14 @@ fun VaultScreen() {
     }
 
     suspend fun pauseLocalBackupBeforeExternalRestore(): Boolean = withContext(Dispatchers.IO) {
-        val configuration = LocalVaultBackupConfiguration(context)
-        val wasConfigured = configuration.isConfigured()
-        if (wasConfigured) {
-            val workManager = WorkManager.getInstance(context)
-            workManager.cancelUniqueWork("habib_storage_original_vault_local_incremental_backup").result.get()
-            val stillRunning = workManager.getWorkInfosForUniqueWork(
-                "habib_storage_original_vault_local_incremental_backup"
-            ).get().any { it.state == WorkInfo.State.RUNNING }
-            check(!stillRunning) {
-                "Automatic local backup is still finishing. Restore was not started; try again shortly."
-            }
+        val wasConfigured = LocalVaultBackupConfiguration(context).isConfigured()
+        val workManager = WorkManager.getInstance(context)
+        workManager.cancelUniqueWork("habib_storage_original_vault_local_incremental_backup").result.get()
+        val stillRunning = workManager.getWorkInfosForUniqueWork(
+            "habib_storage_original_vault_local_incremental_backup"
+        ).get().any { it.state == WorkInfo.State.RUNNING }
+        check(!stillRunning) {
+            "Automatic local backup is still finishing. Restore was not started; try again shortly."
         }
         wasConfigured
     }
@@ -567,14 +564,17 @@ fun VaultScreen() {
     suspend fun disconnectLocalBackupAfterExternalRestore(
         wasConfigured: Boolean,
         reason: String
-    ) = withContext(Dispatchers.IO) {
-        // Clearing these device-local preferences never deletes or modifies the selected
-        // backup folder. It prevents a restored, unrelated Vault from publishing into it.
-        LocalVaultBackupConfiguration(context).clear()
-        val status = LocalVaultBackupStatus(context)
-        if (wasConfigured) status.markFailure(reason) else status.markNotConfigured()
-        localBackupState = status.state()
-        localBackupError = status.error()
+    ) {
+        val statusValues = withContext(Dispatchers.IO) {
+            // Invalidate the old status before disconnecting. Clearing these device-local
+            // preferences never deletes or modifies any file in the selected backup folder.
+            val status = LocalVaultBackupStatus(context)
+            status.markAfterExternalRestore(wasConfigured, reason)
+            LocalVaultBackupConfiguration(context).clear()
+            status.state() to status.error()
+        }
+        localBackupState = statusValues.first
+        localBackupError = statusValues.second
         localBackupReconnectUri = null
     }
 
