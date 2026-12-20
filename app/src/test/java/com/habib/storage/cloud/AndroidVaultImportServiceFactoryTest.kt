@@ -364,7 +364,7 @@ class AndroidVaultImportServiceFactoryTest {
                 VaultKind.ORIGINAL, targetPassword.toCharArray()
             )
             assertTrue(restored.vaultPassphrase.contentEquals(sourcePassword.toCharArray()))
-            restored.vaultPassphrase.fill('\\u0000')
+            restored.vaultPassphrase.fill('\u0000')
         } finally {
             sourceRoot.deleteRecursively()
         }
