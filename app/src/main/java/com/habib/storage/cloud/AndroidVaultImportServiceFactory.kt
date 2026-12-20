@@ -168,7 +168,7 @@ class AndroidVaultImportServiceFactory(
             val fileId = prefs.getString(key, null)
             if (fileId.isNullOrBlank() || fileId !in retainedIds) editor.remove(key)
         }
-        editor.apply()
+        check(editor.commit()) { "Could not persist Gallery source verification reconciliation." }
     }
 
     /** Invalidate deletion proofs before a catalogue write; reconciliation restores only live entries. */
@@ -176,7 +176,7 @@ class AndroidVaultImportServiceFactory(
         val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
         val editor = prefs.edit()
         prefs.all.keys.filter { it.startsWith(VERIFIED_SOURCE_FILE_PREFIX) }.forEach(editor::remove)
-        editor.apply()
+        check(editor.commit()) { "Could not safely invalidate Gallery source verification proofs." }
     }
 
     fun markGallerySourceRemoved(uri: Uri) {
