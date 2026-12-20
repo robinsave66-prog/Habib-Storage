@@ -305,19 +305,19 @@ internal fun TelegramCloudUploadScreen(
         UploadPageHeader("Upload Manager", "Encrypt and upload copies to your Telegram accounts")
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = UploadPale),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CloudUpload, contentDescription = null, tint = UploadBlue)
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.size(8.dp))
-                        Text("Encrypted Cloud Upload", color = UploadInk, fontWeight = FontWeight.Bold)
+                        Text("Encrypted Cloud Upload", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.size(6.dp))
                     Text(
                         "The selected source files are read-only. Habib Storage encrypts temporary copies with your separate Cloud Storage password before sending them. Your original files are never moved or deleted.",
-                        color = UploadMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                 }
@@ -528,7 +528,7 @@ internal fun TelegramCloudUploadScreen(
                                 onClick = { selectedFiles = selectedFiles.filterIndexed { i, _ -> i != index } },
                                 enabled = !uploading
                             ) {
-                                Icon(Icons.Default.DeleteOutline, "Remove file", tint = UploadMutedIcon)
+                                Icon(Icons.Default.DeleteOutline, "Remove file", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -1057,11 +1057,6 @@ private fun formatUploadFileSize(bytes: Long): String {
 }
 
 
-private val UploadBlue = Color(0xFF0866E8)
-private val UploadInk = Color(0xFF17243A)
-private val UploadMuted = Color(0xFF5B6B82)
-private val UploadMutedIcon = Color(0xFF718096)
-private val UploadPale = Color(0xFFF3F7FF)
 private val UploadGreen = Color(0xFF0B7A55)
 
 @Composable
