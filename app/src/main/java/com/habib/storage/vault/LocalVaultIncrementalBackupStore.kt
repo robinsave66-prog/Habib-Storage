@@ -294,9 +294,14 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
      * folder. A ZIP stream is synthesized through a bounded pipe so the complete
      * backup is not duplicated into a second temporary archive on the phone.
      */
-    fun restore(treeUri: Uri, passwordOrRecoveryCode: CharArray, existingVaultPassphrase: CharArray? = null): LocalVaultRecoveryArchive.RestoreResult {
+    fun restore(
+        treeUri: Uri,
+        passwordOrRecoveryCode: CharArray,
+        existingVaultPassphrase: CharArray? = null,
+        beforePublish: ((CharArray) -> Unit)? = null
+    ): LocalVaultRecoveryArchive.RestoreResult {
         try {
-            return restoreInternal(treeUri, passwordOrRecoveryCode, existingVaultPassphrase)
+            return restoreInternal(treeUri, passwordOrRecoveryCode, existingVaultPassphrase, beforePublish)
         } finally {
             passwordOrRecoveryCode.fill('\u0000')
             existingVaultPassphrase?.fill('\u0000')
@@ -306,7 +311,8 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
     private fun restoreInternal(
         treeUri: Uri,
         passwordOrRecoveryCode: CharArray,
-        existingVaultPassphrase: CharArray?
+        existingVaultPassphrase: CharArray?,
+        beforePublish: ((CharArray) -> Unit)?
     ): LocalVaultRecoveryArchive.RestoreResult {
         require(treeUri.scheme == "content" &&
             treeUri.authority == "com.android.externalstorage.documents" &&
@@ -380,7 +386,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             return LocalVaultRecoveryArchive(
                 File(context.noBackupFilesDir, "private_vault"),
                 VaultKind.ORIGINAL
-            ).restore(BufferedInputStream(pipeIn), passwordOrRecoveryCode, existingVaultPassphrase)
+            ).restore(BufferedInputStream(pipeIn), passwordOrRecoveryCode, existingVaultPassphrase, beforePublish)
         } catch (failure: Throwable) {
             restoreFailure = failure
             throw failure
