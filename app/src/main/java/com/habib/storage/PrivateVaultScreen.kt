@@ -236,6 +236,7 @@ fun VaultScreen() {
     var showTelegramRecoveryPassword by remember { mutableStateOf(false) }
     var telegramRecoveryPassword by remember { mutableStateOf("") }
     var localBackupState by remember { mutableStateOf(LocalVaultBackupStatus(context).state()) }
+    var localBackupError by remember { mutableStateOf(LocalVaultBackupStatus(context).error()) }
     var localBackupReconnectUri by remember { mutableStateOf<Uri?>(null) }
     val localBackupWork = remember(context) {
         WorkManager.getInstance(context).getWorkInfosForUniqueWorkLiveData(
@@ -245,15 +246,17 @@ fun VaultScreen() {
     DisposableEffect(localBackupWork) {
         val observer = Observer<List<WorkInfo>> { workInfos ->
             val latest = workInfos.lastOrNull()
+            val durableStatus = LocalVaultBackupStatus(context)
             localBackupState = when (latest?.state) {
                 WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> LocalVaultBackupStatus.STATE_PENDING
                 WorkInfo.State.RUNNING -> LocalVaultBackupStatus.STATE_RUNNING
                 // WorkManager keeps historical SUCCEEDED records. Only the durable
                 // backup status written after manifest verification may claim freshness.
-                WorkInfo.State.SUCCEEDED -> LocalVaultBackupStatus(context).state()
+                WorkInfo.State.SUCCEEDED -> durableStatus.state()
                 WorkInfo.State.FAILED -> LocalVaultBackupStatus.STATE_ERROR
-                else -> LocalVaultBackupStatus(context).state()
+                else -> durableStatus.state()
             }
+            localBackupError = durableStatus.error()
         }
         localBackupWork.observeForever(observer)
         onDispose { localBackupWork.removeObserver(observer) }
@@ -635,6 +638,7 @@ fun VaultScreen() {
                         LocalVaultBackupStatus(context).markFailure(
                             backupFailure.message ?: "Backup folder could not be reconnected after restore."
                         )
+                        localBackupError = LocalVaultBackupStatus(context).error()
                         error = "Vault restore succeeded, but the backup folder could not be reconnected: " +
                             (backupFailure.message ?: "Unknown error") +
                             ". Your restored Vault is safe. Tap Retry Backup Connection and select the folder again."
@@ -875,6 +879,7 @@ fun VaultScreen() {
                 }
             }
             localBackupReconnectUri = null
+            localBackupError = null
             backupRecoveryCode = recoveryCode
             LocalVaultBackupScheduler.enqueue(context)
             localBackupState = LocalVaultBackupStatus(context).state()
@@ -1397,6 +1402,7 @@ fun VaultScreen() {
                     ) {
                         LocalVaultBackupScheduler.enqueue(context)
                         localBackupState = LocalVaultBackupStatus(context).state()
+                        localBackupError = null
                     }
                     message = "Encrypted Telegram copy downloaded and verified in this Vault. Local backup has been queued if configured."
                 }
@@ -1552,6 +1558,7 @@ fun VaultScreen() {
                                 ) {
                                     LocalVaultBackupScheduler.enqueue(context)
                                     localBackupState = LocalVaultBackupStatus(context).state()
+                                    localBackupError = null
                                 }
                                 uploadResult.onSuccess { result ->
                                     val allSelectedVerified = selectedIds.all { it in result.verifiedDestinationIds }
@@ -2072,6 +2079,13 @@ fun VaultScreen() {
                         } else {
                             "Do not clear app storage until backup shows Up to date. Pending changes are still only on this phone."
                         },
+                        color = Color(0xFFFFD18A),
+                        fontSize = 10.sp
+                    )
+                }
+                localBackupError?.let { reason ->
+                    Text(
+                        "Backup reason: $reason",
                         color = Color(0xFFFFD18A),
                         fontSize = 10.sp
                     )
