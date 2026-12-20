@@ -35,8 +35,12 @@ import java.io.FileInputStream
 data class OpenedPrivateVault(val catalog: VaultCatalog, val kind: VaultKind)
 
 /** Private Vault pipeline backed only by Android no-backup app-private storage. */
-class AndroidVaultImportServiceFactory(context: Context) {
+class AndroidVaultImportServiceFactory(
+    context: Context,
+    currentTimeMillis: () -> Long = System::currentTimeMillis
+) {
     private val appContext = context.applicationContext
+    private val unlockLockout = VaultUnlockLockout(appContext, currentTimeMillis)
     private val pendingImports = PendingVaultImportStore(appContext)
     private val fakePasswordManager by lazy { FakeVaultPasswordManager(privateRoot()) }
     private val originalPasswordManager by lazy { OriginalVaultPasswordManager(privateRoot()) }
@@ -208,14 +212,19 @@ class AndroidVaultImportServiceFactory(context: Context) {
     /** Password routing: either credential opens only its matching encrypted catalogue. */
     fun openByPassword(vaultPassphrase: CharArray): OpenedPrivateVault {
         try {
+            unlockLockout.requireUnlocked()
             originalPasswordManager.recoverInterruptedMigration()
             val originalFile = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL))
             if (!originalFile.isFile) {
                 LocalVaultRecoveryArchive(privateRoot(), VaultKind.ORIGINAL).recoverInterruptedRestore()
-                return OpenedPrivateVault(
-                    openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true),
-                    VaultKind.ORIGINAL
-                )
+                if (hasRecoverableVaultDataWithoutOriginalCatalog()) {
+                    throw VaultRestoreRequiredException(
+                        "Your previous Vault data was found, but its encrypted catalogue is missing. Restore your previous Vault backup before opening or creating a new Vault. Existing encrypted files have been left untouched."
+                    )
+                }
+                val firstVault = openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true)
+                unlockLockout.recordSuccess()
+                return OpenedPrivateVault(firstVault, VaultKind.ORIGINAL)
             }
             // A stale marker must not prevent opening a valid existing Vault; the
             // recovery path itself still refuses to overwrite inconsistent data.
@@ -228,7 +237,10 @@ class AndroidVaultImportServiceFactory(context: Context) {
             } catch (_: SecurityException) {
                 null
             }
-            if (original != null) return OpenedPrivateVault(original, VaultKind.ORIGINAL)
+            if (original != null) {
+                unlockLockout.recordSuccess()
+                return OpenedPrivateVault(original, VaultKind.ORIGINAL)
+            }
 
             // Only repair the Fake namespace after Original authentication failed;
             // a Fake Vault recovery issue must never prevent access to Original Vault.
@@ -240,8 +252,12 @@ class AndroidVaultImportServiceFactory(context: Context) {
                 } catch (_: SecurityException) {
                     null
                 }
-                if (fake != null) return OpenedPrivateVault(fake, VaultKind.FAKE)
+                if (fake != null) {
+                    unlockLockout.recordSuccess()
+                    return OpenedPrivateVault(fake, VaultKind.FAKE)
+                }
             }
+            unlockLockout.recordFailure()
             throw IllegalArgumentException("Incorrect Vault password.")
         } finally {
             vaultPassphrase.fill('\u0000')
@@ -1101,7 +1117,21 @@ class AndroidVaultImportServiceFactory(context: Context) {
         }
     }
 
-    fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile
+    fun hasVault(): Boolean = File(privateRoot(), catalogFileName(VaultKind.ORIGINAL)).isFile ||
+        hasRecoverableVaultDataWithoutOriginalCatalog()
+
+    private fun hasRecoverableVaultDataWithoutOriginalCatalog(): Boolean {
+        val root = privateRoot()
+        val originalCatalog = File(root, CATALOG_FILE)
+        if (originalCatalog.isFile) return false
+        val staged = File(root, STAGED_DIRECTORY)
+        if (staged.isDirectory && staged.listFiles().orEmpty().any { it.isFile || it.isDirectory }) return true
+        return root.listFiles().orEmpty().any { entry ->
+            entry.name == "catalog.enc.old" || entry.name == "staged.old" ||
+                entry.name == FAKE_CATALOG_FILE || entry.name == FAKE_RECOVERY_FILE ||
+                entry.name.startsWith(".original-vault-rotation-")
+        }
+    }
 
     fun hasFakeVault(): Boolean =
         File(privateRoot(), catalogFileName(VaultKind.FAKE)).isFile
