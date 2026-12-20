@@ -55,6 +55,8 @@ class AndroidVaultImportServiceFactory(
             crypto,
             uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
         )
+        var firstInitializationAllowed = false
+        val catalogFile = File(root, catalogFileName(kind))
         val registrar = VaultCatalogImportRegistrar(
             catalogStore = catalogStore,
             settingsProvider = if (kind == VaultKind.ORIGINAL) {
@@ -65,8 +67,25 @@ class AndroidVaultImportServiceFactory(
             uploadEnabled = kind == VaultKind.ORIGINAL
         )
         return VaultImportService(
-            stage = { input, passphrase -> stagedStore.store(input, passphrase) },
+            stage = { input, passphrase ->
+                if (kind == VaultKind.ORIGINAL && !catalogFile.isFile) {
+                    if (hasRecoverableVaultDataWithoutOriginalCatalog()) {
+                        throw VaultRestoreRequiredException(
+                            "Your previous Vault data or backup configuration was found, but its encrypted catalogue is missing. Restore your previous Vault backup before importing new files. Existing encrypted files have been left untouched."
+                        )
+                    }
+                    firstInitializationAllowed = true
+                }
+                stagedStore.store(input, passphrase)
+            },
             register = { entry, stagedObject, passphrase ->
+                if (!catalogFile.isFile) {
+                    check(kind == VaultKind.ORIGINAL && firstInitializationAllowed) {
+                        "The Vault catalogue disappeared during import. Restore your previous Vault backup; no empty catalogue was created."
+                    }
+                    catalogStore.save(VaultCatalog(uploadsAllowed = true), passphrase.copyOf())
+                    firstInitializationAllowed = false
+                }
                 val registered = registrar.registerStagedFile(entry, stagedObject, passphrase)
                 if (kind == VaultKind.ORIGINAL) {
                     LocalVaultBackupScheduler.enqueue(appContext)
@@ -1172,9 +1191,16 @@ class AndroidVaultImportServiceFactory(
         if (staged.isDirectory && staged.listFiles().orEmpty().any { it.isFile || it.isDirectory }) return true
         if (LocalVaultBackupConfiguration(appContext).isConfigured()) return true
         return root.listFiles().orEmpty().any { entry ->
-            entry.name == "catalog.enc.old" || entry.name == "staged.old" ||
-                entry.name == FAKE_CATALOG_FILE || entry.name == FAKE_RECOVERY_FILE ||
-                entry.name.startsWith(".original-vault-rotation-")
+            entry.name == "catalog.enc.old" ||
+                entry.name == "catalog.enc.lock" ||
+                entry.name == ".catalog.enc.restore-pending" ||
+                entry.name.startsWith(".catalog.enc.restore-") ||
+                entry.name == "staged.old" ||
+                entry.name == FAKE_CATALOG_FILE ||
+                entry.name == FAKE_RECOVERY_FILE ||
+                entry.name == "decoy_staged.old" ||
+                entry.name.startsWith(".original-vault-rotation-") ||
+                entry.startsWith(".fake-vault-migration-")
         }
     }
 
