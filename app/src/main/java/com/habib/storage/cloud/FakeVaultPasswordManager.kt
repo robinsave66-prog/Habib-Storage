@@ -360,7 +360,7 @@ internal class FakeVaultPasswordManager(
                 throw IllegalStateException("Fake Vault credentials could not be safely checked. Restore was stopped and no data was changed.", failure)
             }
         } finally {
-            candidate.fill('\\u0000')
+            candidate.fill('\u0000')
         }
     }
 
