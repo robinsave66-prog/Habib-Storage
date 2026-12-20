@@ -22,7 +22,8 @@ data class TelegramCloudAccountCatalog(
 data class TelegramCloudBatchDeleteResult(
     val catalog: TelegramCloudAccountCatalog,
     val deletedEntryIds: Set<String>,
-    val failures: List<String>
+    val failures: List<String>,
+    val wasCancelled: Boolean = false
 )
 
 /**
@@ -374,7 +375,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
     suspend fun deleteAccountFiles(
         currentCatalog: TelegramCloudAccountCatalog,
         expectedEntries: List<TelegramCloudCatalogEntry>,
-        password: CharArray
+        password: CharArray,
+        shouldContinue: () -> Boolean = { true }
     ): TelegramCloudBatchDeleteResult = withContext(Dispatchers.IO) {
         try {
             require(expectedEntries.isNotEmpty()) { "Select at least one Cloud file." }
@@ -385,7 +387,12 @@ class TelegramCloudCatalogAccessService(context: Context) {
             val deleted = linkedSetOf<String>()
             val failures = mutableListOf<String>()
             var latestCatalog = currentCatalog
-            expectedEntries.forEach { entry ->
+            var wasCancelled = false
+            for (entry in expectedEntries) {
+                if (!shouldContinue()) {
+                    wasCancelled = true
+                    break
+                }
                 try {
                     latestCatalog = deleteAccountFile(
                         accountId = currentCatalog.accountId,
@@ -402,7 +409,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
             TelegramCloudBatchDeleteResult(
                 catalog = latestCatalog,
                 deletedEntryIds = deleted,
-                failures = failures
+                failures = failures,
+                wasCancelled = wasCancelled
             )
         } finally {
             password.fill('\u0000')
