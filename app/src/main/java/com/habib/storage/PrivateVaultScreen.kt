@@ -548,14 +548,67 @@ fun VaultScreen() {
         }
     }
 
+    suspend fun pauseLocalBackupBeforeExternalRestore(): Boolean = withContext(Dispatchers.IO) {
+        val configuration = LocalVaultBackupConfiguration(context)
+        val wasConfigured = configuration.isConfigured()
+        if (wasConfigured) {
+            val workManager = WorkManager.getInstance(context)
+            workManager.cancelUniqueWork("habib_storage_original_vault_local_incremental_backup").result.get()
+            val stillRunning = workManager.getWorkInfosForUniqueWork(
+                "habib_storage_original_vault_local_incremental_backup"
+            ).get().any { it.state == WorkInfo.State.RUNNING }
+            check(!stillRunning) {
+                "Automatic local backup is still finishing. Restore was not started; try again shortly."
+            }
+        }
+        wasConfigured
+    }
+
+    suspend fun disconnectLocalBackupAfterExternalRestore(
+        wasConfigured: Boolean,
+        reason: String
+    ) = withContext(Dispatchers.IO) {
+        // Clearing these device-local preferences never deletes or modifies the selected
+        // backup folder. It prevents a restored, unrelated Vault from publishing into it.
+        LocalVaultBackupConfiguration(context).clear()
+        val status = LocalVaultBackupStatus(context)
+        if (wasConfigured) status.markFailure(reason) else status.markNotConfigured()
+        localBackupState = status.state()
+        localBackupError = status.error()
+        localBackupReconnectUri = null
+    }
+
+    suspend fun resumeLocalBackupAfterFailedExternalRestore() {
+        withContext(Dispatchers.IO) {
+            if (LocalVaultBackupConfiguration(context).isConfigured()) {
+                LocalVaultBackupScheduler.enqueue(context)
+            }
+        }
+        val status = LocalVaultBackupStatus(context)
+        localBackupState = status.state()
+        localBackupError = status.error()
+    }
+
     fun restoreTelegramVault(candidate: Pair<String, TelegramVaultChannelCandidate>, passphrase: CharArray) {
         busy = true
         error = null
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
+            var backupWasPaused = false
+            var backupWasConfigured = false
+            var restoreCommitted = false
             try {
-                val restored = withContext(Dispatchers.IO) {
+                backupWasConfigured = pauseLocalBackupBeforeExternalRestore()
+                backupWasPaused = true
+                withContext(Dispatchers.IO) {
                     factory.restoreTelegramVaultManifest(candidate.first, candidate.second, passphrase.copyOf())
+                }
+                restoreCommitted = true
+                disconnectLocalBackupAfterExternalRestore(
+                    backupWasConfigured,
+                    "Vault was restored from Telegram. The previous phone-local backup was disconnected and preserved. Choose a new empty folder or restore that backup before relying on automatic backup."
+                )
+                val restored = withContext(Dispatchers.IO) {
                     factory.openByPassword(passphrase.copyOf())
                 }
                 catalog = restored.catalog
@@ -577,6 +630,9 @@ fun VaultScreen() {
                 telegramRecoveryPassword = ""
                 message = "Telegram Vault recovery completed. The encrypted catalogue was restored. Files remain encrypted in the private Telegram channel until opened in Habib Storage."
             } catch (failure: Exception) {
+                if (backupWasPaused && backupWasConfigured && !restoreCommitted) {
+                    resumeLocalBackupAfterFailedExternalRestore()
+                }
                 error = failure.message ?: "Telegram Vault recovery failed. Existing local Vault data was not overwritten."
             } finally {
                 activeTask.close()
@@ -596,8 +652,15 @@ fun VaultScreen() {
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             var restoredPassphrase: CharArray? = null
+            var backupWasPaused = false
+            var backupWasConfigured = false
+            var restoreCommitted = false
+            var restoreFromLocalFolder = pendingRecoveryIsLocalFolder
             try {
-                val restoreFromLocalFolder = pendingRecoveryIsLocalFolder
+                if (!restoreFromLocalFolder) {
+                    backupWasConfigured = pauseLocalBackupBeforeExternalRestore()
+                    backupWasPaused = true
+                }
                 val restored = withContext(Dispatchers.IO) {
                     if (restoreFromLocalFolder) {
                         factory.restoreLocalIncrementalBackup(uri, passphrase.copyOf(), existingVaultCredential?.copyOf())
@@ -606,6 +669,13 @@ fun VaultScreen() {
                             ?: throw IllegalStateException("Could not open the selected recovery archive.")
                         input.use { factory.restoreLocalRecovery(it, passphrase.copyOf(), VaultKind.ORIGINAL, existingVaultCredential?.copyOf()) }
                     }
+                }
+                restoreCommitted = !restoreFromLocalFolder
+                if (restoreCommitted) {
+                    disconnectLocalBackupAfterExternalRestore(
+                        backupWasConfigured,
+                        "Vault was restored from a Recovery ZIP. The previous phone-local backup was disconnected and preserved. Choose a new empty folder or restore that backup before relying on automatic backup."
+                    )
                 }
                 restoredPassphrase = restored.vaultPassphrase
                 val opened = withContext(Dispatchers.IO) {
@@ -657,13 +727,16 @@ fun VaultScreen() {
                 } else if (restoreFromLocalFolder) {
                     "Vault recovery completed. Reconnect the local backup folder before relying on automatic backup."
                 } else {
-                    "Vault recovery completed. All local files passed authentication checks. Select a new local backup folder to resume automatic backup."
+                    "Vault recovery completed. All local files passed authentication checks. The previous local backup remains untouched; choose a new empty folder or restore that backup before enabling automatic backup."
                 }
                 pendingRecoveryUri = null
                 pendingRecoveryIsLocalFolder = false
                 recoveryPassword = ""
                 showRecoveryPasswordDialog = false
             } catch (failure: Exception) {
+                if (backupWasPaused && backupWasConfigured && !restoreCommitted) {
+                    resumeLocalBackupAfterFailedExternalRestore()
+                }
                 error = failure.message ?: "Vault recovery failed. Existing Vault data was not overwritten."
             } finally {
                 restoredPassphrase?.fill('\u0000')
