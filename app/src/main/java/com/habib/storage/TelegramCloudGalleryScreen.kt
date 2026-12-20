@@ -77,6 +77,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.text.DateFormat
 import java.util.Date
 
@@ -168,7 +169,7 @@ internal fun TelegramCloudGalleryScreen(
     var batchDeleteDialog by remember { mutableStateOf(false) }
     var batchDeletePassword by remember { mutableStateOf("") }
     var batchDeleteBusy by remember { mutableStateOf(false) }
-    var batchDeleteCancelRequested by remember { mutableStateOf(false) }
+    val batchDeleteCancelSignal = remember { AtomicBoolean(false) }
     // Consume Back while any Cloud Gallery operation is active so the parent
     // Vault screen cannot be dismissed underneath an in-flight operation.
     val cloudGalleryBusy = busy || previewBusy || renameBusy || deleteBusy || batchDeleteBusy
@@ -190,7 +191,7 @@ internal fun TelegramCloudGalleryScreen(
     val startPreview: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
         val unsupportedReason = telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType)
         if (unsupportedReason != null) {
-            previewError = unsupportedReason
+            previewError = null
             secret.fill('\u0000')
         } else {
             previewBusy = true
@@ -831,7 +832,7 @@ internal fun TelegramCloudGalleryScreen(
                             batchDeleteError = "No selected Cloud files remain. Refresh the gallery."
                         } else {
                             batchDeleteBusy = true
-                            batchDeleteCancelRequested = false
+                            batchDeleteCancelSignal.set(false)
                             val secret = sessionSecret?.copyOf() ?: batchDeletePassword.toCharArray()
                             batchDeletePassword = ""
                             scope.launch {
@@ -841,7 +842,7 @@ internal fun TelegramCloudGalleryScreen(
                                             activeCatalog,
                                             targets,
                                             secret,
-                                            shouldContinue = { !batchDeleteCancelRequested }
+                                            shouldContinue = { !batchDeleteCancelSignal.get() }
                                         )
                                     }
                                     catalog = result.catalog
@@ -864,7 +865,7 @@ internal fun TelegramCloudGalleryScreen(
                                     batchDeleteError = failure.message ?: "Could not delete the selected Cloud files."
                                 } finally {
                                     batchDeleteBusy = false
-                                    batchDeleteCancelRequested = false
+                                    batchDeleteCancelSignal.set(false)
                                 }
                             }
                         }
@@ -877,7 +878,7 @@ internal fun TelegramCloudGalleryScreen(
             dismissButton = {
                 if (batchDeleteBusy) {
                     TextButton(onClick = {
-                        batchDeleteCancelRequested = true
+                        batchDeleteCancelSignal.set(true)
                         batchDeleteError = "Cancellation requested. The current file will finish safely; remaining files will not start."
                     }) { Text("Stop after current file") }
                 } else {
