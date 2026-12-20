@@ -29,7 +29,11 @@ internal class TelegramCloudChannelCache(context: Context) {
         val plaintext = WipingByteArrayOutputStream()
         return try {
             file.inputStream().use { input -> crypto.decrypt(input, plaintext, password) }
-            plaintext.toString(Charsets.UTF_8.name()).toLongOrNull()?.takeIf { it != 0L }
+            val channelId = plaintext.toString(Charsets.UTF_8.name()).toLongOrNull()
+            check(channelId != null && channelId != 0L) {
+                "The saved Telegram Cloud channel reference is invalid."
+            }
+            channelId
         } catch (failure: Exception) {
             password.fill('\u0000')
             throw IllegalStateException(
