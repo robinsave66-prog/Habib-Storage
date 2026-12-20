@@ -453,7 +453,6 @@ class EncryptedVaultCatalogStore(
                         decryptPassphrase.fill(0.toChar())
                         output.wipe()
                     }
-                }
                 } else {
                     VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 }
