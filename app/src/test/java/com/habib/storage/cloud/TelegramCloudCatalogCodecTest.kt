@@ -84,10 +84,15 @@ class TelegramCloudCatalogCodecTest {
     @Test
     fun legacyFingerprintNameCanStillBeRecognizedWithoutUsingItForNewUploads() {
         val password = "old-cloud-password".toCharArray()
+        val originalPassword = password.copyOf()
         val fingerprint = "b".repeat(64)
         val legacy = legacyCloudFingerprintFileName(fingerprint, password)
         assertTrue(legacy.matches(Regex("^[a-f0-9]{64}\\.hsv$")))
-        assertArrayEquals(CharArray(password.size), password)
+        // This lookup helper borrows the caller's password; the upload flow
+        // still needs it for subsequent account operations, so it must not clear it.
+        assertArrayEquals(originalPassword, password)
+        originalPassword.fill('\\u0000')
+        password.fill('\\u0000')
     }
 
     @Test
