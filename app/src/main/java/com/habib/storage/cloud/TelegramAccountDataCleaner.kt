@@ -135,8 +135,13 @@ class TelegramAccountDataCleaner(context: Context) {
     fun clearIdentityScopedData(accountId: String) {
         require(accountId.isNotBlank())
         val failures = mutableListOf<String>()
-        fun attempt(label: String, action: () -> Unit) {
-            runCatching(action).onFailure { failures += "$label: ${it.message ?: it.javaClass.simpleName}" }
+        fun attempt(label: String, action: () -> Unit): Boolean {
+            var succeeded = true
+            runCatching(action).onFailure {
+                failures += "$label: ${it.message ?: it.javaClass.simpleName}"
+                succeeded = false
+            }
+            return succeeded
         }
 
         val pendingJobs = runCatching { queue.getAll().filter { it.accountId == accountId } }
@@ -148,8 +153,9 @@ class TelegramAccountDataCleaner(context: Context) {
         // Keep queue records until their local staging files and metadata have
         // been removed. If any file operation fails, a later retry can still find
         // the remaining work instead of leaving untracked encrypted staging files.
+        var queueCleanupSucceeded = failures.isEmpty()
         pendingJobs.forEach { job ->
-            attempt("Encrypted upload staging") {
+            if (!attempt("Encrypted upload staging") {
                 val stagingRoot = File(app.filesDir, "telegram_cloud_upload_staging").canonicalFile
                 val staged = File(job.stagingPath).canonicalFile
                 val parent = staged.parentFile
@@ -165,12 +171,18 @@ class TelegramAccountDataCleaner(context: Context) {
                         "Could not remove isolated upload staging."
                     }
                 }
+            }) {
+                queueCleanupSucceeded = false
             }
-            attempt("Encrypted upload metadata") {
+            if (!attempt("Encrypted upload metadata") {
                 metadata.delete(job.catalogMetadataPath, job.jobId)
+            }) {
+                queueCleanupSucceeded = false
             }
         }
-        attempt("Upload queue removal") { queue.removeForAccount(accountId) }
+        if (queueCleanupSucceeded) {
+            attempt("Upload queue removal") { queue.removeForAccount(accountId) }
+        }
         attempt("Cloud channel reference") {
             check(channels.removeChannelId(accountId)) { "Could not remove the saved Telegram Cloud channel reference." }
         }
