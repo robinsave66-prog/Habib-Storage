@@ -428,9 +428,10 @@ class AndroidVaultImportServiceFactoryTest {
         )
         val importedCatalog = factory.openCatalog("correct horse battery".toCharArray())
         val imported = importedCatalog.files.single { it.fileId == importedResult.fileId }
+        val objectId = requireNotNull(imported.localEncryptedObjectId)
         context.getSharedPreferences("vault_gallery_import_sources", Context.MODE_PRIVATE)
             .edit()
-            .putString("verified_source_file_$sourceUri", imported.fileId)
+            .putString("verified_source_file_$sourceUri", imported.fileId + "|" + objectId)
             .commit()
         assertTrue(factory.isGallerySourceVerified(sourceUri))
 
