@@ -25,7 +25,9 @@ data class TelegramCloudCatalogEntry(
     val opaqueFileName: String,
     val messageId: Long,
     val remoteFileId: String,
-    val uploadedAtEpochMillis: Long
+    val uploadedAtEpochMillis: Long,
+    /** SHA-256 of plaintext content, kept only inside the encrypted catalogue. */
+    val contentFingerprint: String? = null
 )
 
 /** One account-scoped snapshot. A separate snapshot is stored per Telegram account. */
@@ -147,6 +149,7 @@ class TelegramCloudCatalogCodec(
                     put("messageId", entry.messageId)
                     put("remoteFileId", entry.remoteFileId)
                     put("uploadedAtEpochMillis", entry.uploadedAtEpochMillis)
+                    entry.contentFingerprint?.let { put("contentFingerprint", it) }
                 })
             }
             put("entries", array)
@@ -174,7 +177,9 @@ class TelegramCloudCatalogCodec(
                         opaqueFileName = item.getString("opaqueFileName"),
                         messageId = item.getLong("messageId"),
                         remoteFileId = item.getString("remoteFileId"),
-                        uploadedAtEpochMillis = item.getLong("uploadedAtEpochMillis")
+                        uploadedAtEpochMillis = item.getLong("uploadedAtEpochMillis"),
+                        contentFingerprint = item.optString("contentFingerprint")
+                            .takeIf { it.isNotBlank() }
                     )
                 )
             }
@@ -228,6 +233,10 @@ class TelegramCloudCatalogCodec(
             }
             require(entry.uploadedAtEpochMillis > 0L) {
                 "Cloud catalog upload timestamp is invalid."
+            }
+            require(entry.contentFingerprint == null ||
+                entry.contentFingerprint.matches(Regex("^[a-f0-9]{64}$"))) {
+                "Cloud catalog content fingerprint is invalid."
             }
         }
     }

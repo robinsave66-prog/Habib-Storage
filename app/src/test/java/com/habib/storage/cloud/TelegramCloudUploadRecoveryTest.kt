@@ -9,9 +9,9 @@ import org.junit.Test
 class TelegramCloudUploadRecoveryTest {
 
     @Test
-    fun contentFingerprintIsStableAcrossRetriesAndDevices() {
-        val first = cloudFingerprintFileName("a".repeat(64), "cloud-password".toCharArray())
-        val retry = cloudFingerprintFileName("a".repeat(64), "cloud-password".toCharArray())
+    fun legacyFilenameRemainsStableForBackwardCompatibility() {
+        val first = legacyCloudFingerprintFileName("a".repeat(64), "cloud-password".toCharArray())
+        val retry = legacyCloudFingerprintFileName("a".repeat(64), "cloud-password".toCharArray())
 
         assertEquals(first, retry)
         assertEquals(68, first.length)
@@ -19,15 +19,15 @@ class TelegramCloudUploadRecoveryTest {
     }
 
     @Test
-    fun contentFingerprintChangesWhenPasswordOrContentChanges() {
-        val original = cloudFingerprintFileName("a".repeat(64), "cloud-password".toCharArray())
+    fun legacyFilenameChangesWhenPasswordOrContentChanges() {
+        val original = legacyCloudFingerprintFileName("a".repeat(64), "cloud-password".toCharArray())
         assertNotEquals(
             original,
-            cloudFingerprintFileName("a".repeat(64), "different-password".toCharArray())
+            legacyCloudFingerprintFileName("a".repeat(64), "different-password".toCharArray())
         )
         assertNotEquals(
             original,
-            cloudFingerprintFileName("b".repeat(64), "cloud-password".toCharArray())
+            legacyCloudFingerprintFileName("b".repeat(64), "cloud-password".toCharArray())
         )
     }
 

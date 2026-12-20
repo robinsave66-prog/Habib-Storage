@@ -28,7 +28,8 @@ class TelegramCloudUploadCatalogMetadataStoreTest {
             displayName = "Private family photo.jpg",
             mimeType = "image/jpeg",
             originalSizeBytes = 9876L,
-            password = password
+            password = password,
+            contentFingerprint = "c".repeat(64)
         )
 
         val encrypted = File(path).readBytes()
@@ -44,6 +45,7 @@ class TelegramCloudUploadCatalogMetadataStoreTest {
         assertEquals("Private family photo.jpg", restored.displayName)
         assertEquals("image/jpeg", restored.mimeType)
         assertEquals(9876L, restored.originalSizeBytes)
+        assertEquals("c".repeat(64), restored.contentFingerprint)
         assertThrows(Exception::class.java) {
             store.read(path, jobId, "incorrect-password".toCharArray())
         }

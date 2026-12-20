@@ -48,6 +48,53 @@ class TelegramCloudCatalogCodecTest {
         encrypted.fill(0)
     }
 
+
+    @Test
+    fun encryptedCatalogRoundTripsNewContentFingerprint() {
+        val fingerprint = "a".repeat(64)
+        val expected = sampleSnapshot().let { snapshot ->
+            snapshot.copy(entries = snapshot.entries.map { it.copy(contentFingerprint = fingerprint) })
+        }
+        val encrypted = codec.encode(expected, "separate cloud password".toCharArray())
+        val restored = codec.decode(encrypted, "separate cloud password".toCharArray())
+        assertEquals(fingerprint, restored.entries.single().contentFingerprint)
+        encrypted.fill(0)
+    }
+
+    @Test
+    fun oldCatalogEntriesWithoutFingerprintRemainReadable() {
+        val expected = sampleSnapshot()
+        assertEquals(null, expected.entries.single().contentFingerprint)
+        val encrypted = codec.encode(expected, "legacy cloud password".toCharArray())
+        val restored = codec.decode(encrypted, "legacy cloud password".toCharArray())
+        assertEquals(expected, restored)
+        encrypted.fill(0)
+    }
+
+    @Test
+    fun newRemoteNamesAreRandomAndIndependentOfPasswordAndContent() {
+        val first = newTelegramCloudOpaqueFileName()
+        val second = newTelegramCloudOpaqueFileName()
+        assertTrue(first.matches(Regex("^[a-f0-9]{32}\\.hsv$")))
+        assertTrue(second.matches(Regex("^[a-f0-9]{32}\\.hsv$")))
+        assertFalse(first == second)
+        assertFalse(first.contains("a".repeat(64)))
+    }
+
+    @Test
+    fun legacyFingerprintNameCanStillBeRecognizedWithoutUsingItForNewUploads() {
+        val password = "old-cloud-password".toCharArray()
+        val originalPassword = password.copyOf()
+        val fingerprint = "b".repeat(64)
+        val legacy = legacyCloudFingerprintFileName(fingerprint, password)
+        assertTrue(legacy.matches(Regex("^[a-f0-9]{64}\\.hsv$")))
+        // This lookup helper borrows the caller's password; the upload flow
+        // still needs it for subsequent account operations, so it must not clear it.
+        assertArrayEquals(originalPassword, password)
+        originalPassword.fill('\u0000')
+        password.fill('\u0000')
+    }
+
     @Test
     fun rejectsWrongPasswordAndClearsIt() {
         val encrypted = codec.encode(sampleSnapshot(), "correct cloud password".toCharArray())
