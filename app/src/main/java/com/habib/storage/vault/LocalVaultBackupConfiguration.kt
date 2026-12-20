@@ -48,6 +48,18 @@ internal class LocalVaultBackupConfiguration(context: Context) {
             }
             return existingCode
         }
+        val hasExistingBackup = try {
+            LocalVaultIncrementalBackupStore(app).hasExistingBackupContent(treeUri)
+        } catch (failure: Exception) {
+            vaultPassphrase.fill('\u0000')
+            throw failure
+        }
+        if (!LocalVaultBackupFolderReusePolicy.canStartFreshSetup(hasExistingBackup)) {
+            vaultPassphrase.fill('\u0000')
+            throw IllegalStateException(
+                "This folder already contains a Local Vault backup. A new Vault cannot use the same folder because it could hide the previous recovery set. Restore the existing backup first or choose a different folder. Existing backup files were not changed."
+            )
+        }
         val recoveryCode = createRecoveryCode()
         val encodedPassword = StandardCharsets.UTF_8.encode(CharBuffer.wrap(vaultPassphrase))
         val passBytes = ByteArray(encodedPassword.remaining()).also { encodedPassword.get(it) }
@@ -296,4 +308,10 @@ internal object LocalVaultBackupLocationPolicy {
         uri.scheme == "content" &&
             uri.authority == "com.android.externalstorage.documents" &&
             uri.path?.contains("/tree/") == true
+}
+
+/** A fresh Vault setup must never claim a folder that already contains a recovery set. */
+internal object LocalVaultBackupFolderReusePolicy {
+    fun canStartFreshSetup(hasExistingBackupContent: Boolean): Boolean =
+        !hasExistingBackupContent
 }
