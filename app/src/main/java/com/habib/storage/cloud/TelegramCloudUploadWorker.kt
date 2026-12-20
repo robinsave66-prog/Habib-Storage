@@ -4,6 +4,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.provider.Settings
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
@@ -260,9 +262,16 @@ internal class TelegramCloudUploadWorker(
             manager.createNotificationChannel(
                 NotificationChannel(
                     NOTIFICATION_CHANNEL_ID,
-                    "Telegram Cloud uploads",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply { description = "Progress of encrypted Telegram Cloud uploads." }
+                    "Telegram Cloud upload alerts",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Sound and alerts for encrypted Telegram Cloud uploads."
+                    setSound(
+                        Settings.System.DEFAULT_NOTIFICATION_URI,
+                        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build()
+                    )
+                    enableVibration(true)
+                }
             )
         }
     }
@@ -303,7 +312,10 @@ internal class TelegramCloudUploadWorker(
         .setOngoing(!completed)
         .setOnlyAlertOnce(true)
         .setAutoCancel(completed)
-        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .also { builder ->
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) builder.setSound(Settings.System.DEFAULT_NOTIFICATION_URI)
+        }
         .build()
 
     private fun notificationId(): Int = id.hashCode().and(Int.MAX_VALUE).coerceAtLeast(1)
@@ -311,7 +323,7 @@ internal class TelegramCloudUploadWorker(
     companion object {
         const val KEY_JOB_ID = "telegram_cloud_upload_job_id"
         const val KEY_ERROR = "error"
-        private const val NOTIFICATION_CHANNEL_ID = "telegram_cloud_upload_progress"
+        private const val NOTIFICATION_CHANNEL_ID = "telegram_cloud_upload_alerts_v2"
     }
 }
 
