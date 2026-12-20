@@ -628,7 +628,7 @@ fun VaultScreen() {
                 selectedTelegramRecoveryCandidate = null
                 showTelegramRecoveryPassword = false
                 telegramRecoveryPassword = ""
-                message = "Telegram Vault recovery completed. The encrypted catalogue was restored. Files remain encrypted in the private Telegram channel until opened in Habib Storage."
+                message = "Telegram Vault recovery completed. The encrypted catalogue was restored. Files remain encrypted in the private Telegram channel until opened in Habib Storage. The previous phone-local backup was preserved; choose a new empty folder or restore that backup before enabling automatic backup."
             } catch (failure: Exception) {
                 if (backupWasPaused && backupWasConfigured && !restoreCommitted) {
                     resumeLocalBackupAfterFailedExternalRestore()
