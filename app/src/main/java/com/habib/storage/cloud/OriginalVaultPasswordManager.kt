@@ -32,8 +32,8 @@ internal class OriginalVaultPasswordManager(private val root: File) {
             require(!current.contentEquals(next)) { "New Vault password must be different." }
             recoverInterrupted()
             check(catalogFile.isFile) { "Original Vault was not found." }
-            rejectFakeVaultPasswordCollision(next)
             val oldCatalog = EncryptedVaultCatalogStore(catalogFile, crypto).load(current.copyOf())
+            rejectFakeVaultPasswordCollision(next)
             check(oldCatalog.uploadsAllowed) { "Original Vault security policy is invalid." }
             check(oldCatalog.recycleBin.none { entry ->
                 entry.file.destinations.any { it.status != VaultRemoteCopyStatus.DELETED }
