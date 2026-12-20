@@ -398,6 +398,11 @@ class TelegramCloudCatalogRemoteStore(
             check(plaintext.length() == entry.originalSizeBytes) {
                 "The original Cloud file failed its authenticated plaintext size check."
             }
+            entry.contentFingerprint?.let { expectedFingerprint ->
+                check(sha256File(plaintext) == expectedFingerprint) {
+                    "The original Cloud file content fingerprint did not match its encrypted catalogue entry."
+                }
+            }
             FileInputStream(plaintext).use { input ->
                 FileOutputStream(encryptedTemp).use { output ->
                     crypto.encrypt(input, output, password.copyOf())
@@ -438,6 +443,23 @@ class TelegramCloudCatalogRemoteStore(
         } finally {
             password.fill('\u0000')
             verification.delete()
+        }
+    }
+
+    private fun sha256File(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        try {
+            FileInputStream(file).use { input ->
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count > 0) digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        } finally {
+            buffer.fill(0)
         }
     }
 
