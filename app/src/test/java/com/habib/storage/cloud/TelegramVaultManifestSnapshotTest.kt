@@ -74,6 +74,57 @@ class TelegramVaultManifestSnapshotTest {
         assertTrue(snapshot.uploadsAllowed)
     }
 
+    @Test
+    fun remoteManifestMergeRestoresOtherDevicesFilesAndKeepsVerifiedReplica() {
+        val localOnly = VaultCatalogFile(
+            fileId = "phone-a-file",
+            encryptedName = "from-phone-a.jpg",
+            createdAtEpochMillis = 10L,
+            originalSizeBytes = 100L,
+            encryptedObjectSizeBytes = 160L,
+            destinations = listOf(verifiedCopy("telegram-A", "100:200", 160L))
+        )
+        val sharedLocal = VaultCatalogFile(
+            fileId = "shared-file",
+            encryptedName = "shared.jpg",
+            createdAtEpochMillis = 11L,
+            originalSizeBytes = 110L,
+            encryptedObjectSizeBytes = 170L,
+            destinations = listOf(
+                VaultDestinationCopy("telegram-A", null, VaultRemoteCopyStatus.FAILED)
+            )
+        )
+        val remoteOnly = VaultCatalogFile(
+            fileId = "phone-b-file",
+            encryptedName = "from-phone-b.jpg",
+            createdAtEpochMillis = 12L,
+            originalSizeBytes = 120L,
+            encryptedObjectSizeBytes = 180L,
+            destinations = listOf(verifiedCopy("telegram-A", "100:202", 180L))
+        )
+        val sharedRemote = sharedLocal.copy(
+            destinations = listOf(verifiedCopy("telegram-A", "100:201", 170L))
+        )
+        val localCatalog = VaultCatalog(files = listOf(localOnly, sharedLocal))
+        val remoteCatalog = VaultCatalog(
+            files = listOf(remoteOnly, sharedRemote),
+            folders = VaultCatalog.DEFAULT_FOLDERS + "Trips"
+        )
+
+        val merged = mergeTelegramVaultCatalogs(localCatalog, remoteCatalog)
+        val snapshot = TelegramVaultManifestSnapshot.forAccount(merged, "telegram-A")
+
+        assertEquals(
+            setOf("phone-a-file", "phone-b-file", "shared-file"),
+            snapshot.files.map { it.fileId }.toSet()
+        )
+        assertEquals(
+            "100:201",
+            snapshot.files.single { it.fileId == "shared-file" }.destinations.single().remoteObjectId
+        )
+        assertTrue("Trips" in merged.folders)
+    }
+
     private fun verifiedCopy(accountId: String, remoteId: String, size: Long) =
         VaultDestinationCopy(
             accountId = accountId,
