@@ -814,14 +814,24 @@ internal fun TelegramCloudGalleryScreen(
                             batchDeleteError = "No selected Cloud files remain. Refresh the gallery."
                         } else {
                             batchDeleteBusy = true
+                            batchDeleteCancelRequested = false
                             val secret = sessionSecret?.copyOf() ?: batchDeletePassword.toCharArray()
                             batchDeletePassword = ""
                             scope.launch {
                                 try {
-                                    val result = accessService.deleteAccountFiles(activeCatalog, targets, secret)
+                                    val result = withTimeout(180_000L) {
+                                        accessService.deleteAccountFiles(
+                                            activeCatalog,
+                                            targets,
+                                            secret,
+                                            shouldContinue = { !batchDeleteCancelRequested }
+                                        )
+                                    }
                                     catalog = result.catalog
                                     selectedEntryIds = selectedEntryIds - result.deletedEntryIds
-                                    if (result.failures.isEmpty()) {
+                                    if (result.wasCancelled) {
+                                        batchDeleteError = "Delete cancelled after the current file finished. Deleted ${result.deletedEntryIds.size} of ${targets.size}; remaining files were not started."
+                                    } else if (result.failures.isEmpty()) {
                                         batchDeleteDialog = false
                                         batchDeleteError = null
                                         selectionMode = false
@@ -829,13 +839,15 @@ internal fun TelegramCloudGalleryScreen(
                                     } else {
                                         batchDeleteError = "Deleted ${result.deletedEntryIds.size} of ${targets.size}. Remaining items were not confirmed deleted. Retry after checking the connection. " + result.failures.joinToString("; ")
                                     }
+                                } catch (timeout: TimeoutCancellationException) {
+                                    batchDeleteError = "Batch delete timed out after 180 seconds. The current file may already have been deleted; refresh the gallery before retrying."
                                 } catch (cancelled: CancellationException) {
-                                    // Preserve structured coroutine cancellation; do not turn it into a UI error.
                                     throw cancelled
                                 } catch (failure: Exception) {
                                     batchDeleteError = failure.message ?: "Could not delete the selected Cloud files."
                                 } finally {
                                     batchDeleteBusy = false
+                                    batchDeleteCancelRequested = false
                                 }
                             }
                         }
@@ -846,11 +858,18 @@ internal fun TelegramCloudGalleryScreen(
                 }
             },
             dismissButton = {
-                TextButton(enabled = !batchDeleteBusy, onClick = {
-                    batchDeleteDialog = false
-                    batchDeletePassword = ""
-                    batchDeleteError = null
-                }) { Text("Cancel") }
+                if (batchDeleteBusy) {
+                    TextButton(onClick = {
+                        batchDeleteCancelRequested = true
+                        batchDeleteError = "Cancellation requested. The current file will finish safely; remaining files will not start."
+                    }) { Text("Stop after current file") }
+                } else {
+                    TextButton(onClick = {
+                        batchDeleteDialog = false
+                        batchDeletePassword = ""
+                        batchDeleteError = null
+                    }) { Text("Cancel") }
+                }
             }
         )
     }
@@ -1057,21 +1076,30 @@ internal fun TelegramCloudGalleryScreen(
                         deleteBusy = true
                         val secret = sessionSecret?.copyOf() ?: deletePassword.toCharArray()
                         deletePassword = ""
-                        scope.launch {
+                        deleteCancelRequested = false
+                        deleteJob = scope.launch {
                             try {
-                                catalog = accessService.deleteAccountFile(
-                                    accountId = selectedAccountId,
-                                    expectedEntry = selected,
-                                    password = secret
-                                )
+                                catalog = withTimeout(120_000L) {
+                                    accessService.deleteAccountFile(
+                                        accountId = selectedAccountId,
+                                        expectedEntry = selected,
+                                        password = secret
+                                    )
+                                }
                                 deleteEntry = null
                                 deleteError = null
+                            } catch (timeout: TimeoutCancellationException) {
+                                deleteError = "Cloud file deletion timed out after 120 seconds. Telegram may already have processed the delete; refresh the gallery before retrying."
                             } catch (cancelled: CancellationException) {
-                                throw cancelled
+                                if (deleteCancelRequested) {
+                                    deleteError = "Delete was cancelled while waiting for Telegram. The remote result may be uncertain; refresh the gallery before retrying."
+                                } else throw cancelled
                             } catch (failure: Exception) {
                                 deleteError = failure.message ?: "Could not delete this Telegram Cloud file."
                             } finally {
                                 deleteBusy = false
+                                deleteJob = null
+                                deleteCancelRequested = false
                             }
                         }
                     }
@@ -1081,11 +1109,18 @@ internal fun TelegramCloudGalleryScreen(
                 }
             },
             dismissButton = {
-                TextButton(enabled = !deleteBusy, onClick = {
-                    deleteEntry = null
-                    deletePassword = ""
-                    deleteError = null
-                }) { Text("Cancel") }
+                if (deleteBusy) {
+                    TextButton(onClick = {
+                        deleteCancelRequested = true
+                        deleteJob?.cancel()
+                    }) { Text("Cancel operation") }
+                } else {
+                    TextButton(onClick = {
+                        deleteEntry = null
+                        deletePassword = ""
+                        deleteError = null
+                    }) { Text("Cancel") }
+                }
             }
         )
     }
