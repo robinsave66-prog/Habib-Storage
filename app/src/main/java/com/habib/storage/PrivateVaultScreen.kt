@@ -581,6 +581,9 @@ fun VaultScreen() {
     suspend fun resumeLocalBackupAfterFailedExternalRestore() {
         withContext(Dispatchers.IO) {
             if (LocalVaultBackupConfiguration(context).isConfigured()) {
+                LocalVaultBackupStatus(context).markFailure(
+                    "External restore did not complete. The existing local backup remains connected and is being resumed."
+                )
                 LocalVaultBackupScheduler.enqueue(context)
             }
         }
@@ -598,8 +601,11 @@ fun VaultScreen() {
             var backupWasConfigured = false
             var restoreCommitted = false
             try {
-                backupWasConfigured = pauseLocalBackupBeforeExternalRestore()
+                backupWasConfigured = withContext(Dispatchers.IO) {
+                    LocalVaultBackupConfiguration(context).isConfigured()
+                }
                 backupWasPaused = true
+                pauseLocalBackupBeforeExternalRestore()
                 withContext(Dispatchers.IO) {
                     factory.restoreTelegramVaultManifest(candidate.first, candidate.second, passphrase.copyOf())
                 }
@@ -658,8 +664,11 @@ fun VaultScreen() {
             var restoreFromLocalFolder = pendingRecoveryIsLocalFolder
             try {
                 if (!restoreFromLocalFolder) {
-                    backupWasConfigured = pauseLocalBackupBeforeExternalRestore()
+                    backupWasConfigured = withContext(Dispatchers.IO) {
+                        LocalVaultBackupConfiguration(context).isConfigured()
+                    }
                     backupWasPaused = true
+                    pauseLocalBackupBeforeExternalRestore()
                 }
                 val restored = withContext(Dispatchers.IO) {
                     if (restoreFromLocalFolder) {
