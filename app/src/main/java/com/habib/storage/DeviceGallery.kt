@@ -68,6 +68,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -486,7 +487,7 @@ internal fun DeviceGalleryScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (vaultImportMode) {
-                TextButton(onClick = { onCancelVaultImport?.invoke() }) { Text("Cancel", color = Color(0xFF0866E8)) }
+                TextButton(onClick = { onCancelVaultImport?.invoke() }) { Text("Cancel", color = MaterialTheme.colorScheme.primary) }
             }
             Text(
                 if (vaultImportMode) "Add from Gallery" else if (startInAlbums) "Folders" else "Gallery",
@@ -499,18 +500,18 @@ internal fun DeviceGalleryScreen(
             )
             if (vaultImportMode) {
                 if (onBrowseStorage != null) TextButton(onClick = onBrowseStorage) {
-                    Text("Browse", color = Color(0xFF0866E8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text("Browse", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             } else {
                 if (startInAlbums && selectionMode) {
                     TextButton(onClick = {
                         selectionMode = false
                         selectedMediaKeys = emptySet()
-                    }) { Text("Done", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold) }
+                    }) { Text("Done", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) }
                 } else if (!startInAlbums) TextButton(onClick = {
                     selectionMode = !selectionMode
                     if (!selectionMode) selectedMediaKeys = emptySet()
-                }) { Text(if (selectionMode) "Done" else "Select", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold) }
+                }) { Text(if (selectionMode) "Done" else "Select", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) }
                 IconButton(onClick = { searchExpanded = !searchExpanded; if (!searchExpanded) searchQuery = "" }) {
                     Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF17243A))
                 }
@@ -542,7 +543,7 @@ internal fun DeviceGalleryScreen(
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Folders on this device", color = Color(0xFF536176), fontSize = 12.sp, modifier = Modifier.weight(1f))
                 if (onBrowseStorage != null) TextButton(onClick = onBrowseStorage) {
-                    Text("Browse storage", color = Color(0xFF0866E8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Browse storage", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -559,11 +560,11 @@ internal fun DeviceGalleryScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         TextButton(onClick = { selectedTab = tab; selectedAlbum = null; selectedMediaKeys = emptySet() }) {
                             Text(tab, fontSize = 14.sp,
-                                color = if (selectedTab == tab) Color(0xFF0866E8) else Color(0xFF667085),
+                                color = if (selectedTab == tab) MaterialTheme.colorScheme.primary else Color(0xFF667085),
                                 fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Medium)
                         }
                         Box(Modifier.width(72.dp).height(2.dp).background(
-                            if (selectedTab == tab) Color(0xFF0866E8) else Color.Transparent))
+                            if (selectedTab == tab) MaterialTheme.colorScheme.primary else Color.Transparent))
                     }
                 }
             }
@@ -581,7 +582,7 @@ internal fun DeviceGalleryScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Icon(Icons.Default.Image, null, tint = Color(0xFF0866E8), modifier = Modifier.height(54.dp))
+                Icon(Icons.Default.Image, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.height(54.dp))
                 Text("Allow access to device media", color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
                 Text(
                     "Habib Storage needs photo and video permission to show your local Gallery. Your files are not uploaded.",
@@ -605,7 +606,7 @@ internal fun DeviceGalleryScreen(
                         fontSize = 11.sp
                     )
                     TextButton(onClick = { permissionLauncher.launch(permissions) }) {
-                        Text("Allow all", color = Color(0xFF0866E8), fontWeight = FontWeight.SemiBold)
+                        Text("Allow all", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -674,7 +675,7 @@ internal fun DeviceGalleryScreen(
                                 } else {
                                     selectedMediaKeys + keys
                                 }
-                            }) { Text("Select all", color = Color(0xFF0866E8), maxLines = 1) }
+                            }) { Text("Select all", color = MaterialTheme.colorScheme.primary, maxLines = 1) }
                             if (vaultImportMode) {
                                 TextButton(
                                     onClick = { selectedMediaKeys = emptySet() },
@@ -701,13 +702,13 @@ internal fun DeviceGalleryScreen(
                             TextButton(onClick = {
                                 requestPermanentDelete(trashMedia.filter { it.mediaKey in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
-                                Text("Delete", color = Color(0xFFB42318), maxLines = 1)
+                                Text("Delete", color = MaterialTheme.colorScheme.error, maxLines = 1)
                             }
                         } else {
                             TextButton(onClick = {
                                 requestTrash(media.filter { it.mediaKey in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
-                                Text("Delete", color = Color(0xFFB42318), maxLines = 1)
+                                Text("Delete", color = MaterialTheme.colorScheme.error, maxLines = 1)
                             }
                             Button(
                                 onClick = {
@@ -828,7 +829,7 @@ internal fun DeviceGalleryScreen(
                                             "Oldest" -> "Oldest first"
                                             else -> "Name A-Z"
                                         },
-                                        color = Color(0xFF0866E8),
+                                        color = MaterialTheme.colorScheme.primary,
                                         fontSize = 11.sp,
                                         maxLines = 1
                                     )
@@ -905,7 +906,7 @@ internal fun DeviceGalleryScreen(
                                 val albumItems = albumEntry.second
                                 val folderKey = albumName.lowercase()
                                 val folderTint = when {
-                                    "camera" in folderKey -> Color(0xFFE7F1FF)
+                                    "camera" in folderKey -> MaterialTheme.colorScheme.primaryContainer
                                     "download" in folderKey -> Color(0xFFE4F7EE)
                                     "screenshot" in folderKey -> Color(0xFFE8F4FF)
                                     albumItems.all { it.isVideo } -> Color(0xFFF1E8FF)
@@ -1151,7 +1152,7 @@ internal fun DeviceGalleryScreen(
                         label = { Text("File name") },
                         supportingText = { Text("The original file extension will be preserved.") }
                     )
-                    renameError?.let { Text(it, color = Color(0xFFB42318), fontSize = 12.sp) }
+                    renameError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
@@ -1296,7 +1297,7 @@ private fun DeviceMediaGrid(
                     } else if (item.isAudio) {
                         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center) {
-                            Icon(Icons.Default.Collections, contentDescription = "Audio", tint = Color(0xFF0866E8),
+                            Icon(Icons.Default.Collections, contentDescription = "Audio", tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(42.dp))
                             Text("AUDIO", color = Color(0xFF536176), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
@@ -1329,7 +1330,7 @@ private fun DeviceMediaGrid(
                         }
                     }
                     if (selectionMode) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(24.dp)
-                        .clip(CircleShape).background(if (selected) Color(0xFF0866E8) else Color(0x99000000)),
+                        .clip(CircleShape).background(if (selected) MaterialTheme.colorScheme.primary else Color(0x99000000)),
                         contentAlignment = Alignment.Center) {
                         Text(if (selected) "✓" else "○", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     } else {
@@ -1375,7 +1376,7 @@ private fun DeviceMediaGrid(
 @Composable
 private fun GalleryLoadingState() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(color = Color(0xFF0866E8))
+        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -1386,7 +1387,7 @@ private fun GalleryEmptyState(message: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(Icons.Default.Collections, null, tint = Color(0xFF0866E8), modifier = Modifier.height(54.dp))
+        Icon(Icons.Default.Collections, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.height(54.dp))
         Text(message, color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
         Text("Media on your device will appear here.", color = Color(0xFF5B6B82), fontSize = 12.sp)
     }

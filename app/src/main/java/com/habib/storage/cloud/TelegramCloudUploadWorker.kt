@@ -1,10 +1,10 @@
 package com.habib.storage.cloud
 
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -254,17 +254,7 @@ internal class TelegramCloudUploadWorker(
     }
 
     private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = applicationContext.getSystemService(NotificationManager::class.java)
-        if (manager.getNotificationChannel(NOTIFICATION_CHANNEL_ID) == null) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    NOTIFICATION_CHANNEL_ID,
-                    "Telegram Cloud uploads",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply { description = "Progress of encrypted Telegram Cloud uploads." }
-            )
-        }
+        TelegramCloudUploadNotifications.ensureChannel(applicationContext)
     }
 
     private fun createForegroundInfo(accountName: String, percent: Int): ForegroundInfo {
@@ -301,9 +291,12 @@ internal class TelegramCloudUploadWorker(
         )
         .setProgress(100, percent.coerceIn(0, 100), false)
         .setOngoing(!completed)
-        .setOnlyAlertOnce(true)
+        .setOnlyAlertOnce(!completed)
         .setAutoCancel(completed)
-        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .also { builder ->
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) builder.setSound(Settings.System.DEFAULT_NOTIFICATION_URI)
+        }
         .build()
 
     private fun notificationId(): Int = id.hashCode().and(Int.MAX_VALUE).coerceAtLeast(1)
@@ -311,7 +304,7 @@ internal class TelegramCloudUploadWorker(
     companion object {
         const val KEY_JOB_ID = "telegram_cloud_upload_job_id"
         const val KEY_ERROR = "error"
-        private const val NOTIFICATION_CHANNEL_ID = "telegram_cloud_upload_progress"
+        private const val NOTIFICATION_CHANNEL_ID = TelegramCloudUploadNotifications.CHANNEL_ID
     }
 }
 

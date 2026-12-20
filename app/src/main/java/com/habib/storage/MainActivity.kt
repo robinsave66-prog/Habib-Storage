@@ -93,6 +93,7 @@ import com.habib.storage.cloud.VaultCloudBackupScheduler
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.supportedAutomaticBackupAccounts
 import com.habib.storage.cloud.TelegramCloudUploadScheduler
+import com.habib.storage.cloud.TelegramCloudUploadNotifications
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.TelegramAccountDataCleaner
 import com.habib.storage.cloud.TelegramAccountDeletionGate
@@ -303,7 +304,9 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
         }
     }
 
-    MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold)) {
+    val selectedAccent = remember(context) { AppUserPreferences(context).getAccent() }
+    LaunchedEffect(selectedAccent) { applyAccentPalette(selectedAccent) }
+    HabibStorageTheme(selectedAccent) {
         Box(
             Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))).padding(16.dp).imePadding().verticalScroll(rememberScrollState()),
             contentAlignment = Alignment.Center
@@ -590,7 +593,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             }
         }
     }
-    MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold, background = Color(0xFFF7F9FE), surface = Color.White)) {
+    HabibStorageTheme(selectedAccent) {
         BackHandler {
             if (UploadNavigationPolicy.shouldShowNavigationWarning(uploadInProgress)) {
                 showUploadNavigationWarning = true
@@ -621,12 +624,12 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             )
         }
         Scaffold(
-            containerColor = Color(0xFFF7F9FE),
+            containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 // Private Vault is a secure full-screen area. Do not expose the
                 // app-wide navigation while the user is inside the Vault.
                 if (page != "Private Vault") {
-                    NavigationBar(containerColor = Color.White, tonalElevation = 5.dp) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 5.dp) {
                         val names = listOf("Home", "Gallery", "Folders", "Backup", "Settings")
                         val icons = listOf(Icons.Default.Home, Icons.Default.Photo, Icons.Default.Folder, Icons.Default.CloudUpload, Icons.Default.Settings)
                         names.forEachIndexed { i, name ->
@@ -1081,7 +1084,7 @@ private fun ManualFoldersScreen() {
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { refresh++ }) { Text("Refresh") }
             }
-            errorMessage?.let { Text(it, color = Color(0xFFB42318), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+            errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
             OutlinedTextField(
                 value = folderSearch,
                 onValueChange = { folderSearch = it },
@@ -1182,7 +1185,7 @@ private fun ManualFoldersScreen() {
                         }.onFailure {
                             errorMessage = "No compatible external app is available for this file."
                         }
-                    }) { Text("Open with", color = Color(0xFF8AB4FF)) }
+                    }) { Text("Open with", color = MaterialTheme.colorScheme.primary) }
                 }
                 errorMessage?.let { Text(it, color = Color(0xFFFFB4AB), fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) }
                 when {
@@ -1410,22 +1413,6 @@ private fun formatDocumentSize(bytes: Long): String {
 }
 
 @Composable
-private fun AccountRow(name: String, status: String, brand: String) {
-    var enabled by remember { mutableStateOf(true) }
-    Card(Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            BrandIcon(brand, Modifier.size(42.dp))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(name, color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text(status, color = Green, fontSize = 11.sp)
-            }
-            Switch(checked = enabled, onCheckedChange = { enabled = it })
-        }
-    }
-}
-
-@Composable
 private fun BrandIcon(brand: String, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
@@ -1543,7 +1530,7 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                         Spacer(Modifier.height(8.dp))
                         Text("No accounts added", color = Ink, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Add a provider above. Account sign-in and secure connection will be implemented in the authentication stage.",
+                            "No accounts are connected yet. Add Telegram and complete sign-in to connect an account. Other cloud providers are not available yet.",
                             color = Muted,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center
@@ -1671,15 +1658,15 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                 )
             }
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F1FF)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Security, null, tint = Blue)
+                    Icon(Icons.Default.Security, null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "Account details are saved on this device. Sign-in credentials and cloud uploads are not stored or activated in this stage.",
-                        color = DeepBlue,
+                        "Telegram sign-in is verified when its session is ready. The encrypted Telegram session is managed on this device; connected status is updated from the actual authorization state.",
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontSize = 12.sp
                     )
                 }
@@ -1825,130 +1812,6 @@ private fun BackupScreen(navigate: (String) -> Unit) {
     }
 }
 
-private data class SelectedLocalFile(
-    val uri: Uri,
-    val name: String,
-    val sizeBytes: Long?
-)
-
-@Composable
-private fun UploadScreen() {
-    val context = LocalContext.current
-    var selectedFiles by remember { mutableStateOf(emptyList<SelectedLocalFile>()) }
-    val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        val resolver = context.contentResolver
-        val newlySelectedFiles = uris.map { uri ->
-            try {
-                resolver.takePersistableUriPermission(
-                    uri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-                // Some document providers do not offer persistable permissions.
-            } catch (_: IllegalArgumentException) {
-                // Keep the selected URI usable for this app session if persistence is unsupported.
-            }
-            var displayName = "Selected file"
-            var sizeBytes: Long? = null
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIndex >= 0) displayName = cursor.getString(nameIndex) ?: displayName
-                    if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) sizeBytes = cursor.getLong(sizeIndex)
-                }
-            }
-            SelectedLocalFile(uri, displayName, sizeBytes)
-        }
-        // Add More must append to the current upload session instead of replacing it.
-        selectedFiles = (selectedFiles + newlySelectedFiles).distinctBy { it.uri }
-    }
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader("Upload Manager", "Choose files from your device")
-        Column(Modifier.padding(16.dp)) {
-            Button(
-                onClick = { filePicker.launch(arrayOf("*/*")) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Choose Files")
-            }
-            Spacer(Modifier.height(14.dp))
-            Text("Selected Files (${selectedFiles.size})", color = Ink, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            if (selectedFiles.isEmpty()) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(Icons.Default.FolderOpen, null, tint = Blue, modifier = Modifier.size(38.dp))
-                        Spacer(Modifier.height(8.dp))
-                        Text("No files selected", color = Ink, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Choose one or more files to add them to this upload session.",
-                            color = Muted,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            } else {
-                selectedFiles.forEachIndexed { index, file ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.InsertDriveFile, null, tint = Blue, modifier = Modifier.size(28.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(file.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(
-                                    file.sizeBytes?.let { formatFileSize(it) } ?: "Size unavailable",
-                                    color = Muted,
-                                    fontSize = 11.sp
-                                )
-                            }
-                            IconButton(onClick = {
-                                selectedFiles = selectedFiles.filterIndexed { itemIndex, _ -> itemIndex != index }
-                            }) {
-                                Icon(Icons.Default.Close, contentDescription = "Remove file", tint = Muted)
-                            }
-                        }
-                    }
-                }
-                OutlinedButton(
-                    onClick = { filePicker.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Add, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add More Files")
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Files are selected from your device. Cloud upload will be added in the next stage.",
-                    color = Muted,
-                    fontSize = 11.sp
-                )
-            }
-        }
-    }
-}
-
 private fun formatFileSize(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
     val units = listOf("KB", "MB", "GB", "TB")
@@ -1959,31 +1822,6 @@ private fun formatFileSize(bytes: Long): String {
         unitIndex++
     } while (value >= 1024.0 && unitIndex < units.lastIndex)
     return String.format(java.util.Locale.US, "%.1f %s", value, units[unitIndex])
-}
-
-@Composable
-private fun VaultPlaceholderScreen() {
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B))))) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 30.dp).align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-            Surface(color = Blue, shape = RoundedCornerShape(26.dp)) {
-                Icon(Icons.Default.Lock, null, tint = Color.White, modifier = Modifier.padding(22.dp).size(54.dp))
-            }
-            Spacer(Modifier.height(18.dp))
-            Text("Private Vault", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Text("Your personal files are protected", color = Color.White.copy(alpha = .75f), textAlign = TextAlign.Center, fontSize = 13.sp)
-            Spacer(Modifier.height(24.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                repeat(4) {
-                    Surface(color = Color.White.copy(alpha = .13f), shape = RoundedCornerShape(12.dp)) {
-                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(Icons.Default.Circle, null, tint = Color.White, modifier = Modifier.size(8.dp)) }
-                    }
-                }
-            }
-            Spacer(Modifier.height(28.dp))
-            Text("SECURE SPACE", color = Gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text("PIN protection and encryption will be implemented in a later phase.", color = Color.White.copy(alpha = .7f), textAlign = TextAlign.Center, fontSize = 11.sp)
-        }
-    }
 }
 
 @Composable
@@ -2035,6 +1873,9 @@ private fun NotificationsSettingsScreen() {
     var alertsEnabled by remember(preferences) {
         mutableStateOf(preferences.areUploadNotificationAlertsEnabled())
     }
+    var systemNotificationStatus by remember(context) {
+        mutableStateOf(TelegramCloudUploadNotifications.permissionStatus(context))
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Notifications", "Control upload notification alerts")
         Card(
@@ -2045,8 +1886,8 @@ private fun NotificationsSettingsScreen() {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Upload notification alerts", color = Ink, fontWeight = FontWeight.SemiBold)
-                        Text("Allow sound and alert behavior for upload progress notifications.", color = Muted, fontSize = 12.sp)
+                        Text("Upload notification sound", color = Ink, fontWeight = FontWeight.SemiBold)
+                        Text("Play the Android notification sound when upload progress begins and when an upload finishes.", color = Muted, fontSize = 12.sp)
                     }
                     Switch(
                         checked = alertsEnabled,
@@ -2062,6 +1903,8 @@ private fun NotificationsSettingsScreen() {
                     color = Muted,
                     fontSize = 11.sp
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(systemNotificationStatus, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
             }
         }
     }
@@ -2102,31 +1945,13 @@ private fun AppearanceSettingsScreen(
 }
 
 @Composable
-private fun SettingsInfoScreen(title: String, description: String) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader(title, "Habib Storage settings")
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(Modifier.padding(18.dp)) {
-                Text(title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(Modifier.height(8.dp))
-                Text(description, color = Muted, fontSize = 13.sp)
-            }
-        }
-    }
-}
-
-@Composable
 private fun SettingsScreen(navigate: (String) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Settings", "Personalize your Habib Storage app")
         Column(Modifier.padding(16.dp)) {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(color = Color(0xFFE7F1FF), shape = CircleShape) { Icon(Icons.Default.AccountCircle, null, tint = Blue, modifier = Modifier.padding(11.dp).size(30.dp)) }
+                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) { Icon(Icons.Default.AccountCircle, null, tint = Blue, modifier = Modifier.padding(11.dp).size(30.dp)) }
                     Spacer(Modifier.width(12.dp))
                     Column { Text("Habib Storage User", color = Ink, fontWeight = FontWeight.Bold); Text("Personal Cloud Space", color = Muted, fontSize = 12.sp) }
                 }
@@ -2301,11 +2126,11 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxSize()) {
         if (selectedEntry != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { selectedEntry = null }) { Text("← Archive contents", color = Color(0xFF8AB4FF)) }
+                TextButton(onClick = { selectedEntry = null }) { Text("← Archive contents", color = MaterialTheme.colorScheme.primary) }
             }
             if (selectedBytes == null) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color(0xFF8AB4FF))
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             } else {
                 val extension = selectedEntry!!.substringAfterLast('.', "").lowercase()
@@ -2347,7 +2172,7 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
             }
         } else if (entries == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color(0xFF8AB4FF))
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
         } else if (entriesError != null) {
             Text("Unable to open ZIP archive: $entriesError", color = Color.White, modifier = Modifier.padding(16.dp))
@@ -2366,7 +2191,7 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(if (item.second) Icons.Default.Folder else Icons.Default.InsertDriveFile,
-                            contentDescription = null, tint = Color(0xFF8AB4FF))
+                            contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text(item.first, color = Color.White, modifier = Modifier.padding(start = 12.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (!item.second) Icon(Icons.Default.ChevronRight, contentDescription = "Preview entry", tint = Color.LightGray)
                     }
@@ -2449,11 +2274,11 @@ private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
     Column(Modifier.fillMaxSize()) {
         if (selected != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { selected = null }) { Text("← Archive contents", color = Color(0xFF8AB4FF)) }
+                TextButton(onClick = { selected = null }) { Text("← Archive contents", color = MaterialTheme.colorScheme.primary) }
             }
             if (selectedBytes == null) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color(0xFF8AB4FF))
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             } else {
                 val extension = selected!!.substringAfterLast('.', "").lowercase()
@@ -2480,7 +2305,7 @@ private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
             }
         } else if (entries == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color(0xFF8AB4FF))
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
         } else if (entriesError != null) {
             Text("Unable to open nested ZIP archive: $entriesError", color = Color.White, modifier = Modifier.padding(16.dp))
@@ -2492,7 +2317,7 @@ private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
                 items(entries!!) { item ->
                     Row(Modifier.fillMaxWidth().then(if (item.second) Modifier else Modifier.clickable { selected = item.first })
                         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (item.second) Icons.Default.Folder else Icons.Default.InsertDriveFile, null, tint = Color(0xFF8AB4FF))
+                        Icon(if (item.second) Icons.Default.Folder else Icons.Default.InsertDriveFile, null, tint = MaterialTheme.colorScheme.primary)
                         Text(item.first, color = Color.White, modifier = Modifier.padding(start = 12.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (!item.second) Icon(Icons.Default.ChevronRight, "Preview entry", tint = Color.LightGray)
                     }
@@ -2549,14 +2374,14 @@ private fun ArchiveAudioEntryPreview(bytes: ByteArray, extension: String, displa
     }
     fun time(ms: Int) = String.format(java.util.Locale.US, "%d:%02d", ms.coerceAtLeast(0) / 60000, (ms.coerceAtLeast(0) / 1000) % 60)
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(Icons.Default.AudioFile, null, tint = Color(0xFF8AB4FF), modifier = Modifier.size(72.dp))
+        Icon(Icons.Default.AudioFile, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(72.dp))
         Spacer(Modifier.height(14.dp))
         Text(displayName, color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(20.dp))
         when {
-            tempFile == null -> CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            tempFile == null -> CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             failed -> Text("Unable to play this audio entry. The format may not be supported by this device.", color = Color(0xFFFFB4AB), textAlign = TextAlign.Center)
-            !prepared -> CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            !prepared -> CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             else -> {
                 Slider(value = position.coerceIn(0, duration.coerceAtLeast(1)).toFloat(), onValueChange = {
                     position = it.toInt()
@@ -2599,7 +2424,7 @@ private fun ArchiveVideoEntryPreview(bytes: ByteArray, extension: String) {
     var seekHint by remember(tempFile) { mutableStateOf("") }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (tempFile == null) {
-            CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         } else {
             AndroidView(
                 modifier = Modifier.fillMaxSize().pointerInput(videoView) {
@@ -2662,7 +2487,7 @@ private fun ArchivePdfEntryPreview(bytes: ByteArray) {
     }
     when {
         tempFile == null || pageCount == 0 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         }
         pageCount < 0 -> Text("Unable to render this PDF entry. It may be damaged or encrypted.", color = Color.White, modifier = Modifier.padding(16.dp))
         else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2686,7 +2511,7 @@ private fun ArchivePdfEntryPreview(bytes: ByteArray) {
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     bitmap?.let { Image(it.asImageBitmap(), contentDescription = "PDF page ${pageIndex + 1}", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.Fit) }
-                        ?: Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color(0xFF8AB4FF)) }
+                        ?: Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = MaterialTheme.colorScheme.primary) }
                     Text("Page ${pageIndex + 1} of $pageCount", color = Color.LightGray, fontSize = 11.sp)
                 }
             }
@@ -2703,7 +2528,7 @@ private fun ArchiveOfficeEntryPreview(bytes: ByteArray, extension: String) {
         }
     }
     if (preview == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color(0xFF8AB4FF)) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = MaterialTheme.colorScheme.primary) }
     } else {
         Text(preview!!, color = Color.White, modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp))
     }
@@ -2825,13 +2650,13 @@ private fun AudioDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(Icons.Default.AudioFile, contentDescription = null, tint = Color(0xFF8AB4FF), modifier = Modifier.size(76.dp))
+        Icon(Icons.Default.AudioFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(76.dp))
         Spacer(Modifier.height(18.dp))
         Text(uri.lastPathSegment?.substringAfterLast('/') ?: "Audio file", color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(22.dp))
         when {
             playbackError -> Text("Unable to play this audio file. Try Open with another app.", color = Color(0xFFFFB4AB), textAlign = TextAlign.Center)
-            !prepared -> CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            !prepared -> CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             else -> {
                 Slider(
                     value = position.coerceIn(0, duration.coerceAtLeast(1)).toFloat(),

@@ -48,6 +48,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -281,7 +282,7 @@ fun SharedMediaPreviewDialog(
                             IconButton(
                                 onClick = playVideo,
                                 modifier = Modifier.align(Alignment.Center).size(68.dp)
-                                    .background(Color(0xCC0866E8), CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.8f), CircleShape)
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(38.dp))
                             }

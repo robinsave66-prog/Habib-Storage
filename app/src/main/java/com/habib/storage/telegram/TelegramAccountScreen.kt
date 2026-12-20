@@ -61,8 +61,6 @@ internal fun findDuplicateTelegramAccount(
         account.providerAccountId == authenticatedTelegramUserId
 }
 
-private val TelegramBlue = Color(0xFF1477A8)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
@@ -330,9 +328,9 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF6FC))) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("Telegram Personal Account", color = TelegramBlue, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("Telegram Personal Account", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Spacer(Modifier.height(4.dp))
                     Text(stateTitle, fontWeight = FontWeight.SemiBold)
                     Text("This account has its own encrypted TDLib session on this device.", color = Color.DarkGray, fontSize = 12.sp)

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -185,7 +186,7 @@ internal fun InstalledAppBackupScreen() {
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.Icon(Icons.Default.Apps, null, tint = Color(0xFF0866E8))
+                androidx.compose.material3.Icon(Icons.Default.Apps, null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.size(8.dp))
                 Text("Installed App Backup", color = Color(0xFF17243A), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }

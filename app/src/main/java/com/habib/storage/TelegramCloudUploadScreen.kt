@@ -38,6 +38,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -305,19 +306,19 @@ internal fun TelegramCloudUploadScreen(
         UploadPageHeader("Upload Manager", "Encrypt and upload copies to your Telegram accounts")
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = UploadPale),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CloudUpload, contentDescription = null, tint = UploadBlue)
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.size(8.dp))
-                        Text("Encrypted Cloud Upload", color = UploadInk, fontWeight = FontWeight.Bold)
+                        Text("Encrypted Cloud Upload", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.size(6.dp))
                     Text(
                         "The selected source files are read-only. Habib Storage encrypts temporary copies with your separate Cloud Storage password before sending them. Your original files are never moved or deleted.",
-                        color = UploadMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                 }
@@ -329,7 +330,7 @@ internal fun TelegramCloudUploadScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Telegram Destinations", color = UploadInk, fontWeight = FontWeight.Bold)
+                Text("Telegram Destinations", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 TextButton(
                     onClick = {
                         accounts = accountRepository.getAccounts()
@@ -349,7 +350,7 @@ internal fun TelegramCloudUploadScreen(
             if (availableAccounts.isEmpty()) {
                 Text(
                     "No enabled, connected Telegram accounts. Connect an account in Cloud Accounts first.",
-                    color = UploadMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp
                 )
             } else {
@@ -373,8 +374,8 @@ internal fun TelegramCloudUploadScreen(
                             enabled = !uploading
                         )
                         Column(Modifier.weight(1f)) {
-                            Text(account.displayName, color = UploadInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Connected Telegram account", color = UploadMuted, fontSize = 10.sp)
+                            Text(account.displayName, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Connected Telegram account", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                         }
                         TextButton(
                             onClick = {
@@ -390,7 +391,7 @@ internal fun TelegramCloudUploadScreen(
                 }
                 Text(
                     "Plan selection is user-declared and cannot currently be verified from Telegram. The 2 GB standard / 4 GB Premium per-file limit is checked before any selected destination receives the file.",
-                    color = UploadMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.sp
                 )
             }
@@ -404,10 +405,10 @@ internal fun TelegramCloudUploadScreen(
             }.sortedByDescending { it.updatedAtEpochMillis }
             if (recoverableJobs.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
-                Text("Failed & Stopped Uploads", color = UploadInk, fontWeight = FontWeight.Bold)
+                Text("Failed & Stopped Uploads", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 Text(
                     "These encrypted upload tasks remain saved until you retry or delete them.",
-                    color = UploadMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp
                 )
                 recoverableJobs.forEach { job ->
@@ -423,11 +424,11 @@ internal fun TelegramCloudUploadScreen(
                         Column(Modifier.fillMaxWidth().padding(10.dp)) {
                             Text(
                                 "Encrypted upload • ${job.opaqueFileName.take(12)}",
-                                color = UploadInk,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            Text(accountName, color = UploadMuted, fontSize = 10.sp)
+                            Text(accountName, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                             Text(
                                 when (job.state) {
                                     TelegramCloudUploadJobState.FAILED -> "Failed after ${job.retryCount} attempts"
@@ -436,12 +437,12 @@ internal fun TelegramCloudUploadScreen(
                                     else -> job.state.name
                                 },
                                 color = if (job.state == TelegramCloudUploadJobState.FAILED)
-                                    androidx.compose.material3.MaterialTheme.colorScheme.error else UploadMuted,
+                                    androidx.compose.material3.MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             job.lastError?.takeIf { it.isNotBlank() }?.let {
-                                Text(it, color = UploadMuted, fontSize = 11.sp)
+                                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                             }
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -495,7 +496,7 @@ internal fun TelegramCloudUploadScreen(
             }
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
-            Text("Files", color = UploadInk, fontWeight = FontWeight.Bold)
+            Text("Files", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
             Button(
                 onClick = { filePicker.launch(arrayOf("*/*")) },
                 enabled = !uploading,
@@ -506,7 +507,7 @@ internal fun TelegramCloudUploadScreen(
                 Text(if (selectedFiles.isEmpty()) "Choose Files" else "Add More Files")
             }
             if (selectedFiles.isEmpty()) {
-                Text("No files selected yet.", color = UploadMuted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+                Text("No files selected yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
             } else {
                 selectedFiles.forEachIndexed { index, file ->
                     Card(
@@ -518,17 +519,17 @@ internal fun TelegramCloudUploadScreen(
                             Modifier.fillMaxWidth().padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.InsertDriveFile, null, tint = UploadBlue)
+                            Icon(Icons.Default.InsertDriveFile, null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.size(8.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(file.name, color = UploadInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(file.sizeBytes?.let(::formatUploadFileSize) ?: "Size unavailable", color = UploadMuted, fontSize = 10.sp)
+                                Text(file.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(file.sizeBytes?.let(::formatUploadFileSize) ?: "Size unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                             }
                             IconButton(
                                 onClick = { selectedFiles = selectedFiles.filterIndexed { i, _ -> i != index } },
                                 enabled = !uploading
                             ) {
-                                Icon(Icons.Default.DeleteOutline, "Remove file", tint = UploadMutedIcon)
+                                Icon(Icons.Default.DeleteOutline, "Remove file", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -546,12 +547,12 @@ internal fun TelegramCloudUploadScreen(
             )
             Text(
                 "Choose where uploaded files appear in Cloud Gallery. Leave empty for the root folder; a new folder path is created automatically.",
-                color = UploadMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp
             )
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
-            Text("Cloud Storage Password", color = UploadInk, fontWeight = FontWeight.Bold)
+            Text("Cloud Storage Password", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
@@ -586,13 +587,13 @@ internal fun TelegramCloudUploadScreen(
             }
             Text(
                 "This password is separate from your Private Vault password. Keep it safe; you will need the same Cloud Storage password to decrypt these files later.",
-                color = UploadMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp
             )
-            Text("Find an Existing Cloud Password", color = UploadInk, fontWeight = FontWeight.Bold)
+            Text("Find an Existing Cloud Password", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
             Text(
                 "On a new device, scan each connected Telegram account for its encrypted Cloud password marker. A channel name is only a label; the entered password must pass cryptographic verification before the channel is selected.",
-                color = UploadMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp
             )
             availableAccounts.forEach { account ->
@@ -642,15 +643,15 @@ internal fun TelegramCloudUploadScreen(
             verifierCandidates.forEach { selection ->
                 Card(
                     Modifier.fillMaxWidth().padding(top = 6.dp),
-                    colors = CardDefaults.cardColors(containerColor = UploadPale),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        Text(selection.accountName, color = UploadInk, fontWeight = FontWeight.SemiBold)
-                        Text("Private channel: ${selection.candidate.title}", color = UploadMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(selection.accountName, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                        Text("Private channel: ${selection.candidate.title}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             "Encrypted marker: ${selection.candidate.encryptedVerifierSizeBytes} bytes. The title is not proof of ownership.",
-                            color = UploadMuted,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 10.sp
                         )
                         Button(
@@ -735,13 +736,13 @@ internal fun TelegramCloudUploadScreen(
                 }
             }
             verifierStatus?.let {
-                Text(it, color = UploadInk, fontSize = 12.sp)
+                Text(it, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             }
 
             if (!passwordConfigured && pendingPasswordSetup == null) {
                 Text(
                     "For older Cloud uploads, enter the exact password previously used. To restore an existing setup on another device, import the encrypted recovery package and enter its separate recovery code. If you know the original password, you may also create a fresh local recovery package after verifying the Telegram marker.",
-                    color = UploadMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp
                 )
                 Button(
@@ -766,19 +767,19 @@ internal fun TelegramCloudUploadScreen(
             pendingPasswordSetup?.let { setup ->
                 Card(
                     Modifier.fillMaxWidth().padding(top = 10.dp),
-                    colors = CardDefaults.cardColors(containerColor = UploadPale),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        Text("Cloud Recovery Code", color = UploadInk, fontWeight = FontWeight.Bold)
+                        Text("Cloud Recovery Code", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                         Text(
                             "Save this 64-character code separately from the recovery package. Anyone with both can recover your Cloud password.",
-                            color = UploadMuted,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp
                         )
                         Spacer(Modifier.size(8.dp))
                         SelectionContainer {
-                            Text(setup.recoveryCode.chunked(4).joinToString(" "), color = UploadInk, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                            Text(setup.recoveryCode.chunked(4).joinToString(" "), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
                         }
                         TextButton(onClick = {
                             clipboard.setText(AnnotatedString(setup.recoveryCode))
@@ -795,7 +796,7 @@ internal fun TelegramCloudUploadScreen(
                                 checked = recoveryCodeConfirmed,
                                 onCheckedChange = { recoveryCodeConfirmed = it }
                             )
-                            Text("I saved the recovery code separately.", color = UploadInk, fontSize = 11.sp)
+                            Text("I saved the recovery code separately.", color = MaterialTheme.colorScheme.onSurface, fontSize = 11.sp)
                         }
                         Button(
                             onClick = {
@@ -866,7 +867,7 @@ internal fun TelegramCloudUploadScreen(
                 ) { Text("Import & Restore") }
             }
             Spacer(Modifier.size(12.dp))
-            notificationPermissionStatus?.let { Text(it, color = UploadMuted, fontSize = 11.sp) }
+            notificationPermissionStatus?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp) }
             if (uploading) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
@@ -891,8 +892,8 @@ internal fun TelegramCloudUploadScreen(
                         modifier = Modifier.weight(1f)
                     ) { Text("Stop after current file") }
                 }
-                if (uploadPaused) Text("Paused before the next file. The current file is allowed to finish safely.", color = UploadMuted, fontSize = 11.sp)
-                if (cancelAfterCurrentFile) Text("Stop requested. The current file will finish; remaining files will not start.", color = UploadMuted, fontSize = 11.sp)
+                if (uploadPaused) Text("Paused before the next file. The current file is allowed to finish safely.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                if (cancelAfterCurrentFile) Text("Stop requested. The current file will finish; remaining files will not start.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
             }
             Button(
                 onClick = {
@@ -996,12 +997,12 @@ internal fun TelegramCloudUploadScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.size(8.dp))
-                    Text(it, color = UploadMuted, fontSize = 11.sp)
+                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                 }
             }
             message?.let {
                 Spacer(Modifier.size(10.dp))
-                Text(it, color = if (results.isNotEmpty() && results.all { item -> item.success }) UploadGreen else UploadInk, fontSize = 12.sp)
+                Text(it, color = if (results.isNotEmpty() && results.all { item -> item.success }) UploadGreen else MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             }
             results.forEach { result ->
                 Card(
@@ -1012,8 +1013,8 @@ internal fun TelegramCloudUploadScreen(
                     )
                 ) {
                     Column(Modifier.padding(10.dp)) {
-                        Text(result.accountName, color = UploadInk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Text(result.message, color = UploadMuted, fontSize = 11.sp)
+                        Text(result.accountName, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text(result.message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                     }
                 }
             }
@@ -1021,7 +1022,7 @@ internal fun TelegramCloudUploadScreen(
             Spacer(Modifier.size(10.dp))
             Text(
                 "Cloud Uploads are stored in a separate private Telegram channel and do not appear inside Private Vault recovery. The selected source files remain unchanged on this phone.",
-                color = UploadMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp
             )
         }
@@ -1057,20 +1058,15 @@ private fun formatUploadFileSize(bytes: Long): String {
 }
 
 
-private val UploadBlue = Color(0xFF0866E8)
-private val UploadInk = Color(0xFF17243A)
-private val UploadMuted = Color(0xFF5B6B82)
-private val UploadMutedIcon = Color(0xFF718096)
-private val UploadPale = Color(0xFFF3F7FF)
 private val UploadGreen = Color(0xFF0B7A55)
 
 @Composable
 private fun UploadPageHeader(title: String, subtitle: String) {
     Column(
-        Modifier.fillMaxWidth().background(UploadPale).padding(horizontal = 20.dp, vertical = 18.dp)
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
-        Text(title, color = UploadInk, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = MaterialTheme.colorScheme.onSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.size(4.dp))
-        Text(subtitle, color = UploadMuted, fontSize = 12.sp)
+        Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
     }
 }
