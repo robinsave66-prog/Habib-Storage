@@ -151,6 +151,7 @@ internal fun TelegramCloudGalleryScreen(
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
     var previewDisplayName by remember { mutableStateOf("") }
+    var previewDisplayMimeType by remember { mutableStateOf<String?>(null) }
     // Kept only in memory for this unlocked Cloud Gallery composition; never persisted.
     var previewSessionPassword by remember { mutableStateOf<CharArray?>(null) }
     var renameEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
@@ -189,6 +190,8 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     val startPreview: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
+        previewDisplayName = entry.displayName
+        previewDisplayMimeType = entry.mimeType
         val unsupportedReason = telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType)
         if (unsupportedReason != null) {
             previewError = null
@@ -1147,6 +1150,7 @@ internal fun TelegramCloudGalleryScreen(
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.FileSource(file),
             displayName = previewDisplayName,
+            sourceMimeType = previewDisplayMimeType,
             onDismiss = {
                 file.delete()
                 previewFile = null
