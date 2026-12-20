@@ -91,8 +91,8 @@ class TelegramCloudCatalogCodecTest {
         // This lookup helper borrows the caller's password; the upload flow
         // still needs it for subsequent account operations, so it must not clear it.
         assertArrayEquals(originalPassword, password)
-        originalPassword.fill('\\u0000')
-        password.fill('\\u0000')
+        originalPassword.fill('\u0000')
+        password.fill('\u0000')
     }
 
     @Test
