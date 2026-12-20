@@ -51,11 +51,11 @@ internal class LocalVaultBackupConfiguration(context: Context) {
         val hasExistingBackup = try {
             LocalVaultIncrementalBackupStore(app).hasExistingBackupContent(treeUri)
         } catch (failure: Exception) {
-            vaultPassphrase.fill('\\u0000')
+            vaultPassphrase.fill('\u0000')
             throw failure
         }
         if (!LocalVaultBackupFolderReusePolicy.canStartFreshSetup(hasExistingBackup)) {
-            vaultPassphrase.fill('\\u0000')
+            vaultPassphrase.fill('\u0000')
             throw IllegalStateException(
                 "This folder already contains a Local Vault backup. A new Vault cannot use the same folder because it could hide the previous recovery set. Restore the existing backup first or choose a different folder. Existing backup files were not changed."
             )
