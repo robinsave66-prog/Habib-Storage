@@ -19,11 +19,15 @@ internal class TelegramCloudUploadCatalogMetadataStore(
         mimeType: String,
         originalSizeBytes: Long,
         password: CharArray,
-        folderPath: String = ""
+        folderPath: String = "",
+        contentFingerprint: String? = null
     ): String {
         require(jobId.isNotBlank() && displayName.isNotBlank() && mimeType.isNotBlank())
         require(originalSizeBytes > 0L)
         val safeFolderPath = normalizeTelegramCloudFolderPath(folderPath)
+        require(contentFingerprint == null || contentFingerprint.matches(Regex("^[a-f0-9]{64}$"))) {
+            "Cloud content fingerprint is invalid."
+        }
         val file = File(directory, "catalog-meta-" + UUID.nameUUIDFromBytes(jobId.toByteArray()).toString() + ".hsc")
         val json = JSONObject().apply {
             put("version", 1)
@@ -31,6 +35,7 @@ internal class TelegramCloudUploadCatalogMetadataStore(
             put("mimeType", mimeType)
             put("originalSizeBytes", originalSizeBytes)
             put("folderPath", safeFolderPath)
+            contentFingerprint?.let { put("contentFingerprint", it) }
         }.toString().toByteArray(Charsets.UTF_8)
         try {
             check(directory.mkdirs() || directory.isDirectory) { "Could not create private upload metadata storage." }
@@ -63,11 +68,16 @@ internal class TelegramCloudUploadCatalogMetadataStore(
                     displayName = json.getString("displayName"),
                     mimeType = json.getString("mimeType"),
                     originalSizeBytes = json.getLong("originalSizeBytes"),
-                    folderPath = normalizeTelegramCloudFolderPath(json.optString("folderPath", ""))
+                    folderPath = normalizeTelegramCloudFolderPath(json.optString("folderPath", "")),
+                    contentFingerprint = json.optString("contentFingerprint").takeIf { it.isNotBlank() }
                 )
                 require(result.displayName.isNotBlank() && result.displayName.length <= 255)
                 require(result.mimeType.isNotBlank() && result.mimeType.length <= 255)
                 require(result.originalSizeBytes > 0L)
+                require(result.contentFingerprint == null ||
+                    result.contentFingerprint.matches(Regex("^[a-f0-9]{64}$"))) {
+                    "Encrypted upload metadata contains an invalid content fingerprint."
+                }
                 return result
             } finally {
                 bytes.fill(0)
@@ -93,6 +103,7 @@ internal class TelegramCloudUploadCatalogMetadataStore(
         val displayName: String,
         val mimeType: String,
         val originalSizeBytes: Long,
-        val folderPath: String = ""
+        val folderPath: String = "",
+        val contentFingerprint: String? = null
     )
 }
