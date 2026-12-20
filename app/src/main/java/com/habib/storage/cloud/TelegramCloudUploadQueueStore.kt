@@ -277,7 +277,8 @@ class TelegramCloudUploadQueueStore(context: Context) {
         validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
         val stagedFile = File(current.stagingPath).canonicalFile
         val stagedParent = stagedFile.parentFile
-        val isolatedJobDirectory = stagedParent?.parentFile == stagingDirectory &&
+        val isolatedJobDirectory = stagedParent != null &&
+            stagedParent.parentFile == stagingDirectory &&
             stagedParent.name == "job-${current.jobId}"
         if (stagedFile.exists()) {
             check(stagedFile.isFile && stagedFile.delete()) {
