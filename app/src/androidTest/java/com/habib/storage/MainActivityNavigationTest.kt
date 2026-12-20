@@ -1,7 +1,6 @@
 package com.habib.storage
 
 import android.Manifest
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
@@ -40,7 +39,7 @@ class MainActivityNavigationTest {
             substring = false,
             useUnmergedTree = false
         )
-        if (lastMatch) nodes.onLast().performClick() else nodes.onFirst().performClick()
+        if (lastMatch) nodes[nodes.fetchSemanticsNodes().lastIndex].performClick() else nodes[0].performClick()
         composeRule.waitForIdle()
     }
 
@@ -50,10 +49,10 @@ class MainActivityNavigationTest {
             .isNotEmpty()
         if (needsSetup) {
             composeRule.onAllNodesWithText("Create password", substring = false, useUnmergedTree = false)
-                .onFirst()
+                [0]
                 .performTextInput("StorageTest!23")
             composeRule.onAllNodesWithText("Confirm password", substring = false, useUnmergedTree = false)
-                .onFirst()
+                [0]
                 .performTextInput("StorageTest!23")
             tap("Create App Lock")
             composeRule.waitUntil(60_000L) {
@@ -70,7 +69,7 @@ class MainActivityNavigationTest {
 
     private fun assertVisible(label: String) {
         composeRule.onAllNodesWithText(label, substring = true, useUnmergedTree = false)
-            .onFirst()
+            [0]
             .assertExists()
     }
 
