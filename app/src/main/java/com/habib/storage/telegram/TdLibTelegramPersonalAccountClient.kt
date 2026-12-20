@@ -12,6 +12,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.ConcurrentHashMap
@@ -1324,6 +1326,14 @@ class TdLibTelegramPersonalAccountClient(
                 return destination.length()
             } catch (timeout: TimeoutCancellationException) {
                 destination.delete()
+                // Distinguish this method's per-attempt timeout (which may retry)
+                // from cancellation by the caller's larger preview timeout.
+                if (cancelRemoteDownloadOnCancellation && !currentCoroutineContext().isActive) {
+                    withContext(NonCancellable) {
+                        runCatching { sendRequest(TdApi.CancelDownloadFile(remoteFile.id, false)) }
+                    }
+                    throw timeout
+                }
                 lastFailure = timeout
                 if (attempt == TelegramDownloadRetryPolicy.MAX_ATTEMPTS) throw timeout
                 delay(TelegramDownloadRetryPolicy.delayMillis(attempt))
