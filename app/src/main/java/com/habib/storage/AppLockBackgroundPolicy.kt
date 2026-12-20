@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkQuery
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Persists only the monotonic time at which the unlocked app entered the background.
@@ -38,10 +40,27 @@ internal class AppLockBackgroundState(context: Context) {
  * A running WorkManager operation is treated as active work for App Lock timeout purposes.
  * The query is performed by MainActivity on Dispatchers.IO, never on the main thread.
  */
+internal object AppLockActiveTaskTracker {
+    private val activeTaskCount = AtomicInteger(0)
+
+    fun begin(): AutoCloseable {
+        activeTaskCount.incrementAndGet()
+        val closed = AtomicBoolean(false)
+        return AutoCloseable {
+            if (closed.compareAndSet(false, true)) {
+                activeTaskCount.updateAndGet { count -> (count - 1).coerceAtLeast(0) }
+            }
+        }
+    }
+
+    fun hasActiveTasks(): Boolean = activeTaskCount.get() > 0
+}
+
 internal object AppLockBackgroundPolicy {
     const val TIMEOUT_MILLIS = 10 * 60 * 1000L
 
     fun hasActiveWork(context: Context): Boolean {
+        if (AppLockActiveTaskTracker.hasActiveTasks()) return true
         val query = WorkQuery.fromStates(listOf(WorkInfo.State.RUNNING))
         return WorkManager.getInstance(context.applicationContext)
             .getWorkInfos(query)
