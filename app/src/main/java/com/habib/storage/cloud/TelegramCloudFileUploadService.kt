@@ -390,12 +390,16 @@ class TelegramCloudFileUploadService(context: Context) {
                         destinationCopy?.parentFile?.delete()
                     }
                     queuedJob?.let { job ->
-                        uploadQueue.save(job.copy(
-                            state = TelegramCloudUploadJobState.FAILED,
-                            lastError = error.message ?: "Upload failed.",
-                            updatedAtEpochMillis = System.currentTimeMillis()
-                        ))
-                        uploadQueue.release(job.jobId, leaseOwner)
+                        val failureReason = error.message ?: "Upload failed."
+                        val failed = uploadQueue.recordFailure(job.jobId, leaseOwner, failureReason)
+                        if (failed?.state == TelegramCloudUploadJobState.QUEUED) {
+                            runCatching { TelegramCloudUploadScheduler.enqueue(appContext, job.jobId) }
+                        } else if (failed?.state == TelegramCloudUploadJobState.FAILED) {
+                            TelegramCloudUploadNotifications.showResult(
+                                appContext, "Telegram upload stopped",
+                                failed.lastError ?: failureReason
+                            )
+                        }
                     }
                     TelegramCloudUploadResult(
                         accountId = account.id,
@@ -520,8 +524,7 @@ class TelegramCloudFileUploadService(context: Context) {
             uploadQueue.getAll().filter {
                 it.accountId == accountId && it.state in setOf(
                     TelegramCloudUploadJobState.QUEUED,
-                    TelegramCloudUploadJobState.UPLOADING,
-                    TelegramCloudUploadJobState.FAILED
+                    TelegramCloudUploadJobState.UPLOADING
                 )
             }.forEach { job ->
                 runCatching { TelegramCloudUploadScheduler.enqueue(appContext, job.jobId) }
