@@ -81,7 +81,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.text.DateFormat
 import java.util.Date
 
-private val CloudGalleryBlue = Color(0xFF0866E8)
 private val CloudGalleryInk = Color(0xFF17243A)
 private val CloudGalleryMuted = Color(0xFF5B6B82)
 private val CloudGalleryMutedIcon = Color(0xFF718096)
@@ -351,10 +350,10 @@ internal fun TelegramCloudGalleryScreen(
                             )
                         ) navigateBackWithinGallery() else onBack?.invoke()
                     }) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = CloudGalleryBlue)
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.primary)
                     }
                 } else {
-                    Icon(Icons.Default.Cloud, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(if (catalog == null) 30.dp else 22.dp))
+                    Icon(Icons.Default.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(if (catalog == null) 30.dp else 22.dp))
                 }
                 if (catalog == null) {
                     Column(Modifier.weight(1f).padding(start = 10.dp)) {
@@ -746,7 +745,7 @@ internal fun TelegramCloudGalleryScreen(
                             Modifier.fillMaxWidth().padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Folder, contentDescription = null, tint = CloudGalleryBlue, modifier = Modifier.size(28.dp))
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                             Text(folder, Modifier.padding(start = 12.dp), color = CloudGalleryInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -1181,7 +1180,7 @@ private fun CloudGalleryCategoryCard(
             Icon(
                 if (isVideo) Icons.Default.VideoLibrary else Icons.Default.Image,
                 contentDescription = null,
-                tint = CloudGalleryBlue,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp)
             )
             Text(title, color = CloudGalleryInk, fontWeight = FontWeight.SemiBold)
@@ -1216,7 +1215,7 @@ private fun CloudGalleryFileRow(
                         else -> Icons.Default.InsertDriveFile
                     },
                     contentDescription = null,
-                    tint = CloudGalleryBlue,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(28.dp)
                 )
             }
@@ -1233,7 +1232,7 @@ private fun CloudGalleryFileRow(
             }
             if (!selectionMode) {
                 IconButton(onClick = onRename) {
-                    Icon(Icons.Default.Edit, contentDescription = "Rename Cloud file", tint = CloudGalleryBlue)
+                    Icon(Icons.Default.Edit, contentDescription = "Rename Cloud file", tint = MaterialTheme.colorScheme.primary)
                 }
                 IconButton(onClick = onDelete) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete Cloud file", tint = MaterialTheme.colorScheme.error)
