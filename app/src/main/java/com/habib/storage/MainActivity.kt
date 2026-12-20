@@ -139,6 +139,7 @@ class MainActivity : FragmentActivity() {
     private var appUnlocked by mutableStateOf(false)
     private var lockCheckPending by mutableStateOf(false)
     private var externalPickerInProgress = false
+    private var externalPickerStartedAtElapsedRealtime = 0L
     private var screenOffReceiverRegistered = false
     private var backgroundLockCheckJob: Job? = null
 
@@ -196,8 +197,7 @@ class MainActivity : FragmentActivity() {
         }
 
         val backgroundedAt = AppLockBackgroundState(this).takeBackgroundedAt() ?: return
-        val elapsed = SystemClock.elapsedRealtime() - backgroundedAt
-        if (elapsed >= 0L && elapsed < AppLockBackgroundPolicy.TIMEOUT_MILLIS) return
+        if (!AppLockBackgroundPolicy.hasTimedOut(backgroundedAt, SystemClock.elapsedRealtime())) return
 
         // Hide the previous screen while checking active work so expired sessions cannot flash content.
         lockCheckPending = true
@@ -248,11 +248,26 @@ class MainActivity : FragmentActivity() {
     /** Keep the active app session while Android's system document picker is open. */
     fun beginExternalPicker() {
         externalPickerInProgress = true
+        externalPickerStartedAtElapsedRealtime = SystemClock.elapsedRealtime()
+        // A picker launch starts a fresh grace-period measurement. App-switches
+        // outside a picker continue to use the normal onStop/onStart path.
+        AppLockBackgroundState(this).clear()
     }
 
     /** Called after the user selects files or cancels the system picker. */
     fun finishExternalPicker() {
+        val pickerStartedAt = externalPickerStartedAtElapsedRealtime
+        externalPickerStartedAtElapsedRealtime = 0L
         externalPickerInProgress = false
+        AppLockBackgroundState(this).clear()
+
+        if (
+            appUnlocked &&
+            AppLockRepository(this).isConfigured() &&
+            AppLockBackgroundPolicy.hasTimedOut(pickerStartedAt, SystemClock.elapsedRealtime())
+        ) {
+            lockApp()
+        }
     }
 
 }
