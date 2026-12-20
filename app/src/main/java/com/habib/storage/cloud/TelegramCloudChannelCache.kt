@@ -92,3 +92,14 @@ internal fun shouldInvalidateCachedCloudChannel(
     cachedChannelId: Long?,
     discoveredChannelIds: Collection<Long>
 ): Boolean = cachedChannelId != null && cachedChannelId !in discoveredChannelIds
+
+
+/**
+ * Creating a channel is allowed only after a complete scan found no candidate and
+ * there is no saved channel reference that might merely be temporarily unavailable.
+ */
+internal fun shouldCreateNewTelegramCloudChannel(
+    hasSavedChannelReference: Boolean,
+    discoveredCandidateCount: Int,
+    discoveryCompleted: Boolean
+): Boolean = discoveryCompleted && !hasSavedChannelReference && discoveredCandidateCount == 0

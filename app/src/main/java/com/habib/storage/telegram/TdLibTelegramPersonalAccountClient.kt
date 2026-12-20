@@ -577,9 +577,10 @@ class TdLibTelegramPersonalAccountClient(
         var inspectedChannels = 0
         for (chatId in chatIds) {
             try {
-                val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
+                val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat
+                    ?: error("Telegram could not verify a chat during Cloud channel discovery.")
                 val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
-                if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) continue
+                if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId, failOnInaccessible = true)) continue
                 inspectedChannels += 1
                 onProgress("Checking private Cloud channels: $inspectedChannels / $MAX_CLOUD_DISCOVERY_CHANNELS")
                 check(inspectedChannels <= MAX_CLOUD_DISCOVERY_CHANNELS) {
@@ -610,7 +611,10 @@ class TdLibTelegramPersonalAccountClient(
                 throw cancelled
             } catch (failure: Exception) {
                 if (!isSkippableChatAccessError(failure)) throw failure
-                // Skip only an inaccessible/deleted chat; preserve network/session failures.
+                throw IllegalStateException(
+                    "Telegram Cloud channel discovery was incomplete because Telegram could not inspect one or more chats. No new channel was created; retry after the original channel is available.",
+                    failure
+                )
             }
         }
         onProgress("Found ${candidates.size} Cloud password marker(s). Verifying password…")
@@ -692,7 +696,10 @@ class TdLibTelegramPersonalAccountClient(
     }
 
     /** Public channels are skipped; TDLib/network failures are not mistaken for that. */
-    private suspend fun isPrivateChannelForDiscovery(chatId: Long): Boolean {
+    private suspend fun isPrivateChannelForDiscovery(
+        chatId: Long,
+        failOnInaccessible: Boolean = false
+    ): Boolean {
         return try {
             val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: return false
             val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: return false
@@ -708,7 +715,15 @@ class TdLibTelegramPersonalAccountClient(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            if (isSkippableChatAccessError(failure)) false else throw failure
+            if (isSkippableChatAccessError(failure)) {
+                if (failOnInaccessible) {
+                    throw IllegalStateException(
+                        "Telegram could not verify whether a channel is private during Cloud discovery.",
+                        failure
+                    )
+                }
+                false
+            } else throw failure
         }
     }
 

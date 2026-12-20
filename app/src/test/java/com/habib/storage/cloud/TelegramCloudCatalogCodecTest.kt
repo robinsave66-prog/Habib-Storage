@@ -6,6 +6,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 
 class TelegramCloudCatalogCodecTest {
     private val codec = TelegramCloudCatalogCodec()
@@ -67,6 +69,64 @@ class TelegramCloudCatalogCodecTest {
         assertEquals(null, expected.entries.single().contentFingerprint)
         val encrypted = codec.encode(expected, "legacy cloud password".toCharArray())
         val restored = codec.decode(encrypted, "legacy cloud password".toCharArray())
+        assertEquals(expected, restored)
+        encrypted.fill(0)
+    }
+
+
+    @Test
+    fun legacyCatalogWithoutCrossDeviceFieldsRemainsReadable() {
+        val legacyJson = """
+            {
+              "formatVersion": 1,
+              "revision": 2,
+              "updatedAtEpochMillis": 1800000000000,
+              "entries": [{
+                "entryId": "12345678-1234-1234-1234-123456789abc",
+                "displayName": "legacy.jpg",
+                "mimeType": "image/jpeg",
+                "folderPath": "",
+                "originalSizeBytes": 100,
+                "encryptedSizeBytes": 140,
+                "opaqueFileName": "abcdef12-3456-7890-abcd-ef1234567890.hsv",
+                "messageId": 42,
+                "remoteFileId": "legacy-remote-id",
+                "uploadedAtEpochMillis": 1799999999000
+              }]
+            }
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val encrypted = ByteArrayOutputStream()
+        TelegramCloudFileCrypto().encrypt(
+            ByteArrayInputStream(legacyJson),
+            encrypted,
+            "legacy cloud password".toCharArray()
+        )
+
+        val restored = codec.decode(encrypted.toByteArray(), "legacy cloud password".toCharArray())
+
+        assertEquals(1, restored.entries.size)
+        assertEquals(1_800_000_000_000L, restored.entries.single().modifiedAtEpochMillis)
+        assertTrue(restored.deletedEntries.isEmpty())
+        legacyJson.fill(0)
+    }
+
+    @Test
+    fun encryptedCatalogRoundTripsCrossDeviceTombstonesAndEntryTimestamps() {
+        val original = sampleSnapshot()
+        val expected = original.copy(
+            entries = original.entries.map {
+                it.copy(modifiedAtEpochMillis = it.uploadedAtEpochMillis + 50L)
+            },
+            deletedEntries = listOf(
+                TelegramCloudCatalogTombstone(
+                    "22345678-1234-1234-1234-123456789abc",
+                    original.updatedAtEpochMillis + 10L
+                )
+            )
+        )
+        val encrypted = codec.encode(expected, "separate cloud password".toCharArray())
+        val restored = codec.decode(encrypted, "separate cloud password".toCharArray())
+
         assertEquals(expected, restored)
         encrypted.fill(0)
     }

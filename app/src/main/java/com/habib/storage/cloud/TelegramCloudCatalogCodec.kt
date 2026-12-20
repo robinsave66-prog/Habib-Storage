@@ -27,14 +27,23 @@ data class TelegramCloudCatalogEntry(
     val remoteFileId: String,
     val uploadedAtEpochMillis: Long,
     /** SHA-256 of plaintext content, kept only inside the encrypted catalogue. */
-    val contentFingerprint: String? = null
+    val contentFingerprint: String? = null,
+    /** Per-entry logical timestamp used to merge edits made on different devices. */
+    val modifiedAtEpochMillis: Long = uploadedAtEpochMillis
+)
+
+/** A durable delete marker prevents an older device snapshot from resurrecting a deleted file. */
+data class TelegramCloudCatalogTombstone(
+    val entryId: String,
+    val deletedAtEpochMillis: Long
 )
 
 /** One account-scoped snapshot. A separate snapshot is stored per Telegram account. */
 data class TelegramCloudCatalogSnapshot(
     val revision: Long,
     val updatedAtEpochMillis: Long,
-    val entries: List<TelegramCloudCatalogEntry>
+    val entries: List<TelegramCloudCatalogEntry>,
+    val deletedEntries: List<TelegramCloudCatalogTombstone> = emptyList()
 )
 
 /**
@@ -150,9 +159,18 @@ class TelegramCloudCatalogCodec(
                     put("remoteFileId", entry.remoteFileId)
                     put("uploadedAtEpochMillis", entry.uploadedAtEpochMillis)
                     entry.contentFingerprint?.let { put("contentFingerprint", it) }
+                    put("modifiedAtEpochMillis", entry.modifiedAtEpochMillis)
                 })
             }
             put("entries", array)
+            val deleted = JSONArray()
+            snapshot.deletedEntries.forEach { tombstone ->
+                deleted.put(JSONObject().apply {
+                    put("entryId", tombstone.entryId)
+                    put("deletedAtEpochMillis", tombstone.deletedAtEpochMillis)
+                })
+            }
+            put("deletedEntries", deleted)
         }
 
     private fun fromJson(root: JSONObject): TelegramCloudCatalogSnapshot {
@@ -179,15 +197,40 @@ class TelegramCloudCatalogCodec(
                         remoteFileId = item.getString("remoteFileId"),
                         uploadedAtEpochMillis = item.getLong("uploadedAtEpochMillis"),
                         contentFingerprint = item.optString("contentFingerprint")
-                            .takeIf { it.isNotBlank() }
+                            .takeIf { it.isNotBlank() },
+                        modifiedAtEpochMillis = if (item.has("modifiedAtEpochMillis")) {
+                            item.getLong("modifiedAtEpochMillis")
+                        } else {
+                            root.getLong("updatedAtEpochMillis")
+                        }
                     )
                 )
             }
         }
+        val deletedEntries = if (root.has("deletedEntries")) {
+            val deleted = root.getJSONArray("deletedEntries")
+            require(deleted.length() <= MAX_ENTRIES) {
+                "Telegram Cloud catalog contains too many delete markers."
+            }
+            buildList(deleted.length()) {
+                for (index in 0 until deleted.length()) {
+                    val item = deleted.getJSONObject(index)
+                    add(
+                        TelegramCloudCatalogTombstone(
+                            entryId = item.getString("entryId"),
+                            deletedAtEpochMillis = item.getLong("deletedAtEpochMillis")
+                        )
+                    )
+                }
+            }
+        } else {
+            emptyList()
+        }
         return TelegramCloudCatalogSnapshot(
             revision = root.getLong("revision"),
             updatedAtEpochMillis = root.getLong("updatedAtEpochMillis"),
-            entries = entries
+            entries = entries,
+            deletedEntries = deletedEntries
         )
     }
 
@@ -231,8 +274,8 @@ class TelegramCloudCatalogCodec(
                 !entry.remoteFileId.hasControlCharacters()) {
                 "Cloud catalog Telegram file reference is invalid."
             }
-            require(entry.uploadedAtEpochMillis > 0L) {
-                "Cloud catalog upload timestamp is invalid."
+            require(entry.uploadedAtEpochMillis > 0L && entry.modifiedAtEpochMillis > 0L) {
+                "Cloud catalog entry timestamp is invalid."
             }
             require(entry.contentFingerprint == null ||
                 entry.contentFingerprint.matches(Regex("^[a-f0-9]{64}$"))) {

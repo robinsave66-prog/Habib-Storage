@@ -6,6 +6,33 @@ import org.junit.Test
 
 class TelegramCloudChannelSelectionPolicyTest {
     @Test
+    fun `does not create a replacement when saved channel is missing`() {
+        assertFalse(shouldCreateNewTelegramCloudChannel(
+            hasSavedChannelReference = true,
+            discoveredCandidateCount = 0,
+            discoveryCompleted = true
+        ))
+    }
+
+    @Test
+    fun `does not create a channel when discovery was incomplete`() {
+        assertFalse(shouldCreateNewTelegramCloudChannel(
+            hasSavedChannelReference = false,
+            discoveredCandidateCount = 0,
+            discoveryCompleted = false
+        ))
+    }
+
+    @Test
+    fun `allows first channel only after complete empty discovery`() {
+        assertTrue(shouldCreateNewTelegramCloudChannel(
+            hasSavedChannelReference = false,
+            discoveredCandidateCount = 0,
+            discoveryCompleted = true
+        ))
+    }
+
+    @Test
     fun `keeps saved channel when discovery still finds it`() {
         assertFalse(shouldInvalidateCachedCloudChannel(123L, listOf(456L, 123L)))
     }
