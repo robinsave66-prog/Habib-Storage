@@ -39,6 +39,26 @@ class MainActivityNavigationTest {
     }
 
     @Test
+    fun selectedAccentIsProvidedToEveryNestedScreenThroughMaterialTheme() {
+        val expected = listOf(
+            AppAccent.BLUE to androidx.compose.ui.graphics.Color(0xFF0866E8),
+            AppAccent.PURPLE to androidx.compose.ui.graphics.Color(0xFF7048C8),
+            AppAccent.TEAL to androidx.compose.ui.graphics.Color(0xFF00796B)
+        )
+        expected.forEach { (accent, expectedPrimary) ->
+            var actualPrimary = androidx.compose.ui.graphics.Color.Unspecified
+            composeRule.setContent {
+                HabibStorageTheme(accent) {
+                    actualPrimary = androidx.compose.material3.MaterialTheme.colorScheme.primary
+                    androidx.compose.material3.Text("Accent theme content")
+                }
+            }
+            composeRule.waitForIdle()
+            org.junit.Assert.assertEquals(expectedPrimary, actualPrimary)
+        }
+    }
+
+    @Test
     fun mainTabsAndEverySettingsDestinationCanBeOpened() {
         composeRule.waitForIdle()
 
@@ -52,7 +72,7 @@ class MainActivityNavigationTest {
         assertVisible("Personalize your Habib Storage app")
 
         tap("Storage Management")
-        composeRule.onRoot().assertExists()
+        assertVisible("Used capacity: Not available")
         returnToSettings()
 
         tap("Cloud Download Location")
