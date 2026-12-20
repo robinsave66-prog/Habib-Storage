@@ -93,11 +93,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val VaultBlue = Color(0xFF0866E8)
-private val VaultInk = Color(0xFF17243A)
-private val VaultMuted = Color(0xFF5B6B82)
-private val VaultMutedIcon = Color(0xFF718096)
-
 // Avoid several large encrypted images being decrypted at once while the user scrolls.
 private val vaultThumbnailSemaphore = Semaphore(permits = 2)
 
@@ -1160,7 +1155,7 @@ fun VaultScreen() {
                 Column {
                     Text(
                         previewError ?: "Opening your encrypted file securely…",
-                        color = if (previewError == null) VaultMuted else MaterialTheme.colorScheme.error,
+                        color = if (previewError == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                         fontSize = 12.sp
                     )
                     if (previewing) {
@@ -1401,7 +1396,7 @@ fun VaultScreen() {
             title = { Text("Save Vault File to Phone") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Save an unencrypted copy of this Vault file to a folder on your phone.", color = VaultInk, fontSize = 13.sp)
+                    Text("Save an unencrypted copy of this Vault file to a folder on your phone.", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
                     if (downloadFile.localEncryptedObjectId.isNullOrBlank()) {
                         Text("Download to Vault keeps an encrypted copy inside Private Vault.", color = VaultMuted, fontSize = 12.sp)
                     }
@@ -1874,7 +1869,7 @@ fun VaultScreen() {
                         .padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(Icons.Default.Lock, null, tint = VaultBlue, modifier = Modifier.size(44.dp))
+                    Icon(Icons.Default.Lock, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(44.dp))
                     Spacer(Modifier.height(10.dp))
                     Text(
                         if (factory.hasVault()) "Vault Locked" else "Welcome Back to Private Vault",
@@ -2651,7 +2646,7 @@ private fun VaultDestinationSectionCard(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Photo, null, tint = VaultMutedIcon, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Photo, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 file.encryptedName,
