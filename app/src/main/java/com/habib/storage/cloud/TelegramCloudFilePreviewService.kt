@@ -33,6 +33,7 @@ class TelegramCloudFilePreviewService(context: Context) {
         File(appContext.noBackupFilesDir, "telegram_cloud_password")
     )
     private val crypto = TelegramCloudFileCrypto()
+    private val channelCache = TelegramCloudChannelCache(appContext)
 
     /**
      * The supplied Cloud password is consumed and wiped. The returned plaintext file is
@@ -67,7 +68,11 @@ class TelegramCloudFilePreviewService(context: Context) {
             client.awaitReady()
 
             ensureTelegramCloudPreviewDirectory(stagingDirectory)
-            val candidates = client.discoverPrivateCloudPasswordVerifierChannels()
+            val cachedChannelId = channelCache.load(account.id, password.copyOf())
+            val candidates = client.discoverPrivateCloudPasswordVerifierChannels(
+                preferredChatId = cachedChannelId
+            )
+            channelCache.invalidateIfMissing(account.id, cachedChannelId, candidates.map { it.chatId })
             check(candidates.isNotEmpty()) { "No Habib Storage Cloud channel was found in this Telegram account." }
             val matching = mutableListOf<com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate>()
             candidates.forEach { candidate ->
@@ -98,6 +103,7 @@ class TelegramCloudFilePreviewService(context: Context) {
             }
 
             val channelId = matching.single().chatId
+            runCatching { channelCache.save(account.id, channelId, password.copyOf()) }
             val latest = catalogStore.loadSnapshot(client, channelId, account.id, password.copyOf())
                 ?: error("The Telegram Cloud catalogue is empty.")
             val authenticatedEntry = latest.entries.singleOrNull { it.entryId == entry.entryId }

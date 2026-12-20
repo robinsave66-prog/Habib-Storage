@@ -72,8 +72,10 @@ import com.habib.storage.cloud.TelegramCloudCatalogEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -108,6 +110,8 @@ internal fun TelegramCloudGalleryScreen(
     var password by remember { mutableStateOf("") }
     var catalog by remember { mutableStateOf<TelegramCloudAccountCatalog?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var unlockJob by remember { mutableStateOf<Job?>(null) }
+    var unlockCancelRequested by remember { mutableStateOf(false) }
     var unlockProgress by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf("") }
@@ -403,13 +407,16 @@ internal fun TelegramCloudGalleryScreen(
                                 val sessionSecret = secret.copyOf()
                                 var keepSessionSecret = false
                                 password = ""
-                                scope.launch {
+                                unlockCancelRequested = false
+                                unlockJob = scope.launch {
                                     try {
-                                        val unlockedCatalog = accessService.loadAccountSnapshot(
-                                            unlockAccountId,
-                                            secret,
-                                            onProgress = { stage -> unlockProgress = stage }
-                                        )
+                                        val unlockedCatalog = withTimeout(90_000L) {
+                                            accessService.loadAccountSnapshot(
+                                                unlockAccountId,
+                                                secret,
+                                                onProgress = { stage -> unlockProgress = stage }
+                                            )
+                                        }
                                         if (selectedAccountId == unlockAccountId) {
                                             catalog = unlockedCatalog
                                             previewSessionPassword?.fill('\u0000')
@@ -422,7 +429,11 @@ internal fun TelegramCloudGalleryScreen(
                                             error = "Cloud Gallery unlock timed out while waiting for Telegram or reading the encrypted catalogue. Check your connection and try again."
                                         }
                                     } catch (cancelled: CancellationException) {
-                                        throw cancelled
+                                        if (unlockCancelRequested && selectedAccountId == unlockAccountId) {
+                                            error = "Cloud Gallery unlock was cancelled. You can try again."
+                                        } else {
+                                            throw cancelled
+                                        }
                                     } catch (failure: OutOfMemoryError) {
                                         CloudGalleryCrashLog.record(context, "Cloud Gallery unlock ran out of memory", failure)
                                         if (selectedAccountId == unlockAccountId) {
@@ -436,6 +447,8 @@ internal fun TelegramCloudGalleryScreen(
                                         if (!keepSessionSecret) sessionSecret.fill('\u0000')
                                         unlockProgress = null
                                         busy = false
+                                        unlockJob = null
+                                        unlockCancelRequested = false
                                     }
                                 }
                             }
@@ -447,11 +460,23 @@ internal fun TelegramCloudGalleryScreen(
                         else Text("Unlock Cloud Gallery")
                     }
                     if (busy) {
-                        Text(
-                            unlockProgress ?: "Unlocking Telegram Cloud Gallery…",
-                            color = CloudGalleryMuted,
-                            fontSize = 12.sp
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                unlockProgress ?: "Unlocking Telegram Cloud Gallery…",
+                                modifier = Modifier.weight(1f),
+                                color = CloudGalleryMuted,
+                                fontSize = 12.sp
+                            )
+                            TextButton(onClick = {
+                                unlockCancelRequested = true
+                                error = "Cancelling Cloud Gallery unlock…"
+                                unlockJob?.cancel()
+                            }) { Text("Cancel") }
+                        }
                     }
                 }
             }

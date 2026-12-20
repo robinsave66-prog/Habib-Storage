@@ -1088,6 +1088,7 @@ class TdLibTelegramPersonalAccountClient(
      */
     suspend fun findPrivateCloudCatalogDocuments(
         channelId: Long,
+        preferredMessageId: Long? = null,
         includeOlderSnapshots: Boolean = false
     ): List<TelegramRemoteDocument> {
         awaitReady()
@@ -1101,21 +1102,28 @@ class TdLibTelegramPersonalAccountClient(
                 TdApi.GetChatHistory(channelId, fromMessageId, 0, 100, false)
             ) as? TdApi.Messages ?: error("Telegram did not return Cloud channel history.")
             if (history.messages.isEmpty()) break
+            var checkpointReached = false
             for (message in history.messages) {
-                val document = (message.content as? TdApi.MessageDocument)?.document ?: continue
-                if (!TelegramCloudCatalogLocator.isCatalogFileName(document.fileName)) continue
-                val remote = document.document
-                if (!remote.remote.isUploadingCompleted || remote.remote.id.isBlank() || remote.size <= 0L) continue
-                found += TelegramRemoteDocument(
-                    chatId = channelId,
-                    messageId = message.id,
-                    remoteFileId = remote.remote.id,
-                    sizeBytes = remote.size,
-                    opaqueFileName = document.fileName
-                )
-                if (!includeOlderSnapshots) break
+                val document = (message.content as? TdApi.MessageDocument)?.document
+                if (document != null && TelegramCloudCatalogLocator.isCatalogFileName(document.fileName)) {
+                    val remote = document.document
+                    if (remote.remote.isUploadingCompleted && remote.remote.id.isNotBlank() && remote.size > 0L) {
+                        found += TelegramRemoteDocument(
+                            chatId = channelId,
+                            messageId = message.id,
+                            remoteFileId = remote.remote.id,
+                            sizeBytes = remote.size,
+                            opaqueFileName = document.fileName
+                        )
+                        if (!includeOlderSnapshots) break
+                    }
+                }
+                if (preferredMessageId != null && message.id == preferredMessageId) {
+                    checkpointReached = true
+                    break
+                }
             }
-            if (!shouldContinueCloudCatalogHistoryScan(includeOlderSnapshots, found.isNotEmpty())) break
+            if (checkpointReached || !shouldContinueCloudCatalogHistoryScan(includeOlderSnapshots, found.isNotEmpty())) break
             val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
             if (oldestMessageId <= 0L ||
                 (fromMessageId != 0L && oldestMessageId >= fromMessageId)) break

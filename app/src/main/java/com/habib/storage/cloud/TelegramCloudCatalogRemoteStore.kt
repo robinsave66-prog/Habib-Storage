@@ -242,7 +242,12 @@ class TelegramCloudCatalogRemoteStore(
         password: CharArray
     ): TelegramCloudCatalogLoadResult {
         try {
-            val documents = client.findPrivateCloudCatalogDocuments(channelId)
+            val checkpoint = readCatalogPosition(channelId)
+            val documents = client.findPrivateCloudCatalogDocuments(
+                channelId = channelId,
+                preferredMessageId = checkpoint
+            )
+            documents.firstOrNull()?.messageId?.let { saveCatalogPosition(channelId, it) }
             if (documents.isEmpty()) {
                 val hasFiles = client.hasOrdinaryCloudDocuments(channelId)
                 return TelegramCloudCatalogLoadResult(
@@ -279,6 +284,9 @@ class TelegramCloudCatalogRemoteStore(
                     includeOlderSnapshots = true
                 )
                 recovered = recover(olderHistory)
+                recovered.successfulCandidateIndex?.let { index ->
+                    olderHistory.getOrNull(index)?.messageId?.let { saveCatalogPosition(channelId, it) }
+                }
             }
             if (recovered.value != null) {
                 return TelegramCloudCatalogLoadResult(
@@ -299,6 +307,32 @@ class TelegramCloudCatalogRemoteStore(
             throw recovered.lastFailure ?: IllegalStateException("No readable Telegram Cloud catalogue snapshot was found.")
         } finally {
             password.fill('\u0000')
+        }
+    }
+
+    /** Private app-local checkpoint for the newest catalogue Telegram message. */
+    private fun catalogPositionFile(channelId: Long): File =
+        File(stagingDirectory, "catalog-position-$channelId")
+
+    private fun readCatalogPosition(channelId: Long): Long? =
+        runCatching { catalogPositionFile(channelId).takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() }
+            .getOrNull()
+            ?.takeIf { it > 0L }
+
+    private fun saveCatalogPosition(channelId: Long, messageId: Long) {
+        if (channelId == 0L || messageId <= 0L) return
+        runCatching {
+            check(stagingDirectory.mkdirs() || stagingDirectory.isDirectory)
+            val destination = catalogPositionFile(channelId)
+            val temporary = File(stagingDirectory, destination.name + ".tmp")
+            FileOutputStream(temporary).use { output ->
+                output.write(messageId.toString().toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            if (!temporary.renameTo(destination)) {
+                temporary.delete()
+                destination.writeText(messageId.toString())
+            }
         }
     }
 
