@@ -250,4 +250,56 @@ class AndroidVaultImportServiceFactoryTest {
         assertTrue(directory.isDirectory)
     }
 
+    @Test
+    fun repeatedIncorrectVaultPasswordsTriggerPersistentLockout() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var now = 1_000_000L
+        val factory = AndroidVaultImportServiceFactory(context) { now }
+        factory.openByPassword("correct horse battery".toCharArray())
+
+        repeat(5) {
+            try {
+                factory.openByPassword("incorrect horse battery".toCharArray())
+                fail("Incorrect Vault password must be rejected.")
+            } catch (_: IllegalArgumentException) {
+                // Each failed authentication is counted without revealing which Vault matched.
+            }
+        }
+        try {
+            factory.openByPassword("correct horse battery".toCharArray())
+            fail("A correct password must remain blocked during lockout.")
+        } catch (failure: VaultTemporarilyLockedException) {
+            assertTrue(failure.message.orEmpty().contains("30 seconds"))
+        }
+
+        now += 30_000L
+        assertTrue(factory.openByPassword("correct horse battery".toCharArray()).catalog.files.isEmpty())
+    }
+
+    @Test
+    fun missingOriginalCatalogueWithExistingEncryptedObjectsRequiresRestore() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val imported = factory.create().import(
+            source = ByteArrayInputStream("preserve this encrypted object".toByteArray()),
+            displayName = "preserve.bin",
+            mimeType = "application/octet-stream",
+            vaultPassphrase = "correct horse battery".toCharArray()
+        )
+        val root = File(context.noBackupFilesDir, "private_vault")
+        val catalog = File(root, "catalog.enc")
+        val objectFile = File(root, "staged/\${imported.objectId}.vault")
+        assertTrue(objectFile.isFile)
+        assertTrue(catalog.delete())
+
+        try {
+            factory.openByPassword("new empty vault password".toCharArray())
+            fail("A missing catalogue must require restore instead of creating an empty Vault.")
+        } catch (failure: VaultRestoreRequiredException) {
+            assertTrue(failure.message.orEmpty().contains("Restore your previous Vault backup"))
+        }
+        assertFalse(catalog.exists())
+        assertTrue(objectFile.isFile)
+    }
+
 }
