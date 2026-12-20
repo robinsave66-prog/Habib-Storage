@@ -129,7 +129,12 @@ class LocalVaultRecoveryArchive(
         }
     }
 
-    fun restore(input: InputStream, passphrase: CharArray, existingVaultPassphrase: CharArray? = null): RestoreResult {
+    fun restore(
+        input: InputStream,
+        passphrase: CharArray,
+        existingVaultPassphrase: CharArray? = null,
+        beforePublish: ((CharArray) -> Unit)? = null
+    ): RestoreResult {
         val work = File(vaultRoot, ".recovery-${UUID.randomUUID()}")
         var publishedStage: File? = null
         var temporaryCatalog: File? = null
@@ -286,6 +291,10 @@ class LocalVaultRecoveryArchive(
                     crypto.decrypt(encrypted, NullOutputStream(), requireNotNull(resolvedPassphrase).copyOf())
                 }
             }
+
+            // Validate namespace/password safety after authenticating the backup, but
+            // before deleting an empty catalogue or publishing any restored files.
+            beforePublish?.invoke(requireNotNull(resolvedPassphrase).copyOf())
 
             val finalStage = File(vaultRoot, stagedName())
             if (referencedIds.isNotEmpty()) {
