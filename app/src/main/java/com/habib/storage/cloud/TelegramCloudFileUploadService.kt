@@ -587,7 +587,8 @@ class TelegramCloudFileUploadService(context: Context) {
                 opaqueFileName = job.opaqueFileName,
                 messageId = messageId,
                 remoteFileId = remoteFileId,
-                uploadedAtEpochMillis = uploadedAt
+                uploadedAtEpochMillis = uploadedAt,
+                contentFingerprint = metadata.contentFingerprint
             )
             catalogStore.appendEntry(client, job.channelId, account.id, entry, password.copyOf())
             val staged = File(job.stagingPath).canonicalFile
