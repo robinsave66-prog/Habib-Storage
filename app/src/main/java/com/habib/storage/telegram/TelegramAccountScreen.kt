@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -33,6 +34,7 @@ import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.CloudConnectionState
 import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.TelegramAccountDataCleaner
+import com.habib.storage.cloud.TelegramAccountDeletionGate
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +71,16 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     val account = remember(accountId, repository) {
         repository.getAccounts().firstOrNull { it.id == accountId && it.provider == CloudProvider.TELEGRAM }
     }
+    if (TelegramAccountDeletionGate.isDeleting(context, accountId)) {
+        TelegramAccountRecoveryScreen(
+            accountId = accountId,
+            accountName = account?.displayName ?: "Telegram Account",
+            accountExists = account != null,
+            onBack = onBack
+        )
+        return
+    }
+
     if (account == null) {
         Scaffold(topBar = { TopAppBar(title = { Text("Telegram Account") }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
@@ -270,6 +282,26 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
     }
 
     val displayedState = if (authState is TelegramAuthorizationState.Failed) lastInteractiveState ?: authState else authState
+    val shouldReturnToPhoneEntry = shouldReturnToPhoneNumberEntry(displayedState)
+
+    fun handleBack() {
+        if (shouldReturnToPhoneEntry) {
+            perform {
+                withContext(Dispatchers.IO) { client.returnToPhoneNumberEntry() }
+                phone = ""
+                code = ""
+                email = ""
+                emailCode = ""
+                password = ""
+                showPassword = false
+            }
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler(enabled = shouldReturnToPhoneEntry) { if (!busy) handleBack() }
+
     val stateTitle = when (displayedState) {
         TelegramAuthorizationState.WaitingForPhoneNumber -> "Enter your phone number"
         TelegramAuthorizationState.WaitingForCode -> "Enter Telegram login code"
@@ -290,7 +322,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(account.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") } }
+                navigationIcon = { IconButton(onClick = { if (!busy) handleBack() }, enabled = !busy) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") } }
             )
         }
     ) { padding ->
@@ -556,3 +588,117 @@ private fun createTelegramQrBitmap(value: String): Bitmap? = runCatching {
         }
     }
 }.getOrNull()
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TelegramAccountRecoveryScreen(
+    accountId: String,
+    accountName: String,
+    accountExists: Boolean,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val repository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    fun recover(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        errorMessage = null
+        scope.launch {
+            runCatching { action() }
+                .onSuccess { onBack() }
+                .onFailure { errorMessage = it.message ?: "Telegram account recovery failed." }
+            busy = false
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(accountName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, enabled = !busy) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Account cleanup needs attention", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(
+                "A previous logout or deletion did not finish. Telegram background work remains paused for this account. You can retry cleanup or remove the account completely."
+            )
+            errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+            Button(
+                onClick = {
+                    recover {
+                        withContext(Dispatchers.IO) {
+                            val cleaner = TelegramAccountDataCleaner(context)
+                            if (accountExists) {
+                                cleaner.logoutAccount(accountId)
+                            } else {
+                                cleaner.deleteAccount(accountId)
+                                repository.removeAccount(accountId)
+                                TelegramAccountDeletionGate.complete(context, accountId)
+                            }
+                        }
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (busy) "Retrying…" else "Retry cleanup") }
+            if (accountExists) {
+                OutlinedButton(
+                    onClick = { confirmDelete = true },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Delete account completely") }
+            }
+            Text(
+                "Already uploaded Telegram files are not deleted. Cleanup affects only this account's local session and app-owned account data.",
+                color = Color.Gray,
+                fontSize = 11.sp
+            )
+            if (busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) confirmDelete = false },
+            title = { Text("Delete this Telegram account?") },
+            text = {
+                Text("This removes the account from Habib Storage and clears its remaining local session and app data. Files already uploaded to Telegram remain in that Telegram account.")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        confirmDelete = false
+                        recover {
+                            withContext(Dispatchers.IO) {
+                                TelegramAccountDataCleaner(context).deleteAccount(accountId)
+                                check(repository.removeAccount(accountId)) {
+                                    "The Telegram account record could not be removed. Cleanup can be retried."
+                                }
+                                TelegramAccountDeletionGate.complete(context, accountId)
+                            }
+                        }
+                    }
+                ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }, enabled = !busy) { Text("Cancel") }
+            }
+        )
+    }
+}

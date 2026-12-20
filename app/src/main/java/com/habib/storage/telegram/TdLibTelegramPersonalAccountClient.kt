@@ -258,6 +258,23 @@ class TdLibTelegramPersonalAccountClient(
         }
     }
 
+    /** Cancel an unfinished QR/email/2FA login and return to phone-number entry. */
+    suspend fun returnToPhoneNumberEntry() {
+        if (lastAuthorizationState is TelegramAuthorizationState.Failed) refreshAuthorizationState()
+        check(shouldReturnToPhoneNumberEntry(lastAuthorizationState)) {
+            "Back to phone-number entry is available only during QR, email, or 2-Step Verification."
+        }
+        sendRequest(TdApi.LogOut())
+        withTimeout(20_000L) {
+            while (lastAuthorizationState != TelegramAuthorizationState.WaitingForPhoneNumber) {
+                if (lastAuthorizationState == TelegramAuthorizationState.Closed) {
+                    error("Telegram session closed before phone-number entry was restored.")
+                }
+                delay(100L)
+            }
+        }
+    }
+
     override suspend fun submitEmailAddress(emailAddress: String) {
         val normalized = emailAddress.trim()
         require(normalized.matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))) {

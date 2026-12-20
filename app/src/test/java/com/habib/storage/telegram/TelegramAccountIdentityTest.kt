@@ -5,6 +5,8 @@ import com.habib.storage.cloud.CloudConnectionState
 import com.habib.storage.cloud.CloudProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class TelegramAccountIdentityTest {
@@ -52,6 +54,17 @@ class TelegramAccountIdentityTest {
         )
 
         assertNull(duplicate)
+    }
+
+    @Test
+    fun backReturnsToPhoneEntryOnlyFromQrEmailAndTwoStepVerification() {
+        assertTrue(shouldReturnToPhoneNumberEntry(TelegramAuthorizationState.WaitingForQrCode("tg://login")))
+        assertTrue(shouldReturnToPhoneNumberEntry(TelegramAuthorizationState.WaitingForEmailAddress(false, false)))
+        assertTrue(shouldReturnToPhoneNumberEntry(TelegramAuthorizationState.WaitingForEmailCode("a***@mail.com", 6)))
+        assertTrue(shouldReturnToPhoneNumberEntry(TelegramAuthorizationState.WaitingForPassword))
+        assertFalse(shouldReturnToPhoneNumberEntry(TelegramAuthorizationState.WaitingForPhoneNumber))
+        assertFalse(shouldReturnToPhoneNumberEntry(TelegramAuthorizationState.WaitingForCode))
+        assertFalse(shouldReturnToPhoneNumberEntry(TelegramAuthorizationState.Ready))
     }
 
     @Test

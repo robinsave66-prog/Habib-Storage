@@ -107,6 +107,13 @@ sealed interface TelegramAuthorizationState {
     data class Failed(val reason: String) : TelegramAuthorizationState
 }
 
+/** Authentication stages whose Back action safely restarts sign-in at phone entry. */
+internal fun shouldReturnToPhoneNumberEntry(state: TelegramAuthorizationState?): Boolean =
+    state == TelegramAuthorizationState.WaitingForPassword ||
+        state is TelegramAuthorizationState.WaitingForEmailAddress ||
+        state is TelegramAuthorizationState.WaitingForEmailCode ||
+        state is TelegramAuthorizationState.WaitingForQrCode
+
 /**
  * Supplies a fresh caller-owned copy of a per-account database key from a secure store.
  * The adapter wipes the returned byte array after passing a separate copy to TDLib.
