@@ -222,14 +222,14 @@ class TelegramCloudFileUploadService(context: Context) {
                             ?: "The Telegram Cloud file list could not be read safely. No upload was started."
                     }
 
-                    // A keyed content fingerprint becomes the stable opaque Telegram name.
-                    // It is deterministic per account/password, so retries reuse the same
-                    // remote document and successful mirror destinations are never duplicated.
-                    val opaqueName = cloudFingerprintFileName(sourceSha256, password)
+                    // The remote Telegram document name is random and independent of both
+                    // the password and file contents. The content fingerprint is stored only
+                    // inside the password-encrypted catalogue for duplicate detection.
+                    val opaqueName = newTelegramCloudOpaqueFileName()
                     val existingSnapshot = catalogStore.loadSnapshot(
                         client, channelId, account.id, password.copyOf()
                     )
-                    if (existingSnapshot?.entries?.any { it.opaqueFileName == opaqueName } == true) {
+                    if (existingSnapshot?.entries?.any { it.contentFingerprint == sourceSha256 } == true) {
                         return@map TelegramCloudUploadResult(
                             accountId = account.id,
                             accountName = account.displayName,
@@ -276,6 +276,7 @@ class TelegramCloudFileUploadService(context: Context) {
                         mimeType = catalogMimeType,
                         originalSizeBytes = originalSizeBytes,
                         folderPath = targetFolderPath,
+                        contentFingerprint = sourceSha256,
                         password = password.copyOf()
                     )
                     val initialJob = jobIdentity.copy(catalogMetadataPath = encryptedMetadataPath)
@@ -337,7 +338,8 @@ class TelegramCloudFileUploadService(context: Context) {
                         opaqueFileName = opaqueName,
                         messageId = remote.messageId,
                         remoteFileId = remote.remoteFileId,
-                        uploadedAtEpochMillis = System.currentTimeMillis()
+                        uploadedAtEpochMillis = System.currentTimeMillis(),
+                        contentFingerprint = sourceSha256
                     )
                     catalogStore.appendEntry(
                         client = client,
@@ -649,22 +651,8 @@ private class CountingInputStream(
     fun sha256Hex(): String = digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-internal fun cloudFingerprintFileName(
-    contentSha256: String,
-    password: CharArray
-): String {
-    require(contentSha256.matches(Regex("^[a-f0-9]{64}$")))
-    val passwordBytes = password.concatToString().toByteArray(Charsets.UTF_8)
-    try {
-        val digest = MessageDigest.getInstance("SHA-256")
-        digest.update(passwordBytes)
-        digest.update(0.toByte())
-        digest.update(contentSha256.toByteArray(Charsets.US_ASCII))
-        return digest.digest().joinToString("") { "%02x".format(it) } + ".hsv"
-    } finally {
-        passwordBytes.fill(0)
-    }
-}
+internal fun newTelegramCloudOpaqueFileName(): String =
+    UUID.randomUUID().toString().replace("-", "") + ".hsv"
 
 private fun safeCatalogDisplayName(value: String): String {
     val cleaned = value
