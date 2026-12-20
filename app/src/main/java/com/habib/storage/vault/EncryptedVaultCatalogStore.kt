@@ -408,7 +408,7 @@ class EncryptedVaultCatalogStore(
         try {
             return withCatalogLock(createParent = false) {
                 val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
-                    ?: return@withCatalogLock VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
+                    ?: throw IOException("Vault catalogue is missing. Restore your previous Vault backup before continuing; a new empty Vault was not created.")
                 val plaintext = WipingByteArrayOutputStream()
                 try {
                     encryptedInput.use { input ->
@@ -439,7 +439,8 @@ class EncryptedVaultCatalogStore(
         try {
             withCatalogLock(createParent = true) {
                 val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
-                val existing = if (encryptedInput != null) {
+                    ?: throw IOException("Vault catalogue is missing. Restore your previous Vault backup before adding files.")
+                val existing = run {
                     val output = WipingByteArrayOutputStream()
                     val decryptPassphrase = passphrase.copyOf()
                     try {
@@ -453,8 +454,6 @@ class EncryptedVaultCatalogStore(
                         decryptPassphrase.fill(0.toChar())
                         output.wipe()
                     }
-                } else {
-                    VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 }
                 val updated = VaultCatalogMutations.putFile(existing, file)
                 plaintext = VaultCatalogCodec.encode(updated)
@@ -479,7 +478,8 @@ class EncryptedVaultCatalogStore(
         try {
             return withCatalogLock(createParent = true) {
                 val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
-                val current = if (encryptedInput != null) {
+                    ?: throw IOException("Vault catalogue is missing. Restore your previous Vault backup before changing Vault data.")
+                val current = run {
                     val output = WipingByteArrayOutputStream()
                     val decryptPassphrase = passphrase.copyOf()
                     try {
@@ -490,8 +490,6 @@ class EncryptedVaultCatalogStore(
                         decryptPassphrase.fill(0.toChar())
                         output.wipe()
                     }
-                } else {
-                    VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
                 }
                 val updated = mutation(current)
                 plaintext = VaultCatalogCodec.encode(updated)
