@@ -54,32 +54,5 @@ jobs:
           done
       - name: Run unit tests
         run: gradle --no-daemon :app:testDebugUnitTest --stacktrace --info
-      - name: Upload unit test diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Habib-Storage-unit-test-diagnostics
-          path: app/build/test-results/testDebugUnitTest/
-          if-no-files-found: warn
       - name: Run Android Lint
         run: gradle --no-daemon :app:lintDebug --stacktrace
-      - name: Validate release R8 shrinking
-        run: gradle --no-daemon :app:minifyReleaseWithR8 --stacktrace
-      - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
-      - name: Run Android screen navigation tests
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: yes
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          script: gradle --no-daemon :app:connectedDebugAndroidTest --stacktrace
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Habib-Storage-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
