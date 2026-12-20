@@ -132,4 +132,29 @@ class OriginalVaultPasswordManagerTest {
         }
     }
 
+    @Test
+    fun originalPasswordRotationRejectsFakeVaultCredentialAndPreservesBothVaults() {
+        val root = Files.createTempDirectory("original-vault-fake-password-collision").toFile()
+        val original = "original vault credential".toCharArray()
+        val fake = "separate fake vault password".toCharArray()
+        try {
+            EncryptedVaultCatalogStore(File(root, "catalog.enc")).save(VaultCatalog(), original.copyOf())
+            EncryptedVaultCatalogStore(File(root, "decoy_catalog.enc"), uploadsAllowedIfNew = false)
+                .save(VaultCatalog(uploadsAllowed = false), fake.copyOf())
+
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                OriginalVaultPasswordManager(root).change(original.copyOf(), fake.copyOf())
+            }
+
+            assertTrue(failure.message.orEmpty().contains("matches your Fake Vault password"))
+            assertTrue(EncryptedVaultCatalogStore(File(root, "catalog.enc")).load(original.copyOf()).uploadsAllowed)
+            assertFalse(EncryptedVaultCatalogStore(File(root, "decoy_catalog.enc"), uploadsAllowedIfNew = false)
+                .load(fake.copyOf()).uploadsAllowed)
+        } finally {
+            original.fill('\\u0000')
+            fake.fill('\\u0000')
+            root.deleteRecursively()
+        }
+    }
+
 }
