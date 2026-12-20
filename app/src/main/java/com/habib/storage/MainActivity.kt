@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
@@ -44,6 +45,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.activity.ComponentActivity
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -95,6 +97,8 @@ import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.TelegramAccountDataCleaner
 import com.habib.storage.cloud.TelegramAccountDeletionGate
 import com.habib.storage.telegram.TelegramAccountScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
@@ -132,15 +136,16 @@ private fun applyAccentPalette(accent: AppAccent) {
 
 class MainActivity : FragmentActivity() {
     private var appUnlocked by mutableStateOf(false)
+    private var lockCheckPending by mutableStateOf(false)
     private var externalPickerInProgress = false
     private var screenOffReceiverRegistered = false
+    private var backgroundLockCheckJob: Job? = null
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF && AppLockRepository(this@MainActivity).isConfigured()) {
-                // Lock the app and wipe any decrypted Vault previews before showing the lock gate.
-                AndroidVaultImportServiceFactory(this@MainActivity).clearPreviewCache()
-                appUnlocked = false
+                // A deliberate phone lock always overrides the background grace period and active work.
+                lockApp()
             }
         }
     }
@@ -165,19 +170,73 @@ class MainActivity : FragmentActivity() {
         screenOffReceiverRegistered = true
         appUnlocked = AppLockRepository(this).isDisabledByUser()
         setContent {
-            Box(Modifier.fillMaxSize()) {
-                if (appUnlocked) {
-                    HabibStorageApp(isAppLocked = false, onAppLockDisabled = { appUnlocked = true })
-                } else {
-                    // Dispose the previous screen and any open dialogs while App Lock is active.
-                    BackHandler(enabled = true) { }
-                    AppLockGate(onUnlocked = { appUnlocked = true })
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                when {
+                    lockCheckPending -> CircularProgressIndicator()
+                    appUnlocked -> HabibStorageApp(isAppLocked = false, onAppLockDisabled = { appUnlocked = true })
+                    else -> {
+                        // Dispose the previous screen and any open dialogs while App Lock is active.
+                        BackHandler(enabled = true) { }
+                        AppLockGate(onUnlocked = { appUnlocked = true })
+                    }
                 }
             }
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (externalPickerInProgress) return
+
+        val repository = AppLockRepository(this)
+        if (!appUnlocked || !repository.isConfigured()) {
+            AppLockBackgroundState(this).clear()
+            return
+        }
+
+        val backgroundedAt = AppLockBackgroundState(this).takeBackgroundedAt() ?: return
+        val elapsed = SystemClock.elapsedRealtime() - backgroundedAt
+        if (elapsed >= 0L && elapsed < AppLockBackgroundPolicy.TIMEOUT_MILLIS) return
+
+        // Hide the previous screen while checking active work so expired sessions cannot flash content.
+        lockCheckPending = true
+        backgroundLockCheckJob?.cancel()
+        backgroundLockCheckJob = lifecycleScope.launch {
+            val hasActiveWork = runCatching {
+                withContext(Dispatchers.IO) {
+                    AppLockBackgroundPolicy.hasActiveWork(this@MainActivity)
+                }
+            }.getOrDefault(false)
+
+            lockCheckPending = false
+            if (!hasActiveWork && AppLockRepository(this@MainActivity).isConfigured()) {
+                lockApp()
+            }
+        }
+    }
+
+    override fun onStop() {
+        backgroundLockCheckJob?.cancel()
+        backgroundLockCheckJob = null
+        lockCheckPending = false
+        if (appUnlocked && !externalPickerInProgress && AppLockRepository(this).isConfigured()) {
+            // Monotonic time avoids wall-clock changes affecting the 10-minute timeout.
+            AppLockBackgroundState(this).markBackgrounded(SystemClock.elapsedRealtime())
+        }
+        super.onStop()
+    }
+
+    private fun lockApp() {
+        backgroundLockCheckJob?.cancel()
+        backgroundLockCheckJob = null
+        lockCheckPending = false
+        AppLockBackgroundState(this).clear()
+        AndroidVaultImportServiceFactory(this).clearPreviewCache()
+        appUnlocked = false
+    }
+
     override fun onDestroy() {
+        backgroundLockCheckJob?.cancel()
         if (screenOffReceiverRegistered) {
             unregisterReceiver(screenOffReceiver)
             screenOffReceiverRegistered = false
