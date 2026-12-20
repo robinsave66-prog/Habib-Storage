@@ -153,8 +153,11 @@ class AndroidVaultImportServiceFactory(
 
     fun isGallerySourceVerified(uri: Uri): Boolean = synchronized(galleryImportLock) {
         val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
-        // Legacy URI-only flags cannot prove that the encrypted Vault entry still exists.
-        !prefs.getString(VERIFIED_SOURCE_FILE_PREFIX + uri.toString(), null).isNullOrBlank()
+        // A proof is valid only while its referenced encrypted local Vault object still exists.
+        val fileId = prefs.getString(VERIFIED_SOURCE_FILE_PREFIX + uri.toString(), null)
+        !fileId.isNullOrBlank() && runCatching {
+            VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY)).containsObject(fileId)
+        }.getOrDefault(false)
     }
 
     fun reconcileVerifiedGallerySources(catalog: VaultCatalog) = synchronized(galleryImportLock) {
@@ -395,12 +398,23 @@ class AndroidVaultImportServiceFactory(
         mutation: (VaultCatalog) -> VaultCatalog
     ): VaultCatalog {
         try {
-            if (kind == VaultKind.ORIGINAL) invalidateVerifiedGallerySources()
-            val updated = EncryptedVaultCatalogStore(
+            val store = EncryptedVaultCatalogStore(
                 File(privateRoot(), catalogFileName(kind)),
                 VaultFileCrypto(),
                 uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
-            ).update(vaultPassphrase.copyOf(), mutation)
+            )
+            val updated = if (kind == VaultKind.ORIGINAL) {
+                synchronized(galleryImportLock) {
+                    // Clear stale proofs before mutation, then restore proofs only for
+                    // file IDs still retained by the committed catalogue (including rename/move).
+                    invalidateVerifiedGallerySources()
+                    val committed = store.update(vaultPassphrase.copyOf(), mutation)
+                    reconcileVerifiedGallerySources(committed)
+                    committed
+                }
+            } else {
+                store.update(vaultPassphrase.copyOf(), mutation)
+            }
             if (kind == VaultKind.ORIGINAL) {
                 LocalVaultBackupScheduler.enqueue(appContext)
                 publishAndTrackTelegramManifest(updated, vaultPassphrase)
