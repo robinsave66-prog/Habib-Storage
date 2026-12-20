@@ -128,7 +128,7 @@ internal class LocalVaultBackupConfiguration(context: Context) {
             passBytes.fill(0)
             if (encodedPassword.hasArray()) encodedPassword.array().fill(0)
             codeBytes.fill(0)
-            vaultPassphrase.fill('\\u0000')
+            vaultPassphrase.fill('\u0000')
         }
     }
 
