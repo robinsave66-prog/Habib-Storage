@@ -412,9 +412,10 @@ class AndroidVaultImportServiceFactory(
             )
             val updated = if (kind == VaultKind.ORIGINAL) {
                 synchronized(galleryImportLock) {
-                    // Clear stale proofs before mutation, then restore proofs only for
-                    // file IDs still retained by the committed catalogue (including rename/move).
-                    invalidateVerifiedGallerySources()
+                    // Keep existing proofs while the catalogue write is in progress.
+                    // Readers are blocked by this lock; after commit, reconcile the
+                    // original proofs against retained file IDs and live encrypted objects.
+                    // Clearing first would destroy the very proofs needed for rename retention.
                     val committed = store.update(vaultPassphrase.copyOf(), mutation)
                     reconcileVerifiedGallerySources(committed)
                     committed
