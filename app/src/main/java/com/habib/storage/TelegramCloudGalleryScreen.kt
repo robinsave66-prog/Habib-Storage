@@ -157,6 +157,8 @@ internal fun TelegramCloudGalleryScreen(
     var renameName by remember { mutableStateOf("") }
     var renamePassword by remember { mutableStateOf("") }
     var renameBusy by remember { mutableStateOf(false) }
+    var renameJob by remember { mutableStateOf<Job?>(null) }
+    var renameCancelRequested by remember { mutableStateOf(false) }
     var renameError by remember { mutableStateOf<String?>(null) }
     var deleteEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
     var deletePassword by remember { mutableStateOf("") }
@@ -982,12 +984,12 @@ internal fun TelegramCloudGalleryScreen(
         val sessionSecret = previewSessionPassword
         AlertDialog(
             onDismissRequest = {
-                if (!renameBusy) {
-                    renameEntry = null
-                    renameName = ""
-                    renamePassword = ""
-                    renameError = null
-                }
+                renameCancelRequested = true
+                renameJob?.cancel()
+                renameEntry = null
+                renameName = ""
+                renamePassword = ""
+                renameError = null
             },
             title = { Text("Rename Cloud file") },
             text = {
@@ -1022,24 +1024,32 @@ internal fun TelegramCloudGalleryScreen(
                         renameBusy = true
                         val secret = sessionSecret?.copyOf() ?: renamePassword.toCharArray()
                         renamePassword = ""
-                        scope.launch {
+                        renameCancelRequested = false
+                        renameJob = scope.launch {
                             try {
-                                val result = accessService.renameAccountFile(
-                                    accountId = selectedAccountId,
-                                    expectedEntry = selected,
-                                    newDisplayName = renameName,
-                                    password = secret
-                                )
+                                val result = withTimeout(90_000L) {
+                                    accessService.renameAccountFile(
+                                        accountId = selectedAccountId,
+                                        expectedEntry = selected,
+                                        newDisplayName = renameName,
+                                        password = secret
+                                    )
+                                }
                                 catalog = result
                                 renameEntry = null
                                 renameName = ""
                                 renameError = null
+                            } catch (timeout: TimeoutCancellationException) {
+                                renameError = "Rename timed out after 90 seconds. No success was confirmed; refresh before retrying."
                             } catch (cancelled: CancellationException) {
-                                throw cancelled
+                                if (!renameCancelRequested) throw cancelled
+                                renameError = "Rename cancelled. Refresh Cloud Gallery before retrying to confirm the current name."
                             } catch (failure: Exception) {
                                 renameError = failure.message ?: "Could not rename this Telegram Cloud file."
                             } finally {
                                 renameBusy = false
+                                renameJob = null
+                                renameCancelRequested = false
                             }
                         }
                     }
@@ -1049,11 +1059,16 @@ internal fun TelegramCloudGalleryScreen(
                 }
             },
             dismissButton = {
-                TextButton(enabled = !renameBusy, onClick = {
-                    renameEntry = null
-                    renameName = ""
-                    renamePassword = ""
-                    renameError = null
+                TextButton(onClick = {
+                    if (renameBusy) {
+                        renameCancelRequested = true
+                        renameJob?.cancel()
+                    } else {
+                        renameEntry = null
+                        renameName = ""
+                        renamePassword = ""
+                        renameError = null
+                    }
                 }) { Text("Cancel") }
             }
         )

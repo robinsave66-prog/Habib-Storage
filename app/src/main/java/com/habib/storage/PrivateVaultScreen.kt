@@ -177,6 +177,8 @@ fun VaultScreen() {
     }
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showVaultGalleryPicker by remember { mutableStateOf(false) }
+    var vaultPickerStartedAt by remember { mutableStateOf(0L) }
+    val vaultPickerTimeoutMillis = 5L * 60L * 1000L
     var pendingSourceDeleteUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pendingSourceDeleteImportedCount by remember { mutableIntStateOf(0) }
     var pendingSourceDeleteUnsupportedCount by remember { mutableIntStateOf(0) }
@@ -958,27 +960,29 @@ fun VaultScreen() {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         (context as? MainActivity)?.finishExternalPicker()
         showVaultGalleryPicker = false
+        val expired = vaultPickerStartedAt > 0L && System.currentTimeMillis() - vaultPickerStartedAt >= vaultPickerTimeoutMillis
+        vaultPickerStartedAt = 0L
+        if (expired) lockVault()
         if (uris.isNotEmpty()) {
             pendingUris = uris
-            val activePassphrase = sessionPassphrase
-            if (activePassphrase != null) {
-                // Continue importing with the existing unlocked session.
-                openVaultAndImport(activePassphrase.copyOf(), uris, importTargetFolder)
-            } else {
-                showPasswordDialog = true
-            }
+            val activePassphrase = if (expired) null else sessionPassphrase
+            if (activePassphrase != null) openVaultAndImport(activePassphrase.copyOf(), uris, importTargetFolder)
+            else showPasswordDialog = true
         } else {
             pendingUris = emptyList()
+            if (expired) showPasswordDialog = true
         }
     }
 
     fun launchVaultGallery(folder: String) {
         importTargetFolder = folder
+        vaultPickerStartedAt = System.currentTimeMillis()
         showVaultGalleryPicker = true
     }
 
     fun launchVaultPicker(folder: String) {
         importTargetFolder = folder
+        vaultPickerStartedAt = System.currentTimeMillis()
         showVaultGalleryPicker = false
         (context as? MainActivity)?.beginExternalPicker()
         val root = folder.substringBefore('/')
@@ -1022,7 +1026,12 @@ fun VaultScreen() {
                         }
                     }
                 }
-                result.onSuccess { latest -> catalog = latest; message = successMessage; afterSave?.invoke() }
+                result.onSuccess { latest ->
+                    catalog = latest
+                    if (activeKind == VaultKind.ORIGINAL) factory.reconcileVerifiedGallerySources(latest)
+                    message = successMessage
+                    afterSave?.invoke()
+                }
                     .onFailure { error = it.message ?: "Unable to save Vault changes." }
             } finally {
                 credential.fill('\u0000')
@@ -2622,16 +2631,19 @@ fun VaultScreen() {
                     vaultImportTargetFolder = importTargetFolder,
                     onBrowseStorage = { launchVaultPicker(importTargetFolder) },
                     onVaultImportSelected = { uris, targetFolder ->
+                        val expired = vaultPickerStartedAt > 0L && System.currentTimeMillis() - vaultPickerStartedAt >= vaultPickerTimeoutMillis
+                        vaultPickerStartedAt = 0L
                         pendingUris = uris
                         showVaultGalleryPicker = false
-                        val activePassphrase = sessionPassphrase
-                        if (activePassphrase != null) {
-                            openVaultAndImport(activePassphrase.copyOf(), uris, targetFolder)
-                        } else {
-                            showPasswordDialog = true
-                        }
+                        if (expired) lockVault()
+                        val activePassphrase = if (expired) null else sessionPassphrase
+                        if (activePassphrase != null) openVaultAndImport(activePassphrase.copyOf(), uris, targetFolder)
+                        else showPasswordDialog = true
                     },
-                    onCancelVaultImport = { showVaultGalleryPicker = false }
+                    onCancelVaultImport = {
+                        vaultPickerStartedAt = 0L
+                        showVaultGalleryPicker = false
+                    }
                 )
             }
         }

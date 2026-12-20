@@ -173,7 +173,7 @@ internal fun DeviceGalleryScreen(
     var searchQuery by remember { mutableStateOf("") }
 
     // A selection belongs only to the current Gallery location and search result.
-    LaunchedEffect(selectedTab, selectedAlbum, searchQuery) {
+    LaunchedEffect(selectedTab, searchQuery) {
         selectedMediaKeys = emptySet()
     }
 
@@ -183,14 +183,13 @@ internal fun DeviceGalleryScreen(
     // search, album, then the containing screen. Vault import keeps its
     // existing cancel behavior after leaving any open album.
     BackHandler(
-        enabled = (vaultImportMode && selectedAlbum == null) ||
+        enabled = vaultImportMode ||
             (!vaultImportMode && (selectionMode || searchExpanded || searchQuery.isNotBlank() || selectedAlbum != null))
     ) {
         when {
             vaultImportMode && selectedAlbum != null -> {
                 selectedAlbum = null
                 selectionMode = true
-                selectedMediaKeys = emptySet()
             }
             vaultImportMode -> onCancelVaultImport?.invoke()
             selectionMode -> {
@@ -799,7 +798,7 @@ internal fun DeviceGalleryScreen(
                                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                TextButton(onClick = { selectedAlbum = null; selectedMediaKeys = emptySet() }) {
+                                TextButton(onClick = { selectedAlbum = null }) {
                                     Text("← Albums", fontSize = 12.sp, maxLines = 1)
                                 }
                                 Text(
@@ -987,6 +986,7 @@ internal fun DeviceGalleryScreen(
             }
         }
     }
+    val activePreviewItem by androidx.compose.runtime.rememberUpdatedState(previewItem)
     if (!isAppLocked) previewItem?.let { item ->
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.UriSource(item.uri),
@@ -999,8 +999,9 @@ internal fun DeviceGalleryScreen(
             isInRecycleBin = item.isTrashed,
             onRename = if (item.isTrashed) null else ({ requestRename(item) }),
             onDelete = {
-                if (item.isTrashed) requestPermanentDelete(listOf(item))
-                else requestTrash(listOf(item))
+                val target = activePreviewItem ?: item
+                if (target.isTrashed) requestPermanentDelete(listOf(target))
+                else requestTrash(listOf(target))
             },
             onRestore = { requestRestore(listOf(item)) },
             onSwipeNext = {
