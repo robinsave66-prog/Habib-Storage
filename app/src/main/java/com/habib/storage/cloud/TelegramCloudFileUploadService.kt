@@ -450,15 +450,14 @@ class TelegramCloudFileUploadService(context: Context) {
             val candidates = client.discoverPrivateCloudPasswordVerifierChannels(
                 preferredChatId = cachedChannelId
             )
-            if (shouldInvalidateCachedCloudChannel(cachedChannelId, candidates.map { it.chatId })) {
-                check(channelCache.remove(accountId)) {
-                    "The stale Telegram Cloud channel reference could not be cleared. Retry before uploading."
-                }
-                check(legacyChannels.removeChannelId(accountId)) {
-                    "The legacy Telegram Cloud channel reference could not be cleared. Retry before uploading."
-                }
-            }
             if (candidates.isEmpty()) {
+                check(shouldCreateNewTelegramCloudChannel(
+                    hasSavedChannelReference = cachedChannelId != null,
+                    discoveredCandidateCount = candidates.size,
+                    discoveryCompleted = true
+                )) {
+                    "The saved Habib Storage Cloud channel could not be verified. No new channel was created, to avoid splitting your files. Reconnect Telegram or retry when the original channel is available."
+                }
                 return client.createPrivateVaultChannel(
                     title = "Habib Storage Cloud Storage",
                     description = "Private Habib Storage encrypted cloud files. File contents and names are encrypted before upload."
@@ -466,6 +465,10 @@ class TelegramCloudFileUploadService(context: Context) {
                     channelCache.save(accountId, createdChannelId, password.copyOf())
                     legacyChannels.removeChannelId(accountId)
                 }
+            }
+
+            check(!shouldInvalidateCachedCloudChannel(cachedChannelId, candidates.map { it.chatId })) {
+                "The saved Cloud channel was not found in this discovery scan. Its reference was retained; no alternate channel was selected. Retry when the original channel is available."
             }
 
             val matches = mutableListOf<Long>()

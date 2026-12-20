@@ -10,8 +10,8 @@ import java.util.UUID
 /**
  * Stores only the last password-verified Telegram Cloud channel ID.
  * The ID is encrypted with the Cloud password and never persisted as plaintext.
- * A stale/corrupt cache is treated as a cache miss; Telegram discovery remains
- * the authoritative fallback.
+ * A missing cache is a normal discovery case. A present but corrupt/unreadable
+ * cache fails closed so it cannot silently trigger creation of a replacement channel.
  */
 internal class TelegramCloudChannelCache(context: Context) {
     private class WipingByteArrayOutputStream : ByteArrayOutputStream() {
@@ -29,10 +29,17 @@ internal class TelegramCloudChannelCache(context: Context) {
         val plaintext = WipingByteArrayOutputStream()
         return try {
             file.inputStream().use { input -> crypto.decrypt(input, plaintext, password) }
-            plaintext.toString(Charsets.UTF_8.name()).toLongOrNull()?.takeIf { it != 0L }
-        } catch (_: Exception) {
+            val channelId = plaintext.toString(Charsets.UTF_8.name()).toLongOrNull()
+            check(channelId != null && channelId != 0L) {
+                "The saved Telegram Cloud channel reference is invalid."
+            }
+            channelId
+        } catch (failure: Exception) {
             password.fill('\u0000')
-            null
+            throw IllegalStateException(
+                "The saved Telegram Cloud channel reference could not be verified. It was retained; no replacement channel will be created.",
+                failure
+            )
         } finally {
             plaintext.wipe()
         }
@@ -92,3 +99,14 @@ internal fun shouldInvalidateCachedCloudChannel(
     cachedChannelId: Long?,
     discoveredChannelIds: Collection<Long>
 ): Boolean = cachedChannelId != null && cachedChannelId !in discoveredChannelIds
+
+
+/**
+ * Creating a channel is allowed only after a complete scan found no candidate and
+ * there is no saved channel reference that might merely be temporarily unavailable.
+ */
+internal fun shouldCreateNewTelegramCloudChannel(
+    hasSavedChannelReference: Boolean,
+    discoveredCandidateCount: Int,
+    discoveryCompleted: Boolean
+): Boolean = discoveryCompleted && !hasSavedChannelReference && discoveredCandidateCount == 0

@@ -80,11 +80,11 @@ class TelegramCloudCatalogAccessService(context: Context) {
                 preferredChatId = cachedChannelId,
                 onProgress = onProgress
             )
-            if (channelCache.invalidateIfMissing(account.id, cachedChannelId, candidates.map { it.chatId })) {
-                onProgress("Saved Cloud channel was unavailable. Its reference was cleared; using the newly discovered channel…")
-            }
             check(candidates.isNotEmpty()) {
-                "No Habib Storage Cloud channel was found. Discovery is limited to protect phone memory; reconnect the account and try again."
+                "No Habib Storage Cloud channel could be verified. Its saved reference was retained; reconnect Telegram or retry when the original channel is available."
+            }
+            check(!shouldInvalidateCachedCloudChannel(cachedChannelId, candidates.map { it.chatId })) {
+                "The saved Cloud channel was not found in this discovery scan. Its reference was retained; no alternate channel was selected. Retry when the original channel is available."
             }
 
             ensureStagingDirectory()
@@ -220,9 +220,11 @@ class TelegramCloudCatalogAccessService(context: Context) {
 
             val cachedChannelId = channelCache.load(account.id, password.copyOf())
             val candidates = client.discoverPrivateCloudPasswordVerifierChannels(cachedChannelId)
-            channelCache.invalidateIfMissing(account.id, cachedChannelId, candidates.map { it.chatId })
             check(candidates.isNotEmpty()) {
-                "No Habib Storage Cloud channel was found in this Telegram account."
+                "No Habib Storage Cloud channel could be verified. The saved reference was retained; retry when the original channel is available."
+            }
+            check(!shouldInvalidateCachedCloudChannel(cachedChannelId, candidates.map { it.chatId })) {
+                "The saved Cloud channel was not found in this discovery scan. Its reference was retained; no alternate channel was selected."
             }
             ensureStagingDirectory()
             val matching = mutableListOf<com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate>()
@@ -308,9 +310,11 @@ class TelegramCloudCatalogAccessService(context: Context) {
 
             val cachedChannelId = channelCache.load(account.id, password.copyOf())
             val candidates = client.discoverPrivateCloudPasswordVerifierChannels(cachedChannelId)
-            channelCache.invalidateIfMissing(account.id, cachedChannelId, candidates.map { it.chatId })
             check(candidates.isNotEmpty()) {
-                "No Habib Storage Cloud channel was found in this Telegram account."
+                "No Habib Storage Cloud channel could be verified. The saved reference was retained; retry when the original channel is available."
+            }
+            check(!shouldInvalidateCachedCloudChannel(cachedChannelId, candidates.map { it.chatId })) {
+                "The saved Cloud channel was not found in this discovery scan. Its reference was retained; no alternate channel was selected."
             }
             ensureStagingDirectory()
             val matching = mutableListOf<com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate>()

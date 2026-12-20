@@ -1,14 +1,62 @@
 package com.habib.storage.cloud
 
 /**
- * Pure, account-local mutations for the encrypted Telegram Cloud catalog.
- *
- * These functions never call Telegram or mutate remote objects. Callers must
- * persist the returned snapshot only after the corresponding provider operation
- * has been confirmed. This keeps metadata from claiming a remote rename/delete
- * succeeded when Telegram did not confirm it.
+ * Pure mutations and deterministic reconciliation for the encrypted Telegram Cloud
+ * catalogue. Snapshots are append-only on Telegram, so every device can publish from
+ * an old base. Per-entry timestamps and delete markers make those branches mergeable.
  */
 object TelegramCloudCatalogMutations {
+    fun mergeConcurrentSnapshots(
+        snapshots: List<TelegramCloudCatalogSnapshot>
+    ): TelegramCloudCatalogSnapshot? {
+        if (snapshots.isEmpty()) return null
+
+        val entriesById = linkedMapOf<String, TelegramCloudCatalogEntry>()
+        val tombstonesById = linkedMapOf<String, Long>()
+        snapshots.forEach { snapshot ->
+            snapshot.deletedEntries.forEach { marker ->
+                tombstonesById[marker.entryId] = maxOf(
+                    tombstonesById[marker.entryId] ?: 0L,
+                    marker.deletedAtEpochMillis
+                )
+            }
+            snapshot.entries.forEach { incoming ->
+                val existing = entriesById[incoming.entryId]
+                if (existing != null) {
+                    require(
+                        existing.opaqueFileName == incoming.opaqueFileName &&
+                            existing.messageId == incoming.messageId &&
+                            existing.remoteFileId == incoming.remoteFileId
+                    ) {
+                        "Telegram Cloud snapshots contain conflicting remote references for one file."
+                    }
+                }
+                val shouldReplace = existing == null ||
+                    incoming.modifiedAtEpochMillis > existing.modifiedAtEpochMillis ||
+                    (incoming.modifiedAtEpochMillis == existing.modifiedAtEpochMillis &&
+                        stableEntryKey(incoming) > stableEntryKey(existing))
+                if (shouldReplace) entriesById[incoming.entryId] = incoming
+            }
+        }
+
+        val liveEntries = entriesById.values
+            .filterNot { entry -> tombstonesById.containsKey(entry.entryId) }
+            .sortedBy { it.messageId }
+        val tombstones = tombstonesById.entries
+            .sortedBy { it.key }
+            .map { TelegramCloudCatalogTombstone(it.key, it.value) }
+        return TelegramCloudCatalogSnapshot(
+            revision = snapshots.maxOf { it.revision },
+            updatedAtEpochMillis = snapshots.maxOf { it.updatedAtEpochMillis },
+            entries = liveEntries,
+            deletedEntries = tombstones
+        )
+    }
+
+    private fun stableEntryKey(entry: TelegramCloudCatalogEntry): String =
+        listOf(entry.displayName, entry.mimeType, entry.folderPath, entry.contentFingerprint.orEmpty())
+            .joinToString("\u0000")
+
     fun renameFile(
         snapshot: TelegramCloudCatalogSnapshot,
         entryId: String,
@@ -34,7 +82,10 @@ object TelegramCloudCatalogMutations {
             revision = Math.addExact(snapshot.revision, 1L),
             updatedAtEpochMillis = updatedAtEpochMillis,
             entries = snapshot.entries.map { entry ->
-                if (entry.entryId == entryId) entry.copy(displayName = normalizedName) else entry
+                if (entry.entryId == entryId) entry.copy(
+                    displayName = normalizedName,
+                    modifiedAtEpochMillis = updatedAtEpochMillis
+                ) else entry
             }
         )
     }
@@ -55,7 +106,9 @@ object TelegramCloudCatalogMutations {
         return snapshot.copy(
             revision = Math.addExact(snapshot.revision, 1L),
             updatedAtEpochMillis = updatedAtEpochMillis,
-            entries = snapshot.entries.filterNot { it.entryId == entryId }
+            entries = snapshot.entries.filterNot { it.entryId == entryId },
+            deletedEntries = (snapshot.deletedEntries.filterNot { it.entryId == entryId } +
+                TelegramCloudCatalogTombstone(entryId, updatedAtEpochMillis))
         )
     }
 
@@ -85,9 +138,12 @@ object TelegramCloudCatalogMutations {
         val updatedEntries = snapshot.entries.map { entry ->
             when {
                 entry.folderPath == folderPath ->
-                    entry.copy(folderPath = replacement)
+                    entry.copy(folderPath = replacement, modifiedAtEpochMillis = updatedAtEpochMillis)
                 entry.folderPath.startsWith("$folderPath/") ->
-                    entry.copy(folderPath = replacement + entry.folderPath.removePrefix(folderPath))
+                    entry.copy(
+                        folderPath = replacement + entry.folderPath.removePrefix(folderPath),
+                        modifiedAtEpochMillis = updatedAtEpochMillis
+                    )
                 else -> entry
             }
         }
