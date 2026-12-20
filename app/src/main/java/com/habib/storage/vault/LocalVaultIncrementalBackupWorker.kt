@@ -132,9 +132,12 @@ internal class LocalVaultBackupStatus(context: Context) {
             .putLong(KEY_UPDATED, System.currentTimeMillis()).apply()
     }
 
-    fun markNotConfigured() {
-        prefs.edit().putString(KEY_STATE, STATE_NOT_CONFIGURED).putString(KEY_ERROR, null)
-            .putLong(KEY_UPDATED, System.currentTimeMillis()).commit()
+    fun markAfterExternalRestore(wasConfigured: Boolean, reason: String) {
+        prefs.edit()
+            .putString(KEY_STATE, if (wasConfigured) STATE_ERROR else STATE_NOT_CONFIGURED)
+            .putString(KEY_ERROR, if (wasConfigured) reason.take(240) else null)
+            .putLong(KEY_UPDATED, System.currentTimeMillis())
+            .commit()
     }
 
     fun state(): String = prefs.getString(KEY_STATE, STATE_NOT_CONFIGURED) ?: STATE_NOT_CONFIGURED
