@@ -300,7 +300,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
         }
     }
 
-    BackHandler(enabled = shouldReturnToPhoneEntry && !busy) { handleBack() }
+    BackHandler(enabled = shouldReturnToPhoneEntry) { if (!busy) handleBack() }
 
     val stateTitle = when (displayedState) {
         TelegramAuthorizationState.WaitingForPhoneNumber -> "Enter your phone number"
@@ -590,6 +590,7 @@ private fun createTelegramQrBitmap(value: String): Bitmap? = runCatching {
 }.getOrNull()
 
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TelegramAccountRecoveryScreen(
     accountId: String,
