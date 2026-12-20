@@ -96,7 +96,8 @@ internal class LocalVaultBackupStatus(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("local_vault_backup_status", Context.MODE_PRIVATE)
 
     fun markPending() {
-        prefs.edit().putString(KEY_STATE, STATE_PENDING).putLong(KEY_UPDATED, System.currentTimeMillis()).apply()
+        prefs.edit().putString(KEY_STATE, STATE_PENDING).putString(KEY_ERROR, null)
+            .putLong(KEY_UPDATED, System.currentTimeMillis()).apply()
     }
 
     fun markRunning() {

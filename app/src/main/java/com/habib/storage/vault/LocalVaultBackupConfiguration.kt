@@ -101,6 +101,38 @@ internal class LocalVaultBackupConfiguration(context: Context) {
     }
 
     /**
+     * Re-establishes worker credentials only after a Vault restore has been verified.
+     * This intentionally replaces stale device-local credentials without touching the
+     * selected backup folder or any existing backup files.
+     */
+    @Synchronized
+    fun configureAfterRestore(treeUri: Uri, vaultPassphrase: CharArray): String {
+        require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(treeUri)) {
+            "Choose a folder in this phone's local Internal storage or SD card. Cloud providers are not supported."
+        }
+        require(vaultPassphrase.size in 6..128) { "Vault password is invalid." }
+        val recoveryCode = createRecoveryCode()
+        val encodedPassword = StandardCharsets.UTF_8.encode(CharBuffer.wrap(vaultPassphrase))
+        val passBytes = ByteArray(encodedPassword.remaining()).also { encodedPassword.get(it) }
+        val codeBytes = recoveryCode.toByteArray(StandardCharsets.US_ASCII)
+        try {
+            check(prefs.edit()
+                .putString(KEY_TREE, treeUri.toString())
+                .putString(KEY_PASSWORD, encrypt(passBytes))
+                .putString(KEY_RECOVERY, encrypt(codeBytes))
+                .putBoolean(KEY_ENABLED, true)
+                .putBoolean(KEY_FORCE_RECOVERY_REFRESH, true)
+                .commit()) { "Could not reconnect local backup credentials." }
+            return recoveryCode
+        } finally {
+            passBytes.fill(0)
+            if (encodedPassword.hasArray()) encodedPassword.array().fill(0)
+            codeBytes.fill(0)
+            vaultPassphrase.fill('\u0000')
+        }
+    }
+
+    /**
      * Refreshes the device-protected worker password after a successful Original Vault
      * password rotation, without changing the selected local folder or Recovery Code.
      * The caller must invoke this only after the Vault migration has committed.

@@ -236,6 +236,8 @@ fun VaultScreen() {
     var showTelegramRecoveryPassword by remember { mutableStateOf(false) }
     var telegramRecoveryPassword by remember { mutableStateOf("") }
     var localBackupState by remember { mutableStateOf(LocalVaultBackupStatus(context).state()) }
+    var localBackupError by remember { mutableStateOf(LocalVaultBackupStatus(context).error()) }
+    var localBackupReconnectUri by remember { mutableStateOf<Uri?>(null) }
     val localBackupWork = remember(context) {
         WorkManager.getInstance(context).getWorkInfosForUniqueWorkLiveData(
             "habib_storage_original_vault_local_incremental_backup"
@@ -244,15 +246,17 @@ fun VaultScreen() {
     DisposableEffect(localBackupWork) {
         val observer = Observer<List<WorkInfo>> { workInfos ->
             val latest = workInfos.lastOrNull()
+            val durableStatus = LocalVaultBackupStatus(context)
             localBackupState = when (latest?.state) {
                 WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> LocalVaultBackupStatus.STATE_PENDING
                 WorkInfo.State.RUNNING -> LocalVaultBackupStatus.STATE_RUNNING
                 // WorkManager keeps historical SUCCEEDED records. Only the durable
                 // backup status written after manifest verification may claim freshness.
-                WorkInfo.State.SUCCEEDED -> LocalVaultBackupStatus(context).state()
+                WorkInfo.State.SUCCEEDED -> durableStatus.state()
                 WorkInfo.State.FAILED -> LocalVaultBackupStatus.STATE_ERROR
-                else -> LocalVaultBackupStatus(context).state()
+                else -> durableStatus.state()
             }
+            localBackupError = durableStatus.error()
         }
         localBackupWork.observeForever(observer)
         onDispose { localBackupWork.removeObserver(observer) }
@@ -612,21 +616,33 @@ fun VaultScreen() {
                     recoveredVaultPassword = restored.vaultPassphrase.concatToString()
                 }
                 if (restoreFromLocalFolder) {
-                    val backupConfiguration = LocalVaultBackupConfiguration(context)
-                    if (restored.usedRecoveryCode) {
-                        backupConfiguration.configureWithRecoveryCode(
-                            uri, restored.vaultPassphrase.copyOf(), enteredCredential.copyOf()
+                    try {
+                        val backupConfiguration = LocalVaultBackupConfiguration(context)
+                        if (restored.usedRecoveryCode) {
+                            backupConfiguration.configureWithRecoveryCode(
+                                uri, restored.vaultPassphrase.copyOf(), enteredCredential.copyOf()
+                            )
+                        } else {
+                            // Re-establish device-local worker credentials without modifying
+                            // the restored backup set. The next generation refreshes its envelope.
+                            backupRecoveryCode = backupConfiguration.configureAfterRestore(
+                                uri, restored.vaultPassphrase.copyOf()
+                            )
+                        }
+                        localBackupReconnectUri = null
+                        LocalVaultBackupScheduler.enqueue(context)
+                        localBackupState = LocalVaultBackupStatus(context).state()
+                    } catch (backupFailure: Exception) {
+                        localBackupReconnectUri = uri
+                        localBackupState = LocalVaultBackupStatus.STATE_ERROR
+                        LocalVaultBackupStatus(context).markFailure(
+                            backupFailure.message ?: "Backup folder could not be reconnected after restore."
                         )
-                    } else {
-                        // A password-based restore can safely start a fresh device-local
-                        // credential set for this already-selected SAF folder. The next
-                        // generation refreshes the encrypted recovery envelope in place.
-                        backupRecoveryCode = backupConfiguration.configure(
-                            uri, restored.vaultPassphrase.copyOf()
-                        )
+                        localBackupError = LocalVaultBackupStatus(context).error()
+                        error = "Vault restore succeeded, but the backup folder could not be reconnected: " +
+                            (backupFailure.message ?: "Unknown error") +
+                            ". Your restored Vault is safe. Tap Retry Backup Connection and select the folder again."
                     }
-                    LocalVaultBackupScheduler.enqueue(context)
-                    localBackupState = LocalVaultBackupStatus(context).state()
                 }
                 sessionVaultKind = opened.kind
                 currentFolder = null
@@ -634,8 +650,10 @@ fun VaultScreen() {
                 connectedCloudAccounts = runCatching {
                     SharedPreferencesCloudAccountRepository(context).getAccounts()
                 }.getOrDefault(emptyList())
-                message = if (restoreFromLocalFolder) {
+                message = if (restoreFromLocalFolder && localBackupReconnectUri == null) {
                     "Local Vault recovery completed. Automatic incremental backup has been reconnected to this phone folder."
+                } else if (restoreFromLocalFolder) {
+                    "Vault recovery completed. Reconnect the local backup folder before relying on automatic backup."
                 } else {
                     "Vault recovery completed. All local files passed authentication checks. Select a new local backup folder to resume automatic backup."
                 }
@@ -852,11 +870,16 @@ fun VaultScreen() {
                 "Automatic local backup is available only for the Original Vault."
             }
             val recoveryCode = withContext(Dispatchers.IO) {
-                LocalVaultBackupConfiguration(context).configure(
-                    treeUri,
-                    credential ?: throw IllegalStateException("Unlock the Original Vault first.")
-                )
+                val configuration = LocalVaultBackupConfiguration(context)
+                val passphrase = credential ?: throw IllegalStateException("Unlock the Original Vault first.")
+                if (localBackupReconnectUri != null) {
+                    configuration.configureAfterRestore(treeUri, passphrase)
+                } else {
+                    configuration.configure(treeUri, passphrase)
+                }
             }
+            localBackupReconnectUri = null
+            localBackupError = null
             backupRecoveryCode = recoveryCode
             LocalVaultBackupScheduler.enqueue(context)
             localBackupState = LocalVaultBackupStatus(context).state()
@@ -1374,7 +1397,14 @@ fun VaultScreen() {
                         factory.verifyOriginalVaultPassword(refreshCredential!!)
                     }
                     catalog = refreshed
-                    message = "Encrypted Telegram copy downloaded and verified in this Vault."
+                    if (sessionVaultKind == VaultKind.ORIGINAL &&
+                        LocalVaultBackupConfiguration(context).isConfigured()
+                    ) {
+                        LocalVaultBackupScheduler.enqueue(context)
+                        localBackupState = LocalVaultBackupStatus(context).state()
+                        localBackupError = null
+                    }
+                    message = "Encrypted Telegram copy downloaded and verified in this Vault. Local backup has been queued if configured."
                 }
             } catch (failure: Exception) {
                 downloadCredential.fill('\u0000')
@@ -1521,6 +1551,15 @@ fun VaultScreen() {
                                 }
                                 refreshedCatalog.onSuccess { catalog = it }
                                     .onFailure { error = it.message ?: "Backup completed, but the Vault list could not refresh." }
+                                // Telegram upload updates destination receipts in the encrypted
+                                // Vault catalogue; include that metadata change in local backup.
+                                if (sessionVaultKind == VaultKind.ORIGINAL &&
+                                    LocalVaultBackupConfiguration(context).isConfigured()
+                                ) {
+                                    LocalVaultBackupScheduler.enqueue(context)
+                                    localBackupState = LocalVaultBackupStatus(context).state()
+                                    localBackupError = null
+                                }
                                 uploadResult.onSuccess { result ->
                                     val allSelectedVerified = selectedIds.all { it in result.verifiedDestinationIds }
                                     if (allSelectedVerified && result.failedDestinationIds.isEmpty()) {
@@ -2000,6 +2039,16 @@ fun VaultScreen() {
                         Text("Change Auto Backup Folder", color = Color.White)
                     }
                 }
+                if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL &&
+                    localBackupReconnectUri != null
+                ) {
+                    TextButton(
+                        onClick = { recoveryBackupLauncher.launch(null) },
+                        enabled = !busy
+                    ) {
+                        Text("Retry Backup Connection", color = Color.White)
+                    }
+                }
             }
             if (sessionVaultKind == VaultKind.ORIGINAL) {
                 Text(
@@ -2030,6 +2079,13 @@ fun VaultScreen() {
                         } else {
                             "Do not clear app storage until backup shows Up to date. Pending changes are still only on this phone."
                         },
+                        color = Color(0xFFFFD18A),
+                        fontSize = 10.sp
+                    )
+                }
+                localBackupError?.let { reason ->
+                    Text(
+                        "Backup reason: $reason",
                         color = Color(0xFFFFD18A),
                         fontSize = 10.sp
                     )
