@@ -77,7 +77,7 @@ internal fun CloudDownloadLocationScreen() {
                         Icon(Icons.Default.Folder, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(location?.displayName ?: "Not selected", color = DownloadInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(location?.displayName ?: "Not selected", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 if (location == null) "Choose a folder on your phone or an accessible document provider."
                                 else "Folder access is saved for future explicit downloads.",
@@ -120,7 +120,7 @@ internal fun CloudDownloadLocationScreen() {
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
-                    Icon(Icons.Default.Info, null, tint = DownloadBlue)
+                    Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(10.dp))
                     Text(
                         "This folder is used when you choose Save to Phone for a verified Telegram Vault download. Files are decrypted on your device and saved here. The original Telegram message and other cloud copies are never changed.",
@@ -141,7 +141,7 @@ internal fun CloudDownloadLocationScreen() {
 @Composable
 private fun DownloadPageHeader() {
     Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 18.dp)) {
-        Text("Cloud Download Location", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = DownloadInk)
-        Text("Choose where explicit cloud downloads are saved", color = DownloadMuted, fontSize = 12.sp)
+        Text("Cloud Download Location", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+        Text("Choose where explicit cloud downloads are saved", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
     }
 }
