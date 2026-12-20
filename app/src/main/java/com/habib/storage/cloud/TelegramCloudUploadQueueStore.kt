@@ -307,6 +307,35 @@ class TelegramCloudUploadQueueStore(context: Context) {
         removed
     }
 
+    /**
+     * Recovers uploads whose worker lease expired. The encrypted staging file and
+     * metadata remain untouched; the caller must enqueue a replacement WorkManager job.
+     */
+    fun recoverExpiredLeases(nowEpochMillis: Long = System.currentTimeMillis()): List<TelegramCloudUploadJob> =
+        synchronized(processLock) {
+            val jobs = readAll().toMutableList()
+            val recovered = mutableListOf<TelegramCloudUploadJob>()
+            jobs.indices.forEach { index ->
+                val current = jobs[index]
+                val expired = current.state == TelegramCloudUploadJobState.UPLOADING &&
+                    current.leaseOwner != null &&
+                    (current.leaseExpiresAtEpochMillis ?: Long.MAX_VALUE) <= nowEpochMillis
+                if (expired) {
+                    val updated = current.copy(
+                        state = TelegramCloudUploadJobState.QUEUED,
+                        leaseOwner = null,
+                        leaseExpiresAtEpochMillis = null,
+                        lastError = "Previous upload worker stopped responding. The encrypted copy was retained and safely re-queued.",
+                        updatedAtEpochMillis = nowEpochMillis
+                    )
+                    jobs[index] = updated
+                    recovered += updated
+                }
+            }
+            if (recovered.isNotEmpty()) persist(jobs)
+            recovered
+        }
+
     /** Prevents a foreground upload and recovery worker from sending one job concurrently. */
     fun claim(jobId: String, owner: String, leaseDurationMillis: Long = DEFAULT_LEASE_MILLIS,
               nowEpochMillis: Long = System.currentTimeMillis()): TelegramCloudUploadJob? =

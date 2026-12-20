@@ -530,11 +530,17 @@ class TelegramCloudFileUploadService(context: Context) {
             check(passwordManager.verify(password.copyOf())) {
                 "The entered password does not match the configured Telegram Cloud password."
             }
+            val recoveredJobs = uploadQueue.recoverExpiredLeases()
+            recoveredJobs.forEach { job ->
+                runCatching {
+                    TelegramCloudUploadScheduler.enqueue(appContext, job.jobId, replaceExisting = true)
+                }
+            }
             uploadQueue.getAll().filter {
                 it.accountId == accountId && it.state in setOf(
                     TelegramCloudUploadJobState.QUEUED,
                     TelegramCloudUploadJobState.UPLOADING
-                )
+                ) && it.jobId !in recoveredJobs.map { recovered -> recovered.jobId }.toSet()
             }.forEach { job ->
                 runCatching { TelegramCloudUploadScheduler.enqueue(appContext, job.jobId) }
             }
