@@ -183,6 +183,7 @@ fun VaultScreen() {
     var pendingSourceDeleteImportedCount by remember { mutableIntStateOf(0) }
     var pendingSourceDeleteUnsupportedCount by remember { mutableIntStateOf(0) }
     var showPasswordDialog by remember { mutableStateOf(false) }
+    var showLocalBackupSetupPrompt by remember { mutableStateOf(false) }
     var previewFile by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var previewPassword by remember { mutableStateOf("") }
     var showPreviewPassword by remember { mutableStateOf(false) }
@@ -597,10 +598,20 @@ fun VaultScreen() {
                 if (restored.usedRecoveryCode) {
                     recoveredVaultPassword = restored.vaultPassphrase.concatToString()
                 }
-                if (restoreFromLocalFolder && restored.usedRecoveryCode) {
-                    LocalVaultBackupConfiguration(context).configureWithRecoveryCode(
-                        uri, restored.vaultPassphrase.copyOf(), enteredCredential.copyOf()
-                    )
+                if (restoreFromLocalFolder) {
+                    val backupConfiguration = LocalVaultBackupConfiguration(context)
+                    if (restored.usedRecoveryCode) {
+                        backupConfiguration.configureWithRecoveryCode(
+                            uri, restored.vaultPassphrase.copyOf(), enteredCredential.copyOf()
+                        )
+                    } else {
+                        // A password-based restore can safely start a fresh device-local
+                        // credential set for this already-selected SAF folder. The next
+                        // generation refreshes the encrypted recovery envelope in place.
+                        backupRecoveryCode = backupConfiguration.configure(
+                            uri, restored.vaultPassphrase.copyOf()
+                        )
+                    }
                     LocalVaultBackupScheduler.enqueue(context)
                     localBackupState = LocalVaultBackupStatus(context).state()
                 }
@@ -610,7 +621,7 @@ fun VaultScreen() {
                 connectedCloudAccounts = runCatching {
                     SharedPreferencesCloudAccountRepository(context).getAccounts()
                 }.getOrDefault(emptyList())
-                message = if (restoreFromLocalFolder && restored.usedRecoveryCode) {
+                message = if (restoreFromLocalFolder) {
                     "Local Vault recovery completed. Automatic incremental backup has been reconnected to this phone folder."
                 } else {
                     "Vault recovery completed. All local files passed authentication checks. Select a new local backup folder to resume automatic backup."
@@ -632,6 +643,7 @@ fun VaultScreen() {
     }
 
     fun openVaultAndImport(passphrase: CharArray, imports: List<Uri>, targetFolder: String = "Files") {
+        val isFirstVaultCreation = !factory.hasVault()
         busy = true
         error = null
         message = null
@@ -702,6 +714,11 @@ fun VaultScreen() {
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 sessionVaultKind = opened.kind
+                if (isFirstVaultCreation && opened.kind == VaultKind.ORIGINAL &&
+                    !LocalVaultBackupConfiguration(context).isConfigured()
+                ) {
+                    showLocalBackupSetupPrompt = true
+                }
                 // Every successful unlock must start at the Vault root. The same screen
                 // instance is reused when switching between Original and Fake Vaults;
                 // stale folder/Recycle Bin navigation can otherwise hide the root folders.
@@ -1216,6 +1233,32 @@ fun VaultScreen() {
                     password = ""
                     passwordConfirmation = ""
                 }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showLocalBackupSetupPrompt) {
+        AlertDialog(
+            onDismissRequest = { showLocalBackupSetupPrompt = false },
+            title = { Text("Enable Local Backup?") },
+            text = {
+                Text(
+                    "Choose a phone folder once. Habib Storage will create its backup folder there and automatically back up your Original Vault. You can skip this and enable it later.",
+                    color = VaultMuted,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        showLocalBackupSetupPrompt = false
+                        recoveryBackupLauncher.launch(null)
+                    }
+                ) { Text("Allow") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLocalBackupSetupPrompt = false }) { Text("Not now") }
             }
         )
     }
@@ -1851,15 +1894,14 @@ fun VaultScreen() {
                         ) { Text("New folder", color = Color.White) }
                     }
                 }
-                if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL) {
+                if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL &&
+                    LocalVaultBackupConfiguration(context).isConfigured()
+                ) {
                     TextButton(
                         onClick = { recoveryBackupLauncher.launch(null) },
                         enabled = !busy
                     ) {
-                        Text(
-                            if (LocalVaultBackupConfiguration(context).isConfigured()) "Change Auto Backup Folder" else "Set Up Auto Backup",
-                            color = Color.White
-                        )
+                        Text("Change Auto Backup Folder", color = Color.White)
                     }
                 }
             }
@@ -1875,7 +1917,17 @@ fun VaultScreen() {
                     color = Color.White.copy(alpha = .82f),
                     fontSize = 11.sp
                 )
-                if (localBackupState != LocalVaultBackupStatus.STATE_UP_TO_DATE) {
+                if (!LocalVaultBackupConfiguration(context).isConfigured()) {
+                    Text(
+                        "Backup চালু নেই — অ্যাপ মুছলে বা Clear Data দিলে সব ফাইল হারাবে।",
+                        color = Color(0xFFFFD18A),
+                        fontSize = 11.sp
+                    )
+                    TextButton(
+                        onClick = { recoveryBackupLauncher.launch(null) },
+                        enabled = !busy
+                    ) { Text("Enable Backup", color = Color.White) }
+                } else if (localBackupState != LocalVaultBackupStatus.STATE_UP_TO_DATE) {
                     Text(
                         if (localBackupState == LocalVaultBackupStatus.STATE_ERROR) {
                             "Backup needs attention. Do not clear app storage until the issue is fixed and backup is up to date."
