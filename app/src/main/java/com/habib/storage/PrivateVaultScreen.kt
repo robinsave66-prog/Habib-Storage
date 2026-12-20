@@ -1217,7 +1217,7 @@ fun VaultScreen() {
                     Text(
                         if (factory.hasVault()) "Enter your existing Vault password to import selected files."
                         else "Create a Vault password. A separate recovery code will be generated when you create a backup.",
-                        fontSize = 13.sp, color = VaultMuted
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
@@ -1248,7 +1248,7 @@ fun VaultScreen() {
                         if (passwordConfirmation.isNotEmpty() && password != passwordConfirmation) {
                             Text("Passwords do not match.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                         }
-                        Text("Use at least 6 characters. Keep it safe; it is not stored by the app.", fontSize = 11.sp, color = VaultMuted)
+                        Text("Use at least 6 characters. Keep it safe; it is not stored by the app.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             },
@@ -1285,7 +1285,7 @@ fun VaultScreen() {
             text = {
                 Text(
                     "This folder already contains backup data. Habib Storage will preserve all existing backup generations and will not delete them. If this is an older Vault backup and the current Vault is empty, backup will be stopped to protect the older recovery data. Restore the old Vault or choose a new folder.",
-                    color = VaultMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp
                 )
             },
@@ -1316,7 +1316,7 @@ fun VaultScreen() {
             text = {
                 Text(
                     "Choose a phone folder once. Habib Storage will create its backup folder there and automatically back up your Original Vault. You can skip this and enable it later.",
-                    color = VaultMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp
                 )
             },
@@ -1398,12 +1398,12 @@ fun VaultScreen() {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Save an unencrypted copy of this Vault file to a folder on your phone.", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
                     if (downloadFile.localEncryptedObjectId.isNullOrBlank()) {
-                        Text("Download to Vault keeps an encrypted copy inside Private Vault.", color = VaultMuted, fontSize = 12.sp)
+                        Text("Download to Vault keeps an encrypted copy inside Private Vault.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                     Text(
                         savedDownloadLocation?.let { "Phone folder: ${it.displayName}" }
                             ?: "Choose a phone folder to continue. The encrypted Vault original will remain unchanged.",
-                        color = VaultMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                 }
@@ -1453,7 +1453,7 @@ fun VaultScreen() {
                 ) {
                     Text(
                         "The file is encrypted by Habib Storage before upload. Telegram receives only an opaque encrypted document, not a viewable photo, video, or PDF.",
-                        color = VaultMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                     if (connectedTelegramAccounts.isEmpty()) {
@@ -1463,7 +1463,7 @@ fun VaultScreen() {
                             fontSize = 12.sp
                         )
                     } else {
-                        Text("Choose where to store this encrypted copy:", color = VaultInk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text("Choose where to store this encrypted copy:", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         connectedTelegramAccounts.forEach { account ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(
@@ -1476,15 +1476,15 @@ fun VaultScreen() {
                                     enabled = !busy
                                 )
                                 Column {
-                                    Text(account.displayName, color = VaultInk, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("A private channel will be created automatically if needed.", color = VaultMuted, fontSize = 10.sp)
+                                    Text(account.displayName, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("A private channel will be created automatically if needed.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                                 }
                             }
                         }
                     }
                     Text(
                         "Local encrypted storage is released only after the selected Telegram copy is verified.",
-                        color = VaultMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
                 }
@@ -1557,9 +1557,9 @@ fun VaultScreen() {
             title = { Text("Save Your Vault Recovery Code") },
             text = {
                 Column {
-                    Text("Keep this code somewhere separate from your phone and backup archive. It can recover your previous Vault password if you forget it. If you lose both the code and password, the encrypted backup cannot be opened.", color = VaultMuted, fontSize = 12.sp)
+                    Text("Keep this code somewhere separate from your phone and backup archive. It can recover your previous Vault password if you forget it. If you lose both the code and password, the encrypted backup cannot be opened.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     Spacer(Modifier.height(12.dp))
-                    Text(backupRecoveryCode!!.chunked(8).joinToString("\n"), color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(backupRecoveryCode!!.chunked(8).joinToString("\n"), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
             },
             confirmButton = {
@@ -1581,9 +1581,9 @@ fun VaultScreen() {
             title = { Text("Previous Vault Password Recovered") },
             text = {
                 Column {
-                    Text("Your previous Vault password was recovered using the recovery code. Save it securely; it is still the password used to unlock this Vault.", color = VaultMuted, fontSize = 12.sp)
+                    Text("Your previous Vault password was recovered using the recovery code. Save it securely; it is still the password used to unlock this Vault.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     Spacer(Modifier.height(12.dp))
-                    Text(recoveredVaultPassword!!, color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(recoveredVaultPassword!!, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
             },
             confirmButton = {
@@ -1608,7 +1608,7 @@ fun VaultScreen() {
                     modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Select the private channel containing the encrypted Vault manifest. Channel titles alone are not used to identify a backup.", color = VaultMuted, fontSize = 12.sp)
+                    Text("Select the private channel containing the encrypted Vault manifest. Channel titles alone are not used to identify a backup.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     telegramRecoveryCandidates.forEach { (accountId, candidate) ->
                         val accountName = connectedTelegramAccounts.firstOrNull { it.id == accountId }?.displayName ?: "Telegram account"
                         OutlinedButton(
@@ -1622,8 +1622,8 @@ fun VaultScreen() {
                             enabled = !busy
                         ) {
                             Column(Modifier.fillMaxWidth()) {
-                                Text(candidate.title, color = VaultInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("$accountName • encrypted manifest", color = VaultMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(candidate.title, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("$accountName • encrypted manifest", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1639,7 +1639,7 @@ fun VaultScreen() {
             title = { Text("Unlock Telegram Vault Backup") },
             text = {
                 Column {
-                    Text("Enter the previous Original Vault password. Habib Storage will decrypt and validate the manifest before restoring it. Existing non-empty local Vault data will not be overwritten.", color = VaultMuted, fontSize = 12.sp)
+                    Text("Enter the previous Original Vault password. Habib Storage will decrypt and validate the manifest before restoring it. Existing non-empty local Vault data will not be overwritten.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
@@ -1681,7 +1681,7 @@ fun VaultScreen() {
                 Column {
                     Text(
                         "Enter the latest Vault password you used before reinstalling or clearing app storage. You can also use the 32-character Recovery Code saved for this backup. Recovery verifies the encrypted catalogue and every file before installing anything.",
-                        color = VaultMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
@@ -1727,7 +1727,7 @@ fun VaultScreen() {
                 Column {
                     Text(
                         "Set a different password. Entering it later will open a separate empty Vault. Files added there stay local and are never uploaded.",
-                        color = VaultMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                     Spacer(Modifier.height(10.dp))
@@ -1755,7 +1755,7 @@ fun VaultScreen() {
                         visualTransformation = PasswordVisualTransformation(),
                         enabled = !busy
                     )
-                    Text("At least 6 characters. It must be different from your current Vault password.", color = VaultMuted, fontSize = 11.sp)
+                    Text("At least 6 characters. It must be different from your current Vault password.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                 }
             },
@@ -1873,7 +1873,7 @@ fun VaultScreen() {
                     Spacer(Modifier.height(10.dp))
                     Text(
                         if (factory.hasVault()) "Vault Locked" else "Welcome Back to Private Vault",
-                        color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 18.sp
+                        color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 18.sp
                     )
                     Text(
                         if (factory.hasVault()) {
@@ -1881,7 +1881,7 @@ fun VaultScreen() {
                         } else {
                             "If you reinstalled Habib Storage or cleared its storage, restore your previous Vault before creating a new one. Choose the phone-local backup folder and enter the latest Vault password you used before reinstalling. A Recovery Code is also supported."
                         },
-                        color = VaultMuted, textAlign = TextAlign.Center, fontSize = 12.sp
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, fontSize = 12.sp
                     )
                     Spacer(Modifier.height(16.dp))
                     if (catalog == null) {
@@ -1893,7 +1893,7 @@ fun VaultScreen() {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "Use your previous Vault password or the backup's Recovery Code.",
-                            color = VaultMuted, textAlign = TextAlign.Center, fontSize = 11.sp
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, fontSize = 11.sp
                         )
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
@@ -1904,7 +1904,7 @@ fun VaultScreen() {
                         if (connectedCloudAccounts.any { it.provider == com.habib.storage.cloud.CloudProvider.TELEGRAM }) {
                             Text(
                                 "Telegram checks each account once when it first connects. Any backup found stays here until you choose to restore it; reconnecting does not trigger another search.",
-                                color = VaultMuted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 12.sp
                             )
                             pendingTelegramRecoveries.forEach { (accountId, candidate) ->
@@ -1925,7 +1925,7 @@ fun VaultScreen() {
                                         Text(
                                             if (isConnected) "${account?.displayName ?: "Telegram account"} • encrypted backup found"
                                             else "Backup found earlier • no new search required",
-                                            color = VaultMuted,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontSize = 11.sp
                                         )
                                     }
@@ -1936,7 +1936,7 @@ fun VaultScreen() {
                         Spacer(Modifier.height(12.dp))
                         HorizontalDivider(color = Color(0xFFE5EAF1))
                         Spacer(Modifier.height(12.dp))
-                        Text("Or start fresh", color = VaultMuted, fontSize = 12.sp)
+                        Text("Or start fresh", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                         Spacer(Modifier.height(6.dp))
                     }
                     Button(
@@ -2054,15 +2054,15 @@ fun VaultScreen() {
                         catalog!!.recycleBin.sortedByDescending { it.deletedAtEpochMillis }.forEach { entry ->
                             Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                    Text(entry.file.encryptedName, color = VaultInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("Original folder: ${entry.originalFolder ?: "Vault root"}", color = VaultMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(entry.file.encryptedName, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Original folder: ${entry.originalFolder ?: "Vault root"}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         "Deleted: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.deletedAtEpochMillis))} • ${formatVaultSize(entry.file.originalSizeBytes)}",
-                                        color = VaultMuted,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 10.sp
                                     )
                                     if (entry.file.destinations.isNotEmpty()) {
-                                        Text("Remote copies remain unchanged.", color = VaultMuted, fontSize = 10.sp)
+                                        Text("Remote copies remain unchanged.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                         TextButton(
@@ -2128,18 +2128,18 @@ fun VaultScreen() {
                         }
                         Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.FolderOpen, null, tint = VaultBlue, modifier = Modifier.size(28.dp))
+                                Icon(Icons.Default.FolderOpen, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f).clickable { currentFolder = folder }) {
-                                    Text(if (folder == "Pictures") "Photos" else folder, color = VaultInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("$count item(s)", color = VaultMuted, fontSize = 11.sp)
+                                    Text(if (folder == "Pictures") "Photos" else folder, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("$count item(s)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                                 }
                                 TextButton(onClick = { launchVaultGallery(folder) }, enabled = !busy) {
                                     Icon(Icons.Default.Add, null); Text("Add")
                                 }
                                 if (folder !in VaultCatalog.DEFAULT_FOLDERS) {
                                     IconButton(onClick = { showFolderActionsMenu = true }, enabled = !busy) {
-                                        Icon(Icons.Default.MoreVert, contentDescription = "Folder actions", tint = VaultBlue)
+                                        Icon(Icons.Default.MoreVert, contentDescription = "Folder actions", tint = MaterialTheme.colorScheme.primary)
                                     }
                                     DropdownMenu(
                                         expanded = showFolderActionsMenu,
@@ -2222,11 +2222,11 @@ fun VaultScreen() {
                         var showChildFolderActionsMenu by remember(child) { mutableStateOf(false) }
                         Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
                             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.FolderOpen, null, tint = VaultBlue)
+                                Icon(Icons.Default.FolderOpen, null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(10.dp))
-                                Text(child.substringAfterLast('/'), color = VaultInk, modifier = Modifier.weight(1f).clickable { currentFolder = child }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(child.substringAfterLast('/'), color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).clickable { currentFolder = child }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 IconButton(onClick = { showChildFolderActionsMenu = true }, enabled = !busy) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "Folder actions", tint = VaultBlue)
+                                    Icon(Icons.Default.MoreVert, contentDescription = "Folder actions", tint = MaterialTheme.colorScheme.primary)
                                 }
                                 DropdownMenu(
                                     expanded = showChildFolderActionsMenu,
@@ -2608,32 +2608,32 @@ private fun VaultDestinationSectionCard(
                 },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.FolderOpen, null, tint = VaultBlue, modifier = Modifier.size(26.dp))
+                Icon(Icons.Default.FolderOpen, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(providerLabel, color = VaultInk, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text(section.account.displayName, color = VaultMuted, fontSize = 11.sp)
+                    Text(providerLabel, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(section.account.displayName, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                     Text(
                         "${section.verifiedFileCount} verified file(s) • ${formatVaultSize(section.storedBytes)} stored",
-                        color = VaultBlue,
+                        color = MaterialTheme.colorScheme.primary,
                         fontSize = 11.sp
                     )
                 }
-                Text(if (isTelegram) "Open gallery" else if (expanded) "Hide" else "View", color = VaultBlue, fontSize = 11.sp)
+                Text(if (isTelegram) "Open gallery" else if (expanded) "Hide" else "View", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
             }
             if (expanded) {
                 Spacer(Modifier.height(8.dp))
                 if (!isTelegram) {
                     Text(
                         "Cloud gallery browsing is not available for this provider yet. Only verified Vault backup records are shown here.",
-                        color = VaultMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
                 }
                 if (section.files.isEmpty()) {
                     Text(
                         "No verified files stored in this destination yet.",
-                        color = VaultMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
                 } else {
@@ -2650,11 +2650,11 @@ private fun VaultDestinationSectionCard(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 file.encryptedName,
-                                color = VaultInk,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 11.sp,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(formatVaultSize(remoteSize), color = VaultMuted, fontSize = 10.sp)
+                            Text(formatVaultSize(remoteSize), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                         }
                     }
                 }
@@ -2734,17 +2734,17 @@ private fun VaultFileRow(
                     contentScale = ContentScale.Crop
                 )
             } else {
-                Icon(Icons.Default.Photo, null, tint = VaultBlue, modifier = Modifier.size(56.dp).padding(12.dp))
+                Icon(Icons.Default.Photo, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp).padding(12.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(file.encryptedName, color = VaultInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${file.encryptedMimeType ?: "File"} • ${formatVaultSize(file.originalSizeBytes)}", color = VaultMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(file.encryptedFolder ?: "Other files", color = VaultBlue, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(file.encryptedName, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("${file.encryptedMimeType ?: "File"} • ${formatVaultSize(file.originalSizeBytes)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(file.encryptedFolder ?: "Other files", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     if (file.localEncryptedObjectId != null) "Encrypted on this phone"
                     else "Local copy released • remote copy required",
-                    color = VaultMuted, fontSize = 10.sp
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp
                 )
                 var showFileActionsMenu by remember { mutableStateOf(false) }
                 Row(
@@ -2769,7 +2769,7 @@ private fun VaultFileRow(
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = "More file actions",
-                            tint = VaultBlue
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     DropdownMenu(
