@@ -385,22 +385,26 @@ class AndroidVaultImportServiceFactory(context: Context) {
             }
             .map { it.accountId }
             .toSet()
-            .let { ids -> if (targetAccountIds == null) ids else ids.intersect(targetAccountIds) }
-        if (eligibleAccountIds.isEmpty()) return emptySet()
-
-        val eligibleAccounts = SharedPreferencesCloudAccountRepository(appContext)
+        val telegramAccounts = SharedPreferencesCloudAccountRepository(appContext)
             .getAccounts()
-            .filter { it.id in eligibleAccountIds && it.provider == CloudProvider.TELEGRAM }
+            .filter { it.provider == CloudProvider.TELEGRAM }
+        val telegramAccountIds = telegramAccounts.map { it.id }.toSet()
+        val targetIds = eligibleAccountIds.intersect(telegramAccountIds)
+            .let { ids -> if (targetAccountIds == null) ids else ids.intersect(targetAccountIds) }
+        if (targetIds.isEmpty()) return emptySet()
+
+        val eligibleAccounts = telegramAccounts.filter { it.id in targetIds }
         val failedAccountIds = linkedSetOf<String>()
         val publisher = TelegramVaultManifestPublisher(
             clients = RegisteredTelegramTdLibClientResolver(appContext),
             channels = TelegramVaultChannelRepository(appContext),
             cacheDirectory = appContext.cacheDir
         )
-        eligibleAccountIds.forEach { accountId ->
+        targetIds.forEach { accountId ->
             val account = eligibleAccounts.firstOrNull { it.id == accountId }
-            if (account == null || !account.enabled ||
-                account.connectionState != CloudConnectionState.CONNECTED) {
+            // A deliberately disabled account is not an automatic destination.
+            if (account == null || !account.enabled) return@forEach
+            if (account.connectionState != CloudConnectionState.CONNECTED) {
                 failedAccountIds += accountId
                 return@forEach
             }
@@ -1383,6 +1387,7 @@ class AndroidVaultImportServiceFactory(context: Context) {
         const val PREVIEW_DIRECTORY = "private_vault_previews"
         const val MANIFEST_RETRY_PREFERENCES = "vault_manifest_retry"
         const val MANIFEST_RETRY_PENDING = "manifest_retry_pending"
+        const val MANIFEST_RETRY_UNKNOWN_ACCOUNT = "unknown"
         const val GALLERY_IMPORT_PREFERENCES = "vault_gallery_import_sources"
         const val PENDING_SOURCE_PREFIX = "pending_source_"
         private val galleryImportLock = Any()
