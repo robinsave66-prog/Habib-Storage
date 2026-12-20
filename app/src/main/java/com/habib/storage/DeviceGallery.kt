@@ -899,7 +899,10 @@ internal fun DeviceGalleryScreen(
                                 Card(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         selectedAlbum = "__favorites__"
-                                        if (!vaultImportMode) selectedMediaKeys = emptySet()
+                                        selectedMediaKeys = VaultGallerySelectionPolicy.selectionAfterAlbumNavigation(
+                                            selectedMediaKeys,
+                                            preserveForVaultImport = vaultImportMode
+                                        )
                                     },
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEEF1)),
@@ -940,9 +943,12 @@ internal fun DeviceGalleryScreen(
                                 }
                                 Card(
                                     modifier = Modifier.fillMaxWidth().clickable {
-                                    selectedAlbum = albumName
-                                    if (!vaultImportMode) selectedMediaKeys = emptySet()
-                                },
+                                        selectedAlbum = albumName
+                                        selectedMediaKeys = VaultGallerySelectionPolicy.selectionAfterAlbumNavigation(
+                                            selectedMediaKeys,
+                                            preserveForVaultImport = vaultImportMode
+                                        )
+                                    },
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = folderTint),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
