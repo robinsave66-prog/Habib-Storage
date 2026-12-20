@@ -28,7 +28,8 @@ class MainActivityNavigationTest {
                 Manifest.permission.READ_MEDIA_IMAGES,
                 Manifest.permission.READ_MEDIA_VIDEO,
                 Manifest.permission.READ_MEDIA_AUDIO,
-                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                Manifest.permission.POST_NOTIFICATIONS
             )
         )
         .around(composeRule)
@@ -92,6 +93,34 @@ class MainActivityNavigationTest {
             androidx.compose.ui.graphics.Color(0xFF7048C8),
             actualPrimary
         )
+    }
+
+    @Test
+    fun uploadManagerScreenCanOpenWithoutSelectedFiles() {
+        composeRule.setContent {
+            HabibStorageTheme(AppAccent.TEAL) {
+                TelegramCloudUploadScreen(
+                    onInitialFilesConsumed = {},
+                    onPendingFilesChanged = {},
+                    onUploadStateChanged = {},
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertVisible("Upload Manager")
+        assertVisible("No files selected yet.")
+    }
+
+    @Test
+    fun cloudGalleryScreenCanOpenWithoutConnectedAccounts() {
+        composeRule.setContent {
+            HabibStorageTheme(AppAccent.PURPLE) {
+                TelegramCloudGalleryScreen()
+            }
+        }
+        composeRule.waitForIdle()
+        assertVisible("No connected Telegram accounts")
     }
 
     @Test
