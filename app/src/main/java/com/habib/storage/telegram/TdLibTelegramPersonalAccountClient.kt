@@ -696,7 +696,66 @@ class TdLibTelegramPersonalAccountClient(
         val code = Regex("""Telegram request failed \((400|404)\):""")
             .find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (code == 404) return true
-        return code == 400 && message.contains("Can't access the chat", ignoreCase = true)
+        return code == 400 && (
+            message.contains("Can't access the chat", ignoreCase = true) ||
+                message.contains("chat not found", ignoreCase = true) ||
+                message.contains("chat_id_invalid", ignoreCase = true)
+            )
+    }
+
+    /** Returns false only when Telegram confirms that the cached chat no longer exists or is inaccessible. */
+    suspend fun isPrivateVaultChannelAvailable(channelId: Long): Boolean {
+        awaitReady()
+        require(channelId != 0L)
+        return try {
+            requirePrivateChannel(channelId)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (isSkippableChatAccessError(failure)) false else throw failure
+        }
+    }
+
+    /** Reads the newest encrypted Vault manifest from one already-known private channel. */
+    suspend fun findLatestPrivateVaultManifest(channelId: Long): TelegramVaultChannelCandidate? {
+        awaitReady()
+        require(channelId != 0L)
+        requirePrivateChannel(channelId)
+        val chat = sendRequest(TdApi.GetChat(channelId)) as? TdApi.Chat
+            ?: error("Telegram Vault channel was not found.")
+        var fromMessageId = 0L
+        var pageCount = 0
+        while (true) {
+            val history = sendRequest(
+                TdApi.GetChatHistory(channelId, fromMessageId, 0, 100, false)
+            ) as? TdApi.Messages ?: error("Telegram did not return Vault channel history.")
+            if (history.messages.isEmpty()) return null
+            val found = history.messages.firstOrNull { message ->
+                val document = (message.content as? TdApi.MessageDocument)?.document
+                document?.fileName?.let(TelegramVaultManifestLocator::isManifestFileName) == true
+            }
+            if (found != null) {
+                val document = (found.content as TdApi.MessageDocument).document
+                if (document.document.size > 0L) {
+                    return TelegramVaultChannelCandidate(
+                        chatId = channelId,
+                        title = chat.title,
+                        manifestMessageId = found.id,
+                        encryptedManifestSizeBytes = document.document.size,
+                        manifestDateEpochSeconds = found.date.toLong()
+                    )
+                }
+            }
+            val oldestMessageId = history.messages.minOfOrNull { it.id } ?: return null
+            if (oldestMessageId <= 0L ||
+                (fromMessageId != 0L && oldestMessageId >= fromMessageId)) return null
+            fromMessageId = oldestMessageId
+            pageCount += 1
+            check(pageCount <= 10_000) {
+                "Telegram Vault manifest lookup exceeded the safety page limit."
+            }
+        }
     }
 
     /** Revalidates a selected recovery candidate immediately before downloading it. */
