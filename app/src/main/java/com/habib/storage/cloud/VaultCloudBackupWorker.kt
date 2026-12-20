@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
+import com.habib.storage.vault.LocalVaultBackupScheduler
 
 /** Uploads enrolled Original Vault files using the opt-in Keystore-protected password. */
 internal class VaultCloudBackupWorker(
@@ -52,8 +53,15 @@ internal class VaultCloudBackupWorker(
         try {
             ensureNotificationChannel()
             setForeground(createForegroundInfo())
-            val results = AndroidVaultImportServiceFactory(applicationContext)
-                .uploadAutomaticVaultFiles(credentials)
+            val results = try {
+                AndroidVaultImportServiceFactory(applicationContext)
+                    .uploadAutomaticVaultFiles(credentials)
+            } finally {
+                // Upload receipts and failure states update the encrypted local catalogue.
+                // Queue a local generation after the cloud attempt so "Up to date" cannot
+                // refer to a snapshot from before those catalogue changes.
+                LocalVaultBackupScheduler.enqueue(applicationContext)
+            }
             val failed = results.sumOf { it.failedDestinationIds.size }
             val attempted = results.sumOf { it.selectedDestinationIds.size }
             if (failed > 0) {
