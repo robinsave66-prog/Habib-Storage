@@ -1083,7 +1083,7 @@ private fun ManualFoldersScreen() {
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { refresh++ }) { Text("Refresh") }
             }
-            errorMessage?.let { Text(it, color = Color(0xFFB42318), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+            errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
             OutlinedTextField(
                 value = folderSearch,
                 onValueChange = { folderSearch = it },
@@ -1184,7 +1184,7 @@ private fun ManualFoldersScreen() {
                         }.onFailure {
                             errorMessage = "No compatible external app is available for this file."
                         }
-                    }) { Text("Open with", color = Color(0xFF8AB4FF)) }
+                    }) { Text("Open with", color = MaterialTheme.colorScheme.primary) }
                 }
                 errorMessage?.let { Text(it, color = Color(0xFFFFB4AB), fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) }
                 when {
@@ -1956,7 +1956,7 @@ private fun SettingsScreen(navigate: (String) -> Unit) {
         Column(Modifier.padding(16.dp)) {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(color = Color(0xFFE7F1FF), shape = CircleShape) { Icon(Icons.Default.AccountCircle, null, tint = Blue, modifier = Modifier.padding(11.dp).size(30.dp)) }
+                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) { Icon(Icons.Default.AccountCircle, null, tint = Blue, modifier = Modifier.padding(11.dp).size(30.dp)) }
                     Spacer(Modifier.width(12.dp))
                     Column { Text("Habib Storage User", color = Ink, fontWeight = FontWeight.Bold); Text("Personal Cloud Space", color = Muted, fontSize = 12.sp) }
                 }
@@ -2131,11 +2131,11 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxSize()) {
         if (selectedEntry != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { selectedEntry = null }) { Text("← Archive contents", color = Color(0xFF8AB4FF)) }
+                TextButton(onClick = { selectedEntry = null }) { Text("← Archive contents", color = MaterialTheme.colorScheme.primary) }
             }
             if (selectedBytes == null) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color(0xFF8AB4FF))
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             } else {
                 val extension = selectedEntry!!.substringAfterLast('.', "").lowercase()
@@ -2177,7 +2177,7 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
             }
         } else if (entries == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color(0xFF8AB4FF))
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
         } else if (entriesError != null) {
             Text("Unable to open ZIP archive: $entriesError", color = Color.White, modifier = Modifier.padding(16.dp))
@@ -2196,7 +2196,7 @@ private fun ArchiveDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(if (item.second) Icons.Default.Folder else Icons.Default.InsertDriveFile,
-                            contentDescription = null, tint = Color(0xFF8AB4FF))
+                            contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text(item.first, color = Color.White, modifier = Modifier.padding(start = 12.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (!item.second) Icon(Icons.Default.ChevronRight, contentDescription = "Preview entry", tint = Color.LightGray)
                     }
@@ -2279,11 +2279,11 @@ private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
     Column(Modifier.fillMaxSize()) {
         if (selected != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { selected = null }) { Text("← Archive contents", color = Color(0xFF8AB4FF)) }
+                TextButton(onClick = { selected = null }) { Text("← Archive contents", color = MaterialTheme.colorScheme.primary) }
             }
             if (selectedBytes == null) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color(0xFF8AB4FF))
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             } else {
                 val extension = selected!!.substringAfterLast('.', "").lowercase()
@@ -2310,7 +2310,7 @@ private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
             }
         } else if (entries == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color(0xFF8AB4FF))
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
         } else if (entriesError != null) {
             Text("Unable to open nested ZIP archive: $entriesError", color = Color.White, modifier = Modifier.padding(16.dp))
@@ -2322,7 +2322,7 @@ private fun ArchiveNestedZipEntryPreview(bytes: ByteArray, depth: Int) {
                 items(entries!!) { item ->
                     Row(Modifier.fillMaxWidth().then(if (item.second) Modifier else Modifier.clickable { selected = item.first })
                         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (item.second) Icons.Default.Folder else Icons.Default.InsertDriveFile, null, tint = Color(0xFF8AB4FF))
+                        Icon(if (item.second) Icons.Default.Folder else Icons.Default.InsertDriveFile, null, tint = MaterialTheme.colorScheme.primary)
                         Text(item.first, color = Color.White, modifier = Modifier.padding(start = 12.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (!item.second) Icon(Icons.Default.ChevronRight, "Preview entry", tint = Color.LightGray)
                     }
@@ -2379,14 +2379,14 @@ private fun ArchiveAudioEntryPreview(bytes: ByteArray, extension: String, displa
     }
     fun time(ms: Int) = String.format(java.util.Locale.US, "%d:%02d", ms.coerceAtLeast(0) / 60000, (ms.coerceAtLeast(0) / 1000) % 60)
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(Icons.Default.AudioFile, null, tint = Color(0xFF8AB4FF), modifier = Modifier.size(72.dp))
+        Icon(Icons.Default.AudioFile, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(72.dp))
         Spacer(Modifier.height(14.dp))
         Text(displayName, color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(20.dp))
         when {
-            tempFile == null -> CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            tempFile == null -> CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             failed -> Text("Unable to play this audio entry. The format may not be supported by this device.", color = Color(0xFFFFB4AB), textAlign = TextAlign.Center)
-            !prepared -> CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            !prepared -> CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             else -> {
                 Slider(value = position.coerceIn(0, duration.coerceAtLeast(1)).toFloat(), onValueChange = {
                     position = it.toInt()
@@ -2429,7 +2429,7 @@ private fun ArchiveVideoEntryPreview(bytes: ByteArray, extension: String) {
     var seekHint by remember(tempFile) { mutableStateOf("") }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (tempFile == null) {
-            CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         } else {
             AndroidView(
                 modifier = Modifier.fillMaxSize().pointerInput(videoView) {
@@ -2492,7 +2492,7 @@ private fun ArchivePdfEntryPreview(bytes: ByteArray) {
     }
     when {
         tempFile == null || pageCount == 0 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         }
         pageCount < 0 -> Text("Unable to render this PDF entry. It may be damaged or encrypted.", color = Color.White, modifier = Modifier.padding(16.dp))
         else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2516,7 +2516,7 @@ private fun ArchivePdfEntryPreview(bytes: ByteArray) {
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     bitmap?.let { Image(it.asImageBitmap(), contentDescription = "PDF page ${pageIndex + 1}", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.Fit) }
-                        ?: Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color(0xFF8AB4FF)) }
+                        ?: Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = MaterialTheme.colorScheme.primary) }
                     Text("Page ${pageIndex + 1} of $pageCount", color = Color.LightGray, fontSize = 11.sp)
                 }
             }
@@ -2533,7 +2533,7 @@ private fun ArchiveOfficeEntryPreview(bytes: ByteArray, extension: String) {
         }
     }
     if (preview == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color(0xFF8AB4FF)) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = MaterialTheme.colorScheme.primary) }
     } else {
         Text(preview!!, color = Color.White, modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp))
     }
@@ -2655,13 +2655,13 @@ private fun AudioDocumentPreview(uri: Uri, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(Icons.Default.AudioFile, contentDescription = null, tint = Color(0xFF8AB4FF), modifier = Modifier.size(76.dp))
+        Icon(Icons.Default.AudioFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(76.dp))
         Spacer(Modifier.height(18.dp))
         Text(uri.lastPathSegment?.substringAfterLast('/') ?: "Audio file", color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(22.dp))
         when {
             playbackError -> Text("Unable to play this audio file. Try Open with another app.", color = Color(0xFFFFB4AB), textAlign = TextAlign.Center)
-            !prepared -> CircularProgressIndicator(color = Color(0xFF8AB4FF))
+            !prepared -> CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             else -> {
                 Slider(
                     value = position.coerceIn(0, duration.coerceAtLeast(1)).toFloat(),
