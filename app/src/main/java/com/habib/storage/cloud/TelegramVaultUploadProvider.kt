@@ -224,7 +224,15 @@ private fun resolveOrCreateTelegramVaultChannel(
     cacheDirectory: File,
     passphraseProvider: (() -> CharArray)?
 ): Long {
-    channels.getChannelId(accountId)?.let { return it }
+    channels.getChannelId(accountId)?.let { cachedChannelId ->
+        val stillAvailable = runBlocking(Dispatchers.IO) {
+            client.isPrivateVaultChannelAvailable(cachedChannelId)
+        }
+        if (stillAvailable) return cachedChannelId
+        // Only a confirmed missing/inaccessible chat clears the cached ID. Transient
+        // Telegram/network failures are rethrown and must not discard a valid reference.
+        channels.clearChannelId(accountId)
+    }
     return runBlocking(Dispatchers.IO) {
         client.awaitReady()
         val candidates = client.discoverPrivateVaultManifestChannels()
@@ -331,14 +339,11 @@ class TelegramVaultManifestPublisher(
         account: CloudAccount,
         vaultPassphrase: CharArray
     ): TelegramRemoteDocument {
-        var manifestPlaintext: ByteArray? = null
         try {
             require(account.provider == CloudProvider.TELEGRAM)
             require(account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
                 "Telegram account is not connected."
             }
-            val snapshot = TelegramVaultManifestSnapshot.forAccount(catalog, account.id, account.vaultBackupGeneration)
-            manifestPlaintext = VaultCatalogCodec.encode(snapshot)
             val client = clients.resolve(account.id)
                 ?: error("Telegram session is not active. Reopen the Telegram account and retry.")
             val channelId = resolveOrCreateTelegramVaultChannel(
@@ -349,6 +354,59 @@ class TelegramVaultManifestPublisher(
                 passphraseProvider = { vaultPassphrase.copyOf() }
             )
 
+            // Merge the latest remote state before publishing. This is essential when
+            // another phone has uploaded files using its own local catalogue.
+            var reconciled = mergeTelegramVaultCatalogs(
+                catalog,
+                readLatestRemoteCatalog(client, channelId, account, vaultPassphrase)
+            )
+            repeat(MAX_RECONCILIATION_ATTEMPTS) {
+                val snapshot = TelegramVaultManifestSnapshot.forAccount(
+                    reconciled,
+                    account.id,
+                    account.vaultBackupGeneration
+                )
+                val uploaded = uploadSnapshot(client, channelId, snapshot, vaultPassphrase)
+                val readBack = readLatestRemoteCatalog(client, channelId, account, vaultPassphrase)
+                    ?: error("Telegram did not return the Vault manifest after publishing it.")
+                val expectedIds = (snapshot.files + snapshot.recycleBin.map { it.file })
+                    .map { it.fileId }
+                    .toSet()
+                val readBackIds = (readBack.files + readBack.recycleBin.map { it.file })
+                    .map { it.fileId }
+                    .toSet()
+
+                // The read-back may be newer than this phone's upload if another device
+                // published concurrently. Merge it and republish until every file is present.
+                reconciled = mergeTelegramVaultCatalogs(reconciled, readBack)
+                val reconciledSnapshot = TelegramVaultManifestSnapshot.forAccount(
+                    reconciled,
+                    account.id,
+                    account.vaultBackupGeneration
+                )
+                val reconciledIds = (reconciledSnapshot.files +
+                    reconciledSnapshot.recycleBin.map { it.file })
+                    .map { it.fileId }
+                    .toSet()
+                if (reconciledIds.all { it in readBackIds } &&
+                    expectedIds.all { it in readBackIds }) {
+                    return uploaded
+                }
+            }
+            error("Telegram Vault manifest kept changing during concurrent uploads. The backup will be retried.")
+        } finally {
+            vaultPassphrase.fill(0.toChar())
+        }
+    }
+
+    private fun uploadSnapshot(
+        client: TdLibTelegramPersonalAccountClient,
+        channelId: Long,
+        snapshot: VaultCatalog,
+        vaultPassphrase: CharArray
+    ): TelegramRemoteDocument {
+        val plaintext = VaultCatalogCodec.encode(snapshot)
+        try {
             check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
                 "Could not prepare temporary encrypted manifest storage."
             }
@@ -358,7 +416,7 @@ class TelegramVaultManifestPublisher(
             try {
                 FileOutputStream(temporary).use { output ->
                     crypto.encrypt(
-                        java.io.ByteArrayInputStream(requireNotNull(manifestPlaintext)),
+                        java.io.ByteArrayInputStream(plaintext),
                         output,
                         vaultPassphrase.copyOf()
                     )
@@ -367,11 +425,7 @@ class TelegramVaultManifestPublisher(
                 val expectedSize = temporary.length()
                 val uploaded = runBlocking(Dispatchers.IO) {
                     client.awaitReady()
-                    client.uploadEncryptedDocument(
-                        channelId,
-                        temporary,
-                        opaqueFileName
-                    )
+                    client.uploadEncryptedDocument(channelId, temporary, opaqueFileName)
                 }
                 check(uploaded.chatId == channelId)
                 check(uploaded.sizeBytes == expectedSize) {
@@ -383,17 +437,111 @@ class TelegramVaultManifestPublisher(
                 stagingDirectory.delete()
             }
         } finally {
-            manifestPlaintext?.fill(0)
-            vaultPassphrase.fill(0.toChar())
+            plaintext.fill(0)
+        }
+    }
+
+    private fun readLatestRemoteCatalog(
+        client: TdLibTelegramPersonalAccountClient,
+        channelId: Long,
+        account: CloudAccount,
+        vaultPassphrase: CharArray
+    ): VaultCatalog? = runBlocking(Dispatchers.IO) {
+        val candidate = client.findLatestPrivateVaultManifest(channelId)
+            ?: return@runBlocking null
+        client.verifyPrivateVaultManifestCandidate(candidate)
+        check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
+            "Could not prepare temporary Vault manifest verification storage."
+        }
+        val encrypted = File.createTempFile("hsv-vault-readback-", ".encrypted", cacheDirectory)
+        try {
+            val actualSize = client.downloadEncryptedDocument(
+                channelId,
+                candidate.manifestMessageId,
+                encrypted
+            )
+            check(actualSize == candidate.encryptedManifestSizeBytes &&
+                encrypted.length() == candidate.encryptedManifestSizeBytes) {
+                "Telegram Vault manifest failed its remote size verification."
+            }
+            val encryptedBytes = encrypted.readBytes()
+            val plaintext = ByteArrayOutputStream()
+            val password = vaultPassphrase.copyOf()
+            try {
+                crypto.decrypt(ByteArrayInputStream(encryptedBytes), plaintext, password)
+                val decodedBytes = plaintext.toByteArray()
+                try {
+                    val decoded = VaultCatalogCodec.decode(decodedBytes)
+                    TelegramVaultManifestRecoveryMapper.forAccount(
+                        decoded,
+                        account.id,
+                        channelId,
+                        account.vaultBackupGeneration
+                    )
+                } finally {
+                    decodedBytes.fill(0)
+                }
+            } finally {
+                password.fill(0.toChar())
+                encryptedBytes.fill(0)
+                plaintext.toByteArray().fill(0)
+            }
+        } finally {
+            encrypted.delete()
         }
     }
 
     companion object {
         /** Reserved opaque locator; it contains no Vault identity or user metadata. */
         const val MANIFEST_OPAQUE_FILE_NAME = TelegramVaultManifestLocator.OPAQUE_FILE_NAME
+        private const val MAX_RECONCILIATION_ATTEMPTS = 3
     }
 }
 
+/**
+ * Preserves files found on either device while preferring the current phone's
+ * active/recycle-bin placement. Verified remote replicas are never discarded
+ * merely because another device has an older local catalogue.
+ */
+internal fun mergeTelegramVaultCatalogs(
+    preferred: VaultCatalog,
+    remote: VaultCatalog?
+): VaultCatalog {
+    if (remote == null) return preferred
+    val remoteFilesById = (remote.files + remote.recycleBin.map { it.file })
+        .associateBy { it.fileId }
+    val preferredIds = (preferred.files + preferred.recycleBin.map { it.file })
+        .map { it.fileId }
+        .toSet()
+
+    fun mergeFile(local: VaultCatalogFile, other: VaultCatalogFile?): VaultCatalogFile {
+        if (other == null) return local
+        val mergedCopies = linkedMapOf<String, VaultDestinationCopy>()
+        (other.destinations + local.destinations).forEach { copy ->
+            val existing = mergedCopies[copy.accountId]
+            if (existing == null ||
+                (copy.status == VaultRemoteCopyStatus.VERIFIED &&
+                    existing.status != VaultRemoteCopyStatus.VERIFIED)) {
+                mergedCopies[copy.accountId] = copy
+            }
+        }
+        return local.copy(destinations = mergedCopies.values.toList())
+    }
+
+    val mergedFiles = preferred.files.map { file ->
+        mergeFile(file, remoteFilesById[file.fileId])
+    } + remote.files.filter { it.fileId !in preferredIds }
+
+    val mergedRecycleBin = preferred.recycleBin.map { entry ->
+        entry.copy(file = mergeFile(entry.file, remoteFilesById[entry.file.fileId]))
+    } + remote.recycleBin.filter { it.file.fileId !in preferredIds }
+
+    return preferred.copy(
+        files = mergedFiles,
+        folders = (preferred.folders + remote.folders).distinct(),
+        recycleBin = mergedRecycleBin
+    )
+}
 
 /** Builds a recovery snapshot containing only verified replicas for one Telegram account. */
 internal object TelegramVaultManifestSnapshot {
