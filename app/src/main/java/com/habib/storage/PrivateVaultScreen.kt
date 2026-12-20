@@ -646,8 +646,10 @@ fun VaultScreen() {
                 connectedCloudAccounts = runCatching {
                     SharedPreferencesCloudAccountRepository(context).getAccounts()
                 }.getOrDefault(emptyList())
-                message = if (restoreFromLocalFolder) {
+                message = if (restoreFromLocalFolder && localBackupReconnectUri == null) {
                     "Local Vault recovery completed. Automatic incremental backup has been reconnected to this phone folder."
+                } else if (restoreFromLocalFolder) {
+                    "Vault recovery completed. Reconnect the local backup folder before relying on automatic backup."
                 } else {
                     "Vault recovery completed. All local files passed authentication checks. Select a new local backup folder to resume automatic backup."
                 }
