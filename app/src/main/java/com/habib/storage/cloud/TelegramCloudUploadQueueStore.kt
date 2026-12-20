@@ -237,6 +237,65 @@ class TelegramCloudUploadQueueStore(context: Context) {
         removed
     }
 
+    /** Explicitly restarts a terminal upload while preserving its encrypted identity and remote message reference. */
+    fun retry(jobId: String): TelegramCloudUploadJob? = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized null
+        val current = jobs[index]
+        if (current.state !in setOf(TelegramCloudUploadJobState.FAILED, TelegramCloudUploadJobState.CANCELLED)) {
+            return@synchronized null
+        }
+        check(current.leaseOwner == null) { "This upload is still being processed and cannot be retried yet." }
+        validateStagingPath(current.stagingPath)
+        validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
+        val stagedFile = File(current.stagingPath).canonicalFile
+        check(stagedFile.isFile && stagedFile.length() == current.expectedSizeBytes) {
+            "The encrypted upload copy is missing or incomplete. Select the original file and upload it again."
+        }
+        val retried = current.copy(
+            state = TelegramCloudUploadJobState.QUEUED,
+            retryCount = 0,
+            lastError = null,
+            leaseOwner = null,
+            leaseExpiresAtEpochMillis = null,
+            updatedAtEpochMillis = System.currentTimeMillis()
+        )
+        jobs[index] = retried
+        persist(jobs)
+        retried
+    }
+
+    /** Removes one inactive queue item and only its validated app-private encrypted staging data. */
+    fun removeAndDelete(jobId: String): Boolean = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized false
+        val current = jobs[index]
+        check(current.leaseOwner == null) { "This upload is still active. Wait for it to stop before deleting it." }
+        validateStagingPath(current.stagingPath)
+        validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
+        val stagedFile = File(current.stagingPath).canonicalFile
+        val stagedParent = stagedFile.parentFile
+        val isolatedJobDirectory = stagedParent?.parentFile == stagingDirectory &&
+            stagedParent.name == "job-${current.jobId}"
+        if (stagedFile.exists()) {
+            check(stagedFile.isFile && stagedFile.delete()) {
+                "The encrypted staging copy could not be deleted. The queue item was kept."
+            }
+        }
+        if (isolatedJobDirectory && stagedParent.exists()) {
+            check(stagedParent.delete() || !stagedParent.exists()) {
+                "The encrypted staging folder could not be deleted. The queue item was kept."
+            }
+        }
+        TelegramCloudUploadCatalogMetadataStore(stagingDirectory)
+            .delete(current.catalogMetadataPath, current.jobId)
+        jobs.removeAt(index)
+        persist(jobs)
+        true
+    }
+
     fun remove(jobId: String): Boolean = synchronized(processLock) {
         val jobs = readAll().toMutableList()
         val removed = jobs.removeAll { it.jobId == jobId }
