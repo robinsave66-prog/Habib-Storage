@@ -229,7 +229,11 @@ class TelegramCloudFileUploadService(context: Context) {
                     val existingSnapshot = catalogStore.loadSnapshot(
                         client, channelId, account.id, password.copyOf()
                     )
-                    if (existingSnapshot?.entries?.any { it.contentFingerprint == sourceSha256 } == true) {
+                    val legacyName = legacyCloudFingerprintFileName(sourceSha256, password)
+                    if (existingSnapshot?.entries?.any {
+                            it.contentFingerprint == sourceSha256 ||
+                                (it.contentFingerprint == null && it.opaqueFileName == legacyName)
+                        } == true) {
                         return@map TelegramCloudUploadResult(
                             accountId = account.id,
                             accountName = account.displayName,
@@ -654,6 +658,28 @@ private class CountingInputStream(
 
 internal fun newTelegramCloudOpaqueFileName(): String =
     UUID.randomUUID().toString().replace("-", "") + ".hsv"
+
+/**
+ * Legacy lookup only: this reproduces names used by older app versions so an
+ * already-uploaded file remains protected from duplicate uploads. It is never
+ * used to name a new remote document.
+ */
+internal fun legacyCloudFingerprintFileName(
+    contentSha256: String,
+    password: CharArray
+): String {
+    require(contentSha256.matches(Regex("^[a-f0-9]{64}$")))
+    val passwordBytes = password.concatToString().toByteArray(Charsets.UTF_8)
+    try {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(passwordBytes)
+        digest.update(0.toByte())
+        digest.update(contentSha256.toByteArray(Charsets.US_ASCII))
+        return digest.digest().joinToString("") { "%02x".format(it) } + ".hsv"
+    } finally {
+        passwordBytes.fill(0)
+    }
+}
 
 private fun safeCatalogDisplayName(value: String): String {
     val cleaned = value
