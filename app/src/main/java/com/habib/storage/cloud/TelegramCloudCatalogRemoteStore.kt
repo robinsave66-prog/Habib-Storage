@@ -256,13 +256,43 @@ class TelegramCloudCatalogRemoteStore(
                 ensureStagingDirectory()
                 var current = loadLatestSnapshot(client, channelId, password.copyOf())
                     ?: return@withLock null
+                // Persist checkpoints for remaining legacy entries before starting work.
+                val legacyEntries = current.entries.filter { isLegacyCloudOpaqueFileName(it.opaqueFileName) }
+                for (entry in legacyEntries) {
+                    val journalFile = migrationJournalFile(accountId, entry.entryId)
+                    if (journalFile.exists()) continue
+                    val newName = newTelegramCloudOpaqueFileName()
+                    val staged = File(stagingDirectory, newName)
+                    val journal = JSONObject().apply {
+                        put("version", 1)
+                        put("accountId", accountId)
+                        put("channelId", channelId)
+                        put("entryId", entry.entryId)
+                        put("oldOpaqueFileName", entry.opaqueFileName)
+                        put("oldMessageId", entry.messageId)
+                        put("oldRemoteFileId", entry.remoteFileId)
+                        put("oldEncryptedSizeBytes", entry.encryptedSizeBytes)
+                        put("newOpaqueFileName", newName)
+                        put("stagedPath", staged.canonicalPath)
+                    }
+                    val temporary = File(stagingDirectory, journalFile.name + ".tmp")
+                    FileOutputStream(temporary).use { output ->
+                        output.write(journal.toString().toByteArray(Charsets.UTF_8))
+                        output.fd.sync()
+                    }
+                    check(temporary.renameTo(journalFile)) {
+                        temporary.delete()
+                        "Could not save the Cloud filename migration checkpoint. The original file was preserved."
+                    }
+                }
                 val journals = stagingDirectory.listFiles().orEmpty()
                     .filter { it.name.startsWith("legacy-cloud-migration-") && it.extension == "json" }
 
                 for (journalFile in journals) {
                     val journal = runCatching { JSONObject(journalFile.readText(Charsets.UTF_8)) }.getOrNull()
                         ?: continue
-                    if (journal.optString("accountId") != accountId ||
+                    if (journal.optInt("version") != 1 ||
+                        journal.optString("accountId") != accountId ||
                         journal.optLong("channelId") != channelId) continue
                     val entryId = journal.optString("entryId")
                     val oldName = journal.optString("oldOpaqueFileName")
@@ -327,35 +357,6 @@ class TelegramCloudCatalogRemoteStore(
                     journalFile.delete()
                 }
 
-                // Persist checkpoints for remaining legacy entries before starting work.
-                val legacyEntries = current.entries.filter { isLegacyCloudOpaqueFileName(it.opaqueFileName) }
-                for (entry in legacyEntries) {
-                    val journalFile = migrationJournalFile(accountId, entry.entryId)
-                    if (journalFile.exists()) continue
-                    val newName = newTelegramCloudOpaqueFileName()
-                    val staged = File(stagingDirectory, newName)
-                    val journal = JSONObject().apply {
-                        put("version", 1)
-                        put("accountId", accountId)
-                        put("channelId", channelId)
-                        put("entryId", entry.entryId)
-                        put("oldOpaqueFileName", entry.opaqueFileName)
-                        put("oldMessageId", entry.messageId)
-                        put("oldRemoteFileId", entry.remoteFileId)
-                        put("oldEncryptedSizeBytes", entry.encryptedSizeBytes)
-                        put("newOpaqueFileName", newName)
-                        put("stagedPath", staged.canonicalPath)
-                    }
-                    val temporary = File(stagingDirectory, journalFile.name + ".tmp")
-                    FileOutputStream(temporary).use { output ->
-                        output.write(journal.toString().toByteArray(Charsets.UTF_8))
-                        output.fd.sync()
-                    }
-                    check(temporary.renameTo(journalFile)) {
-                        temporary.delete()
-                        "Could not save the Cloud filename migration checkpoint. The original file was preserved."
-                    }
-                }
                 current
             }
         } finally {
