@@ -53,15 +53,18 @@ internal class VaultCloudBackupWorker(
         try {
             ensureNotificationChannel()
             setForeground(createForegroundInfo())
-            val results = try {
-                AndroidVaultImportServiceFactory(applicationContext)
-                    .uploadAutomaticVaultFiles(credentials)
-            } finally {
-                // Upload receipts and failure states update the encrypted local catalogue.
-                // Queue a local generation after the cloud attempt so "Up to date" cannot
-                // refer to a snapshot from before those catalogue changes.
-                LocalVaultBackupScheduler.enqueue(applicationContext)
-            }
+            val results = runAutomaticCloudUploadAndRefreshLocalBackup(
+                upload = {
+                    AndroidVaultImportServiceFactory(applicationContext)
+                        .uploadAutomaticVaultFiles(credentials)
+                },
+                enqueueLocalBackup = {
+                    // Upload receipts and failure states update the encrypted local catalogue.
+                    // Queue a local generation after the cloud attempt so "Up to date" cannot
+                    // refer to a snapshot from before those catalogue changes.
+                    LocalVaultBackupScheduler.enqueue(applicationContext)
+                }
+            )
             val failed = results.sumOf { it.failedDestinationIds.size }
             val attempted = results.sumOf { it.selectedDestinationIds.size }
             if (failed > 0) {
@@ -196,4 +199,15 @@ internal object VaultCloudBackupScheduler {
         VaultCloudBackupCredentialStore(app).clear()
         WorkManager.getInstance(app).cancelUniqueWork(VaultCloudBackupWorker.UNIQUE_WORK_NAME)
     }
+}
+
+
+/** Ensures local recovery is refreshed after every completed cloud upload attempt. */
+internal fun <T> runAutomaticCloudUploadAndRefreshLocalBackup(
+    upload: () -> T,
+    enqueueLocalBackup: () -> Unit
+): T = try {
+    upload()
+} finally {
+    enqueueLocalBackup()
 }
