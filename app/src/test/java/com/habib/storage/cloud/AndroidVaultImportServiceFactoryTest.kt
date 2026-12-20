@@ -288,7 +288,7 @@ class AndroidVaultImportServiceFactoryTest {
         )
         val root = File(context.noBackupFilesDir, "private_vault")
         val catalog = File(root, "catalog.enc")
-        val objectFile = File(root, "staged/\${imported.objectId}.vault")
+        val objectFile = File(root, "staged").listFiles().orEmpty().single { it.extension == "vault" }
         assertTrue(objectFile.isFile)
         assertTrue(catalog.delete())
 
