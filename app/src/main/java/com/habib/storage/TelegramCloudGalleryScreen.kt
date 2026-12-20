@@ -85,6 +85,23 @@ private val CloudGalleryInk = Color(0xFF17243A)
 private val CloudGalleryMuted = Color(0xFF5B6B82)
 private val CloudGalleryMutedIcon = Color(0xFF718096)
 
+/** Returns a user-facing reason when a Cloud file cannot be rendered in the in-app viewer. */
+internal fun telegramCloudPreviewUnsupportedReason(displayName: String, mimeType: String?): String? {
+    val extension = displayName.substringAfterLast('.', "").lowercase()
+    val mime = mimeType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+    val supportedExtensions = setOf(
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif",
+        "mp4", "m4v", "3gp", "webm", "mkv", "mov",
+        "mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr",
+        "pdf"
+    )
+    val supportedMime = mime == "application/pdf" ||
+        mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/")
+    if (supportedMime || extension in supportedExtensions) return null
+    val type = mime.takeIf { it.isNotBlank() } ?: extension.takeIf { it.isNotBlank() }?.let { ".$it" } ?: "unknown"
+    return "This file type ($type) cannot be previewed inside Habib Storage. It was not downloaded. Use Save to Phone to open it with another app."
+}
+
 @Composable
 internal fun TelegramCloudGalleryScreen(
     accountId: String? = null,
