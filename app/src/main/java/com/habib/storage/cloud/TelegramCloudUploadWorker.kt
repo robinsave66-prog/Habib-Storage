@@ -58,13 +58,13 @@ internal class TelegramCloudUploadWorker(
             store.remove(jobId)
             return@withContext Result.success()
         }
-        if (queued.state == TelegramCloudUploadJobState.CANCELLED) {
+        if (queued.state in setOf(TelegramCloudUploadJobState.CANCELLED, TelegramCloudUploadJobState.PAUSED, TelegramCloudUploadJobState.FAILED)) {
             return@withContext Result.success()
         }
 
         val owner = "worker-" + id.toString()
         val job = store.claim(jobId, owner)
-            ?: return@withContext Result.retry()
+            ?: return@withContext Result.success()
 
         try {
             if (TelegramAccountDeletionGate.isDeleting(applicationContext, job.accountId)) {
@@ -185,11 +185,21 @@ internal class TelegramCloudUploadWorker(
             updateNotification(account.displayName, 100, completed = true)
             Result.success()
         } catch (timeout: TimeoutCancellationException) {
-            finishOwnedJob(
-                store, jobId, owner, TelegramCloudUploadJobState.QUEUED,
+            val failed = store.recordFailure(
+                jobId, owner,
                 "Telegram session was not ready yet; encrypted staging was retained."
             )
-            Result.retry()
+            if (failed == null || failed.state == TelegramCloudUploadJobState.PAUSED) {
+                Result.success()
+            } else if (failed.state == TelegramCloudUploadJobState.FAILED) {
+                TelegramCloudUploadNotifications.showResult(
+                    applicationContext, "Telegram upload stopped",
+                    failed.lastError ?: "Upload stopped after repeated failures."
+                )
+                Result.failure(workDataOf(KEY_ERROR to (failed.lastError ?: "Upload retry limit reached.")))
+            } else {
+                Result.retry()
+            }
         } catch (cancelled: CancellationException) {
             finishOwnedJob(
                 store, jobId, owner, TelegramCloudUploadJobState.QUEUED,
@@ -203,15 +213,23 @@ internal class TelegramCloudUploadWorker(
                 reason.contains("sign-in is required", ignoreCase = true) ||
                 reason.contains("session is not connected", ignoreCase = true) ||
                 reason.contains("staging file is missing", ignoreCase = true)
-            finishOwnedJob(
-                store, jobId, owner,
-                if (permanent) TelegramCloudUploadJobState.FAILED else TelegramCloudUploadJobState.QUEUED,
-                reason
-            )
             if (permanent) {
+                finishOwnedJob(store, jobId, owner, TelegramCloudUploadJobState.FAILED, reason)
+                TelegramCloudUploadNotifications.showResult(applicationContext, "Telegram upload failed", reason.take(240))
                 Result.failure(workDataOf(KEY_ERROR to reason.take(240)))
             } else {
-                Result.retry()
+                val failed = store.recordFailure(jobId, owner, reason)
+                when {
+                    failed == null || failed.state == TelegramCloudUploadJobState.PAUSED -> Result.success()
+                    failed.state == TelegramCloudUploadJobState.FAILED -> {
+                        TelegramCloudUploadNotifications.showResult(
+                            applicationContext, "Telegram upload stopped",
+                            failed.lastError ?: "Upload stopped after repeated failures."
+                        )
+                        Result.failure(workDataOf(KEY_ERROR to (failed.lastError ?: "Upload retry limit reached.")))
+                    }
+                    else -> Result.retry()
+                }
             }
         }
     }
@@ -303,7 +321,9 @@ internal object TelegramCloudUploadScheduler {
         require(jobId.isNotBlank())
         val app = context.applicationContext
         val queued = runCatching { TelegramCloudUploadQueueStore(app).get(jobId) }.getOrNull()
-        if (queued == null || TelegramAccountDeletionGate.isDeleting(app, queued.accountId)) return
+        if (queued == null || queued.state !in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) ||
+            queued.retryCount >= TelegramCloudUploadQueueStore.MAX_RETRIES ||
+            TelegramAccountDeletionGate.isDeleting(app, queued.accountId)) return
         val request = OneTimeWorkRequestBuilder<TelegramCloudUploadWorker>()
             .setInputData(workDataOf(TelegramCloudUploadWorker.KEY_JOB_ID to jobId))
             .setConstraints(
@@ -348,9 +368,8 @@ internal object TelegramCloudUploadScheduler {
         runCatching {
             TelegramCloudUploadQueueStore(app).getAll()
                 .filter {
-                    it.state != TelegramCloudUploadJobState.VERIFIED &&
-                        it.state != TelegramCloudUploadJobState.CATALOG_PENDING &&
-                        it.state != TelegramCloudUploadJobState.CANCELLED
+                    it.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) &&
+                        it.retryCount < TelegramCloudUploadQueueStore.MAX_RETRIES
                 }
                 .forEach { job -> runCatching { enqueue(app, job.jobId) } }
         }
