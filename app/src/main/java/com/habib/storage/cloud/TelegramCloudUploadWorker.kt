@@ -310,7 +310,7 @@ internal class TelegramCloudUploadWorker(
 
 /** One unique, network-constrained recovery request per durable encrypted upload job. */
 internal object TelegramCloudUploadScheduler {
-    fun enqueue(context: Context, jobId: String) {
+    fun enqueue(context: Context, jobId: String, replaceExisting: Boolean = false) {
         require(jobId.isNotBlank())
         val app = context.applicationContext
         val queued = runCatching { TelegramCloudUploadQueueStore(app).get(jobId) }.getOrNull()
@@ -328,7 +328,7 @@ internal object TelegramCloudUploadScheduler {
             .build()
         WorkManager.getInstance(app).enqueueUniqueWork(
             UNIQUE_PREFIX + jobId,
-            ExistingWorkPolicy.KEEP,
+            if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
             request
         )
     }
@@ -359,9 +359,16 @@ internal object TelegramCloudUploadScheduler {
     fun reconcile(context: Context) {
         val app = context.applicationContext
         runCatching {
-            TelegramCloudUploadQueueStore(app).getAll()
+            val store = TelegramCloudUploadQueueStore(app)
+            val recovered = store.recoverExpiredLeases()
+            val recoveredIds = recovered.mapTo(mutableSetOf()) { it.jobId }
+            recovered.forEach { job ->
+                runCatching { enqueue(app, job.jobId, replaceExisting = true) }
+            }
+            store.getAll()
                 .filter {
-                    it.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) &&
+                    it.jobId !in recoveredIds &&
+                        it.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) &&
                         it.retryCount < TelegramCloudUploadQueueStore.MAX_RETRIES
                 }
                 .forEach { job -> runCatching { enqueue(app, job.jobId) } }

@@ -41,9 +41,11 @@ internal suspend fun <C, T : Any> recoverFirstReadableCloudSnapshot(
 internal fun requireSafeCloudCatalogForMutation(
     result: TelegramCloudCatalogLoadResult
 ): TelegramCloudCatalogSnapshot? {
-    check(result.warning == null) {
-        result.warning ?: "The Telegram Cloud file list could not be read safely. No changes were made."
+    check(result.snapshot != null || result.warning == null) {
+        result.warning ?: "No readable Telegram Cloud file list is available. No changes were made."
     }
+    // A damaged historical snapshot is reported separately. Keep it remotely for recovery,
+    // but allow operations against the merged, independently verified entries.
     return result.snapshot
 }
 
@@ -309,7 +311,7 @@ class TelegramCloudCatalogRemoteStore(
             return TelegramCloudCatalogLoadResult(
                 snapshot = merged,
                 warning = if (unreadableCount > 0) {
-                    "$unreadableCount saved Cloud file-list version(s) could not be verified. The readable versions are shown, but no changes are allowed until the missing version(s) can be recovered."
+                    "$unreadableCount saved Cloud file-list version(s) could not be verified. Their remote copies were preserved. Uploads and changes to readable entries can continue; files present only in a damaged version may be absent until it is recovered."
                 } else null
             )
         } finally {
@@ -393,10 +395,79 @@ class TelegramCloudCatalogRemoteStore(
             } finally {
                 verificationFile.delete()
             }
+            // Compact only after the new checkpoint has passed a remote read-back.
+            // Every readable historical snapshot must be represented by this exact
+            // merged checkpoint; unreadable snapshots are never deleted.
+            compactCatalogHistory(client, channelId, snapshot, password.copyOf())
         } finally {
             password.fill('\u0000')
             encrypted?.fill(0)
             staged?.delete()
+        }
+    }
+
+    private suspend fun compactCatalogHistory(
+        client: TdLibTelegramPersonalAccountClient,
+        channelId: Long,
+        expectedSnapshot: TelegramCloudCatalogSnapshot,
+        password: CharArray
+    ) {
+        try {
+            val documents = client.findPrivateCloudCatalogDocuments(
+                channelId = channelId,
+                preferredMessageId = null,
+                includeOlderSnapshots = true
+            )
+            if (documents.size <= MAX_RETAINED_READABLE_SNAPSHOTS) return
+
+            val readable = mutableListOf<Pair<TelegramRemoteDocument, TelegramCloudCatalogSnapshot>>()
+            for (document in documents) {
+                val downloaded = File(stagingDirectory, "catalog-compact-" + UUID.randomUUID() + ".tmp")
+                try {
+                    val actualSize = client.downloadEncryptedDocument(channelId, document.messageId, downloaded)
+                    check(actualSize == document.sizeBytes && downloaded.length() == document.sizeBytes) {
+                        "Catalog compaction download failed its size verification."
+                    }
+                    val encryptedBytes = downloaded.readBytes()
+                    try {
+                        readable += document to codec.decode(encryptedBytes, password.copyOf())
+                    } finally {
+                        encryptedBytes.fill(0)
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Keep every unreadable remote snapshot untouched for later recovery.
+                } finally {
+                    downloaded.delete()
+                }
+            }
+
+            if (readable.size <= MAX_RETAINED_READABLE_SNAPSHOTS) return
+            val merged = TelegramCloudCatalogMutations.mergeConcurrentSnapshots(readable.map { it.second })
+                ?: return
+            if (merged != expectedSnapshot) return
+
+            val retainedMessageIds = readable
+                .sortedByDescending { it.first.messageId }
+                .take(MAX_RETAINED_READABLE_SNAPSHOTS)
+                .mapTo(mutableSetOf()) { it.first.messageId }
+
+            readable.asSequence()
+                .map { it.first }
+                .filterNot { it.messageId in retainedMessageIds }
+                .forEach { obsolete ->
+                    // This API verifies the reserved catalogue filename, remote id and
+                    // encrypted size again before deleting only this metadata message.
+                    runCatching { client.deleteVerifiedCloudCatalogSnapshot(obsolete) }
+                }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Compaction is maintenance after a verified publish. A cleanup/network
+            // failure must not turn a committed upload/rename/delete into a failed one.
+        } finally {
+            password.fill('\u0000')
         }
     }
 
@@ -407,6 +478,7 @@ class TelegramCloudCatalogRemoteStore(
     }
 
     private companion object {
+        const val MAX_RETAINED_READABLE_SNAPSHOTS = 5
         val accountLocks = ConcurrentHashMap<String, Mutex>()
     }
 }

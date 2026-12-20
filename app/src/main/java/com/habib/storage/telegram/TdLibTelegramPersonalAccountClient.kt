@@ -1178,6 +1178,42 @@ class TdLibTelegramPersonalAccountClient(
     }
 
     /**
+     * Deletes one historical catalogue snapshot only after its reserved metadata
+     * filename and all remote identifiers/sizes have been revalidated.
+     */
+    suspend fun deleteVerifiedCloudCatalogSnapshot(document: TelegramRemoteDocument) {
+        awaitReady()
+        require(document.chatId != 0L && document.messageId > 0L)
+        require(TelegramCloudCatalogLocator.isCatalogFileName(document.opaqueFileName))
+        require(document.remoteFileId.isNotBlank() && document.sizeBytes > 0L)
+        requirePrivateChannel(document.chatId)
+
+        val message = try {
+            sendRequest(TdApi.GetMessage(document.chatId, document.messageId)) as? TdApi.Message
+        } catch (failure: Exception) {
+            if (isMissingTelegramMessage(failure)) return
+            throw failure
+        } ?: return
+        val content = (message.content as? TdApi.MessageDocument)?.document
+            ?: error("The selected catalogue snapshot is no longer a document.")
+        check(TelegramCloudCatalogLocator.isCatalogFileName(content.fileName) &&
+            content.fileName == document.opaqueFileName) {
+            "Telegram catalogue snapshot filename changed; cleanup was stopped."
+        }
+        check(content.document.remote.isUploadingCompleted &&
+            content.document.remote.id == document.remoteFileId &&
+            content.document.size == document.sizeBytes) {
+            "Telegram catalogue snapshot reference or size changed; cleanup was stopped."
+        }
+        try {
+            val result = sendRequest(TdApi.DeleteMessages(document.chatId, longArrayOf(document.messageId), true))
+            check(result is TdApi.Ok) { "Telegram did not confirm old catalogue snapshot cleanup." }
+        } catch (failure: Exception) {
+            if (!isMissingTelegramMessage(failure)) throw failure
+        }
+    }
+
+    /**
      * Deletes one ordinary Cloud document only after all authenticated remote metadata
      * matches the selected catalogue entry. This affects only this account's channel.
      */
