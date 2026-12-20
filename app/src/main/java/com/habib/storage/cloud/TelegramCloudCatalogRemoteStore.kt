@@ -4,8 +4,11 @@ import com.habib.storage.telegram.TelegramCloudCatalogLocator
 import com.habib.storage.telegram.TelegramRemoteDocument
 import com.habib.storage.telegram.TdLibTelegramPersonalAccountClient
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.UUID
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -57,7 +60,8 @@ internal fun requireSafeCloudCatalogForMutation(
  */
 class TelegramCloudCatalogRemoteStore(
     private val stagingDirectory: File,
-    private val codec: TelegramCloudCatalogCodec = TelegramCloudCatalogCodec()
+    private val codec: TelegramCloudCatalogCodec = TelegramCloudCatalogCodec(),
+    private val migrationTemporaryDirectory: File = File(stagingDirectory, "migration-temp")
 ) {
     /**
      * Reads the latest verified encrypted catalogue snapshot for one Telegram account.
@@ -229,6 +233,265 @@ class TelegramCloudCatalogRemoteStore(
             password.fill('\u0000')
         }
     }
+
+    /**
+     * Re-encrypts legacy Cloud documents whose deterministic remote names were
+     * derived from password + content fingerprint. The old file remains untouched
+     * until the replacement has been uploaded and the new encrypted catalogue has
+     * passed remote read-back verification.
+     *
+     * A private journal and stable staging path allow an interrupted migration to
+     * resume without uploading a second copy or losing the original.
+     */
+    suspend fun migrateLegacyNamedEntries(
+        client: TdLibTelegramPersonalAccountClient,
+        channelId: Long,
+        accountId: String,
+        password: CharArray,
+        onProgress: (String) -> Unit = {}
+    ): TelegramCloudCatalogSnapshot? {
+        require(channelId != 0L && accountId.isNotBlank())
+        try {
+            val lock = accountLocks.computeIfAbsent(accountId) { Mutex() }
+            return lock.withLock {
+                ensureStagingDirectory()
+                val accountTempDirectory = File(
+                    migrationTemporaryDirectory,
+                    MessageDigest.getInstance("SHA-256")
+                        .digest(accountId.toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it) }
+                )
+                check(accountTempDirectory.mkdirs() || accountTempDirectory.isDirectory) {
+                    "Could not create private temporary storage for Cloud file migration."
+                }
+                // A force-stop can leave plaintext only in cache. Remove stale work
+                // files before resuming; the durable encrypted upload staging is separate.
+                accountTempDirectory.listFiles()?.forEach { stale ->
+                    if (stale.isFile) stale.delete()
+                }
+                var current = loadLatestSnapshot(client, channelId, password.copyOf())
+                    ?: return@withLock null
+                // Persist checkpoints for remaining legacy entries before starting work.
+                val legacyEntries = current.entries.filter { isLegacyCloudOpaqueFileName(it.opaqueFileName) }
+                for (entry in legacyEntries) {
+                    val journalFile = migrationJournalFile(accountId, entry.entryId)
+                    if (journalFile.exists()) continue
+                    val newName = newTelegramCloudOpaqueFileName()
+                    val staged = File(stagingDirectory, newName)
+                    val journal = JSONObject().apply {
+                        put("version", 1)
+                        put("accountId", accountId)
+                        put("channelId", channelId)
+                        put("entryId", entry.entryId)
+                        put("oldOpaqueFileName", entry.opaqueFileName)
+                        put("oldMessageId", entry.messageId)
+                        put("oldRemoteFileId", entry.remoteFileId)
+                        put("oldEncryptedSizeBytes", entry.encryptedSizeBytes)
+                        put("newOpaqueFileName", newName)
+                        put("stagedPath", staged.canonicalPath)
+                    }
+                    val temporary = File(stagingDirectory, journalFile.name + ".tmp")
+                    FileOutputStream(temporary).use { output ->
+                        output.write(journal.toString().toByteArray(Charsets.UTF_8))
+                        output.fd.sync()
+                    }
+                    check(temporary.renameTo(journalFile)) {
+                        temporary.delete()
+                        "Could not save the Cloud filename migration checkpoint. The original file was preserved."
+                    }
+                }
+                val journals = stagingDirectory.listFiles().orEmpty()
+                    .filter { it.name.startsWith("legacy-cloud-migration-") && it.extension == "json" }
+
+                for (journalFile in journals) {
+                    val journal = runCatching { JSONObject(journalFile.readText(Charsets.UTF_8)) }.getOrNull()
+                        ?: continue
+                    if (journal.optInt("version") != 1 ||
+                        journal.optString("accountId") != accountId ||
+                        journal.optLong("channelId") != channelId) continue
+                    val entryId = journal.optString("entryId")
+                    val oldName = journal.optString("oldOpaqueFileName")
+                    val newName = journal.optString("newOpaqueFileName")
+                    val stagedPath = journal.optString("stagedPath")
+                    val oldMessageId = journal.optLong("oldMessageId")
+                    val oldRemoteId = journal.optString("oldRemoteFileId")
+                    val oldSize = journal.optLong("oldEncryptedSizeBytes")
+                    if (entryId.isBlank() || !isLegacyCloudOpaqueFileName(oldName) ||
+                        !isRandomCloudOpaqueFileName(newName) || oldMessageId <= 0L ||
+                        oldRemoteId.isBlank() || oldSize <= 0L || stagedPath.isBlank()) continue
+
+                    val latest = current.entries.singleOrNull { it.entryId == entryId }
+                    if (latest?.opaqueFileName == newName) {
+                        client.deleteVerifiedCloudDocument(channelId, oldMessageId, oldName, oldRemoteId, oldSize)
+                        File(stagedPath).delete()
+                        journalFile.delete()
+                        continue
+                    }
+                    if (latest == null || latest.opaqueFileName != oldName ||
+                        latest.messageId != oldMessageId || latest.remoteFileId != oldRemoteId ||
+                        latest.encryptedSizeBytes != oldSize) continue
+
+                    val staged = File(stagedPath).canonicalFile
+                    check(staged.parentFile == stagingDirectory.canonicalFile && staged.name == newName) {
+                        "Legacy Cloud migration staging path failed validation."
+                    }
+                    if (!staged.isFile || staged.length() <= 0L) {
+                        createLegacyMigrationCiphertext(
+                            client, channelId, latest, staged, password.copyOf(), accountTempDirectory
+                        )
+                    } else {
+                        verifyMigrationCiphertext(
+                            staged, latest.originalSizeBytes, password.copyOf(), accountTempDirectory
+                        )
+                    }
+
+                    onProgress("Securing an older Cloud file…")
+                    val uploaded = client.uploadEncryptedDocument(channelId, staged, newName)
+                    check(uploaded.chatId == channelId && uploaded.opaqueFileName == newName &&
+                        uploaded.sizeBytes == staged.length() && uploaded.messageId > 0L &&
+                        uploaded.remoteFileId.isNotBlank()) {
+                        "The replacement Cloud file failed Telegram verification. The original was preserved."
+                    }
+
+                    check(current.revision < Long.MAX_VALUE && current.updatedAtEpochMillis < Long.MAX_VALUE)
+                    val updatedAt = maxOf(System.currentTimeMillis(), current.updatedAtEpochMillis + 1L)
+                    val replacement = latest.copy(
+                        opaqueFileName = newName,
+                        messageId = uploaded.messageId,
+                        remoteFileId = uploaded.remoteFileId,
+                        encryptedSizeBytes = uploaded.sizeBytes,
+                        modifiedAtEpochMillis = updatedAt
+                    )
+                    val updated = current.copy(
+                        revision = Math.addExact(current.revision, 1L),
+                        updatedAtEpochMillis = updatedAt,
+                        entries = current.entries.map { if (it.entryId == entryId) replacement else it }
+                    )
+                    publishSnapshot(client, channelId, updated, password.copyOf())
+                    current = updated
+
+                    // If this deletion fails, keep the journal so the next open can retry.
+                    client.deleteVerifiedCloudDocument(channelId, oldMessageId, oldName, oldRemoteId, oldSize)
+                    staged.delete()
+                    journalFile.delete()
+                }
+
+                current
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    private fun migrationJournalFile(accountId: String, entryId: String): File {
+        val id = MessageDigest.getInstance("SHA-256")
+            .digest("$accountId:$entryId".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return File(stagingDirectory, "legacy-cloud-migration-$id.json")
+    }
+
+    private suspend fun createLegacyMigrationCiphertext(
+        client: TdLibTelegramPersonalAccountClient,
+        channelId: Long,
+        entry: TelegramCloudCatalogEntry,
+        staged: File,
+        password: CharArray,
+        temporaryDirectory: File
+    ) {
+        val downloaded = File(temporaryDirectory, "legacy-download-" + UUID.randomUUID() + ".tmp")
+        val plaintext = File(temporaryDirectory, "legacy-plain-" + UUID.randomUUID() + ".tmp")
+        val encryptedTemp = File(temporaryDirectory, "legacy-encrypted-" + UUID.randomUUID() + ".tmp")
+        val crypto = TelegramCloudFileCrypto()
+        try {
+            val remoteSize = client.downloadVerifiedCloudDocument(
+                channelId, entry.messageId, entry.opaqueFileName, entry.remoteFileId,
+                entry.encryptedSizeBytes, downloaded
+            )
+            check(remoteSize == entry.encryptedSizeBytes && downloaded.length() == entry.encryptedSizeBytes) {
+                "The original Cloud file failed its remote integrity check."
+            }
+            FileInputStream(downloaded).use { input ->
+                FileOutputStream(plaintext).use { output ->
+                    crypto.decrypt(input, output, password.copyOf())
+                    output.fd.sync()
+                }
+            }
+            check(plaintext.length() == entry.originalSizeBytes) {
+                "The original Cloud file failed its authenticated plaintext size check."
+            }
+            entry.contentFingerprint?.let { expectedFingerprint ->
+                check(sha256File(plaintext) == expectedFingerprint) {
+                    "The original Cloud file content fingerprint did not match its encrypted catalogue entry."
+                }
+            }
+            FileInputStream(plaintext).use { input ->
+                FileOutputStream(encryptedTemp).use { output ->
+                    crypto.encrypt(input, output, password.copyOf())
+                    output.fd.sync()
+                }
+            }
+            check(encryptedTemp.isFile && encryptedTemp.length() > 0L) {
+                "The replacement encrypted Cloud file could not be created."
+            }
+            verifyMigrationCiphertext(
+                encryptedTemp, entry.originalSizeBytes, password.copyOf(), temporaryDirectory
+            )
+            check(encryptedTemp.renameTo(staged)) {
+                "The replacement encrypted Cloud file could not be committed to durable staging."
+            }
+        } finally {
+            password.fill('\u0000')
+            downloaded.delete()
+            plaintext.delete()
+            encryptedTemp.delete()
+        }
+    }
+
+    private fun verifyMigrationCiphertext(
+        encrypted: File,
+        expectedPlaintextSize: Long,
+        password: CharArray,
+        temporaryDirectory: File
+    ) {
+        val verification = File(temporaryDirectory, "legacy-verify-" + UUID.randomUUID() + ".tmp")
+        try {
+            FileInputStream(encrypted).use { input ->
+                FileOutputStream(verification).use { output ->
+                    TelegramCloudFileCrypto().decrypt(input, output, password.copyOf())
+                    output.fd.sync()
+                }
+            }
+            check(verification.length() == expectedPlaintextSize) {
+                "The replacement Cloud encryption failed its local read-back check."
+            }
+        } finally {
+            password.fill('\u0000')
+            verification.delete()
+        }
+    }
+
+    private fun sha256File(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        try {
+            FileInputStream(file).use { input ->
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count > 0) digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        } finally {
+            buffer.fill(0)
+        }
+    }
+
+    private fun isLegacyCloudOpaqueFileName(name: String): Boolean =
+        name.matches(Regex("^[a-f0-9]{64}\\.hsv$"))
+
+    private fun isRandomCloudOpaqueFileName(name: String): Boolean =
+        name.matches(Regex("^[a-f0-9]{32}\\.hsv$"))
 
     private suspend fun loadLatestSnapshot(
         client: TdLibTelegramPersonalAccountClient,

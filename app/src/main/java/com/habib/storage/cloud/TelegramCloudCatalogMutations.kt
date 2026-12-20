@@ -23,11 +23,15 @@ object TelegramCloudCatalogMutations {
             snapshot.entries.forEach { incoming ->
                 val existing = entriesById[incoming.entryId]
                 if (existing != null) {
-                    require(
+                    val sameRemoteReference =
                         existing.opaqueFileName == incoming.opaqueFileName &&
                             existing.messageId == incoming.messageId &&
                             existing.remoteFileId == incoming.remoteFileId
-                    ) {
+                    // A migration replaces the remote reference for one logical entry.
+                    // Accept only a strictly newer entry version; equal-time conflicts
+                    // remain ambiguous and are rejected.
+                    require(sameRemoteReference ||
+                        existing.modifiedAtEpochMillis != incoming.modifiedAtEpochMillis) {
                         "Telegram Cloud snapshots contain conflicting remote references for one file."
                     }
                 }
