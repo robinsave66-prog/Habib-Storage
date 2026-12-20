@@ -303,7 +303,7 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
         }
     }
 
-    MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold)) {
+    HabibStorageTheme(AppUserPreferences(context).getAccent()) {
         Box(
             Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))).padding(16.dp).imePadding().verticalScroll(rememberScrollState()),
             contentAlignment = Alignment.Center
@@ -590,7 +590,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             }
         }
     }
-    MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Gold, background = Color(0xFFF7F9FE), surface = Color.White)) {
+    HabibStorageTheme(selectedAccent) {
         BackHandler {
             if (UploadNavigationPolicy.shouldShowNavigationWarning(uploadInProgress)) {
                 showUploadNavigationWarning = true
@@ -621,12 +621,12 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             )
         }
         Scaffold(
-            containerColor = Color(0xFFF7F9FE),
+            containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 // Private Vault is a secure full-screen area. Do not expose the
                 // app-wide navigation while the user is inside the Vault.
                 if (page != "Private Vault") {
-                    NavigationBar(containerColor = Color.White, tonalElevation = 5.dp) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 5.dp) {
                         val names = listOf("Home", "Gallery", "Folders", "Backup", "Settings")
                         val icons = listOf(Icons.Default.Home, Icons.Default.Photo, Icons.Default.Folder, Icons.Default.CloudUpload, Icons.Default.Settings)
                         names.forEachIndexed { i, name ->
@@ -1410,22 +1410,6 @@ private fun formatDocumentSize(bytes: Long): String {
 }
 
 @Composable
-private fun AccountRow(name: String, status: String, brand: String) {
-    var enabled by remember { mutableStateOf(true) }
-    Card(Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            BrandIcon(brand, Modifier.size(42.dp))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(name, color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text(status, color = Green, fontSize = 11.sp)
-            }
-            Switch(checked = enabled, onCheckedChange = { enabled = it })
-        }
-    }
-}
-
-@Composable
 private fun BrandIcon(brand: String, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
@@ -1543,7 +1527,7 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                         Spacer(Modifier.height(8.dp))
                         Text("No accounts added", color = Ink, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Add a provider above. Account sign-in and secure connection will be implemented in the authentication stage.",
+                            "No accounts are connected yet. Add Telegram and complete sign-in to connect an account. Other cloud providers are not available yet.",
                             color = Muted,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center
@@ -1671,15 +1655,15 @@ private fun CloudAccountsScreen(onOpenTelegram: (String) -> Unit) {
                 )
             }
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F1FF)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Security, null, tint = Blue)
+                    Icon(Icons.Default.Security, null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "Account details are saved on this device. Sign-in credentials and cloud uploads are not stored or activated in this stage.",
-                        color = DeepBlue,
+                        "Telegram sign-in is verified when its session is ready. The encrypted Telegram session is managed on this device; connected status is updated from the actual authorization state.",
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontSize = 12.sp
                     )
                 }
