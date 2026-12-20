@@ -2,6 +2,7 @@ package com.habib.storage.cloud
 
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.habib.storage.vault.EncryptedVaultCatalogStore
@@ -409,4 +410,42 @@ class AndroidVaultImportServiceFactoryTest {
         assertEquals(1, File(root, "staged").listFiles().orEmpty().count { it.extension == "vault" })
     }
 
+    @Test
+    fun galleryHideProofSurvivesVaultRenameAndIsClearedWhenEntryIsRemoved() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val fixtureId = System.nanoTime()
+        val sourceUri = Uri.parse("content://media/external/images/media/$fixtureId")
+        val originalName = "gallery-source-$fixtureId.jpg"
+
+        // Import directly into the encrypted Vault. AndroidKeyStore-backed pending-queue
+        // encryption is device-only and is not available in this Robolectric JVM test.
+        val importedResult = factory.create().import(
+            source = ByteArrayInputStream("gallery source fixture".toByteArray()),
+            displayName = originalName,
+            mimeType = "image/jpeg",
+            vaultPassphrase = "correct horse battery".toCharArray()
+        )
+        val importedCatalog = factory.openCatalog("correct horse battery".toCharArray())
+        val imported = importedCatalog.files.single { it.fileId == importedResult.fileId }
+        val objectId = requireNotNull(imported.localEncryptedObjectId)
+        context.getSharedPreferences("vault_gallery_import_sources", Context.MODE_PRIVATE)
+            .edit()
+            .putString("verified_source_file_$sourceUri", imported.fileId + "|" + objectId)
+            .commit()
+        assertTrue(factory.isGallerySourceVerified(sourceUri))
+
+        val renamed = factory.updateCatalog("correct horse battery".toCharArray(), VaultKind.ORIGINAL) { latest ->
+            latest.copy(files = latest.files.map { file ->
+                if (file.fileId == imported.fileId) file.copy(encryptedName = "renamed-gallery-source.jpg") else file
+            })
+        }
+        assertEquals("renamed-gallery-source.jpg", renamed.files.single { it.fileId == imported.fileId }.encryptedName)
+        assertTrue("Rename must retain proof for the same encrypted Vault object.", factory.isGallerySourceVerified(sourceUri))
+
+        factory.updateCatalog("correct horse battery".toCharArray(), VaultKind.ORIGINAL) { latest ->
+            latest.copy(files = latest.files.filterNot { it.fileId == imported.fileId })
+        }
+        assertFalse("A removed Vault entry must no longer authorize Gallery original deletion.", factory.isGallerySourceVerified(sourceUri))
+    }
 }

@@ -986,7 +986,6 @@ internal fun DeviceGalleryScreen(
             }
         }
     }
-    val activePreviewItem by androidx.compose.runtime.rememberUpdatedState(previewItem)
     if (!isAppLocked) previewItem?.let { item ->
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.UriSource(item.uri),
@@ -998,10 +997,10 @@ internal fun DeviceGalleryScreen(
             onDismiss = { previewItem = null },
             isInRecycleBin = item.isTrashed,
             onRename = if (item.isTrashed) null else ({ requestRename(item) }),
+            // The action target is the same item that supplies the current preview source.
             onDelete = {
-                val target = activePreviewItem ?: item
-                if (target.isTrashed) requestPermanentDelete(listOf(target))
-                else requestTrash(listOf(target))
+                if (item.isTrashed) requestPermanentDelete(listOf(item))
+                else requestTrash(listOf(item))
             },
             onRestore = { requestRestore(listOf(item)) },
             onSwipeNext = {

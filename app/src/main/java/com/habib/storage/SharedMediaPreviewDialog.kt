@@ -129,6 +129,7 @@ fun SharedMediaPreviewDialog(
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             when {
                 isPdf -> {
+                    androidx.compose.runtime.key(previewMediaSourceKey(source)) {
                     AndroidView(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 420.dp, max = 680.dp).padding(8.dp),
                         factory = { context ->
@@ -158,6 +159,7 @@ fun SharedMediaPreviewDialog(
                         },
                         onRelease = { view -> (view as? SharedPdfPreviewView)?.close() }
                     )
+                    }
                 }
                 isVideo -> {
                     var player by remember(source) { mutableStateOf<VideoView?>(null) }
@@ -229,6 +231,7 @@ fun SharedMediaPreviewDialog(
                             }
                         )
                     }, contentAlignment = Alignment.Center) {
+                        androidx.compose.runtime.key(previewMediaSourceKey(source)) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize().graphicsLayer {
                                 scaleX = videoZoom
@@ -276,6 +279,7 @@ fun SharedMediaPreviewDialog(
                                 if (isFullscreen) (context as? android.app.Activity)?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                             }
                         )
+                        }
                         if (playbackError != null) {
                             Text(playbackError!!, color = Color.White, modifier = Modifier.align(Alignment.Center)
                                 .background(Color(0xCC8B0000), RoundedCornerShape(12.dp)).padding(16.dp))
@@ -866,4 +870,11 @@ private fun ViewerAction(
 private fun previewSourceModel(source: PreviewMediaSource): Any = when (source) {
     is PreviewMediaSource.UriSource -> source.uri
     is PreviewMediaSource.FileSource -> source.file
+}
+
+
+/** Stable identity used to recreate Android-backed preview views when the selected source changes. */
+internal fun previewMediaSourceKey(source: PreviewMediaSource): String = when (source) {
+    is PreviewMediaSource.UriSource -> "uri:${source.uri}"
+    is PreviewMediaSource.FileSource -> "file:${source.file.absolutePath}"
 }

@@ -163,6 +163,12 @@ class VaultEncryptedStagedFileStore(
         return ReleaseResult.DELETED
     }
 
+    /** True only for a regular, non-symlink encrypted object stored in this Vault. */
+    fun containsObject(objectId: String): Boolean {
+        val file = objectFile(objectId)
+        return file.isFile && !Files.isSymbolicLink(file.toPath()) && file.length() > 0L
+    }
+
     /** Deletes one encrypted object after the catalogue confirms that no entry references it. */
     fun deleteObject(objectId: String): ReleaseResult {
         val file = objectFile(objectId)
