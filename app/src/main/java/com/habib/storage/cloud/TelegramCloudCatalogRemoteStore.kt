@@ -282,8 +282,9 @@ class TelegramCloudCatalogRemoteStore(
                         journalFile.delete()
                         continue
                     }
-                    if (latest?.opaqueFileName != oldName || latest.messageId != oldMessageId ||
-                        latest.remoteFileId != oldRemoteId || latest.encryptedSizeBytes != oldSize) continue
+                    if (latest == null || latest.opaqueFileName != oldName ||
+                        latest.messageId != oldMessageId || latest.remoteFileId != oldRemoteId ||
+                        latest.encryptedSizeBytes != oldSize) continue
 
                     val staged = File(stagedPath).canonicalFile
                     check(staged.parentFile == stagingDirectory.canonicalFile && staged.name == newName) {
