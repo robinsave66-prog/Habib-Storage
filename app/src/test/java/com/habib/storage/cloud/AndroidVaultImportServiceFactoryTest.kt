@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultFileCrypto
+import com.habib.storage.vault.LocalVaultRecoveryArchive
+import com.habib.storage.vault.VaultCatalog
+import java.nio.file.Files
 import com.habib.storage.vault.VaultDestinationCopy
 import com.habib.storage.vault.VaultKind
 import com.habib.storage.vault.VaultRemoteCopyStatus
@@ -277,6 +280,97 @@ class AndroidVaultImportServiceFactoryTest {
     }
 
     @Test
+    fun restoreRejectsPasswordMatchingFakeVaultBeforePublishingAnyBackupFiles() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("habib_storage_vault_unlock", Context.MODE_PRIVATE).edit().clear().commit()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val originalPassword = "separate original password"
+        val fakePassword = "shared fake restore password"
+        factory.openByPassword(originalPassword.toCharArray())
+        factory.createFakeVault(originalPassword.toCharArray(), fakePassword.toCharArray())
+
+        val sourceRoot = Files.createTempDirectory("habib-restore-fake-collision").toFile()
+        try {
+            EncryptedVaultCatalogStore(File(sourceRoot, "catalog.enc"), VaultFileCrypto())
+                .save(VaultCatalog(), fakePassword.toCharArray())
+            val archive = ByteArrayOutputStream()
+            LocalVaultRecoveryArchive(sourceRoot, VaultKind.ORIGINAL)
+                .export(archive, fakePassword.toCharArray())
+
+            try {
+                factory.restoreLocalRecovery(
+                    ByteArrayInputStream(archive.toByteArray()),
+                    fakePassword.toCharArray(),
+                    VaultKind.ORIGINAL,
+                    originalPassword.toCharArray()
+                )
+                fail("Restore must reject an Original password that matches Fake Vault.")
+            } catch (failure: IllegalArgumentException) {
+                assertTrue(failure.message.orEmpty().contains("matches your Fake Vault password"))
+            }
+
+            assertTrue(factory.openByPassword(originalPassword.toCharArray()).kind == VaultKind.ORIGINAL)
+            assertTrue(factory.openByPassword(fakePassword.toCharArray()).kind == VaultKind.FAKE)
+            assertTrue(File(context.noBackupFilesDir, "private_vault/staged").listFiles().orEmpty().isEmpty())
+        } finally {
+            sourceRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun repeatedWrongRestorePasswordsTriggerTheSamePersistentLockoutAsVaultUnlock() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("habib_storage_vault_unlock", Context.MODE_PRIVATE).edit().clear().commit()
+        var now = 2_000_000L
+        val factory = AndroidVaultImportServiceFactory(context) { now }
+        val targetPassword = "target original password"
+        val sourcePassword = "source recovery password"
+        factory.openByPassword(targetPassword.toCharArray())
+
+        val sourceRoot = Files.createTempDirectory("habib-restore-lockout").toFile()
+        try {
+            EncryptedVaultCatalogStore(File(sourceRoot, "catalog.enc"), VaultFileCrypto())
+                .save(VaultCatalog(), sourcePassword.toCharArray())
+            val archive = ByteArrayOutputStream()
+            LocalVaultRecoveryArchive(sourceRoot, VaultKind.ORIGINAL)
+                .export(archive, sourcePassword.toCharArray())
+            val archiveBytes = archive.toByteArray()
+
+            repeat(5) {
+                try {
+                    factory.restoreLocalRecovery(
+                        ByteArrayInputStream(archiveBytes),
+                        "incorrect restore password".toCharArray(),
+                        VaultKind.ORIGINAL,
+                        targetPassword.toCharArray()
+                    )
+                    fail("Incorrect recovery password must be rejected.")
+                } catch (_: SecurityException) {
+                    // Wrong archive password is counted by the shared Vault lockout.
+                }
+            }
+            try {
+                factory.restoreLocalRecovery(
+                    ByteArrayInputStream(archiveBytes), sourcePassword.toCharArray(),
+                    VaultKind.ORIGINAL, targetPassword.toCharArray()
+                )
+                fail("Restore must remain blocked while the Vault lockout is active.")
+            } catch (failure: VaultTemporarilyLockedException) {
+                assertTrue(failure.message.orEmpty().contains("30 seconds"))
+            }
+            now += 30_000L
+            val restored = factory.restoreLocalRecovery(
+                ByteArrayInputStream(archiveBytes), sourcePassword.toCharArray(),
+                VaultKind.ORIGINAL, targetPassword.toCharArray()
+            )
+            assertTrue(restored.vaultPassphrase.contentEquals(sourcePassword.toCharArray()))
+            restored.vaultPassphrase.fill('\u0000')
+        } finally {
+            sourceRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun missingOriginalCatalogueWithExistingEncryptedObjectsRequiresRestore() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val factory = AndroidVaultImportServiceFactory(context)
@@ -300,6 +394,19 @@ class AndroidVaultImportServiceFactoryTest {
         }
         assertFalse(catalog.exists())
         assertTrue(objectFile.isFile)
+        try {
+            factory.create().import(
+                source = ByteArrayInputStream("must not create a replacement empty Vault".toByteArray()),
+                displayName = "must-not-appear.bin",
+                mimeType = "application/octet-stream",
+                vaultPassphrase = "new empty vault password".toCharArray()
+            )
+            fail("Import must require recovery when the previous catalogue is missing.")
+        } catch (failure: VaultRestoreRequiredException) {
+            assertTrue(failure.message.orEmpty().contains("Restore your previous Vault backup"))
+        }
+        assertTrue(objectFile.isFile)
+        assertEquals(1, File(root, "staged").listFiles().orEmpty().count { it.extension == "vault" })
     }
 
 }

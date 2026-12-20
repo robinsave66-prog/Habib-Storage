@@ -408,7 +408,7 @@ class EncryptedVaultCatalogStore(
         try {
             return withCatalogLock(createParent = false) {
                 val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
-                    ?: return@withCatalogLock VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
+                    ?: throw IOException("Vault catalogue is missing. Restore your previous Vault backup before continuing; a new empty Vault was not created.")
                 val plaintext = WipingByteArrayOutputStream()
                 try {
                     encryptedInput.use { input ->

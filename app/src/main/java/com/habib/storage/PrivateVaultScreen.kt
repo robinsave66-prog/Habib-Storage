@@ -598,7 +598,7 @@ fun VaultScreen() {
                 val restoreFromLocalFolder = pendingRecoveryIsLocalFolder
                 val restored = withContext(Dispatchers.IO) {
                     if (restoreFromLocalFolder) {
-                        LocalVaultIncrementalBackupStore(context).restore(uri, passphrase.copyOf(), existingVaultCredential?.copyOf())
+                        factory.restoreLocalIncrementalBackup(uri, passphrase.copyOf(), existingVaultCredential?.copyOf())
                     } else {
                         val input = context.contentResolver.openInputStream(uri)
                             ?: throw IllegalStateException("Could not open the selected recovery archive.")

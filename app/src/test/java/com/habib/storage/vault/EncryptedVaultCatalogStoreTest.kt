@@ -88,11 +88,10 @@ class EncryptedVaultCatalogStoreTest {
 
         val loadPassphrase = "another long enough passphrase".toCharArray()
         val missingParentPassphrase = "missing parent passphrase".toCharArray()
-        assertEquals(
-            VaultCatalog(),
+        assertThrows(Exception::class.java) {
             EncryptedVaultCatalogStore(File(File(directory, "missing"), "catalog.bin"))
                 .load(missingParentPassphrase)
-        )
+        }
         assertTrue(missingParentPassphrase.all { it == 0.toChar() })
 
         val corruptFile = File(directory, "corrupt.catalog")

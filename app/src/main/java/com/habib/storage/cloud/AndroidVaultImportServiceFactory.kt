@@ -18,6 +18,7 @@ import com.habib.storage.vault.VaultGalleryExportPolicy
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import com.habib.storage.vault.VaultFileCrypto
 import com.habib.storage.vault.LocalVaultRecoveryArchive
+import com.habib.storage.vault.LocalVaultIncrementalBackupStore
 import com.habib.storage.vault.LocalVaultBackupScheduler
 import com.habib.storage.vault.LocalVaultBackupConfiguration
 import com.habib.storage.vault.LocalVaultBackupStatus
@@ -54,6 +55,8 @@ class AndroidVaultImportServiceFactory(
             crypto,
             uploadsAllowedIfNew = kind == VaultKind.ORIGINAL
         )
+        var firstInitializationAllowed = false
+        val catalogFile = File(root, catalogFileName(kind))
         val registrar = VaultCatalogImportRegistrar(
             catalogStore = catalogStore,
             settingsProvider = if (kind == VaultKind.ORIGINAL) {
@@ -64,8 +67,25 @@ class AndroidVaultImportServiceFactory(
             uploadEnabled = kind == VaultKind.ORIGINAL
         )
         return VaultImportService(
-            stage = { input, passphrase -> stagedStore.store(input, passphrase) },
+            stage = { input, passphrase ->
+                if (kind == VaultKind.ORIGINAL && !catalogFile.isFile) {
+                    if (hasRecoverableVaultDataWithoutOriginalCatalog()) {
+                        throw VaultRestoreRequiredException(
+                            "Your previous Vault data or backup configuration was found, but its encrypted catalogue is missing. Restore your previous Vault backup before importing new files. Existing encrypted files have been left untouched."
+                        )
+                    }
+                    firstInitializationAllowed = true
+                }
+                stagedStore.store(input, passphrase)
+            },
             register = { entry, stagedObject, passphrase ->
+                if (!catalogFile.isFile) {
+                    check(kind == VaultKind.ORIGINAL && firstInitializationAllowed) {
+                        "The Vault catalogue disappeared during import. Restore your previous Vault backup; no empty catalogue was created."
+                    }
+                    catalogStore.save(VaultCatalog(uploadsAllowed = true), passphrase.copyOf())
+                    firstInitializationAllowed = false
+                }
                 val registered = registrar.registerStagedFile(entry, stagedObject, passphrase)
                 if (kind == VaultKind.ORIGINAL) {
                     LocalVaultBackupScheduler.enqueue(appContext)
@@ -992,6 +1012,20 @@ class AndroidVaultImportServiceFactory(
         }
     }
 
+    private inline fun <T> withRestoreLockout(action: () -> T): T {
+        unlockLockout.requireUnlocked()
+        return try {
+            action().also { unlockLockout.recordSuccess() }
+        } catch (failure: SecurityException) {
+            unlockLockout.recordFailure()
+            throw failure
+        }
+    }
+
+    private fun validateRestoredOriginalPassword(passphrase: CharArray) {
+        fakePasswordManager.requirePasswordDoesNotMatchFake(passphrase)
+    }
+
     /** Writes a passphrase-recoverable encrypted archive without changing local Vault data. */
     fun exportLocalRecovery(
         output: java.io.OutputStream,
@@ -1006,8 +1040,23 @@ class AndroidVaultImportServiceFactory(
         passphrase: CharArray,
         kind: VaultKind = VaultKind.ORIGINAL,
         existingVaultPassphrase: CharArray? = null
-    ): LocalVaultRecoveryArchive.RestoreResult =
-        LocalVaultRecoveryArchive(privateRoot(), kind).restore(input, passphrase, existingVaultPassphrase)
+    ): LocalVaultRecoveryArchive.RestoreResult = withRestoreLockout {
+        LocalVaultRecoveryArchive(privateRoot(), kind).restore(
+            input, passphrase, existingVaultPassphrase,
+            beforePublish = if (kind == VaultKind.ORIGINAL) ::validateRestoredOriginalPassword else null
+        )
+    }
+
+    /** Restores a phone-local incremental set with the same password throttling and pre-publish guard. */
+    fun restoreLocalIncrementalBackup(
+        treeUri: Uri,
+        passphrase: CharArray,
+        existingVaultPassphrase: CharArray? = null
+    ): LocalVaultRecoveryArchive.RestoreResult = withRestoreLockout {
+        LocalVaultIncrementalBackupStore(appContext).restore(
+            treeUri, passphrase, existingVaultPassphrase, ::validateRestoredOriginalPassword
+        )
+    }
 
     /**
      * Restores a Telegram-only Vault from a selected private channel's encrypted manifest.
@@ -1017,11 +1066,20 @@ class AndroidVaultImportServiceFactory(
         accountId: String,
         candidate: TelegramVaultChannelCandidate,
         vaultPassphrase: CharArray
+    ): VaultCatalog = withRestoreLockout {
+        restoreTelegramVaultManifestUnlocked(accountId, candidate, vaultPassphrase)
+    }
+
+    private fun restoreTelegramVaultManifestUnlocked(
+        accountId: String,
+        candidate: TelegramVaultChannelCandidate,
+        vaultPassphrase: CharArray
     ): VaultCatalog {
         var encryptedManifest: File? = null
         var plaintextManifest: ByteArray? = null
         try {
             require(accountId.isNotBlank())
+            validateRestoredOriginalPassword(vaultPassphrase.copyOf())
             val account = SharedPreferencesCloudAccountRepository(appContext)
                 .getAccounts().firstOrNull {
                     it.id == accountId && it.provider == CloudProvider.TELEGRAM &&
@@ -1133,9 +1191,16 @@ class AndroidVaultImportServiceFactory(
         if (staged.isDirectory && staged.listFiles().orEmpty().any { it.isFile || it.isDirectory }) return true
         if (LocalVaultBackupConfiguration(appContext).isConfigured()) return true
         return root.listFiles().orEmpty().any { entry ->
-            entry.name == "catalog.enc.old" || entry.name == "staged.old" ||
-                entry.name == FAKE_CATALOG_FILE || entry.name == FAKE_RECOVERY_FILE ||
-                entry.name.startsWith(".original-vault-rotation-")
+            entry.name == "catalog.enc.old" ||
+                entry.name == "catalog.enc.lock" ||
+                entry.name == ".catalog.enc.restore-pending" ||
+                entry.name.startsWith(".catalog.enc.restore-") ||
+                entry.name == "staged.old" ||
+                entry.name == FAKE_CATALOG_FILE ||
+                entry.name == FAKE_RECOVERY_FILE ||
+                entry.name == "decoy_staged.old" ||
+                entry.name.startsWith(".original-vault-rotation-") ||
+                entry.name.startsWith(".fake-vault-migration-")
         }
     }
 
