@@ -34,6 +34,10 @@ import java.util.zip.ZipOutputStream
 internal object LocalVaultBackupCleanupPolicy {
     fun canPrune(readableManifestCount: Int, unreadableManifestCount: Int): Boolean =
         readableManifestCount > 0 && unreadableManifestCount == 0
+
+    // Preserve every committed generation until an explicit, user-approved retention
+    // policy exists. A new Vault must never silently prune an older recovery set.
+    fun isPruningEnabled(): Boolean = false
 }
 
 internal object LocalVaultBackupRefreshPolicy {
@@ -123,13 +127,19 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 val currentCatalogDigest = sha256(snapshotCatalog)
                 try {
                     val sameObjectSet = latest.objects.map { it.id }.toSet() == ids
+                    val catalogDigestMatches = latest.catalogDigest.contentEquals(currentCatalogDigest)
                     if (LocalVaultBackupRefreshPolicy.canReuseLatestGeneration(
                             forceRecoveryRefresh = forceRecoveryRefresh,
                             sameObjectSet = sameObjectSet,
-                            catalogDigestMatches = latest.catalogDigest.contentEquals(currentCatalogDigest)
+                            catalogDigestMatches = catalogDigestMatches
                         )) {
                         runCatching { cleanupCommittedGenerations(backupFolder, objectFolder) }
                         return Result(ids.size, 0, 0L, latest.generation)
+                    }
+                    if (ids.isEmpty() && (!sameObjectSet || !catalogDigestMatches)) {
+                        throw IOException(
+                            "This folder already contains a previous Vault backup. The current Vault is empty, so backup was stopped to protect the existing backup. Choose a new folder or restore the previous Vault first."
+                        )
                     }
                 } finally {
                     currentCatalogDigest.fill(0)
@@ -231,6 +241,38 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             pass.fill('\u0000')
             code.fill('\u0000')
             snapshotDir.deleteRecursively()
+        }
+    }
+
+    /**
+     * Detects an existing local recovery set without creating folders or changing files.
+     * The UI uses this before configuring a destination so it can warn the user.
+     */
+    fun hasExistingBackupContent(treeUri: Uri): Boolean {
+        require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(treeUri)) {
+            "Choose the phone-local backup folder. Cloud locations are not supported."
+        }
+        val tree = DocumentFile.fromTreeUri(context, treeUri)
+            ?: throw IOException("The selected phone folder is unavailable.")
+        val appFolder = when (tree.name) {
+            "Habib Storage" -> tree
+            "Local Vault Recovery" -> null
+            else -> tree.findFile("Habib Storage")?.takeIf { it.isDirectory }
+        }
+        val backupFolder = if (tree.name == "Local Vault Recovery") tree
+            else appFolder?.findFile("Local Vault Recovery")?.takeIf { it.isDirectory }
+        if (backupFolder != null) {
+            return backupFolder.listFiles().any { item ->
+                item.isFile || (item.isDirectory && item.listFiles().any { child -> child.isFile })
+            }
+        }
+        if (appFolder != null) {
+            return appFolder.listFiles().any { item ->
+                item.isFile && item.name.orEmpty().startsWith("Habib-Storage-Vault-Recovery")
+            }
+        }
+        return tree.listFiles().any { item ->
+            item.isFile && item.name.orEmpty().startsWith("Habib-Storage-Vault-Recovery")
         }
     }
 
@@ -409,6 +451,9 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
     }
 
     private fun cleanupCommittedGenerations(folder: DocumentFile, objectFolder: DocumentFile) {
+        // Keep every previously committed generation. In particular, an empty or
+        // newly-created Vault must not remove the only usable older recovery set.
+        if (!LocalVaultBackupCleanupPolicy.isPruningEnabled()) return
         var unreadableManifestCount = 0
         val parsed = folder.listFiles()
             .filter { it.isFile && it.name?.startsWith("manifest-") == true && it.name?.endsWith(".bin") == true }

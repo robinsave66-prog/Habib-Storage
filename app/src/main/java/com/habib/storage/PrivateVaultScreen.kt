@@ -187,6 +187,8 @@ fun VaultScreen() {
     var pendingSourceDeleteUnsupportedCount by remember { mutableIntStateOf(0) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showLocalBackupSetupPrompt by remember { mutableStateOf(false) }
+    var pendingLocalBackupTreeUri by remember { mutableStateOf<Uri?>(null) }
+    var showExistingLocalBackupWarning by remember { mutableStateOf(false) }
     var previewFile by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var previewPassword by remember { mutableStateOf("") }
     var showPreviewPassword by remember { mutableStateOf(false) }
@@ -250,7 +252,9 @@ fun VaultScreen() {
             localBackupState = when (latest?.state) {
                 WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> LocalVaultBackupStatus.STATE_PENDING
                 WorkInfo.State.RUNNING -> LocalVaultBackupStatus.STATE_RUNNING
-                WorkInfo.State.SUCCEEDED -> LocalVaultBackupStatus.STATE_UP_TO_DATE
+                // WorkManager keeps historical SUCCEEDED records. Only the durable
+                // backup status written after manifest verification may claim freshness.
+                WorkInfo.State.SUCCEEDED -> LocalVaultBackupStatus(context).state()
                 WorkInfo.State.FAILED -> LocalVaultBackupStatus.STATE_ERROR
                 else -> LocalVaultBackupStatus(context).state()
             }
@@ -846,12 +850,34 @@ fun VaultScreen() {
             ?: throw IllegalStateException("Could not create the Vault recovery archive.")
     }
 
+    suspend fun configureLocalBackupFolder(treeUri: Uri) {
+        val credential = sessionPassphrase?.copyOf()
+        try {
+            require(sessionVaultKind == VaultKind.ORIGINAL) {
+                "Automatic local backup is available only for the Original Vault."
+            }
+            val recoveryCode = withContext(Dispatchers.IO) {
+                LocalVaultBackupConfiguration(context).configure(
+                    treeUri,
+                    credential ?: throw IllegalStateException("Unlock the Original Vault first.")
+                )
+            }
+            backupRecoveryCode = recoveryCode
+            LocalVaultBackupScheduler.enqueue(context)
+            localBackupState = LocalVaultBackupStatus(context).state()
+            message = "Automatic phone-local incremental backup is set up. Save this Recovery Code separately. Existing backup generations are preserved."
+        } catch (failure: Exception) {
+            error = failure.message ?: "Could not configure automatic phone-local backup."
+        } finally {
+            credential?.fill('\u0000')
+        }
+    }
+
     val recoveryBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
         if (treeUri != null) {
             scope.launch {
-                val credential = sessionPassphrase?.copyOf()
                 try {
                     require(sessionVaultKind == VaultKind.ORIGINAL) {
                         "Automatic local backup is available only for the Original Vault."
@@ -863,19 +889,17 @@ fun VaultScreen() {
                         treeUri,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     )
-                    val recoveryCode = withContext(Dispatchers.IO) {
-                        LocalVaultBackupConfiguration(context).configure(
-                            treeUri,
-                            credential ?: throw IllegalStateException("Unlock the Original Vault first.")
-                        )
+                    val hasExistingBackup = withContext(Dispatchers.IO) {
+                        LocalVaultIncrementalBackupStore(context).hasExistingBackupContent(treeUri)
                     }
-                    backupRecoveryCode = recoveryCode
-                    LocalVaultBackupScheduler.enqueue(context)
-                    localBackupState = LocalVaultBackupStatus(context).state()
-                    message = "Automatic phone-local incremental backup is set up. Save this Recovery Code separately."
+                    if (hasExistingBackup) {
+                        pendingLocalBackupTreeUri = treeUri
+                        showExistingLocalBackupWarning = true
+                    } else {
+                        configureLocalBackupFolder(treeUri)
+                    }
                 } catch (failure: Exception) {
-                    credential?.fill('\u0000')
-                    error = failure.message ?: "Could not configure automatic phone-local backup."
+                    error = failure.message ?: "Could not inspect the selected phone-local backup folder."
                 }
             }
         }
@@ -1251,6 +1275,40 @@ fun VaultScreen() {
                     pendingUris = emptyList()
                     password = ""
                     passwordConfirmation = ""
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showExistingLocalBackupWarning) {
+        AlertDialog(
+            onDismissRequest = {
+                showExistingLocalBackupWarning = false
+                pendingLocalBackupTreeUri = null
+            },
+            title = { Text("Existing Backup Found") },
+            text = {
+                Text(
+                    "This folder already contains backup data. Habib Storage will preserve all existing backup generations and will not delete them. If this is an older Vault backup and the current Vault is empty, backup will be stopped to protect the older recovery data. Restore the old Vault or choose a new folder.",
+                    color = VaultMuted,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        val selected = pendingLocalBackupTreeUri
+                        pendingLocalBackupTreeUri = null
+                        showExistingLocalBackupWarning = false
+                        if (selected != null) scope.launch { configureLocalBackupFolder(selected) }
+                    }
+                ) { Text("Continue") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showExistingLocalBackupWarning = false
+                    pendingLocalBackupTreeUri = null
                 }) { Text("Cancel") }
             }
         )
@@ -1824,14 +1882,14 @@ fun VaultScreen() {
                     )
                     Text(
                         if (factory.hasVault()) {
-                            "Unlock with your existing Vault password to see your private files."
+                            "Unlock your existing Vault, or restore an older backup if you need to recover a previous Vault."
                         } else {
                             "If you reinstalled Habib Storage or cleared its storage, restore your previous Vault before creating a new one. Choose the phone-local backup folder and enter the latest Vault password you used before reinstalling. A Recovery Code is also supported."
                         },
                         color = VaultMuted, textAlign = TextAlign.Center, fontSize = 12.sp
                     )
                     Spacer(Modifier.height(16.dp))
-                    if (!factory.hasVault()) {
+                    if (catalog == null) {
                         Button(
                             onClick = { localRecoveryFolderLauncher.launch(null) },
                             enabled = !busy,
@@ -1918,6 +1976,23 @@ fun VaultScreen() {
                             onClick = { showCreateFolderDialog = true },
                             enabled = !busy
                         ) { Text("New folder", color = Color.White) }
+                    }
+                }
+                if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = { localRecoveryFolderLauncher.launch(null) },
+                            enabled = !busy
+                        ) { Text("Restore Previous Backup", color = Color.White) }
+                        TextButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = { recoveryRestoreLauncher.launch(arrayOf("*/*")) },
+                            enabled = !busy
+                        ) { Text("Restore Recovery ZIP", color = Color.White) }
                     }
                 }
                 if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL &&
