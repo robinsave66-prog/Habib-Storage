@@ -60,7 +60,8 @@ internal fun requireSafeCloudCatalogForMutation(
  */
 class TelegramCloudCatalogRemoteStore(
     private val stagingDirectory: File,
-    private val codec: TelegramCloudCatalogCodec = TelegramCloudCatalogCodec()
+    private val codec: TelegramCloudCatalogCodec = TelegramCloudCatalogCodec(),
+    private val migrationTemporaryDirectory: File = File(stagingDirectory, "migration-temp")
 ) {
     /**
      * Reads the latest verified encrypted catalogue snapshot for one Telegram account.
@@ -254,6 +255,20 @@ class TelegramCloudCatalogRemoteStore(
             val lock = accountLocks.computeIfAbsent(accountId) { Mutex() }
             return lock.withLock {
                 ensureStagingDirectory()
+                val accountTempDirectory = File(
+                    migrationTemporaryDirectory,
+                    MessageDigest.getInstance("SHA-256")
+                        .digest(accountId.toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it) }
+                )
+                check(accountTempDirectory.mkdirs() || accountTempDirectory.isDirectory) {
+                    "Could not create private temporary storage for Cloud file migration."
+                }
+                // A force-stop can leave plaintext only in cache. Remove stale work
+                // files before resuming; the durable encrypted upload staging is separate.
+                accountTempDirectory.listFiles()?.forEach { stale ->
+                    if (stale.isFile) stale.delete()
+                }
                 var current = loadLatestSnapshot(client, channelId, password.copyOf())
                     ?: return@withLock null
                 // Persist checkpoints for remaining legacy entries before starting work.
@@ -321,9 +336,13 @@ class TelegramCloudCatalogRemoteStore(
                         "Legacy Cloud migration staging path failed validation."
                     }
                     if (!staged.isFile || staged.length() <= 0L) {
-                        createLegacyMigrationCiphertext(client, channelId, latest, staged, password.copyOf())
+                        createLegacyMigrationCiphertext(
+                            client, channelId, latest, staged, password.copyOf(), accountTempDirectory
+                        )
                     } else {
-                        verifyMigrationCiphertext(staged, latest.originalSizeBytes, password.copyOf())
+                        verifyMigrationCiphertext(
+                            staged, latest.originalSizeBytes, password.copyOf(), accountTempDirectory
+                        )
                     }
 
                     onProgress("Securing an older Cloud file…")
@@ -376,11 +395,12 @@ class TelegramCloudCatalogRemoteStore(
         channelId: Long,
         entry: TelegramCloudCatalogEntry,
         staged: File,
-        password: CharArray
+        password: CharArray,
+        temporaryDirectory: File
     ) {
-        val downloaded = File(stagingDirectory, "legacy-download-" + UUID.randomUUID() + ".tmp")
-        val plaintext = File(stagingDirectory, "legacy-plain-" + UUID.randomUUID() + ".tmp")
-        val encryptedTemp = File(stagingDirectory, "legacy-encrypted-" + UUID.randomUUID() + ".tmp")
+        val downloaded = File(temporaryDirectory, "legacy-download-" + UUID.randomUUID() + ".tmp")
+        val plaintext = File(temporaryDirectory, "legacy-plain-" + UUID.randomUUID() + ".tmp")
+        val encryptedTemp = File(temporaryDirectory, "legacy-encrypted-" + UUID.randomUUID() + ".tmp")
         val crypto = TelegramCloudFileCrypto()
         try {
             val remoteSize = client.downloadVerifiedCloudDocument(
@@ -413,7 +433,9 @@ class TelegramCloudCatalogRemoteStore(
             check(encryptedTemp.isFile && encryptedTemp.length() > 0L) {
                 "The replacement encrypted Cloud file could not be created."
             }
-            verifyMigrationCiphertext(encryptedTemp, entry.originalSizeBytes, password.copyOf())
+            verifyMigrationCiphertext(
+                encryptedTemp, entry.originalSizeBytes, password.copyOf(), temporaryDirectory
+            )
             check(encryptedTemp.renameTo(staged)) {
                 "The replacement encrypted Cloud file could not be committed to durable staging."
             }
@@ -428,9 +450,10 @@ class TelegramCloudCatalogRemoteStore(
     private fun verifyMigrationCiphertext(
         encrypted: File,
         expectedPlaintextSize: Long,
-        password: CharArray
+        password: CharArray,
+        temporaryDirectory: File
     ) {
-        val verification = File(stagingDirectory, "legacy-verify-" + UUID.randomUUID() + ".tmp")
+        val verification = File(temporaryDirectory, "legacy-verify-" + UUID.randomUUID() + ".tmp")
         try {
             FileInputStream(encrypted).use { input ->
                 FileOutputStream(verification).use { output ->

@@ -37,7 +37,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
     private val appContext = context.applicationContext
     private val accounts = SharedPreferencesCloudAccountRepository(appContext)
     private val catalogStore = TelegramCloudCatalogRemoteStore(
-        File(appContext.filesDir, "telegram_cloud_catalog_staging")
+        File(appContext.filesDir, "telegram_cloud_catalog_staging"),
+        migrationTemporaryDirectory = File(appContext.cacheDir, "telegram_cloud_migration_temp")
     )
     private val passwordManager = TelegramCloudPasswordManager(
         File(appContext.noBackupFilesDir, "telegram_cloud_password")
