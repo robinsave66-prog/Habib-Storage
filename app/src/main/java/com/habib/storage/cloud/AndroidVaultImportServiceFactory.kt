@@ -1200,7 +1200,7 @@ class AndroidVaultImportServiceFactory(
                 entry.name == FAKE_RECOVERY_FILE ||
                 entry.name == "decoy_staged.old" ||
                 entry.name.startsWith(".original-vault-rotation-") ||
-                entry.startsWith(".fake-vault-migration-")
+                entry.name.startsWith(".fake-vault-migration-")
         }
     }
 
