@@ -57,7 +57,9 @@ internal object TelegramCloudUploadNotifications {
             .setContentTitle(title).setContentText(message.take(180))
             .setOngoing(false).setAutoCancel(true)
             .setSilent(!AppUserPreferences(context).areUploadNotificationAlertsEnabled())
-            .setPriority(NotificationCompat.PRIORITY_LOW).build()
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT).also { builder ->
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) builder.setSound(Settings.System.DEFAULT_NOTIFICATION_URI)
+            }.build()
         runCatching { NotificationManagerCompat.from(context).notify(MANUAL_NOTIFICATION_ID, notification) }
     }
 
@@ -71,7 +73,7 @@ internal object TelegramCloudUploadNotifications {
         return true
     }
 
-    private fun ensureChannel(context: Context) {
+    internal fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
