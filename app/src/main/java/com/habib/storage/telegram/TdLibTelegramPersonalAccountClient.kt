@@ -589,9 +589,11 @@ class TdLibTelegramPersonalAccountClient(
 
                 val found = findTelegramHistoryMarker(
                     fetchPage = { fromMessageId ->
-                        (sendRequest(
+                        val history = sendRequest(
                             TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
-                        ) as? TdApi.Messages)?.messages?.toList().orEmpty()
+                        ) as? TdApi.Messages
+                            ?: error("Telegram did not return Cloud channel history during discovery.")
+                        history.messages.toList()
                     },
                     messageId = { it.id },
                     isMarker = { message ->
@@ -701,7 +703,10 @@ class TdLibTelegramPersonalAccountClient(
         failOnInaccessible: Boolean = false
     ): Boolean {
         return try {
-            val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: return false
+            val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat
+                ?: if (failOnInaccessible) {
+                    error("Telegram did not return a chat while verifying Cloud channel privacy.")
+                } else return false
             val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: return false
             if (!channelType.isChannel) return false
             val supergroup = sendRequest(TdApi.GetSupergroup(channelType.supergroupId)) as? TdApi.Supergroup
