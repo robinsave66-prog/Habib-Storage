@@ -209,26 +209,28 @@ class TelegramCloudFileUploadService(context: Context) {
                         storedVerifier.fill(0)
                     }
 
-                    // Refuse to upload if existing Cloud files cannot be indexed safely.
-                    // This check runs before any new encrypted document is sent to Telegram.
+                    // A damaged historical snapshot is not a reason to block uploads when
+                    // at least one independently verified snapshot can reconstruct the list.
+                    // Keep the damaged remote copy and explain the limitation to the user.
                     val catalogueStatus = catalogStore.loadSnapshotWithStatus(
                         client = client,
                         channelId = channelId,
                         accountId = account.id,
                         password = password.copyOf()
                     )
-                    check(catalogueStatus.warning == null) {
-                        catalogueStatus.warning
-                            ?: "The Telegram Cloud file list could not be read safely. No upload was started."
+                    val existingSnapshot = requireSafeCloudCatalogForMutation(catalogueStatus)
+                    val catalogueWarning = catalogueStatus.warning
+                    catalogueWarning?.let { warning ->
+                        reportProgress(
+                            "Cloud list warning for ${account.displayName}: $warning " +
+                                "Upload is continuing using verified entries; damaged history is preserved."
+                        )
                     }
 
                     // The remote Telegram document name is random and independent of both
                     // the password and file contents. The content fingerprint is stored only
                     // inside the password-encrypted catalogue for duplicate detection.
                     val opaqueName = newTelegramCloudOpaqueFileName()
-                    val existingSnapshot = catalogStore.loadSnapshot(
-                        client, channelId, account.id, password.copyOf()
-                    )
                     val legacyName = legacyCloudFingerprintFileName(sourceSha256, password)
                     if (existingSnapshot?.entries?.any {
                             it.contentFingerprint == sourceSha256 ||
@@ -238,7 +240,8 @@ class TelegramCloudFileUploadService(context: Context) {
                             accountId = account.id,
                             accountName = account.displayName,
                             success = true,
-                            message = "This file is already present in this Telegram account. No duplicate was uploaded."
+                            message = "This file is already present in this Telegram account. No duplicate was uploaded." +
+                                (catalogueWarning?.let { " Cloud list warning: $it" } ?: "")
                         )
                     }
 
@@ -378,7 +381,8 @@ class TelegramCloudFileUploadService(context: Context) {
                         accountId = account.id,
                         accountName = account.displayName,
                         success = true,
-                        message = "Encrypted copy uploaded and verified. The original phone file was not changed."
+                        message = "Encrypted copy uploaded and verified. The original phone file was not changed." +
+                            (catalogueWarning?.let { " Cloud list warning: $it" } ?: "")
                     )
                 } catch (cancelled: CancellationException) {
                     queuedJob?.let { job ->
