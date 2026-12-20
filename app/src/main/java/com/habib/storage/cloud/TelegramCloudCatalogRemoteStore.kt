@@ -262,6 +262,8 @@ class TelegramCloudCatalogRemoteStore(
                 for (journalFile in journals) {
                     val journal = runCatching { JSONObject(journalFile.readText(Charsets.UTF_8)) }.getOrNull()
                         ?: continue
+                    if (journal.optString("accountId") != accountId ||
+                        journal.optLong("channelId") != channelId) continue
                     val entryId = journal.optString("entryId")
                     val oldName = journal.optString("oldOpaqueFileName")
                     val newName = journal.optString("newOpaqueFileName")
@@ -333,6 +335,8 @@ class TelegramCloudCatalogRemoteStore(
                     val staged = File(stagingDirectory, newName)
                     val journal = JSONObject().apply {
                         put("version", 1)
+                        put("accountId", accountId)
+                        put("channelId", channelId)
                         put("entryId", entry.entryId)
                         put("oldOpaqueFileName", entry.opaqueFileName)
                         put("oldMessageId", entry.messageId)
