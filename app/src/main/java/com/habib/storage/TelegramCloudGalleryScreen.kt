@@ -112,6 +112,9 @@ internal fun TelegramCloudGalleryScreen(
     var busy by remember { mutableStateOf(false) }
     var unlockJob by remember { mutableStateOf<Job?>(null) }
     var unlockCancelRequested by remember { mutableStateOf(false) }
+    var refreshJob by remember { mutableStateOf<Job?>(null) }
+    var refreshCancelRequested by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
     var unlockProgress by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf("") }
@@ -122,6 +125,8 @@ internal fun TelegramCloudGalleryScreen(
     var previewEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
     var previewPassword by remember { mutableStateOf("") }
     var previewBusy by remember { mutableStateOf(false) }
+    var previewJob by remember { mutableStateOf<Job?>(null) }
+    var previewCancelRequested by remember { mutableStateOf(false) }
     var previewDownloadPercent by remember { mutableStateOf<Int?>(null) }
     var previewOperationLabel by remember { mutableStateOf("Downloading encrypted file") }
     var previewSuccess by remember { mutableStateOf<String?>(null) }
@@ -138,12 +143,15 @@ internal fun TelegramCloudGalleryScreen(
     var deleteEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
     var deletePassword by remember { mutableStateOf("") }
     var deleteBusy by remember { mutableStateOf(false) }
+    var deleteJob by remember { mutableStateOf<Job?>(null) }
+    var deleteCancelRequested by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedEntryIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var batchDeleteDialog by remember { mutableStateOf(false) }
     var batchDeletePassword by remember { mutableStateOf("") }
     var batchDeleteBusy by remember { mutableStateOf(false) }
+    var batchDeleteCancelRequested by remember { mutableStateOf(false) }
     // Consume Back while any Cloud Gallery operation is active so the parent
     // Vault screen cannot be dismissed underneath an in-flight operation.
     val cloudGalleryBusy = busy || previewBusy || renameBusy || deleteBusy || batchDeleteBusy
@@ -163,28 +171,39 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     val startPreview: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
-        previewBusy = true
-        previewDownloadPercent = null
-        previewOperationLabel = "Downloading for preview"
-        previewSuccess = null
-        previewError = null
-        scope.launch {
-            try {
-                previewFile = previewService.downloadForPreview(selectedAccountId, entry, secret) { downloaded, total ->
-                    withContext(Dispatchers.Main.immediate) {
-                        previewDownloadPercent = if (total > 0L) {
-                            ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
-                        } else null
+        val unsupportedReason = telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType)
+        if (unsupportedReason != null) {
+            previewError = unsupportedReason
+            secret.fill('\u0000')
+        } else {
+            previewBusy = true
+            previewCancelRequested = false
+            previewDownloadPercent = null
+            previewOperationLabel = "Downloading for preview"
+            previewSuccess = null
+            previewError = null
+            previewJob = scope.launch {
+                try {
+                    previewFile = withTimeout(180_000L) {
+                        previewService.downloadForPreview(selectedAccountId, entry, secret) { downloaded, total ->
+                            withContext(Dispatchers.Main.immediate) {
+                                previewDownloadPercent = if (total > 0L) ((downloaded.coerceIn(0L, total) * 100L) / total).toInt() else null
+                            }
+                        }
                     }
+                    previewEntry = null
+                } catch (timeout: TimeoutCancellationException) {
+                    previewError = "Cloud file preview timed out while downloading or decrypting. Check your connection and try again."
+                } catch (cancelled: CancellationException) {
+                    if (previewCancelRequested) previewError = "Cloud file preview was cancelled. Temporary preview files were cleaned up." else throw cancelled
+                } catch (failure: Exception) {
+                    previewError = failure.message ?: "Could not securely preview this Cloud file."
+                } finally {
+                    secret.fill('\u0000')
+                    previewBusy = false
+                    previewJob = null
+                    previewCancelRequested = false
                 }
-                previewEntry = null
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                previewError = failure.message ?: "Could not securely preview this Cloud file."
-            } finally {
-                secret.fill('\u0000')
-                previewBusy = false
             }
         }
     }
@@ -861,12 +880,20 @@ internal fun TelegramCloudGalleryScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             Text(
-                                previewDownloadPercent?.let { "$previewOperationLabel: $it%" }
-                                    ?: "Preparing secure download…",
+                                previewDownloadPercent?.let { "$previewOperationLabel: $it%" } ?: "Preparing secure download…",
                                 fontSize = 12.sp,
-                                color = CloudGalleryMuted
+                                color = CloudGalleryMuted,
+                                modifier = Modifier.weight(1f)
                             )
+                            TextButton(onClick = {
+                                previewCancelRequested = true
+                                previewError = "Cancelling Cloud file operation…"
+                                previewJob?.cancel()
+                            }) { Text("Cancel") }
                         }
+                    }
+                    telegramCloudPreviewUnsupportedReason(selected.displayName, selected.mimeType)?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                     }
                     previewSuccess?.let { Text(it, color = Color(0xFF16834A), fontSize = 12.sp) }
                     previewError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
@@ -907,7 +934,7 @@ internal fun TelegramCloudGalleryScreen(
                     previewEntry = null
                     previewPassword = ""
                     previewError = null
-                }) { Text("Cancel") }
+                }) { Text("Close") }
             }
         )
     }
