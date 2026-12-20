@@ -31,6 +31,15 @@ import java.util.zip.ZipOutputStream
  * Incomplete generations are ignored by recovery because the manifest is the
  * commit record. The source Vault is never modified or pruned by this class.
  */
+internal object LocalVaultBackupIntegrityPolicy {
+    fun canAppendGeneration(
+        manifestCount: Int,
+        invalidManifestCount: Int,
+        existingDataFileCount: Int
+    ): Boolean = invalidManifestCount == 0 &&
+        (manifestCount > 0 || existingDataFileCount == 0)
+}
+
 internal object LocalVaultBackupCleanupPolicy {
     fun canPrune(readableManifestCount: Int, unreadableManifestCount: Int): Boolean =
         readableManifestCount > 0 && unreadableManifestCount == 0
@@ -392,7 +401,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         existingDataFileCount: Int
     ): BackupManifest? {
         if (manifests.isEmpty()) {
-            if (existingDataFileCount > 0) {
+            if (!LocalVaultBackupIntegrityPolicy.canAppendGeneration(0, 0, existingDataFileCount)) {
                 throw IOException(
                     "This folder contains old or incomplete Vault backup files but no valid manifest. " +
                         "A new backup was stopped to protect those files. Restore from a verified backup or choose a new folder."
@@ -423,6 +432,9 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 } ?: throw IOException("Could not read the existing local backup manifest.")
                 try { decodeManifest(bytes) } finally { bytes.fill(0) }
             } catch (failure: Exception) {
+                check(!LocalVaultBackupIntegrityPolicy.canAppendGeneration(manifests.size, 1, existingDataFileCount)) {
+                    "Unexpected local backup validation state."
+                }
                 throw IOException(
                     "Existing Vault backup manifest '${document.name}' is damaged or unreadable. " +
                         "A new backup was stopped so the previous backup cannot be hidden or overwritten. " +
