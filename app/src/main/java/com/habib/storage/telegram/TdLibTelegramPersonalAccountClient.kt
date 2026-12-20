@@ -7,9 +7,13 @@ import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.ConcurrentHashMap
@@ -1244,7 +1248,8 @@ class TdLibTelegramPersonalAccountClient(
         expectedRemoteFileId: String,
         expectedEncryptedSizeBytes: Long,
         destination: File,
-        onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+        onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        cancelRemoteDownloadOnCancellation: Boolean = false
     ): Long {
         require(expectedOpaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$")))
         require(expectedRemoteFileId.isNotBlank() && expectedEncryptedSizeBytes > 0L)
@@ -1260,7 +1265,7 @@ class TdLibTelegramPersonalAccountClient(
             document.document.size == expectedEncryptedSizeBytes) {
             "Telegram Cloud file reference or size changed after the gallery was loaded."
         }
-        return downloadEncryptedDocument(channelId, messageId, destination, onProgress).also { downloaded ->
+        return downloadEncryptedDocument(channelId, messageId, destination, onProgress, cancelRemoteDownloadOnCancellation).also { downloaded ->
             check(downloaded == expectedEncryptedSizeBytes) {
                 "Downloaded Telegram Cloud file size does not match its authenticated catalogue entry."
             }
@@ -1272,7 +1277,8 @@ class TdLibTelegramPersonalAccountClient(
         channelId: Long,
         messageId: Long,
         destination: File,
-        onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+        onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        cancelRemoteDownloadOnCancellation: Boolean = false
     ): Long {
         require(channelId != 0L && messageId != 0L)
         require(destination.parentFile?.isDirectory == true)
@@ -1320,11 +1326,24 @@ class TdLibTelegramPersonalAccountClient(
                 return destination.length()
             } catch (timeout: TimeoutCancellationException) {
                 destination.delete()
+                // Distinguish this method's per-attempt timeout (which may retry)
+                // from cancellation by the caller's larger preview timeout.
+                if (cancelRemoteDownloadOnCancellation && !currentCoroutineContext().isActive) {
+                    withContext(NonCancellable) {
+                        runCatching { sendRequest(TdApi.CancelDownloadFile(remoteFile.id, false)) }
+                    }
+                    throw timeout
+                }
                 lastFailure = timeout
                 if (attempt == TelegramDownloadRetryPolicy.MAX_ATTEMPTS) throw timeout
                 delay(TelegramDownloadRetryPolicy.delayMillis(attempt))
             } catch (cancelled: CancellationException) {
                 destination.delete()
+                if (cancelRemoteDownloadOnCancellation) {
+                    withContext(NonCancellable) {
+                        runCatching { sendRequest(TdApi.CancelDownloadFile(remoteFile.id, false)) }
+                    }
+                }
                 throw cancelled
             } catch (failure: Exception) {
                 destination.delete()

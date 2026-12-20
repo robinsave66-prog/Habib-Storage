@@ -79,7 +79,12 @@ class TelegramCloudFilePreviewService(context: Context) {
                 client.verifyPrivateCloudPasswordVerifierCandidate(candidate)
                 val marker = File(stagingDirectory, "verifier-" + UUID.randomUUID() + ".tmp")
                 try {
-                    val size = client.downloadEncryptedDocument(candidate.chatId, candidate.verifierMessageId, marker)
+                    val size = client.downloadEncryptedDocument(
+                        candidate.chatId,
+                        candidate.verifierMessageId,
+                        marker,
+                        cancelRemoteDownloadOnCancellation = true
+                    )
                     check(size == candidate.encryptedVerifierSizeBytes &&
                         marker.length() == candidate.encryptedVerifierSizeBytes &&
                         size in 1L..(128L * 1024L)) {
@@ -120,7 +125,8 @@ class TelegramCloudFilePreviewService(context: Context) {
                 expectedRemoteFileId = authenticatedEntry.remoteFileId,
                 expectedEncryptedSizeBytes = authenticatedEntry.encryptedSizeBytes,
                 destination = encryptedFile!!,
-                onProgress = onProgress
+                onProgress = onProgress,
+                cancelRemoteDownloadOnCancellation = true
             )
             check(downloaded == authenticatedEntry.encryptedSizeBytes &&
                 encryptedFile!!.length() == authenticatedEntry.encryptedSizeBytes) {

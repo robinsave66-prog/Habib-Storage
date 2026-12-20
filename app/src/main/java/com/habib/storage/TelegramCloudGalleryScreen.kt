@@ -77,6 +77,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.text.DateFormat
 import java.util.Date
 
@@ -84,6 +85,23 @@ private val CloudGalleryBlue = Color(0xFF0866E8)
 private val CloudGalleryInk = Color(0xFF17243A)
 private val CloudGalleryMuted = Color(0xFF5B6B82)
 private val CloudGalleryMutedIcon = Color(0xFF718096)
+
+/** Returns a user-facing reason when a Cloud file cannot be rendered in the in-app viewer. */
+internal fun telegramCloudPreviewUnsupportedReason(displayName: String, mimeType: String?): String? {
+    val extension = displayName.substringAfterLast('.', "").lowercase()
+    val mime = mimeType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+    val supportedExtensions = setOf(
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif",
+        "mp4", "m4v", "3gp", "webm", "mkv", "mov",
+        "mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr",
+        "pdf"
+    )
+    val supportedMime = mime == "application/pdf" ||
+        mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/")
+    if (supportedMime || extension in supportedExtensions) return null
+    val type = mime.takeIf { it.isNotBlank() } ?: extension.takeIf { it.isNotBlank() }?.let { ".$it" } ?: "unknown"
+    return "This file type ($type) cannot be previewed inside Habib Storage. It was not downloaded. Use Save to Phone to open it with another app."
+}
 
 @Composable
 internal fun TelegramCloudGalleryScreen(
@@ -112,6 +130,9 @@ internal fun TelegramCloudGalleryScreen(
     var busy by remember { mutableStateOf(false) }
     var unlockJob by remember { mutableStateOf<Job?>(null) }
     var unlockCancelRequested by remember { mutableStateOf(false) }
+    var refreshJob by remember { mutableStateOf<Job?>(null) }
+    var refreshCancelRequested by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
     var unlockProgress by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf("") }
@@ -122,12 +143,15 @@ internal fun TelegramCloudGalleryScreen(
     var previewEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
     var previewPassword by remember { mutableStateOf("") }
     var previewBusy by remember { mutableStateOf(false) }
+    var previewJob by remember { mutableStateOf<Job?>(null) }
+    var previewCancelRequested by remember { mutableStateOf(false) }
     var previewDownloadPercent by remember { mutableStateOf<Int?>(null) }
     var previewOperationLabel by remember { mutableStateOf("Downloading encrypted file") }
     var previewSuccess by remember { mutableStateOf<String?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
     var previewDisplayName by remember { mutableStateOf("") }
+    var previewDisplayMimeType by remember { mutableStateOf<String?>(null) }
     // Kept only in memory for this unlocked Cloud Gallery composition; never persisted.
     var previewSessionPassword by remember { mutableStateOf<CharArray?>(null) }
     var renameEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
@@ -138,12 +162,15 @@ internal fun TelegramCloudGalleryScreen(
     var deleteEntry by remember { mutableStateOf<TelegramCloudCatalogEntry?>(null) }
     var deletePassword by remember { mutableStateOf("") }
     var deleteBusy by remember { mutableStateOf(false) }
+    var deleteJob by remember { mutableStateOf<Job?>(null) }
+    var deleteCancelRequested by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedEntryIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var batchDeleteDialog by remember { mutableStateOf(false) }
     var batchDeletePassword by remember { mutableStateOf("") }
     var batchDeleteBusy by remember { mutableStateOf(false) }
+    val batchDeleteCancelSignal = remember { AtomicBoolean(false) }
     // Consume Back while any Cloud Gallery operation is active so the parent
     // Vault screen cannot be dismissed underneath an in-flight operation.
     val cloudGalleryBusy = busy || previewBusy || renameBusy || deleteBusy || batchDeleteBusy
@@ -163,53 +190,69 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     val startPreview: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
-        previewBusy = true
-        previewDownloadPercent = null
-        previewOperationLabel = "Downloading for preview"
-        previewSuccess = null
-        previewError = null
-        scope.launch {
-            try {
-                previewFile = previewService.downloadForPreview(selectedAccountId, entry, secret) { downloaded, total ->
-                    withContext(Dispatchers.Main.immediate) {
-                        previewDownloadPercent = if (total > 0L) {
-                            ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
-                        } else null
+        previewDisplayName = entry.displayName
+        previewDisplayMimeType = entry.mimeType
+        val unsupportedReason = telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType)
+        if (unsupportedReason != null) {
+            previewError = null
+            secret.fill('\u0000')
+        } else {
+            previewBusy = true
+            previewCancelRequested = false
+            previewDownloadPercent = null
+            previewOperationLabel = "Downloading for preview"
+            previewSuccess = null
+            previewError = null
+            previewJob = scope.launch {
+                try {
+                    previewFile = withTimeout(180_000L) {
+                        previewService.downloadForPreview(selectedAccountId, entry, secret) { downloaded, total ->
+                            withContext(Dispatchers.Main.immediate) {
+                                previewDownloadPercent = if (total > 0L) ((downloaded.coerceIn(0L, total) * 100L) / total).toInt() else null
+                            }
+                        }
                     }
+                    previewEntry = null
+                } catch (timeout: TimeoutCancellationException) {
+                    previewError = "Cloud file preview timed out while downloading or decrypting. Check your connection and try again."
+                } catch (cancelled: CancellationException) {
+                    if (previewCancelRequested) previewError = "Cloud file preview was cancelled. Temporary preview files were cleaned up." else throw cancelled
+                } catch (failure: Exception) {
+                    previewError = failure.message ?: "Could not securely preview this Cloud file."
+                } finally {
+                    secret.fill('\u0000')
+                    previewBusy = false
+                    previewJob = null
+                    previewCancelRequested = false
                 }
-                previewEntry = null
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                previewError = failure.message ?: "Could not securely preview this Cloud file."
-            } finally {
-                secret.fill('\u0000')
-                previewBusy = false
             }
         }
     }
 
     val startSaveToPhone: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
         previewBusy = true
+        previewCancelRequested = false
         previewDownloadPercent = null
         previewOperationLabel = "Saving to phone"
         previewSuccess = null
         previewError = null
-        scope.launch {
+        previewJob = scope.launch {
             var plaintextFile: File? = null
             try {
                 val location = downloadLocationRepository.getLocation()
                     ?: error("Choose a Download Folder in Settings > Cloud Download Location before saving files.")
-                plaintextFile = previewService.downloadForPreview(
-                    accountId = selectedAccountId,
-                    entry = entry,
-                    password = secret,
-                    allowLargeFiles = true
-                ) { downloaded, total ->
+                plaintextFile = withTimeout(180_000L) {
+                    previewService.downloadForPreview(
+                        accountId = selectedAccountId,
+                        entry = entry,
+                        password = secret,
+                        allowLargeFiles = true
+                    ) { downloaded, total ->
                     withContext(Dispatchers.Main.immediate) {
                         previewDownloadPercent = if (total > 0L) {
                             ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
                         } else null
+                    }
                     }
                 }
                 withContext(Dispatchers.IO) {
@@ -223,14 +266,18 @@ internal fun TelegramCloudGalleryScreen(
                 }
                 previewDownloadPercent = 100
                 previewSuccess = "Saved ${entry.displayName} to ${location.displayName}. The encrypted Telegram Cloud original was not changed."
+            } catch (timeout: TimeoutCancellationException) {
+                previewError = "Saving this Cloud file timed out during download. Check your connection and try again."
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                if (previewCancelRequested) previewError = "Saving this Cloud file was cancelled. Temporary files were cleaned up." else throw cancelled
             } catch (failure: Exception) {
                 previewError = failure.message ?: "Could not securely save this Cloud file to your phone."
             } finally {
                 plaintextFile?.delete()
                 secret.fill('\u0000')
                 previewBusy = false
+                previewJob = null
+                previewCancelRequested = false
             }
         }
     }
@@ -543,23 +590,29 @@ internal fun TelegramCloudGalleryScreen(
                                 busy = true
                                 unlockProgress = "Refreshing Telegram Cloud catalogue…"
                                 error = null
-                                scope.launch {
+                                isRefreshing = true
+                                refreshCancelRequested = false
+                                refreshJob = scope.launch {
                                     try {
-                                        val refreshedCatalog = accessService.loadAccountSnapshot(
-                                            refreshAccountId,
-                                            secret,
-                                            onProgress = { stage -> unlockProgress = stage }
-                                        )
+                                        val refreshedCatalog = withTimeout(90_000L) {
+                                            accessService.loadAccountSnapshot(
+                                                refreshAccountId,
+                                                secret,
+                                                onProgress = { stage -> unlockProgress = stage }
+                                            )
+                                        }
                                         if (selectedAccountId == refreshAccountId) {
                                             catalog = refreshedCatalog
                                             selectedEntryIds = emptySet()
                                         }
                                     } catch (timeout: TimeoutCancellationException) {
                                         if (selectedAccountId == refreshAccountId) {
-                                            error = "Cloud Gallery refresh timed out while waiting for Telegram. Your unlocked gallery remains available; check your connection and retry."
+                                            error = "Cloud Gallery refresh timed out after 90 seconds while waiting for Telegram or reading the catalogue. Your previous gallery remains available."
                                         }
                                     } catch (cancelled: CancellationException) {
-                                        throw cancelled
+                                        if (refreshCancelRequested && selectedAccountId == refreshAccountId) {
+                                            error = "Cloud Gallery refresh was cancelled. Your previous gallery remains available."
+                                        } else throw cancelled
                                     } catch (failure: OutOfMemoryError) {
                                         CloudGalleryCrashLog.record(context, "Cloud Gallery refresh ran out of memory", failure)
                                         if (selectedAccountId == refreshAccountId) {
@@ -573,6 +626,9 @@ internal fun TelegramCloudGalleryScreen(
                                         secret.fill('\u0000')
                                         unlockProgress = null
                                         busy = false
+                                        isRefreshing = false
+                                        refreshJob = null
+                                        refreshCancelRequested = false
                                     }
                                 }
                             }
@@ -580,6 +636,13 @@ internal fun TelegramCloudGalleryScreen(
                     ) {
                         if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         else Icon(Icons.Default.Refresh, contentDescription = "Refresh catalogue")
+                    }
+                    if (isRefreshing) {
+                        TextButton(onClick = {
+                            refreshCancelRequested = true
+                            error = "Cancelling Cloud Gallery refresh…"
+                            refreshJob?.cancel()
+                        }) { Text("Cancel refresh") }
                     }
                 }
                 Row(
@@ -772,14 +835,24 @@ internal fun TelegramCloudGalleryScreen(
                             batchDeleteError = "No selected Cloud files remain. Refresh the gallery."
                         } else {
                             batchDeleteBusy = true
+                            batchDeleteCancelSignal.set(false)
                             val secret = sessionSecret?.copyOf() ?: batchDeletePassword.toCharArray()
                             batchDeletePassword = ""
                             scope.launch {
                                 try {
-                                    val result = accessService.deleteAccountFiles(activeCatalog, targets, secret)
+                                    val result = withTimeout(180_000L) {
+                                        accessService.deleteAccountFiles(
+                                            activeCatalog,
+                                            targets,
+                                            secret,
+                                            shouldContinue = { !batchDeleteCancelSignal.get() }
+                                        )
+                                    }
                                     catalog = result.catalog
                                     selectedEntryIds = selectedEntryIds - result.deletedEntryIds
-                                    if (result.failures.isEmpty()) {
+                                    if (result.wasCancelled) {
+                                        batchDeleteError = "Delete cancelled after the current file finished. Deleted ${result.deletedEntryIds.size} of ${targets.size}; remaining files were not started."
+                                    } else if (result.failures.isEmpty()) {
                                         batchDeleteDialog = false
                                         batchDeleteError = null
                                         selectionMode = false
@@ -787,13 +860,15 @@ internal fun TelegramCloudGalleryScreen(
                                     } else {
                                         batchDeleteError = "Deleted ${result.deletedEntryIds.size} of ${targets.size}. Remaining items were not confirmed deleted. Retry after checking the connection. " + result.failures.joinToString("; ")
                                     }
+                                } catch (timeout: TimeoutCancellationException) {
+                                    batchDeleteError = "Batch delete timed out after 180 seconds. The current file may already have been deleted; refresh the gallery before retrying."
                                 } catch (cancelled: CancellationException) {
-                                    // Preserve structured coroutine cancellation; do not turn it into a UI error.
                                     throw cancelled
                                 } catch (failure: Exception) {
                                     batchDeleteError = failure.message ?: "Could not delete the selected Cloud files."
                                 } finally {
                                     batchDeleteBusy = false
+                                    batchDeleteCancelSignal.set(false)
                                 }
                             }
                         }
@@ -804,11 +879,18 @@ internal fun TelegramCloudGalleryScreen(
                 }
             },
             dismissButton = {
-                TextButton(enabled = !batchDeleteBusy, onClick = {
-                    batchDeleteDialog = false
-                    batchDeletePassword = ""
-                    batchDeleteError = null
-                }) { Text("Cancel") }
+                if (batchDeleteBusy) {
+                    TextButton(onClick = {
+                        batchDeleteCancelSignal.set(true)
+                        batchDeleteError = "Cancellation requested. The current file will finish safely; remaining files will not start."
+                    }) { Text("Stop after current file") }
+                } else {
+                    TextButton(onClick = {
+                        batchDeleteDialog = false
+                        batchDeletePassword = ""
+                        batchDeleteError = null
+                    }) { Text("Cancel") }
+                }
             }
         )
     }
@@ -838,12 +920,20 @@ internal fun TelegramCloudGalleryScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             Text(
-                                previewDownloadPercent?.let { "$previewOperationLabel: $it%" }
-                                    ?: "Preparing secure download…",
+                                previewDownloadPercent?.let { "$previewOperationLabel: $it%" } ?: "Preparing secure download…",
                                 fontSize = 12.sp,
-                                color = CloudGalleryMuted
+                                color = CloudGalleryMuted,
+                                modifier = Modifier.weight(1f)
                             )
+                            TextButton(onClick = {
+                                previewCancelRequested = true
+                                previewError = "Cancelling Cloud file operation…"
+                                previewJob?.cancel()
+                            }) { Text("Cancel") }
                         }
+                    }
+                    telegramCloudPreviewUnsupportedReason(selected.displayName, selected.mimeType)?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                     }
                     previewSuccess?.let { Text(it, color = Color(0xFF16834A), fontSize = 12.sp) }
                     previewError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
@@ -884,7 +974,7 @@ internal fun TelegramCloudGalleryScreen(
                     previewEntry = null
                     previewPassword = ""
                     previewError = null
-                }) { Text("Cancel") }
+                }) { Text("Close") }
             }
         )
     }
@@ -1007,21 +1097,30 @@ internal fun TelegramCloudGalleryScreen(
                         deleteBusy = true
                         val secret = sessionSecret?.copyOf() ?: deletePassword.toCharArray()
                         deletePassword = ""
-                        scope.launch {
+                        deleteCancelRequested = false
+                        deleteJob = scope.launch {
                             try {
-                                catalog = accessService.deleteAccountFile(
-                                    accountId = selectedAccountId,
-                                    expectedEntry = selected,
-                                    password = secret
-                                )
+                                catalog = withTimeout(120_000L) {
+                                    accessService.deleteAccountFile(
+                                        accountId = selectedAccountId,
+                                        expectedEntry = selected,
+                                        password = secret
+                                    )
+                                }
                                 deleteEntry = null
                                 deleteError = null
+                            } catch (timeout: TimeoutCancellationException) {
+                                deleteError = "Cloud file deletion timed out after 120 seconds. Telegram may already have processed the delete; refresh the gallery before retrying."
                             } catch (cancelled: CancellationException) {
-                                throw cancelled
+                                if (deleteCancelRequested) {
+                                    deleteError = "Delete was cancelled while waiting for Telegram. The remote result may be uncertain; refresh the gallery before retrying."
+                                } else throw cancelled
                             } catch (failure: Exception) {
                                 deleteError = failure.message ?: "Could not delete this Telegram Cloud file."
                             } finally {
                                 deleteBusy = false
+                                deleteJob = null
+                                deleteCancelRequested = false
                             }
                         }
                     }
@@ -1031,11 +1130,18 @@ internal fun TelegramCloudGalleryScreen(
                 }
             },
             dismissButton = {
-                TextButton(enabled = !deleteBusy, onClick = {
-                    deleteEntry = null
-                    deletePassword = ""
-                    deleteError = null
-                }) { Text("Cancel") }
+                if (deleteBusy) {
+                    TextButton(onClick = {
+                        deleteCancelRequested = true
+                        deleteJob?.cancel()
+                    }) { Text("Cancel operation") }
+                } else {
+                    TextButton(onClick = {
+                        deleteEntry = null
+                        deletePassword = ""
+                        deleteError = null
+                    }) { Text("Cancel") }
+                }
             }
         )
     }
@@ -1044,6 +1150,7 @@ internal fun TelegramCloudGalleryScreen(
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.FileSource(file),
             displayName = previewDisplayName,
+            sourceMimeType = previewDisplayMimeType,
             onDismiss = {
                 file.delete()
                 previewFile = null
