@@ -32,6 +32,7 @@ internal class OriginalVaultPasswordManager(private val root: File) {
             require(!current.contentEquals(next)) { "New Vault password must be different." }
             recoverInterrupted()
             check(catalogFile.isFile) { "Original Vault was not found." }
+            rejectFakeVaultPasswordCollision(next)
             val oldCatalog = EncryptedVaultCatalogStore(catalogFile, crypto).load(current.copyOf())
             check(oldCatalog.uploadsAllowed) { "Original Vault security policy is invalid." }
             check(oldCatalog.recycleBin.none { entry ->
@@ -81,6 +82,26 @@ internal class OriginalVaultPasswordManager(private val root: File) {
             tx?.let(::deleteTree)
             current.fill('\u0000')
             next.fill('\u0000')
+        }
+    }
+
+    /** Prevent a rotated Original credential from making the Fake Vault namespace unreachable. */
+    private fun rejectFakeVaultPasswordCollision(next: CharArray) {
+        val fakeCatalog = File(root, FAKE_CATALOG)
+        if (!fakeCatalog.isFile) return
+        try {
+            EncryptedVaultCatalogStore(fakeCatalog, crypto, uploadsAllowedIfNew = false)
+                .load(next.copyOf())
+            throw IllegalArgumentException(
+                "The new Vault password matches your Fake Vault password. Choose a different password so both Vaults remain separately accessible."
+            )
+        } catch (collision: IllegalArgumentException) {
+            if (collision.message.orEmpty().contains("matches your Fake Vault password")) throw collision
+            throw IllegalStateException("Fake Vault credentials could not be safely checked. No password change was made.", collision)
+        } catch (_: SecurityException) {
+            // Authentication failed: the proposed password does not unlock Fake Vault.
+        } catch (failure: Exception) {
+            throw IllegalStateException("Fake Vault credentials could not be safely checked. No password change was made.", failure)
         }
     }
 
@@ -247,6 +268,7 @@ internal class OriginalVaultPasswordManager(private val root: File) {
 
     companion object {
         private const val CATALOG = "catalog.enc"
+        private const val FAKE_CATALOG = "decoy_catalog.enc"
         private const val STAGED = "staged"
         private const val FAKE_RECOVERY = "decoy_recovery.enc"
         private const val SUFFIX = ".vault"
