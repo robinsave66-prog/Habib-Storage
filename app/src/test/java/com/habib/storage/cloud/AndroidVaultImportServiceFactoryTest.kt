@@ -414,7 +414,7 @@ class AndroidVaultImportServiceFactoryTest {
     fun galleryHideProofSurvivesVaultRenameAndIsClearedWhenEntryIsRemoved() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val factory = AndroidVaultImportServiceFactory(context)
-        val sourceUri = Uri.parse("content://media/external/images/media/${Date().time}")
+        val sourceUri = Uri.parse("content://media/external/images/media/${System.nanoTime()}")
 
         factory.enqueueLockedImport(
             source = ByteArrayInputStream("gallery source fixture".toByteArray()),
@@ -424,7 +424,7 @@ class AndroidVaultImportServiceFactoryTest {
             sourceUri = sourceUri
         )
         val importedCatalog = factory.openCatalog("correct horse battery".toCharArray())
-        val imported = importedCatalog.files.single()
+        val imported = importedCatalog.files.single { it.encryptedName == "gallery-source.jpg" }
         assertTrue(factory.isGallerySourceVerified(sourceUri))
 
         val renamed = factory.updateCatalog("correct horse battery".toCharArray(), VaultKind.ORIGINAL) { latest ->
@@ -432,7 +432,7 @@ class AndroidVaultImportServiceFactoryTest {
                 if (file.fileId == imported.fileId) file.copy(encryptedName = "renamed-gallery-source.jpg") else file
             })
         }
-        assertEquals("renamed-gallery-source.jpg", renamed.files.single().encryptedName)
+        assertEquals("renamed-gallery-source.jpg", renamed.files.single { it.fileId == imported.fileId }.encryptedName)
         assertTrue("Rename must retain proof for the same encrypted Vault object.", factory.isGallerySourceVerified(sourceUri))
 
         factory.updateCatalog("correct horse battery".toCharArray(), VaultKind.ORIGINAL) { latest ->
