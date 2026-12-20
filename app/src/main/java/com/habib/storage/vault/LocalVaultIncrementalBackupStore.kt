@@ -113,16 +113,20 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             val tree = DocumentFile.fromTreeUri(context, treeUri)
                 ?: throw IOException("The selected phone folder is no longer available.")
             val backupFolder = resolveBackupFolder(tree, create = true)
+            // Validate every existing commit record before writing anything. Falling back to
+            // an older manifest is useful for Restore, but must never authorize a new backup
+            // to hide a damaged newer generation.
+            val manifestDocuments = backupFolder.listFiles().filter {
+                it.isFile && it.name?.startsWith("manifest-") == true && it.name?.endsWith(".bin") == true
+            }.sortedByDescending { it.name.orEmpty() }
+            val existingDataFiles = backupFolder.listFiles().count { it.isFile } +
+                (backupFolder.findFile("objects")?.takeIf { it.isDirectory }?.listFiles()?.count { it.isFile } ?: 0)
+            val latest = validateExistingBackupSet(backupFolder, manifestDocuments, existingDataFiles)
             val objectFolder = backupFolder.findFile("objects")?.takeIf { it.isDirectory }
                 ?: backupFolder.createDirectory("objects")
                 ?: throw IOException("Could not create the encrypted object folder.")
-            // Remove only uncommitted temporary documents left by a stopped worker.
-            (backupFolder.listFiles() + objectFolder.listFiles()).filter {
-                it.isFile && it.name?.contains(".pending-") == true
-            }.forEach { it.delete() }
 
             val crypto = VaultFileCrypto()
-            val latest = runCatching { newestCompleteManifest(backupFolder) }.getOrNull()
             if (latest != null) {
                 val currentCatalogDigest = sha256(snapshotCatalog)
                 try {
@@ -380,6 +384,75 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 throw IOException("Could not read the complete local incremental backup.", writeFailure)
             }
         }
+    }
+
+    private fun validateExistingBackupSet(
+        folder: DocumentFile,
+        manifests: List<DocumentFile>,
+        existingDataFileCount: Int
+    ): BackupManifest? {
+        if (manifests.isEmpty()) {
+            if (existingDataFileCount > 0) {
+                throw IOException(
+                    "This folder contains old or incomplete Vault backup files but no valid manifest. " +
+                        "A new backup was stopped to protect those files. Restore from a verified backup or choose a new folder."
+                )
+            }
+            return null
+        }
+
+        var newest: BackupManifest? = null
+        manifests.forEach { document ->
+            val parsed = try {
+                val bytes = context.contentResolver.openInputStream(document.uri)?.use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(16 * 1024)
+                    try {
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (output.size().toLong() + count > MAX_MANIFEST_BYTES) {
+                                throw IOException("Local backup manifest is too large.")
+                            }
+                            output.write(buffer, 0, count)
+                        }
+                        output.toByteArray()
+                    } finally {
+                        buffer.fill(0)
+                    }
+                } ?: throw IOException("Could not read the existing local backup manifest.")
+                try { decodeManifest(bytes) } finally { bytes.fill(0) }
+            } catch (failure: Exception) {
+                throw IOException(
+                    "Existing Vault backup manifest '${document.name}' is damaged or unreadable. " +
+                        "A new backup was stopped so the previous backup cannot be hidden or overwritten. " +
+                        "Use Restore to check older verified generations, or choose a different folder.",
+                    failure
+                )
+            }
+            try {
+                verifyManifestFiles(folder, parsed)
+            } catch (failure: Exception) {
+                parsed.catalogDigest.fill(0)
+                parsed.recoveryDigest.fill(0)
+                parsed.recoveryAuthDigest?.fill(0)
+                parsed.objects.forEach { it.digest.fill(0) }
+                throw IOException(
+                    "Existing Vault backup '${document.name}' failed an integrity check: ${failure.message ?: "a required file is missing"}. " +
+                        "A new backup was stopped and the existing files were left untouched.",
+                    failure
+                )
+            }
+            if (newest == null) {
+                newest = parsed
+            } else {
+                parsed.catalogDigest.fill(0)
+                parsed.recoveryDigest.fill(0)
+                parsed.recoveryAuthDigest?.fill(0)
+                parsed.objects.forEach { it.digest.fill(0) }
+            }
+        }
+        return newest
     }
 
     private fun newestCompleteManifest(folder: DocumentFile): BackupManifest {
