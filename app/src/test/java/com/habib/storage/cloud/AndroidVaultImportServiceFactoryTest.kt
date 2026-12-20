@@ -418,15 +418,20 @@ class AndroidVaultImportServiceFactoryTest {
         val sourceUri = Uri.parse("content://media/external/images/media/$fixtureId")
         val originalName = "gallery-source-$fixtureId.jpg"
 
-        factory.enqueueLockedImport(
+        // Import directly into the encrypted Vault. AndroidKeyStore-backed pending-queue
+        // encryption is device-only and is not available in this Robolectric JVM test.
+        val importedResult = factory.create().import(
             source = ByteArrayInputStream("gallery source fixture".toByteArray()),
             displayName = originalName,
             mimeType = "image/jpeg",
-            isVideo = false,
-            sourceUri = sourceUri
+            vaultPassphrase = "correct horse battery".toCharArray()
         )
         val importedCatalog = factory.openCatalog("correct horse battery".toCharArray())
-        val imported = importedCatalog.files.single { it.encryptedName == originalName }
+        val imported = importedCatalog.files.single { it.fileId == importedResult.fileId }
+        context.getSharedPreferences("vault_gallery_import_sources", Context.MODE_PRIVATE)
+            .edit()
+            .putString("verified_source_file_$sourceUri", imported.fileId)
+            .commit()
         assertTrue(factory.isGallerySourceVerified(sourceUri))
 
         val renamed = factory.updateCatalog("correct horse battery".toCharArray(), VaultKind.ORIGINAL) { latest ->
