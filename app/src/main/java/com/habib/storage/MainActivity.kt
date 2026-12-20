@@ -1878,6 +1878,9 @@ private fun NotificationsSettingsScreen() {
     var alertsEnabled by remember(preferences) {
         mutableStateOf(preferences.areUploadNotificationAlertsEnabled())
     }
+    var systemNotificationStatus by remember(context) {
+        mutableStateOf(TelegramCloudUploadNotifications.permissionStatus(context))
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Notifications", "Control upload notification alerts")
         Card(
@@ -1888,8 +1891,8 @@ private fun NotificationsSettingsScreen() {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Upload notification alerts", color = Ink, fontWeight = FontWeight.SemiBold)
-                        Text("Allow sound and alert behavior for upload progress notifications.", color = Muted, fontSize = 12.sp)
+                        Text("Upload notification sound", color = Ink, fontWeight = FontWeight.SemiBold)
+                        Text("Play the Android notification sound when upload progress begins and when an upload finishes.", color = Muted, fontSize = 12.sp)
                     }
                     Switch(
                         checked = alertsEnabled,
@@ -1905,6 +1908,8 @@ private fun NotificationsSettingsScreen() {
                     color = Muted,
                     fontSize = 11.sp
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(systemNotificationStatus, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
             }
         }
     }
