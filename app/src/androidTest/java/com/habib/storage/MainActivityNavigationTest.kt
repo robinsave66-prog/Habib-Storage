@@ -38,7 +38,7 @@ class MainActivityNavigationTest {
         val nodes = composeRule.onAllNodesWithText(
             label,
             substring = false,
-            useUnmergedTree = true
+            useUnmergedTree = false
         )
         if (lastMatch) nodes.onLast().performClick() else nodes.onFirst().performClick()
         composeRule.waitForIdle()
@@ -49,10 +49,10 @@ class MainActivityNavigationTest {
             .fetchSemanticsNodes()
             .isNotEmpty()
         if (needsSetup) {
-            composeRule.onAllNodesWithText("Create password", substring = false, useUnmergedTree = true)
+            composeRule.onAllNodesWithText("Create password", substring = false, useUnmergedTree = false)
                 .onFirst()
                 .performTextInput("StorageTest!23")
-            composeRule.onAllNodesWithText("Confirm password", substring = false, useUnmergedTree = true)
+            composeRule.onAllNodesWithText("Confirm password", substring = false, useUnmergedTree = false)
                 .onFirst()
                 .performTextInput("StorageTest!23")
             tap("Create App Lock")
@@ -60,7 +60,7 @@ class MainActivityNavigationTest {
                 composeRule.onAllNodesWithText(
                     "I've saved the recovery code — Continue",
                     substring = false,
-                    useUnmergedTree = true
+                    useUnmergedTree = false
                 ).fetchSemanticsNodes().isNotEmpty()
             }
             tap("I've saved the recovery code — Continue")
@@ -69,7 +69,7 @@ class MainActivityNavigationTest {
     }
 
     private fun assertVisible(label: String) {
-        composeRule.onAllNodesWithText(label, substring = true, useUnmergedTree = true)
+        composeRule.onAllNodesWithText(label, substring = true, useUnmergedTree = false)
             .onFirst()
             .assertExists()
     }
