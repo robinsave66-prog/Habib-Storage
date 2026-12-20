@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Observer
+import androidx.lifecycle.lifecycleScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
@@ -105,6 +106,8 @@ fun VaultScreen() {
     val context = LocalContext.current
     val factory = remember(context) { AndroidVaultImportServiceFactory(context) }
     val scope = rememberCoroutineScope()
+    // Long-running Vault operations outlive screen disposal when App Lock is engaged.
+    val activityTaskScope = (context as? MainActivity)?.lifecycleScope ?: scope
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
     var connectedCloudAccounts by remember { mutableStateOf<List<CloudAccount>>(emptyList()) }
     var pendingTelegramRecoveries by remember { mutableStateOf<List<Pair<String, TelegramVaultChannelCandidate>>>(emptyList()) }
@@ -301,7 +304,8 @@ fun VaultScreen() {
         }
         busy = true
         error = null
-        scope.launch {
+        activityTaskScope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
                 val exportedUri = withContext(Dispatchers.IO) {
                     factory.copyToGallery(file, credential, sessionVaultKind ?: VaultKind.ORIGINAL)
@@ -312,6 +316,7 @@ fun VaultScreen() {
                 error = failure.message ?: "Could not copy this Vault file to Gallery."
                 pendingGalleryCopyFile = null
             } finally {
+                activeTask.close()
                 busy = false
             }
         }
@@ -355,7 +360,8 @@ fun VaultScreen() {
         }
         busy = true
         error = null
-        scope.launch {
+        activityTaskScope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
                 val result = withContext(Dispatchers.IO) {
                     try {
@@ -389,6 +395,7 @@ fun VaultScreen() {
                 pendingGalleryMoveFile = null
                 fileToMoveToGallery = null
             } finally {
+                activeTask.close()
                 busy = false
             }
         }
@@ -467,7 +474,8 @@ fun VaultScreen() {
         if (credential == null) { error = "Unlock the Vault before creating a recovery backup."; return }
         busy = true
         error = null
-        scope.launch {
+        activityTaskScope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
                 val result = withContext(Dispatchers.IO) {
                     val output = context.contentResolver.openOutputStream(uri, "w")
@@ -480,6 +488,7 @@ fun VaultScreen() {
                 runCatching { context.contentResolver.delete(uri, null, null) }
                 error = failure.message ?: "Could not create the Vault recovery backup."
             } finally {
+                activeTask.close()
                 credential.fill('\u0000')
                 busy = false
             }
@@ -495,7 +504,8 @@ fun VaultScreen() {
         busy = true
         error = null
         message = null
-        scope.launch {
+        activityTaskScope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
                 val searchResults = withContext(Dispatchers.IO) {
                     accounts.map { account ->
@@ -527,6 +537,7 @@ fun VaultScreen() {
             } catch (failure: Exception) {
                 error = failure.message ?: "Could not search Telegram for an encrypted Vault backup."
             } finally {
+                activeTask.close()
                 busy = false
             }
         }
@@ -535,7 +546,8 @@ fun VaultScreen() {
     fun restoreTelegramVault(candidate: Pair<String, TelegramVaultChannelCandidate>, passphrase: CharArray) {
         busy = true
         error = null
-        scope.launch {
+        activityTaskScope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
                 val restored = withContext(Dispatchers.IO) {
                     factory.restoreTelegramVaultManifest(candidate.first, candidate.second, passphrase.copyOf())
@@ -562,6 +574,7 @@ fun VaultScreen() {
             } catch (failure: Exception) {
                 error = failure.message ?: "Telegram Vault recovery failed. Existing local Vault data was not overwritten."
             } finally {
+                activeTask.close()
                 passphrase.fill('\u0000')
                 busy = false
             }
@@ -575,7 +588,8 @@ fun VaultScreen() {
         // Keep the currently unlocked (possibly empty) Vault credential separate from
         // the old backup credential entered in the recovery dialog.
         val existingVaultCredential = sessionPassphrase?.copyOf()
-        scope.launch {
+        activityTaskScope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             var restoredPassphrase: CharArray? = null
             try {
                 val restoreFromLocalFolder = pendingRecoveryIsLocalFolder
@@ -635,6 +649,7 @@ fun VaultScreen() {
             } finally {
                 restoredPassphrase?.fill('\u0000')
                 enteredCredential.fill('\u0000')
+                activeTask.close()
                 existingVaultCredential?.fill('\u0000')
                 passphrase.fill('\u0000')
                 busy = false
@@ -647,7 +662,8 @@ fun VaultScreen() {
         busy = true
         error = null
         message = null
-        scope.launch {
+        activityTaskScope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -778,6 +794,7 @@ fun VaultScreen() {
             }
             } finally {
                 // Clear the UI-owned password buffer even if the coroutine is cancelled.
+                activeTask.close()
                 passphrase.fill('\u0000')
                 busy = false
             }
@@ -1053,6 +1070,7 @@ fun VaultScreen() {
                 } else null
                 val entered = activePassphrase.copyOf()
                 val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
+                val activeTask = AppLockActiveTaskTracker.begin()
                 try {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
@@ -1102,6 +1120,7 @@ fun VaultScreen() {
                         previewError = it.message ?: "Unable to download or decrypt this file preview."
                     }
                 } finally {
+                    activeTask.close()
                     entered.fill('\u0000')
                     previewing = false
                 }
@@ -1280,7 +1299,8 @@ fun VaultScreen() {
             return
         }
         fileToDownload = null
-        scope.launch {
+        activityTaskScope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             busy = true
             try {
                 if (saveOutsideVault) {
@@ -1308,6 +1328,7 @@ fun VaultScreen() {
                 refreshCredential?.fill('\u0000')
                 error = failure.message ?: "Could not download this Telegram file."
             } finally {
+                activeTask.close()
                 downloadCredential.fill('\u0000')
                 refreshCredential?.fill('\u0000')
                 busy = false
@@ -1434,28 +1455,33 @@ fun VaultScreen() {
                         selectedTelegramBackupAccountIds = emptySet()
                         busy = true
                         error = null
-                        scope.launch {
-                            val uploadResult = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    factory.uploadFileToTelegram(backupFile.fileId, uploadPassword, selectedIds)
+                        activityTaskScope.launch {
+                            val activeTask = AppLockActiveTaskTracker.begin()
+                            try {
+                                val uploadResult = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        factory.uploadFileToTelegram(backupFile.fileId, uploadPassword, selectedIds)
+                                    }
                                 }
-                            }
-                            val refreshedCatalog = withContext(Dispatchers.IO) {
-                                runCatching { factory.openCatalog(refreshPassword) }
-                            }
-                            refreshedCatalog.onSuccess { catalog = it }
-                                .onFailure { error = it.message ?: "Backup completed, but the Vault list could not refresh." }
-                            uploadResult.onSuccess { result ->
-                                val allSelectedVerified = selectedIds.all { it in result.verifiedDestinationIds }
-                                if (allSelectedVerified && result.failedDestinationIds.isEmpty()) {
-                                    message = "Encrypted Telegram backup verified. The Original Vault copy remains safely stored on this phone and available offline."
-                                } else {
-                                    error = "Some Telegram backups could not be verified. The Original Vault local copy remains safely stored on this phone."
+                                val refreshedCatalog = withContext(Dispatchers.IO) {
+                                    runCatching { factory.openCatalog(refreshPassword) }
                                 }
-                            }.onFailure {
-                                error = it.message ?: "Telegram backup failed. The local encrypted original was kept."
+                                refreshedCatalog.onSuccess { catalog = it }
+                                    .onFailure { error = it.message ?: "Backup completed, but the Vault list could not refresh." }
+                                uploadResult.onSuccess { result ->
+                                    val allSelectedVerified = selectedIds.all { it in result.verifiedDestinationIds }
+                                    if (allSelectedVerified && result.failedDestinationIds.isEmpty()) {
+                                        message = "Encrypted Telegram backup verified. The Original Vault copy remains safely stored on this phone and available offline."
+                                    } else {
+                                        error = "Some Telegram backups could not be verified. The Original Vault local copy remains safely stored on this phone."
+                                    }
+                                }.onFailure {
+                                    error = it.message ?: "Telegram backup failed. The local encrypted original was kept."
+                                }
+                            } finally {
+                                activeTask.close()
+                                busy = false
                             }
-                            busy = false
                         }
                     }
                 ) { Text(if (busy) "Uploading…" else "Upload encrypted copy") }
