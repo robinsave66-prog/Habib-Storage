@@ -72,6 +72,8 @@ import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
 import com.habib.storage.cloud.TelegramCloudFileUploadService
 import com.habib.storage.cloud.TelegramCloudUploadNotifications
 import com.habib.storage.cloud.TelegramCloudUploadQueueStore
+import com.habib.storage.cloud.TelegramCloudUploadJob
+import com.habib.storage.cloud.TelegramCloudUploadJobState
 import com.habib.storage.cloud.TelegramCloudUploadScheduler
 import com.habib.storage.cloud.TelegramCloudUploadResult
 import com.habib.storage.cloud.TelegramCloudChannelCache
@@ -153,6 +155,8 @@ internal fun TelegramCloudUploadScreen(
     var progress by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf(emptyList<TelegramCloudUploadResult>()) }
+    var uploadJobs by remember { mutableStateOf(emptyList<TelegramCloudUploadJob>()) }
+    var jobPendingDelete by remember { mutableStateOf<TelegramCloudUploadJob?>(null) }
     var verifierCandidates by remember { mutableStateOf(emptyList<TelegramCloudVerifierCandidateSelection>()) }
     var verifierBusy by remember { mutableStateOf(false) }
     var verifierStatus by remember { mutableStateOf<String?>(null) }
@@ -162,6 +166,12 @@ internal fun TelegramCloudUploadScreen(
     }
     LaunchedEffect(uploading) {
         onUploadStateChanged(uploading)
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
+            delay(1500)
+        }
     }
 
     BackHandler(enabled = UploadNavigationPolicy.shouldShowLeaveConfirmation(uploading)) { showLeaveUploadConfirmation = true }
@@ -177,6 +187,34 @@ internal fun TelegramCloudUploadScreen(
                 uploadPaused = false
             }) { Text("Stop after current file & leave") } },
             dismissButton = { TextButton(onClick = { showLeaveUploadConfirmation = false }) { Text("Stay") } }
+        )
+    }
+
+    jobPendingDelete?.let { job ->
+        AlertDialog(
+            onDismissRequest = { jobPendingDelete = null },
+            title = { Text("Delete failed upload?") },
+            text = { Text("This removes the saved upload task and its encrypted temporary copy from this phone. It does not delete the original phone file or anything already stored in Telegram.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    jobPendingDelete = null
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                TelegramCloudUploadScheduler.cancelAndAwait(context, job.jobId)
+                                uploadQueue.removeAndDelete(job.jobId)
+                            }
+                            uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
+                            message = "Saved upload task deleted. The original phone file was not changed."
+                        } catch (error: Exception) {
+                            message = error.message ?: "Could not delete the saved upload task."
+                        }
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { jobPendingDelete = null }) { Text("Cancel") }
+            }
         )
     }
 
@@ -355,6 +393,105 @@ internal fun TelegramCloudUploadScreen(
                     color = UploadMuted,
                     fontSize = 10.sp
                 )
+            }
+
+            val recoverableJobs = uploadJobs.filter {
+                it.state in setOf(
+                    TelegramCloudUploadJobState.FAILED,
+                    TelegramCloudUploadJobState.CANCELLED,
+                    TelegramCloudUploadJobState.PAUSED
+                )
+            }.sortedByDescending { it.updatedAtEpochMillis }
+            if (recoverableJobs.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                Text("Failed & Stopped Uploads", color = UploadInk, fontWeight = FontWeight.Bold)
+                Text(
+                    "These encrypted upload tasks remain saved until you retry or delete them.",
+                    color = UploadMuted,
+                    fontSize = 11.sp
+                )
+                recoverableJobs.forEach { job ->
+                    val accountName = accounts.firstOrNull { it.id == job.accountId }?.displayName
+                        ?: "Telegram account"
+                    Card(
+                        Modifier.fillMaxWidth().padding(top = 7.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                            Text(
+                                "Encrypted upload • ${job.opaqueFileName.take(12)}",
+                                color = UploadInk,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(accountName, color = UploadMuted, fontSize = 10.sp)
+                            Text(
+                                when (job.state) {
+                                    TelegramCloudUploadJobState.FAILED -> "Failed after ${job.retryCount} attempts"
+                                    TelegramCloudUploadJobState.CANCELLED -> "Stopped"
+                                    TelegramCloudUploadJobState.PAUSED -> "Paused"
+                                    else -> job.state.name
+                                },
+                                color = if (job.state == TelegramCloudUploadJobState.FAILED)
+                                    androidx.compose.material3.MaterialTheme.colorScheme.error else UploadMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            job.lastError?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, color = UploadMuted, fontSize = 11.sp)
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            try {
+                                                if (job.state == TelegramCloudUploadJobState.PAUSED) {
+                                                    withContext(Dispatchers.IO) {
+                                                        uploadQueue.resumePausedForAccounts(setOf(job.accountId))
+                                                    }.forEach { resumed ->
+                                                        TelegramCloudUploadScheduler.enqueue(context, resumed.jobId)
+                                                    }
+                                                } else {
+                                                    val retried = withContext(Dispatchers.IO) {
+                                                        uploadQueue.retry(job.jobId)
+                                                    }
+                                                    check(retried != null) { "This upload is no longer available to retry." }
+                                                    TelegramCloudUploadScheduler.enqueue(context, job.jobId)
+                                                }
+                                                uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
+                                                message = "Upload retry was queued. It will continue when Telegram and the network are ready."
+                                            } catch (error: Exception) {
+                                                message = error.message ?: "Could not retry this upload."
+                                            }
+                                        }
+                                    },
+                                    enabled = !uploading,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.size(5.dp))
+                                    Text(if (job.state == TelegramCloudUploadJobState.PAUSED) "Resume" else "Retry")
+                                }
+                                OutlinedButton(
+                                    onClick = { jobPendingDelete = job },
+                                    enabled = !uploading,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.size(5.dp))
+                                    Text("Delete")
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
