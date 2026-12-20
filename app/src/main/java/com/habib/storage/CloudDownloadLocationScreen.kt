@@ -131,7 +131,7 @@ internal fun CloudDownloadLocationScreen() {
             }
             error?.let {
                 Spacer(Modifier.height(8.dp))
-                Text(it, color = Color(0xFFB42318), fontSize = 12.sp)
+                Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
             }
         }
     }
