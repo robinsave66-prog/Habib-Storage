@@ -31,6 +31,28 @@ class TelegramCloudFileCryptoTest {
         plaintext.fill(0)
     }
 
+
+    @Test
+    fun newlyNamedCloudObjectCanBeDownloadedAndDecrypted() {
+        val remoteName = newTelegramCloudOpaqueFileName()
+        assertTrue(remoteName.matches(Regex("^[a-f0-9]{32}\\.hsv$")))
+
+        val plaintext = "new encrypted Cloud object".toByteArray(Charsets.UTF_8)
+        val encrypted = ByteArrayOutputStream()
+        TelegramCloudFileCrypto().encrypt(
+            ByteArrayInputStream(plaintext),
+            encrypted,
+            "new cloud password".toCharArray()
+        )
+        val downloaded = ByteArrayOutputStream()
+        TelegramCloudFileCrypto().decrypt(
+            ByteArrayInputStream(encrypted.toByteArray()),
+            downloaded,
+            "new cloud password".toCharArray()
+        )
+        assertArrayEquals(plaintext, downloaded.toByteArray())
+    }
+
     @Test
     fun cloudFilesCannotBeOpenedThroughPrivateVaultCrypto() {
         val cloud = TelegramCloudFileCrypto()
