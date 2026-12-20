@@ -1817,124 +1817,6 @@ private data class SelectedLocalFile(
     val sizeBytes: Long?
 )
 
-@Composable
-private fun UploadScreen() {
-    val context = LocalContext.current
-    var selectedFiles by remember { mutableStateOf(emptyList<SelectedLocalFile>()) }
-    val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        val resolver = context.contentResolver
-        val newlySelectedFiles = uris.map { uri ->
-            try {
-                resolver.takePersistableUriPermission(
-                    uri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-                // Some document providers do not offer persistable permissions.
-            } catch (_: IllegalArgumentException) {
-                // Keep the selected URI usable for this app session if persistence is unsupported.
-            }
-            var displayName = "Selected file"
-            var sizeBytes: Long? = null
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIndex >= 0) displayName = cursor.getString(nameIndex) ?: displayName
-                    if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) sizeBytes = cursor.getLong(sizeIndex)
-                }
-            }
-            SelectedLocalFile(uri, displayName, sizeBytes)
-        }
-        // Add More must append to the current upload session instead of replacing it.
-        selectedFiles = (selectedFiles + newlySelectedFiles).distinctBy { it.uri }
-    }
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader("Upload Manager", "Choose files from your device")
-        Column(Modifier.padding(16.dp)) {
-            Button(
-                onClick = { filePicker.launch(arrayOf("*/*")) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Choose Files")
-            }
-            Spacer(Modifier.height(14.dp))
-            Text("Selected Files (${selectedFiles.size})", color = Ink, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            if (selectedFiles.isEmpty()) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(Icons.Default.FolderOpen, null, tint = Blue, modifier = Modifier.size(38.dp))
-                        Spacer(Modifier.height(8.dp))
-                        Text("No files selected", color = Ink, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Choose one or more files to add them to this upload session.",
-                            color = Muted,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            } else {
-                selectedFiles.forEachIndexed { index, file ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.InsertDriveFile, null, tint = Blue, modifier = Modifier.size(28.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(file.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(
-                                    file.sizeBytes?.let { formatFileSize(it) } ?: "Size unavailable",
-                                    color = Muted,
-                                    fontSize = 11.sp
-                                )
-                            }
-                            IconButton(onClick = {
-                                selectedFiles = selectedFiles.filterIndexed { itemIndex, _ -> itemIndex != index }
-                            }) {
-                                Icon(Icons.Default.Close, contentDescription = "Remove file", tint = Muted)
-                            }
-                        }
-                    }
-                }
-                OutlinedButton(
-                    onClick = { filePicker.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Add, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add More Files")
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Files are selected from your device. Cloud upload will be added in the next stage.",
-                    color = Muted,
-                    fontSize = 11.sp
-                )
-            }
-        }
-    }
-}
-
 private fun formatFileSize(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
     val units = listOf("KB", "MB", "GB", "TB")
@@ -1945,31 +1827,6 @@ private fun formatFileSize(bytes: Long): String {
         unitIndex++
     } while (value >= 1024.0 && unitIndex < units.lastIndex)
     return String.format(java.util.Locale.US, "%.1f %s", value, units[unitIndex])
-}
-
-@Composable
-private fun VaultPlaceholderScreen() {
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B))))) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 30.dp).align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-            Surface(color = Blue, shape = RoundedCornerShape(26.dp)) {
-                Icon(Icons.Default.Lock, null, tint = Color.White, modifier = Modifier.padding(22.dp).size(54.dp))
-            }
-            Spacer(Modifier.height(18.dp))
-            Text("Private Vault", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Text("Your personal files are protected", color = Color.White.copy(alpha = .75f), textAlign = TextAlign.Center, fontSize = 13.sp)
-            Spacer(Modifier.height(24.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                repeat(4) {
-                    Surface(color = Color.White.copy(alpha = .13f), shape = RoundedCornerShape(12.dp)) {
-                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(Icons.Default.Circle, null, tint = Color.White, modifier = Modifier.size(8.dp)) }
-                    }
-                }
-            }
-            Spacer(Modifier.height(28.dp))
-            Text("SECURE SPACE", color = Gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text("PIN protection and encryption will be implemented in a later phase.", color = Color.White.copy(alpha = .7f), textAlign = TextAlign.Center, fontSize = 11.sp)
-        }
-    }
 }
 
 @Composable
@@ -2082,24 +1939,6 @@ private fun AppearanceSettingsScreen(
                         Text(label, color = Ink, fontWeight = FontWeight.Medium)
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsInfoScreen(title: String, description: String) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader(title, "Habib Storage settings")
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(Modifier.padding(18.dp)) {
-                Text(title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(Modifier.height(8.dp))
-                Text(description, color = Muted, fontSize = 13.sp)
             }
         }
     }
