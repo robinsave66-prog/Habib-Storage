@@ -280,7 +280,6 @@ internal class OriginalVaultPasswordManager(private val root: File) {
         private const val FAKE_STAGED = "decoy_staged"
         private const val FAKE_RECOVERY = "decoy_recovery.enc"
         private const val STAGED = "staged"
-        private const val FAKE_RECOVERY = "decoy_recovery.enc"
         private const val SUFFIX = ".vault"
         private const val PREFIX = "original-vault-rotation-"
         private const val COMMITTED = "COMMITTED"
