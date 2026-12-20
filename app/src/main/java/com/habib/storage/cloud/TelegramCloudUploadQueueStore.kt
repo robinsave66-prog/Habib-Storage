@@ -285,9 +285,12 @@ class TelegramCloudUploadQueueStore(context: Context) {
                 "The encrypted staging copy could not be deleted. The queue item was kept."
             }
         }
-        if (isolatedJobDirectory && stagedParent.exists()) {
-            check(stagedParent.delete() || !stagedParent.exists()) {
-                "The encrypted staging folder could not be deleted. The queue item was kept."
+        if (isolatedJobDirectory) {
+            val jobDirectory = requireNotNull(stagedParent)
+            if (jobDirectory.exists()) {
+                check(jobDirectory.delete() || !jobDirectory.exists()) {
+                    "The encrypted staging folder could not be deleted. The queue item was kept."
+                }
             }
         }
         TelegramCloudUploadCatalogMetadataStore(stagingDirectory)
