@@ -65,3 +65,5 @@ internal class VaultUnlockLockout(
 }
 
 internal class VaultTemporarilyLockedException(message: String) : IllegalStateException(message)
+
+internal class VaultRestoreRequiredException(message: String) : IllegalStateException(message)
