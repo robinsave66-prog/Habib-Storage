@@ -145,10 +145,10 @@ class TelegramAccountDataCleaner(context: Context) {
         pendingJobs.forEach { job ->
             attempt("Upload work cancellation") { TelegramCloudUploadScheduler.cancel(app, job.jobId) }
         }
-        val jobs = runCatching { queue.removeForAccount(accountId) }
-            .onFailure { failures += "Upload queue removal: ${it.message ?: it.javaClass.simpleName}" }
-            .getOrDefault(emptyList())
-        jobs.forEach { job ->
+        // Keep queue records until their local staging files and metadata have
+        // been removed. If any file operation fails, a later retry can still find
+        // the remaining work instead of leaving untracked encrypted staging files.
+        pendingJobs.forEach { job ->
             attempt("Encrypted upload staging") {
                 val stagingRoot = File(app.filesDir, "telegram_cloud_upload_staging").canonicalFile
                 val staged = File(job.stagingPath).canonicalFile
@@ -170,6 +170,7 @@ class TelegramAccountDataCleaner(context: Context) {
                 metadata.delete(job.catalogMetadataPath, job.jobId)
             }
         }
+        attempt("Upload queue removal") { queue.removeForAccount(accountId) }
         attempt("Cloud channel reference") {
             check(channels.removeChannelId(accountId)) { "Could not remove the saved Telegram Cloud channel reference." }
         }
