@@ -2,6 +2,7 @@ package com.habib.storage.cloud
 
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.habib.storage.vault.EncryptedVaultCatalogStore
@@ -409,4 +410,34 @@ class AndroidVaultImportServiceFactoryTest {
         assertEquals(1, File(root, "staged").listFiles().orEmpty().count { it.extension == "vault" })
     }
 
+    @Test
+    fun galleryHideProofSurvivesVaultRenameAndIsClearedWhenEntryIsRemoved() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val sourceUri = Uri.parse("content://media/external/images/media/${Date().time}")
+
+        factory.enqueueLockedImport(
+            source = ByteArrayInputStream("gallery source fixture".toByteArray()),
+            displayName = "gallery-source.jpg",
+            mimeType = "image/jpeg",
+            isVideo = false,
+            sourceUri = sourceUri
+        )
+        val importedCatalog = factory.openCatalog("correct horse battery".toCharArray())
+        val imported = importedCatalog.files.single()
+        assertTrue(factory.isGallerySourceVerified(sourceUri))
+
+        val renamed = factory.updateCatalog("correct horse battery".toCharArray(), VaultKind.ORIGINAL) { latest ->
+            latest.copy(files = latest.files.map { file ->
+                if (file.fileId == imported.fileId) file.copy(encryptedName = "renamed-gallery-source.jpg") else file
+            })
+        }
+        assertEquals("renamed-gallery-source.jpg", renamed.files.single().encryptedName)
+        assertTrue("Rename must retain proof for the same encrypted Vault object.", factory.isGallerySourceVerified(sourceUri))
+
+        factory.updateCatalog("correct horse battery".toCharArray(), VaultKind.ORIGINAL) { latest ->
+            latest.copy(files = latest.files.filterNot { it.fileId == imported.fileId })
+        }
+        assertFalse("A removed Vault entry must no longer authorize Gallery original deletion.", factory.isGallerySourceVerified(sourceUri))
+    }
 }
