@@ -168,6 +168,14 @@ class AndroidVaultImportServiceFactory(
         editor.apply()
     }
 
+    /** Invalidate deletion proofs before a catalogue write; reconciliation restores only live entries. */
+    private fun invalidateVerifiedGallerySources() = synchronized(galleryImportLock) {
+        val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        prefs.all.keys.filter { it.startsWith(VERIFIED_SOURCE_FILE_PREFIX) }.forEach(editor::remove)
+        editor.apply()
+    }
+
     fun markGallerySourceRemoved(uri: Uri) {
         val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
         val verified = prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet()).orEmpty().toMutableSet()
@@ -387,6 +395,7 @@ class AndroidVaultImportServiceFactory(
         mutation: (VaultCatalog) -> VaultCatalog
     ): VaultCatalog {
         try {
+            if (kind == VaultKind.ORIGINAL) invalidateVerifiedGallerySources()
             val updated = EncryptedVaultCatalogStore(
                 File(privateRoot(), catalogFileName(kind)),
                 VaultFileCrypto(),
