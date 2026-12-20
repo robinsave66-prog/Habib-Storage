@@ -163,6 +163,11 @@ class AndroidVaultImportServiceFactory(
         )
         try {
             val opened = if (file.isFile) store.load(vaultPassphrase.copyOf()) else {
+                if (kind == VaultKind.ORIGINAL && hasRecoverableVaultDataWithoutOriginalCatalog()) {
+                    throw VaultRestoreRequiredException(
+                        "Your previous Vault data or backup configuration was found, but its encrypted catalogue is missing. Restore your previous Vault backup before opening or creating a new Vault. Existing encrypted files have been left untouched."
+                    )
+                }
                 val emptyCatalog = VaultCatalog(uploadsAllowed = kind == VaultKind.ORIGINAL)
                 store.save(emptyCatalog, vaultPassphrase.copyOf())
                 emptyCatalog
@@ -1126,6 +1131,7 @@ class AndroidVaultImportServiceFactory(
         if (originalCatalog.isFile) return false
         val staged = File(root, STAGED_DIRECTORY)
         if (staged.isDirectory && staged.listFiles().orEmpty().any { it.isFile || it.isDirectory }) return true
+        if (LocalVaultBackupConfiguration(appContext).isConfigured()) return true
         return root.listFiles().orEmpty().any { entry ->
             entry.name == "catalog.enc.old" || entry.name == "staged.old" ||
                 entry.name == FAKE_CATALOG_FILE || entry.name == FAKE_RECOVERY_FILE ||
