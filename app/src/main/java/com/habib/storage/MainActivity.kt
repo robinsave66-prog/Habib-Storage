@@ -1811,12 +1811,6 @@ private fun BackupScreen(navigate: (String) -> Unit) {
     }
 }
 
-private data class SelectedLocalFile(
-    val uri: Uri,
-    val name: String,
-    val sizeBytes: Long?
-)
-
 private fun formatFileSize(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
     val units = listOf("KB", "MB", "GB", "TB")
