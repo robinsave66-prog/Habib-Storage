@@ -33,6 +33,7 @@ internal class OriginalVaultPasswordManager(private val root: File) {
             recoverInterrupted()
             check(catalogFile.isFile) { "Original Vault was not found." }
             val oldCatalog = EncryptedVaultCatalogStore(catalogFile, crypto).load(current.copyOf())
+            rejectFakeVaultPasswordCollision(next)
             check(oldCatalog.uploadsAllowed) { "Original Vault security policy is invalid." }
             check(oldCatalog.recycleBin.none { entry ->
                 entry.file.destinations.any { it.status != VaultRemoteCopyStatus.DELETED }
@@ -81,6 +82,34 @@ internal class OriginalVaultPasswordManager(private val root: File) {
             tx?.let(::deleteTree)
             current.fill('\u0000')
             next.fill('\u0000')
+        }
+    }
+
+    /** Prevent a rotated Original credential from making the Fake Vault namespace unreachable. */
+    private fun rejectFakeVaultPasswordCollision(next: CharArray) {
+        val fakeCatalog = File(root, FAKE_CATALOG)
+        if (!fakeCatalog.isFile) {
+            val fakeStaged = File(root, FAKE_STAGED)
+            val fakeDataExists = File(root, FAKE_RECOVERY).exists() ||
+                (fakeStaged.isDirectory && fakeStaged.listFiles().orEmpty().isNotEmpty())
+            check(!fakeDataExists) {
+                "Fake Vault data exists but its catalogue is unavailable. The new password cannot be checked safely, so no password change was made."
+            }
+            return
+        }
+        try {
+            EncryptedVaultCatalogStore(fakeCatalog, crypto, uploadsAllowedIfNew = false)
+                .load(next.copyOf())
+            throw IllegalArgumentException(
+                "The new Vault password matches your Fake Vault password. Choose a different password so both Vaults remain separately accessible."
+            )
+        } catch (collision: IllegalArgumentException) {
+            if (collision.message.orEmpty().contains("matches your Fake Vault password")) throw collision
+            throw IllegalStateException("Fake Vault credentials could not be safely checked. No password change was made.", collision)
+        } catch (_: SecurityException) {
+            // Authentication failed: the proposed password does not unlock Fake Vault.
+        } catch (failure: Exception) {
+            throw IllegalStateException("Fake Vault credentials could not be safely checked. No password change was made.", failure)
         }
     }
 
@@ -247,8 +276,10 @@ internal class OriginalVaultPasswordManager(private val root: File) {
 
     companion object {
         private const val CATALOG = "catalog.enc"
-        private const val STAGED = "staged"
+        private const val FAKE_CATALOG = "decoy_catalog.enc"
+        private const val FAKE_STAGED = "decoy_staged"
         private const val FAKE_RECOVERY = "decoy_recovery.enc"
+        private const val STAGED = "staged"
         private const val SUFFIX = ".vault"
         private const val PREFIX = "original-vault-rotation-"
         private const val COMMITTED = "COMMITTED"
