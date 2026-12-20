@@ -649,9 +649,25 @@ internal fun DeviceGalleryScreen(
                     else -> true
                 }
             }
-            if (selectionMode && (selectedTab != "Albums" || selectedAlbum != null)) {
-                val selectedImportUris = selectionCandidates
-                    .filter { it.mediaKey in selectedMediaKeys }
+            // Vault import selections span every visited album. The normal Gallery
+            // selection remains scoped to the currently visible album/location.
+            val vaultImportSelectionCandidates = (if (selectedTab == "Albums") filteredMedia else selectionCandidates)
+                .filter { item ->
+                    when (vaultImportTargetFolder?.substringBefore('/')) {
+                        "Pictures" -> !item.isVideo && !item.isAudio
+                        "Videos" -> item.isVideo
+                        "Audio" -> item.isAudio
+                        else -> true
+                    }
+                }
+            if (selectionMode && (
+                    selectedTab != "Albums" || selectedAlbum != null ||
+                        (vaultImportMode && selectedMediaKeys.isNotEmpty())
+                )) {
+                val selectedImportUris = VaultGallerySelectionPolicy.selectByKey(
+                    if (vaultImportMode) vaultImportSelectionCandidates else selectionCandidates,
+                    selectedMediaKeys
+                ) { it.mediaKey }
                     .map { it.uri }
                     .distinct()
                 val selectedCount = if (vaultImportMode) selectedImportUris.size else selectedMediaKeys.size
@@ -881,7 +897,13 @@ internal fun DeviceGalleryScreen(
                         ) {
                             item(key = "favorites-virtual-folder") {
                                 Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__favorites__"; selectedMediaKeys = emptySet() },
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        selectedAlbum = "__favorites__"
+                                        selectedMediaKeys = VaultGallerySelectionPolicy.selectionAfterAlbumNavigation(
+                                            selectedMediaKeys,
+                                            preserveForVaultImport = vaultImportMode
+                                        )
+                                    },
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEEF1)),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -920,7 +942,13 @@ internal fun DeviceGalleryScreen(
                                     else -> Icons.Default.Folder
                                 }
                                 Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = albumName; selectedMediaKeys = emptySet() },
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        selectedAlbum = albumName
+                                        selectedMediaKeys = VaultGallerySelectionPolicy.selectionAfterAlbumNavigation(
+                                            selectedMediaKeys,
+                                            preserveForVaultImport = vaultImportMode
+                                        )
+                                    },
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = folderTint),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)

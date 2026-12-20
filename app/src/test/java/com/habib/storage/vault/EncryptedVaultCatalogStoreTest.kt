@@ -6,6 +6,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 class EncryptedVaultCatalogStoreTest {
@@ -101,6 +102,35 @@ class EncryptedVaultCatalogStoreTest {
         }
         assertTrue(loadPassphrase.all { it == 0.toChar() })
         directory.deleteRecursively()
+    }
+
+    @Test
+    fun missingCatalogueBlocksMutationsInsteadOfCreatingAnEmptyCatalogue() {
+        val directory = Files.createTempDirectory("habib-vault-catalog-missing-mutation").toFile()
+        try {
+            val catalogueFile = File(directory, "catalog.bin")
+            val store = EncryptedVaultCatalogStore(catalogueFile)
+            val password = "missing catalogue mutation password"
+
+            assertThrows(IOException::class.java) {
+                store.update(password.toCharArray()) { it.copy(files = emptyList()) }
+            }
+            assertFalse(catalogueFile.exists())
+
+            val file = VaultCatalogFile(
+                fileId = "must-not-be-written",
+                encryptedName = "encrypted-name",
+                createdAtEpochMillis = 1L,
+                originalSizeBytes = 10L,
+                encryptedObjectSizeBytes = 20L
+            )
+            assertThrows(IOException::class.java) {
+                store.putFile(file, password.toCharArray())
+            }
+            assertFalse(catalogueFile.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test

@@ -454,7 +454,9 @@ class EncryptedVaultCatalogStore(
                         output.wipe()
                     }
                 } else {
-                    VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
+                    throw IOException(
+                        "Vault catalogue is missing. Restore your previous Vault backup before continuing; a new empty Vault was not created."
+                    )
                 }
                 val updated = VaultCatalogMutations.putFile(existing, file)
                 plaintext = VaultCatalogCodec.encode(updated)
@@ -491,7 +493,9 @@ class EncryptedVaultCatalogStore(
                         output.wipe()
                     }
                 } else {
-                    VaultCatalog(uploadsAllowed = uploadsAllowedIfNew)
+                    throw IOException(
+                        "Vault catalogue is missing. Restore your previous Vault backup before continuing; a new empty Vault was not created."
+                    )
                 }
                 val updated = mutation(current)
                 plaintext = VaultCatalogCodec.encode(updated)

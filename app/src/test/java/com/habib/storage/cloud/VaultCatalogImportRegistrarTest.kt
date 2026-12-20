@@ -1,6 +1,7 @@
 package com.habib.storage.cloud
 
 import com.habib.storage.vault.EncryptedVaultCatalogStore
+import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultEncryptedStagedFileStore
 import java.io.ByteArrayInputStream
@@ -27,6 +28,7 @@ class VaultCatalogImportRegistrarTest {
         val directory = Files.createTempDirectory("vault-import-auto").toFile()
         try {
             val store = EncryptedVaultCatalogStore(File(directory, "catalog.bin"))
+            store.save(VaultCatalog(), passphrase.toCharArray())
             val registrar = VaultCatalogImportRegistrar(store) {
                 BackupSettings(
                     mode = BackupSettings.MODE_AUTOMATIC_ONLY,
@@ -49,6 +51,7 @@ class VaultCatalogImportRegistrarTest {
         val directory = Files.createTempDirectory("vault-import-manual").toFile()
         try {
             val store = EncryptedVaultCatalogStore(File(directory, "catalog.bin"))
+            store.save(VaultCatalog(), passphrase.toCharArray())
             var settings = BackupSettings(mode = BackupSettings.MODE_MANUAL_ONLY)
             val registrar = VaultCatalogImportRegistrar(store) { settings }
 
@@ -74,6 +77,7 @@ class VaultCatalogImportRegistrarTest {
         val directory = Files.createTempDirectory("vault-import-preserve").toFile()
         try {
             val store = EncryptedVaultCatalogStore(File(directory, "catalog.bin"))
+            store.save(VaultCatalog(), passphrase.toCharArray())
             val registrar = VaultCatalogImportRegistrar(store) {
                 BackupSettings(mode = BackupSettings.MODE_AUTOMATIC_ONLY, automaticEnrollmentGeneration = 2L)
             }
@@ -94,6 +98,7 @@ class VaultCatalogImportRegistrarTest {
         val directory = Files.createTempDirectory("vault-import-staged").toFile()
         try {
             val catalogStore = EncryptedVaultCatalogStore(File(directory, "catalog.bin"))
+            catalogStore.save(VaultCatalog(), passphrase.toCharArray())
             val stagedDirectory = File(directory, "private-staged").apply { mkdirs() }
             val stagedStore = VaultEncryptedStagedFileStore(stagedDirectory)
             val sourceBytes = ByteArray(4096) { (it % 251).toByte() }
@@ -130,6 +135,7 @@ class VaultCatalogImportRegistrarTest {
                 File(directory, "decoy-catalog.bin"),
                 uploadsAllowedIfNew = false
             )
+            store.save(VaultCatalog(uploadsAllowed = false), passphrase.toCharArray())
             val registrar = VaultCatalogImportRegistrar(
                 catalogStore = store,
                 settingsProvider = {
