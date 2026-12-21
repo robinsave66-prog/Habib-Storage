@@ -841,7 +841,10 @@ internal fun TelegramCloudUploadScreen(
 
             if (passwordConfigured) {
                 OutlinedButton(
-                    onClick = { recoveryPackageExporter.launch("Habib_Storage_Cloud_Recovery.hcr") },
+                    onClick = {
+                        (context as? MainActivity)?.beginExternalPicker()
+                        recoveryPackageExporter.launch("Habib_Storage_Cloud_Recovery.hcr")
+                    },
                     enabled = !uploading,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Export Recovery Package") }

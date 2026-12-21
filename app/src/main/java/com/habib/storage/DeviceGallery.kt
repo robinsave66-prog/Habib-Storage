@@ -1076,11 +1076,13 @@ internal fun DeviceGalleryScreen(
                 pendingFolderItem = item
                 pendingFolderAction = "Copy"
                 (context as? MainActivity)?.beginExternalPicker()
+                (context as? MainActivity)?.beginExternalPicker()
                 folderPicker.launch(null)
             },
             onMove = {
                 pendingFolderItem = item
                 pendingFolderAction = "Move"
+                (context as? MainActivity)?.beginExternalPicker()
                 folderPicker.launch(null)
             },
             isHideInProgress = item.uri.toString() in hideInProgressUris,

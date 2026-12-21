@@ -154,28 +154,6 @@ fun VaultScreen() {
     var showPassword by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    val phoneExportFolderPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        val pickerExpired = finishVaultExternalPicker()
-        if (!pickerExpired && uri != null) {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            val permission = runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
-            if (permission.isFailure) {
-                error = permission.exceptionOrNull()?.message
-                    ?: "Android could not keep permission for the selected phone folder."
-            } else {
-                val displayName = DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder"
-                runCatching {
-                    downloadLocationRepository.saveLocation(uri, displayName)
-                    savedDownloadLocation = downloadLocationRepository.getLocation()
-                    message = "Phone save location set to $displayName."
-                }.onFailure { failure ->
-                    error = failure.message ?: "Could not save the selected phone folder."
-                }
-            }
-        }
-    }
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showVaultGalleryPicker by remember { mutableStateOf(false) }
     var vaultPickerStartedAt by remember { mutableStateOf(0L) }
@@ -311,6 +289,29 @@ fun VaultScreen() {
         val expired = appExpired || vaultExpired
         if (expired) lockVault()
         return expired
+    }
+
+    val phoneExportFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        val pickerExpired = finishVaultExternalPicker()
+        if (!pickerExpired && uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            val permission = runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+            if (permission.isFailure) {
+                error = permission.exceptionOrNull()?.message
+                    ?: "Android could not keep permission for the selected phone folder."
+            } else {
+                val displayName = DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder"
+                runCatching {
+                    downloadLocationRepository.saveLocation(uri, displayName)
+                    savedDownloadLocation = downloadLocationRepository.getLocation()
+                    message = "Phone save location set to $displayName."
+                }.onFailure { failure ->
+                    error = failure.message ?: "Could not save the selected phone folder."
+                }
+            }
+        }
     }
 
     val vaultScreenOffSignal = (context as? MainActivity)?.vaultScreenOffSignal ?: 0
@@ -2141,12 +2142,12 @@ fun VaultScreen() {
                     ) {
                         TextButton(
                             modifier = Modifier.weight(1f),
-                            onClick = { localRecoveryFolderLauncher.launch(null) },
+                            onClick = { startVaultExternalPicker(); localRecoveryFolderLauncher.launch(null) },
                             enabled = !busy
                         ) { Text("Restore Previous Backup", color = Color.White) }
                         TextButton(
                             modifier = Modifier.weight(1f),
-                            onClick = { recoveryRestoreLauncher.launch(arrayOf("*/*")) },
+                            onClick = { startVaultExternalPicker(); recoveryRestoreLauncher.launch(arrayOf("*/*")) },
                             enabled = !busy
                         ) { Text("Restore Recovery ZIP", color = Color.White) }
                     }
@@ -2155,7 +2156,7 @@ fun VaultScreen() {
                     LocalVaultBackupConfiguration(context).isConfigured()
                 ) {
                     TextButton(
-                        onClick = { recoveryBackupLauncher.launch(null) },
+                        onClick = { startVaultExternalPicker(); recoveryBackupLauncher.launch(null) },
                         enabled = !busy
                     ) {
                         Text("Change Auto Backup Folder", color = Color.White)
@@ -2165,7 +2166,7 @@ fun VaultScreen() {
                     localBackupReconnectUri != null
                 ) {
                     TextButton(
-                        onClick = { recoveryBackupLauncher.launch(null) },
+                        onClick = { startVaultExternalPicker(); recoveryBackupLauncher.launch(null) },
                         enabled = !busy
                     ) {
                         Text("Retry Backup Connection", color = Color.White)
@@ -2191,7 +2192,7 @@ fun VaultScreen() {
                         fontSize = 11.sp
                     )
                     TextButton(
-                        onClick = { recoveryBackupLauncher.launch(null) },
+                        onClick = { startVaultExternalPicker(); recoveryBackupLauncher.launch(null) },
                         enabled = !busy
                     ) { Text("Enable Backup", color = Color.White) }
                 } else if (localBackupState != LocalVaultBackupStatus.STATE_UP_TO_DATE) {
