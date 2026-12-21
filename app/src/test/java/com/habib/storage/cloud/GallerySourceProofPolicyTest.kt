@@ -55,4 +55,18 @@ class GallerySourceProofPolicyTest {
         assertFalse(GallerySourceProofPolicy.hasProof(malformedFingerprint, uri))
     }
 
+    @Test
+    fun changedGalleryBytesDoNotMatchTheImportedFileFingerprint() {
+        val imported = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val replacement = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+
+        assertTrue(GallerySourceProofPolicy.matchesFingerprint(imported, imported))
+        assertFalse(GallerySourceProofPolicy.matchesFingerprint(imported, replacement))
+    }
+
+    @Test
+    fun malformedFingerprintsNeverAuthorizeADeletion() {
+        assertFalse(GallerySourceProofPolicy.matchesFingerprint("old", "old"))
+    }
+
 }
