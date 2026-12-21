@@ -90,13 +90,22 @@ internal fun InstalledAppBackupScreen() {
     var selectedPackages by remember { mutableStateOf(emptySet<String>()) }
     var status by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
+    var pickerScreenOffAtStart by remember {
+        mutableStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? ->
-        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        val activity = context as? MainActivity
+        val pickerExpired = activity?.finishExternalPicker() == true
+        val screenOff = activity?.vaultScreenOffSignal != pickerScreenOffAtStart
         if (pickerExpired) {
-            status = "App session timed out. Unlock Habib Storage and retry the export."
+            status = if (screenOff) {
+                "The phone screen was turned off while choosing the export location. No archive was saved."
+            } else {
+                "The export-location picker exceeded its ten-minute limit. No archive was saved."
+            }
         } else if (uri == null) {
             status = "Export cancelled. No app files were changed."
         } else {
@@ -221,8 +230,18 @@ internal fun InstalledAppBackupScreen() {
             }
             Button(
                 onClick = {
-                    (context as? MainActivity)?.beginExternalPicker()
-                    exportLauncher.launch("Habib_Storage_Apps_Backup.zip")
+                    val activity = context as? MainActivity
+                    pickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
+                    val failure = if (activity != null) {
+                        activity.launchExternalPickerSafely {
+                            exportLauncher.launch("Habib_Storage_Apps_Backup.zip")
+                        }
+                    } else {
+                        runCatching { exportLauncher.launch("Habib_Storage_Apps_Backup.zip") }.exceptionOrNull()
+                    }
+                    if (failure != null) {
+                        status = "Could not open the app-export location picker: ${failure.message ?: "Unknown error"}"
+                    }
                 },
                 enabled = selectedPackages.isNotEmpty() && !exporting,
                 modifier = Modifier.fillMaxWidth()

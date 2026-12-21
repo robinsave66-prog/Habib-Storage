@@ -422,6 +422,18 @@ fun VaultScreen() {
         (context as? MainActivity)?.beginExternalPicker()
     }
 
+    fun launchVaultExternalPicker(failureMessage: String, launch: () -> Unit) {
+        startVaultExternalPicker()
+        val failure = runCatching(launch).exceptionOrNull()
+        if (failure != null) {
+            (context as? MainActivity)?.finishExternalPicker()
+            vaultPickerStartedAt = 0L
+            vaultImportStartedAt = 0L
+            pendingUris = emptyList()
+            error = "$failureMessage: ${failure.message ?: "Unknown error"}"
+        }
+    }
+
     fun finishVaultExternalPicker(): Boolean {
         val appExpired = (context as? MainActivity)?.finishExternalPicker() == true
         val vaultExpired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
@@ -560,7 +572,13 @@ fun VaultScreen() {
         ) {
             pendingGalleryCopyFile = file
             beginVaultPermissionDialog()
-            galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            runCatching {
+                galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }.onFailure { failure ->
+                permissionDialogStartedAt = 0L
+                pendingGalleryCopyFile = null
+                error = "Could not request Gallery write permission: ${failure.message ?: "Unknown error"}"
+            }
         } else {
             runGalleryCopy(file)
         }
@@ -648,7 +666,13 @@ fun VaultScreen() {
         ) {
             pendingGalleryMoveFile = file
             beginVaultPermissionDialog()
-            galleryMovePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            runCatching {
+                galleryMovePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }.onFailure { failure ->
+                permissionDialogStartedAt = 0L
+                pendingGalleryMoveFile = null
+                error = "Could not request Gallery move permission: ${failure.message ?: "Unknown error"}"
+            }
         } else {
             runGalleryMove(file)
         }
@@ -1856,7 +1880,7 @@ fun VaultScreen() {
                     enabled = !busy,
                     onClick = {
                         showLocalBackupSetupPrompt = false
-                        startVaultExternalPicker(); recoveryBackupLauncher.launch(null)
+                        launchVaultExternalPicker("Could not open the backup-folder picker") { recoveryBackupLauncher.launch(null) }
                     }
                 ) { Text("Allow") }
             },
@@ -1966,8 +1990,7 @@ fun VaultScreen() {
                         enabled = !busy,
                         onClick = {
                             if (savedDownloadLocation == null) {
-                                startVaultExternalPicker()
-                                phoneExportFolderPicker.launch(null)
+                                launchVaultExternalPicker("Could not open the phone download-folder picker") { phoneExportFolderPicker.launch(null) }
                             } else {
                                 performTelegramDownload(downloadFile, saveOutsideVault = true)
                             }
@@ -2456,7 +2479,7 @@ fun VaultScreen() {
                     Spacer(Modifier.height(16.dp))
                     if (catalog == null) {
                         Button(
-                            onClick = { startVaultExternalPicker(); localRecoveryFolderLauncher.launch(null) },
+                            onClick = { launchVaultExternalPicker("Could not open the Vault backup-folder picker") { localRecoveryFolderLauncher.launch(null) } },
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Restore Previous Vault") }
@@ -2467,7 +2490,7 @@ fun VaultScreen() {
                         )
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
-                            onClick = { startVaultExternalPicker(); recoveryRestoreLauncher.launch(arrayOf("*/*")) },
+                            onClick = { launchVaultExternalPicker("Could not open the recovery ZIP picker") { recoveryRestoreLauncher.launch(arrayOf("*/*")) } },
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Restore from older recovery ZIP") }
@@ -2550,12 +2573,12 @@ fun VaultScreen() {
                     ) {
                         TextButton(
                             modifier = Modifier.weight(1f),
-                            onClick = { startVaultExternalPicker(); localRecoveryFolderLauncher.launch(null) },
+                            onClick = { launchVaultExternalPicker("Could not open the Vault backup-folder picker") { localRecoveryFolderLauncher.launch(null) } },
                             enabled = !busy
                         ) { Text("Restore Previous Backup", color = Color.White) }
                         TextButton(
                             modifier = Modifier.weight(1f),
-                            onClick = { startVaultExternalPicker(); recoveryRestoreLauncher.launch(arrayOf("*/*")) },
+                            onClick = { launchVaultExternalPicker("Could not open the recovery ZIP picker") { recoveryRestoreLauncher.launch(arrayOf("*/*")) } },
                             enabled = !busy
                         ) { Text("Restore Recovery ZIP", color = Color.White) }
                     }
@@ -2564,7 +2587,7 @@ fun VaultScreen() {
                     LocalVaultBackupConfiguration(context).isConfigured()
                 ) {
                     TextButton(
-                        onClick = { startVaultExternalPicker(); recoveryBackupLauncher.launch(null) },
+                        onClick = { launchVaultExternalPicker("Could not open the backup-folder picker") { recoveryBackupLauncher.launch(null) } },
                         enabled = !busy
                     ) {
                         Text("Change Auto Backup Folder", color = Color.White)
@@ -2574,7 +2597,7 @@ fun VaultScreen() {
                     localBackupReconnectUri != null
                 ) {
                     TextButton(
-                        onClick = { startVaultExternalPicker(); recoveryBackupLauncher.launch(null) },
+                        onClick = { launchVaultExternalPicker("Could not open the backup-folder picker") { recoveryBackupLauncher.launch(null) } },
                         enabled = !busy
                     ) {
                         Text("Retry Backup Connection", color = Color.White)
@@ -2600,7 +2623,7 @@ fun VaultScreen() {
                         fontSize = 11.sp
                     )
                     TextButton(
-                        onClick = { startVaultExternalPicker(); recoveryBackupLauncher.launch(null) },
+                        onClick = { launchVaultExternalPicker("Could not open the backup-folder picker") { recoveryBackupLauncher.launch(null) } },
                         enabled = !busy
                     ) { Text("Enable Backup", color = Color.White) }
                 } else if (localBackupState != LocalVaultBackupStatus.STATE_UP_TO_DATE) {

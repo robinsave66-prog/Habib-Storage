@@ -31,12 +31,23 @@ internal fun CloudDownloadLocationScreen() {
     val repository = remember(context) { CloudDownloadLocationRepository(context) }
     var location by remember(context) { mutableStateOf(repository.getLocation()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pickerScreenOffAtStart by remember {
+        mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
+    }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
-        if (!pickerExpired && uri != null) {
+        val activity = context as? MainActivity
+        val pickerExpired = activity?.finishExternalPicker() == true
+        val screenOff = activity?.vaultScreenOffSignal != pickerScreenOffAtStart
+        if (pickerExpired) {
+            error = if (screenOff) {
+                "The phone screen was turned off while choosing the download folder. The previous location was kept."
+            } else {
+                "The download-folder picker exceeded its ten-minute limit. The previous location was kept."
+            }
+        } else if (!pickerExpired && uri != null) {
             try {
                 val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 context.contentResolver.takePersistableUriPermission(uri, flags)
@@ -90,8 +101,16 @@ internal fun CloudDownloadLocationScreen() {
                     Spacer(Modifier.height(14.dp))
                     Button(
                         onClick = {
-                            (context as? MainActivity)?.beginExternalPicker()
-                            folderPicker.launch(location?.treeUri)
+                            val activity = context as? MainActivity
+                            pickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
+                            val failure = if (activity != null) {
+                                activity.launchExternalPickerSafely { folderPicker.launch(location?.treeUri) }
+                            } else {
+                                runCatching { folderPicker.launch(location?.treeUri) }.exceptionOrNull()
+                            }
+                            if (failure != null) {
+                                error = "Could not open the download-folder picker: ${failure.message ?: "Unknown error"}"
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {

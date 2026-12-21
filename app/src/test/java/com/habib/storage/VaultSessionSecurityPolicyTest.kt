@@ -53,6 +53,27 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun notificationPermissionResultExpiresAfterTenMinutesOrScreenOff() {
+        val startedAt = 450_000L
+        assertTrue(
+            VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                startedAt,
+                startedAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS,
+                screenOffGenerationAtStart = 3,
+                currentScreenOffGeneration = 3
+            )
+        )
+        assertTrue(
+            VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                startedAt,
+                startedAt + 1_000L,
+                screenOffGenerationAtStart = 3,
+                currentScreenOffGeneration = 4
+            )
+        )
+    }
+
+    @Test
     fun systemPermissionDialogResultIsRejectedAfterScreenOffBeforeTimeout() {
         val startedAt = 300_000L
         assertTrue(

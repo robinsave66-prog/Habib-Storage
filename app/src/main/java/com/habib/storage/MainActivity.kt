@@ -139,6 +139,21 @@ private fun applyAccentPalette(accent: AppAccent) {
     }
 }
 
+internal fun launchExternalPickerWithCleanup(
+    begin: () -> Unit,
+    launch: () -> Unit,
+    finish: () -> Unit
+): Exception? {
+    begin()
+    return try {
+        launch()
+        null
+    } catch (failure: Exception) {
+        runCatching { finish() }
+        failure
+    }
+}
+
 class MainActivity : FragmentActivity() {
     private var appUnlocked by mutableStateOf(false)
     private var lockCheckPending by mutableStateOf(false)
@@ -327,6 +342,9 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
+
+    fun launchExternalPickerSafely(launch: () -> Unit): Exception? =
+        launchExternalPickerWithCleanup(::beginExternalPicker, launch, ::finishExternalPicker)
 
     /** Called after the user selects files or cancels the system picker. */
     fun finishExternalPicker(): Boolean {
@@ -1076,10 +1094,21 @@ private fun ManualFoldersScreen() {
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var previewEntry by remember { mutableStateOf<DeviceDocumentEntry?>(null) }
+    var folderPickerScreenOffAtStart by remember {
+        mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
+    }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
-        if (!pickerExpired && uri != null) {
+        val activity = context as? MainActivity
+        val pickerExpired = activity?.finishExternalPicker() == true
+        val screenOff = activity?.vaultScreenOffSignal != folderPickerScreenOffAtStart
+        if (pickerExpired) {
+            errorMessage = if (screenOff) {
+                "The phone screen was turned off while choosing the folder. No folder was selected; choose it again."
+            } else {
+                "The folder picker exceeded its ten-minute limit. No folder was selected; choose it again."
+            }
+        } else if (!pickerExpired && uri != null) {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
@@ -1164,8 +1193,16 @@ private fun ManualFoldersScreen() {
                 Text("Select a folder such as Downloads or Documents. Habib Storage will show its real contents; nothing is uploaded.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))
                 Button(onClick = {
-                    (context as? MainActivity)?.beginExternalPicker()
-                    folderPicker.launch(null)
+                    val activity = context as? MainActivity
+                    folderPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
+                    val failure = if (activity != null) {
+                        activity.launchExternalPickerSafely { folderPicker.launch(null) }
+                    } else {
+                        runCatching { folderPicker.launch(null) }.exceptionOrNull()
+                    }
+                    if (failure != null) {
+                        errorMessage = "Could not open the folder picker: ${failure.message ?: "Unknown error"}"
+                    }
                 }) { Text("Choose Folder") }
             }
         } else {
