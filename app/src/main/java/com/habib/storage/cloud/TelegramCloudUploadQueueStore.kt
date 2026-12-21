@@ -252,17 +252,25 @@ class TelegramCloudUploadQueueStore(context: Context) {
         validateStagingPath(current.stagingPath)
         validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
         val stagedFile = File(current.stagingPath).canonicalFile
+        val sharedStagingFile = jobs.indices.any { otherIndex ->
+            otherIndex != index && File(jobs[otherIndex].stagingPath).canonicalFile == stagedFile
+        }
         check(stagedFile.isFile && stagedFile.length() == current.expectedSizeBytes) {
             "The encrypted upload copy is missing or incomplete. Select the original file and upload it again."
         }
         val freshOpaqueName = newTelegramCloudOpaqueFileName()
         val freshStagedFile = File(stagedFile.parentFile ?: error("Upload staging directory is missing."), freshOpaqueName)
         check(!freshStagedFile.exists()) { "A fresh encrypted upload staging name is already in use." }
-        FileInputStream(stagedFile).use { source ->
-            FileOutputStream(freshStagedFile).use { destination ->
-                source.copyTo(destination)
-                destination.fd.sync()
+        try {
+            FileInputStream(stagedFile).use { source ->
+                FileOutputStream(freshStagedFile).use { destination ->
+                    source.copyTo(destination)
+                    destination.fd.sync()
+                }
             }
+        } catch (failure: Exception) {
+            freshStagedFile.delete()
+            throw failure
         }
         check(freshStagedFile.isFile && freshStagedFile.length() == current.expectedSizeBytes) {
             freshStagedFile.delete()
@@ -290,7 +298,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
             freshStagedFile.delete()
             throw failure
         }
-        runCatching { stagedFile.delete() }
+        if (!sharedStagingFile) runCatching { stagedFile.delete() }
         retried
     }
 

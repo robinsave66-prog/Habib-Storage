@@ -667,16 +667,6 @@ fun VaultScreen() {
                 if (opened.kind == VaultKind.ORIGINAL) {
                     refreshAutomaticCloudBackupAfterRestore(restored.vaultPassphrase.copyOf())
                 }
-                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
-                        operationStartedAt,
-                        android.os.SystemClock.elapsedRealtime()
-                    )
-                ) {
-                    lockVault()
-                    showPasswordDialog = true
-                    message = "Restore completed safely, but the Vault session timed out. Unlock again to view the restored files."
-                    return@launch
-                }
                 catalog = opened.catalog
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = restored.vaultPassphrase.copyOf()
@@ -734,6 +724,18 @@ fun VaultScreen() {
             } catch (failure: Exception) {
                 error = failure.message ?: "Vault recovery failed. Existing Vault data was not overwritten."
             } finally {
+                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                        operationStartedAt,
+                        android.os.SystemClock.elapsedRealtime()
+                    )
+                ) {
+                    val previousError = error
+                    lockVault()
+                    showPasswordDialog = true
+                    message = previousError?.let {
+                        "Vault recovery did not finish before the session timed out: $it Unlock again to continue."
+                    } ?: "Vault recovery finished, but the session timed out. Unlock again to view the restored files."
+                }
                 restoredPassphrase?.fill('\u0000')
                 enteredCredential.fill('\u0000')
                 activeTask.close()
@@ -816,17 +818,6 @@ fun VaultScreen() {
                 }
             }
             result.onSuccess { batch ->
-                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
-                        operationStartedAt,
-                        android.os.SystemClock.elapsedRealtime()
-                    )
-                ) {
-                    lockVault()
-                    showPasswordDialog = true
-                    pendingUris = emptyList()
-                    message = "Import completed safely, but the Vault session timed out. Unlock again to view the imported files."
-                    return@onSuccess
-                }
                 val opened = batch.opened
                 val count = batch.importedCount
                 val failures = batch.failures
@@ -918,6 +909,19 @@ fun VaultScreen() {
                 error = it.message ?: "Unable to open Private Vault. Check your password."
             }
             } finally {
+                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                        operationStartedAt,
+                        android.os.SystemClock.elapsedRealtime()
+                    )
+                ) {
+                    val previousError = error
+                    lockVault()
+                    showPasswordDialog = true
+                    pendingUris = emptyList()
+                    message = previousError?.let {
+                        "Vault import did not finish before the session timed out: $it Unlock again to continue."
+                    } ?: "Vault import finished, but the session timed out. Unlock again to view the imported files."
+                }
                 // Clear the UI-owned password buffer even if the coroutine is cancelled.
                 activeTask.close()
                 passphrase.fill('\u0000')

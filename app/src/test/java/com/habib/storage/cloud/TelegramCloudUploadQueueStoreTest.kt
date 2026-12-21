@@ -318,6 +318,26 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
     @Test
+    fun retryKeepsSharedStagingFileForAnotherAccount() {
+        val sharedFile = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val failed = job(sharedFile, "telegram-account-1").copy(
+            state = TelegramCloudUploadJobState.FAILED,
+            messageId = 456L,
+            uploadedBytes = 2L
+        )
+        val otherAccount = job(sharedFile, "telegram-account-2")
+        store.save(failed)
+        store.save(otherAccount)
+
+        val retried = store.retry(failed.jobId)!!
+
+        assertNotEquals(failed.stagingPath, retried.stagingPath)
+        assertTrue(sharedFile.isFile)
+        assertEquals(sharedFile.absolutePath, store.get(otherAccount.jobId)?.stagingPath)
+    }
+
+    @Test
     fun repeatedFailuresStopAfterConfiguredRetryLimit() {
         val file = stagedFile()
         val store = TelegramCloudUploadQueueStore(context)
