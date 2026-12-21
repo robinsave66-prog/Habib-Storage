@@ -1186,15 +1186,22 @@ class AndroidVaultImportServiceFactory(
         passphrase: CharArray,
         kind: VaultKind = VaultKind.ORIGINAL,
         existingVaultPassphrase: CharArray? = null
-    ): LocalVaultRecoveryArchive.RestoreResult = withBackupRestoreLifecycle(
-        successReason = "Vault was restored from a Recovery ZIP. The previous phone-local backup was disconnected and preserved."
-    ) {
-        withRestoreLockout {
-            LocalVaultRecoveryArchive(privateRoot(), kind).restore(
-                input, passphrase, existingVaultPassphrase,
-                beforePublish = if (kind == VaultKind.ORIGINAL) ::validateRestoredOriginalPassword else null
-            )
+    ): LocalVaultRecoveryArchive.RestoreResult {
+        val restore = {
+            withRestoreLockout {
+                LocalVaultRecoveryArchive(privateRoot(), kind).restore(
+                    input, passphrase, existingVaultPassphrase,
+                    beforePublish = if (kind == VaultKind.ORIGINAL) ::validateRestoredOriginalPassword else null
+                )
+            }
         }
+        return if (kind == VaultKind.ORIGINAL) {
+            withBackupRestoreLifecycle(
+                successReason = "Vault was restored from a Recovery ZIP. The previous phone-local backup was disconnected and preserved.",
+                action = restore
+            )
+        } else restore()
+    }
 
     /** Restores a phone-local incremental set with the same password throttling and pre-publish guard. */
     fun restoreLocalIncrementalBackup(
