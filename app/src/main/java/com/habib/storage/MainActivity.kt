@@ -144,6 +144,7 @@ class MainActivity : FragmentActivity() {
     private var lockCheckPending by mutableStateOf(false)
     private var externalPickerInProgress = false
     private var externalPickerStartedAtElapsedRealtime = 0L
+    private var externalPickerExpired = false
     private var externalPickerScreenOffGeneration = 0
     private var externalPickerWatchdogJob: Job? = null
     private var screenOffReceiverRegistered = false
@@ -306,6 +307,7 @@ class MainActivity : FragmentActivity() {
     fun beginExternalPicker() {
         externalPickerWatchdogJob?.cancel()
         externalPickerInProgress = true
+        externalPickerExpired = false
         externalPickerStartedAtElapsedRealtime = SystemClock.elapsedRealtime()
         val pickerStartedAt = externalPickerStartedAtElapsedRealtime
         externalPickerScreenOffGeneration = vaultScreenOffGeneration
@@ -315,7 +317,13 @@ class MainActivity : FragmentActivity() {
         externalPickerWatchdogJob = lifecycleScope.launch {
             delay(10L * 60L * 1000L)
             if (externalPickerInProgress && externalPickerStartedAtElapsedRealtime == pickerStartedAt) {
-                finishExternalPicker()
+                // Mark the result expired, but keep its token until Android delivers the
+                // picker callback. Otherwise a callback arriving after the watchdog would
+                // see a cleared timestamp and incorrectly accept the late selection.
+                externalPickerExpired = true
+                externalPickerInProgress = false
+                AppLockBackgroundState(this@MainActivity).clear()
+                if (AppLockRepository(this@MainActivity).isConfigured()) lockApp()
             }
         }
     }
@@ -326,10 +334,11 @@ class MainActivity : FragmentActivity() {
         externalPickerWatchdogJob?.cancel()
         externalPickerWatchdogJob = null
         externalPickerStartedAtElapsedRealtime = 0L
+        externalPickerExpired = false
         externalPickerInProgress = false
         AppLockBackgroundState(this).clear()
 
-        val timedOut = pickerStartedAt > 0L && (
+        val timedOut = pickerStartedAt > 0L && (externalPickerExpired ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(pickerStartedAt, SystemClock.elapsedRealtime()) ||
                 VaultSessionSecurityPolicy.shouldLockAfterOperation(
                     externalPickerScreenOffGeneration,
