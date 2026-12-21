@@ -139,8 +139,8 @@ internal fun FakeVaultSettingsSection(
                             onMessage("Fake Vault created. Recovery is configured with your Original Vault password.")
                             }.onFailure { dialogError = it.message ?: "Unable to create Fake Vault." }
                         } finally {
-                            credential.fill('\\u0000')
-                            fake.fill('\\u0000')
+                            credential.fill('\u0000')
+                            fake.fill('\u0000')
                             onScreenOffDuringOperation(screenOffAtStart)
                             onBusyChange(false)
                         }
@@ -200,9 +200,9 @@ internal fun FakeVaultSettingsSection(
                                 onMessage(if (isRecovery) "Fake Vault password recovered. The encrypted catalogue and all local files were re-encrypted and verified." else "Fake Vault password changed. Recovery is now configured.")
                                 }.onFailure { dialogError = it.message ?: "Fake Vault password could not be changed." }
                             } finally {
-                                originalCredential.fill('\\u0000')
-                                oldFake.fill('\\u0000')
-                                newFake.fill('\\u0000')
+                                originalCredential.fill('\u0000')
+                                oldFake.fill('\u0000')
+                                newFake.fill('\u0000')
                                 onScreenOffDuringOperation(screenOffAtStart)
                                 onBusyChange(false)
                             }
