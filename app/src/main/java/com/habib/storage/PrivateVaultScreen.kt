@@ -178,7 +178,6 @@ fun VaultScreen() {
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showVaultGalleryPicker by remember { mutableStateOf(false) }
     var vaultPickerStartedAt by remember { mutableStateOf(0L) }
-    val vaultPickerTimeoutMillis = 5L * 60L * 1000L
     var pendingSourceDeleteUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pendingSourceDeleteImportedCount by remember { mutableIntStateOf(0) }
     var pendingSourceDeleteUnsupportedCount by remember { mutableIntStateOf(0) }
@@ -294,6 +293,16 @@ fun VaultScreen() {
         message = null
         error = null
         showLockConfirmation = false
+    }
+
+    val vaultScreenOffSignal = (context as? MainActivity)?.vaultScreenOffSignal ?: 0
+    LaunchedEffect(vaultScreenOffSignal) {
+        if (vaultScreenOffSignal > 0 && catalog != null &&
+            VaultSessionSecurityPolicy.shouldLockOnScreenOff(isVaultUnlocked = true)
+        ) {
+            lockVault()
+            showPasswordDialog = true
+        }
     }
 
     DisposableEffect(Unit) {
@@ -1044,7 +1053,10 @@ fun VaultScreen() {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         (context as? MainActivity)?.finishExternalPicker()
         showVaultGalleryPicker = false
-        val expired = vaultPickerStartedAt > 0L && System.currentTimeMillis() - vaultPickerStartedAt >= vaultPickerTimeoutMillis
+        val expired = VaultSessionSecurityPolicy.hasPickerTimedOut(
+                            vaultPickerStartedAt,
+                            android.os.SystemClock.elapsedRealtime()
+                        )
         vaultPickerStartedAt = 0L
         if (expired) lockVault()
         if (uris.isNotEmpty()) {
@@ -1060,13 +1072,15 @@ fun VaultScreen() {
 
     fun launchVaultGallery(folder: String) {
         importTargetFolder = folder
-        vaultPickerStartedAt = System.currentTimeMillis()
+        vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
         showVaultGalleryPicker = true
     }
 
     fun launchVaultPicker(folder: String) {
         importTargetFolder = folder
-        vaultPickerStartedAt = System.currentTimeMillis()
+        if (vaultPickerStartedAt <= 0L) {
+            vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
+        }
         showVaultGalleryPicker = false
         (context as? MainActivity)?.beginExternalPicker()
         val root = folder.substringBefore('/')
@@ -2707,7 +2721,19 @@ fun VaultScreen() {
 
     if (showVaultGalleryPicker) {
         Dialog(
-            onDismissRequest = { showVaultGalleryPicker = false },
+            onDismissRequest = {
+                val expired = VaultSessionSecurityPolicy.hasPickerTimedOut(
+                    vaultPickerStartedAt,
+                    android.os.SystemClock.elapsedRealtime()
+                )
+                vaultPickerStartedAt = 0L
+                showVaultGalleryPicker = false
+                if (expired) {
+                    pendingUris = emptyList()
+                    lockVault()
+                    showPasswordDialog = true
+                }
+            },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(Modifier.fillMaxSize().background(Color.White)) {
@@ -2715,7 +2741,10 @@ fun VaultScreen() {
                     vaultImportTargetFolder = importTargetFolder,
                     onBrowseStorage = { launchVaultPicker(importTargetFolder) },
                     onVaultImportSelected = { uris, targetFolder ->
-                        val expired = vaultPickerStartedAt > 0L && System.currentTimeMillis() - vaultPickerStartedAt >= vaultPickerTimeoutMillis
+                        val expired = VaultSessionSecurityPolicy.hasPickerTimedOut(
+                            vaultPickerStartedAt,
+                            android.os.SystemClock.elapsedRealtime()
+                        )
                         vaultPickerStartedAt = 0L
                         pendingUris = uris
                         showVaultGalleryPicker = false
@@ -2725,8 +2754,17 @@ fun VaultScreen() {
                         else showPasswordDialog = true
                     },
                     onCancelVaultImport = {
+                        val expired = VaultSessionSecurityPolicy.hasPickerTimedOut(
+                            vaultPickerStartedAt,
+                            android.os.SystemClock.elapsedRealtime()
+                        )
                         vaultPickerStartedAt = 0L
                         showVaultGalleryPicker = false
+                        if (expired) {
+                            pendingUris = emptyList()
+                            lockVault()
+                            showPasswordDialog = true
+                        }
                     }
                 )
             }
