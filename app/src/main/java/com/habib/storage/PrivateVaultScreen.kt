@@ -102,6 +102,65 @@ private class VaultImportDeadlineExceededException : IllegalStateException(
 
 internal enum class VaultPickerExpiryCause { SCREEN_OFF, TIMEOUT }
 
+internal data class VaultPendingPermissionResult(
+    val operation: String,
+    val startedAtElapsedRealtime: Long,
+    val screenOffGeneration: Int,
+    val fileId: String? = null,
+    val sourceUris: List<Uri> = emptyList(),
+    val importedCount: Int = 0,
+    val unsupportedCount: Int = 0
+)
+
+internal class VaultPendingPermissionStore(context: android.content.Context) {
+    private val preferences = context.applicationContext.getSharedPreferences(
+        "vault_pending_android_permission_v1", android.content.Context.MODE_PRIVATE
+    )
+
+    fun save(result: VaultPendingPermissionResult) {
+        require(result.operation in setOf("copy", "move", "source_delete"))
+        val payload = org.json.JSONObject().apply {
+            put("operation", result.operation)
+            put("startedAt", result.startedAtElapsedRealtime)
+            put("screenOffGeneration", result.screenOffGeneration)
+            put("fileId", result.fileId ?: org.json.JSONObject.NULL)
+            put("sourceUris", org.json.JSONArray().apply {
+                result.sourceUris.map(Uri::toString).distinct().forEach { put(it) }
+            })
+            put("importedCount", result.importedCount)
+            put("unsupportedCount", result.unsupportedCount)
+        }
+        check(preferences.edit().putString("pending", payload.toString()).commit()) {
+            "Could not preserve the pending Vault permission result."
+        }
+    }
+
+    fun read(): VaultPendingPermissionResult? {
+        val encoded = preferences.getString("pending", null) ?: return null
+        val payload = org.json.JSONObject(encoded)
+        val operation = payload.optString("operation")
+        if (operation !in setOf("copy", "move", "source_delete")) return null
+        val uris = payload.optJSONArray("sourceUris") ?: org.json.JSONArray()
+        return VaultPendingPermissionResult(
+            operation = operation,
+            startedAtElapsedRealtime = payload.optLong("startedAt", 0L),
+            screenOffGeneration = payload.optInt("screenOffGeneration", 0),
+            fileId = payload.optString("fileId").takeIf { it.isNotBlank() && it != "null" },
+            sourceUris = buildList {
+                for (index in 0 until uris.length()) add(Uri.parse(uris.getString(index)))
+            },
+            importedCount = payload.optInt("importedCount", 0),
+            unsupportedCount = payload.optInt("unsupportedCount", 0)
+        )
+    }
+
+    fun clear() {
+        check(preferences.edit().remove("pending").commit()) {
+            "Could not clear the completed Vault permission result."
+        }
+    }
+}
+
 internal fun vaultPickerExpiryMessage(
     cause: VaultPickerExpiryCause,
     selectedItemCount: Int,
@@ -427,11 +486,20 @@ fun VaultScreen() {
             ?: currentVaultScreenOffSignal()
     }
 
-    fun finishVaultPermissionDialog(): Boolean {
+    fun finishVaultPermissionDialog(
+        pendingResult: VaultPendingPermissionResult? = VaultPendingPermissionStore(context).read()
+    ): Boolean {
+        val startedAt = permissionDialogStartedAt.takeIf { it > 0L }
+            ?: pendingResult?.startedAtElapsedRealtime ?: 0L
+        val screenOffAtStart = if (permissionDialogStartedAt > 0L) {
+            permissionDialogScreenOffAtStart
+        } else {
+            pendingResult?.screenOffGeneration ?: currentVaultScreenOffSignal()
+        }
         val timedOut = VaultSessionSecurityPolicy.shouldRejectPickerResult(
-            permissionDialogStartedAt,
+            startedAt,
             android.os.SystemClock.elapsedRealtime(),
-            permissionDialogScreenOffAtStart,
+            screenOffAtStart,
             currentVaultScreenOffSignal()
         )
         permissionDialogStartedAt = 0L
@@ -614,8 +682,10 @@ fun VaultScreen() {
     val galleryWritePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val screenOff = permissionDialogScreenOffAtStart != currentVaultScreenOffSignal()
-        val permissionExpired = finishVaultPermissionDialog()
+        val pendingResult = VaultPendingPermissionStore(context).read()
+        val screenOff = (pendingResult?.screenOffGeneration ?: permissionDialogScreenOffAtStart) != currentVaultScreenOffSignal()
+        val permissionExpired = finishVaultPermissionDialog(pendingResult)
+        VaultPendingPermissionStore(context).clear()
         val selected = pendingGalleryCopyFile
         val actuallyGranted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.WRITE_EXTERNAL_STORAGE
@@ -645,10 +715,17 @@ fun VaultScreen() {
         ) {
             pendingGalleryCopyFile = file
             beginVaultPermissionDialog()
+            VaultPendingPermissionStore(context).save(VaultPendingPermissionResult(
+                operation = "copy",
+                startedAtElapsedRealtime = permissionDialogStartedAt,
+                screenOffGeneration = permissionDialogScreenOffAtStart,
+                fileId = file.fileId
+            ))
             runCatching {
                 galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }.onFailure { failure ->
                 permissionDialogStartedAt = 0L
+                VaultPendingPermissionStore(context).clear()
                 pendingGalleryCopyFile = null
                 error = "Could not request Gallery write permission: ${failure.message ?: "Unknown error"}"
             }
@@ -718,8 +795,10 @@ fun VaultScreen() {
     val galleryMovePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val screenOff = permissionDialogScreenOffAtStart != currentVaultScreenOffSignal()
-        val permissionExpired = finishVaultPermissionDialog()
+        val pendingResult = VaultPendingPermissionStore(context).read()
+        val screenOff = (pendingResult?.screenOffGeneration ?: permissionDialogScreenOffAtStart) != currentVaultScreenOffSignal()
+        val permissionExpired = finishVaultPermissionDialog(pendingResult)
+        VaultPendingPermissionStore(context).clear()
         val selected = pendingGalleryMoveFile
         val actuallyGranted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.WRITE_EXTERNAL_STORAGE
@@ -747,10 +826,17 @@ fun VaultScreen() {
         ) {
             pendingGalleryMoveFile = file
             beginVaultPermissionDialog()
+            VaultPendingPermissionStore(context).save(VaultPendingPermissionResult(
+                operation = "move",
+                startedAtElapsedRealtime = permissionDialogStartedAt,
+                screenOffGeneration = permissionDialogScreenOffAtStart,
+                fileId = file.fileId
+            ))
             runCatching {
                 galleryMovePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }.onFailure { failure ->
                 permissionDialogStartedAt = 0L
+                VaultPendingPermissionStore(context).clear()
                 pendingGalleryMoveFile = null
                 error = "Could not request Gallery move permission: ${failure.message ?: "Unknown error"}"
             }
@@ -762,11 +848,15 @@ fun VaultScreen() {
     val sourceDeleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        val targets = pendingSourceDeleteUris
-        val importedCount = pendingSourceDeleteImportedCount
-        val unsupportedCount = pendingSourceDeleteUnsupportedCount
-        val screenOffAtStart = permissionDialogScreenOffAtStart
-        val permissionExpired = finishVaultPermissionDialog()
+        val pendingResult = VaultPendingPermissionStore(context).read()
+        val targets = pendingSourceDeleteUris.ifEmpty { pendingResult?.sourceUris.orEmpty() }
+        val importedCount = pendingSourceDeleteImportedCount.takeIf { it > 0 }
+            ?: pendingResult?.importedCount ?: 0
+        val unsupportedCount = pendingSourceDeleteUnsupportedCount.takeIf { it > 0 }
+            ?: pendingResult?.unsupportedCount ?: 0
+        val screenOffAtStart = pendingResult?.screenOffGeneration ?: permissionDialogScreenOffAtStart
+        val permissionExpired = finishVaultPermissionDialog(pendingResult)
+        VaultPendingPermissionStore(context).clear()
         pendingSourceDeleteUris = emptyList()
         pendingSourceDeleteImportedCount = 0
         pendingSourceDeleteUnsupportedCount = 0
@@ -1305,8 +1395,17 @@ fun VaultScreen() {
                                     startedAtElapsedRealtime = operationStartedAt,
                                     screenOffGenerationAtStart = operationScreenOffAtStart
                                 )
+                                VaultPendingPermissionStore(context).save(VaultPendingPermissionResult(
+                                    operation = "source_delete",
+                                    startedAtElapsedRealtime = permissionDialogStartedAt,
+                                    screenOffGeneration = permissionDialogScreenOffAtStart,
+                                    sourceUris = verifiedAgain,
+                                    importedCount = count,
+                                    unsupportedCount = batch.unsupportedMediaSourceCount
+                                ))
                                 sourceDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
                             }.onFailure {
+                                VaultPendingPermissionStore(context).clear()
                                 pendingSourceDeleteUris = emptyList()
                                 pendingSourceDeleteImportedCount = 0
                                 pendingSourceDeleteUnsupportedCount = 0

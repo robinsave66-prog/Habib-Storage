@@ -1127,7 +1127,12 @@ class TelegramCloudUploadQueueStoreTest {
             TelegramCloudUploadJobState.QUEUED,
             TelegramCloudUploadJobState.FAILED
         ).forEachIndexed { index, state ->
-            val file = stagedFile("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.hsv")
+            val uniqueName = listOf(
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.hsv",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.hsv",
+                "cccccccccccccccccccccccccccccccc.hsv"
+            )[index]
+            val file = stagedFile(uniqueName)
             val store = TelegramCloudUploadQueueStore(context)
             val queued = job(file).copy(
                 jobId = "expired-lease-$index",

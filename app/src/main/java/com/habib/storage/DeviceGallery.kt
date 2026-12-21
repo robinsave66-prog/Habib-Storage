@@ -131,7 +131,7 @@ internal class GalleryPendingConsentStore(context: Context) {
         require(action in setOf("trash", "restore", "permanent", "vault_move"))
         val payload = org.json.JSONObject().apply {
             put("action", action)
-            put("uris", org.json.JSONArray().apply { uris.map(Uri::toString).distinct().forEach(::put) })
+            put("uris", org.json.JSONArray().apply { uris.map(Uri::toString).distinct().forEach { put(it) } })
         }
         check(preferences.edit().putString("pending_consent", payload.toString()).commit()) {
             "Could not preserve the pending Android Gallery consent result."
