@@ -31,7 +31,7 @@ class VaultScreenOffGenerationStoreTest {
     fun generationNeverMovesBackwardWhenActivityHasNewerInMemoryValue() {
         val store = VaultScreenOffGenerationStore(context)
         assertEquals(4, store.incrementAndGet(3))
-        assertEquals(8, store.incrementAndGet(8))
-        assertEquals(8, VaultScreenOffGenerationStore(context).read())
+        assertEquals(9, store.incrementAndGet(8))
+        assertEquals(9, VaultScreenOffGenerationStore(context).read())
     }
 }
