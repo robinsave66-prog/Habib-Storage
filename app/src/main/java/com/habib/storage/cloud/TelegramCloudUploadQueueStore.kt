@@ -341,6 +341,14 @@ class TelegramCloudUploadQueueStore(context: Context) {
         check(current.stagingSha256 == null || actualDigest == current.stagingSha256) {
             "The encrypted upload copy failed its SHA-256 integrity check; Telegram channel files were left untouched."
         }
+        if (current.stagingSha256 == null) {
+            val jobs = readAll().toMutableList()
+            val index = jobs.indexOfFirst { it.jobId == jobId }
+            if (index >= 0 && jobs[index].stagingSha256 == null) {
+                jobs[index] = jobs[index].copy(stagingSha256 = actualDigest)
+                persist(jobs)
+            }
+        }
         true
     }
 
