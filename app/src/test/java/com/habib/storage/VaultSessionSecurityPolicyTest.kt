@@ -331,6 +331,53 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun externalPickerCallbackMustMatchExactLaunchTokenAndPickerKind() {
+        assertTrue(VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            storedToken = "launch-new",
+            expectedToken = "launch-new",
+            storedPickerKind = "private-vault-files",
+            expectedPickerKind = "private-vault-files"
+        ))
+        assertFalse(VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            storedToken = "launch-new",
+            expectedToken = "launch-old",
+            storedPickerKind = "private-vault-files",
+            expectedPickerKind = "private-vault-files"
+        ))
+        assertFalse(VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            storedToken = "launch-new",
+            expectedToken = "launch-new",
+            storedPickerKind = "private-vault-files",
+            expectedPickerKind = "private-vault-recovery-restore"
+        ))
+        assertFalse(VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            storedToken = "launch-new",
+            expectedToken = null,
+            storedPickerKind = "private-vault-files",
+            expectedPickerKind = "private-vault-files"
+        ))
+    }
+
+    @Test
+    fun stalePickerCallbackCannotConsumeAReplacementLaunchToken() {
+        val replacementToken = "replacement-launch"
+        val staleCallbackMatches = VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            storedToken = replacementToken,
+            expectedToken = "previous-launch",
+            storedPickerKind = "device-gallery-folder",
+            expectedPickerKind = "device-gallery-folder"
+        )
+        assertFalse(staleCallbackMatches)
+        // The currently stored replacement identity remains authoritative for its own callback.
+        assertTrue(VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            storedToken = replacementToken,
+            expectedToken = replacementToken,
+            storedPickerKind = "device-gallery-folder",
+            expectedPickerKind = "device-gallery-folder"
+        ))
+    }
+
+    @Test
     fun lateExternalPickerCallbackRemainsRejectedAfterWatchdogWithAppLockOnOrOff() {
         listOf(false, true).forEach { _ ->
             assertTrue(VaultSessionSecurityPolicy.shouldRejectExternalPickerResult(
