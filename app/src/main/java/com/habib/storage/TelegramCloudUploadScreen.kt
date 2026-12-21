@@ -510,9 +510,9 @@ internal fun TelegramCloudUploadScreen(
             Text("Files", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
             Button(
                 onClick = {
-                                    (context as? MainActivity)?.beginExternalPicker()
-                                    filePicker.launch(arrayOf("*/*"))
-                                },
+                    (context as? MainActivity)?.beginExternalPicker()
+                    filePicker.launch(arrayOf("*/*"))
+                },
                 enabled = !uploading,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -882,9 +882,9 @@ internal fun TelegramCloudUploadScreen(
                 )
                 OutlinedButton(
                     onClick = {
-                            (context as? MainActivity)?.beginExternalPicker()
-                            recoveryPackageImporter.launch(arrayOf("application/octet-stream", "*/*"))
-                        },
+                        (context as? MainActivity)?.beginExternalPicker()
+                        recoveryPackageImporter.launch(arrayOf("application/octet-stream", "*/*"))
+                    },
                     enabled = !uploading && recoveryCodeInput.length == 64,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Import & Restore") }

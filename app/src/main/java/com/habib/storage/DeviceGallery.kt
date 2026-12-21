@@ -1076,7 +1076,6 @@ internal fun DeviceGalleryScreen(
                 pendingFolderItem = item
                 pendingFolderAction = "Copy"
                 (context as? MainActivity)?.beginExternalPicker()
-                (context as? MainActivity)?.beginExternalPicker()
                 folderPicker.launch(null)
             },
             onMove = {
