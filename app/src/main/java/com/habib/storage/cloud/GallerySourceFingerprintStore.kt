@@ -57,15 +57,44 @@ internal class GallerySourceFingerprintStore(context: Context) {
         }
         try {
             val result = consume(wrapped)
-            return result to mac.doFinal().toHex()
+            val digest = mac.doFinal()
+            return try {
+                result to digest.toHex()
+            } finally {
+                digest.fill(0)
+            }
         } finally {
             runCatching { wrapped.close() }
         }
     }
 
+    fun <T> produceAndFingerprint(consume: (java.io.OutputStream) -> T): Pair<T, String> {
+        val mac = newMac()
+        val sink = object : java.io.OutputStream() {
+            override fun write(value: Int) { mac.update(value.toByte()) }
+            override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                mac.update(buffer, offset, length)
+            }
+        }
+        val result = consume(sink)
+        val digest = mac.doFinal()
+        return try {
+            result to digest.toHex()
+        } finally {
+            digest.fill(0)
+        }
+    }
+
     fun matches(expected: String, actual: String): Boolean {
         if (!isValid(expected) || !isValid(actual)) return false
-        return MessageDigest.isEqual(expected.hexToBytes(), actual.hexToBytes())
+        val expectedBytes = expected.hexToBytes()
+        val actualBytes = actual.hexToBytes()
+        return try {
+            MessageDigest.isEqual(expectedBytes, actualBytes)
+        } finally {
+            expectedBytes.fill(0)
+            actualBytes.fill(0)
+        }
     }
 
     fun isValid(value: String): Boolean = value.matches(Regex("^[a-f0-9]{64}$"))
