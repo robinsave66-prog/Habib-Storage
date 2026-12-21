@@ -171,6 +171,20 @@ internal fun TelegramCloudUploadScreen(
     }
     LaunchedEffect(Unit) {
         while (true) {
+            val recovered = withContext(Dispatchers.IO) { uploadQueue.recoverExpiredLeases() }
+            recovered.forEach { job ->
+                runCatching {
+                    TelegramCloudUploadScheduler.enqueue(context, job.jobId, replaceExisting = true)
+                }.onFailure { failure ->
+                    withContext(Dispatchers.IO) {
+                        uploadQueue.recordFailure(
+                            job.jobId,
+                            owner = job.leaseOwner ?: "",
+                            reason = failure.message ?: "Could not restart the expired upload worker."
+                        )
+                    }
+                }
+            }
             uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
             delay(1500)
         }
