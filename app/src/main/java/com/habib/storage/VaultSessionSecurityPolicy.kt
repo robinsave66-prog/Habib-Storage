@@ -52,6 +52,21 @@ internal object VaultSessionSecurityPolicy {
     ): Boolean = hasPickerTimedOut(startedAtElapsedRealtime, nowElapsedRealtime) ||
         shouldLockAfterOperation(screenOffGenerationAtStart, currentScreenOffGeneration)
 
+
+    /** External Android picker watchdog expiry remains authoritative until its callback. */
+    fun shouldRejectExternalPickerResult(
+        startedAtElapsedRealtime: Long,
+        nowElapsedRealtime: Long,
+        expiredByWatchdog: Boolean,
+        screenOffGenerationAtStart: Int,
+        currentScreenOffGeneration: Int
+    ): Boolean = expiredByWatchdog || shouldRejectPickerResult(
+        startedAtElapsedRealtime,
+        nowElapsedRealtime,
+        screenOffGenerationAtStart,
+        currentScreenOffGeneration
+    )
+
     /** A long operation must not reopen a Vault after the phone screen was turned off. */
     fun shouldLockAfterOperation(
         screenOffGenerationAtStart: Int,
