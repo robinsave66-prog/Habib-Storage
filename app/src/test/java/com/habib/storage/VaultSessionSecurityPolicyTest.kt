@@ -212,4 +212,44 @@ class VaultSessionSecurityPolicyTest {
         }
     }
 
+    @Test
+    fun firstCorrectPasswordAfterScreenOffUsesFreshContextInRealVaultOpenFlow() {
+        val oldPickerStartedAt = 100_000L
+        val oldScreenOffGeneration = 4
+        val currentGenerationAfterScreenOff = 5
+        val now = 900_000L
+
+        // The locked screen has no pending imports. The password button passes this
+        // context directly into openVaultAndImport(), which calls factory.openByPassword().
+        val context = VaultSessionSecurityPolicy.createUnlockAttemptContext(
+            nowElapsedRealtime = now,
+            currentScreenOffGeneration = currentGenerationAfterScreenOff,
+            hasPendingImports = false,
+            pendingImportStartedAt = oldPickerStartedAt,
+            pendingImportScreenOffGeneration = oldScreenOffGeneration
+        )
+
+        assertEquals(now, context.startedAtElapsedRealtime)
+        assertEquals(currentGenerationAfterScreenOff, context.screenOffGeneration)
+        assertFalse(VaultSessionSecurityPolicy.shouldRejectPickerResult(
+            context.startedAtElapsedRealtime,
+            now + 1L,
+            context.screenOffGeneration,
+            currentGenerationAfterScreenOff
+        ))
+    }
+
+    @Test
+    fun passwordUnlockKeepsOriginalDeadlineWhenPickerImportsAreStillPending() {
+        val context = VaultSessionSecurityPolicy.createUnlockAttemptContext(
+            nowElapsedRealtime = 900_000L,
+            currentScreenOffGeneration = 5,
+            hasPendingImports = true,
+            pendingImportStartedAt = 100_000L,
+            pendingImportScreenOffGeneration = 4
+        )
+        assertEquals(100_000L, context.startedAtElapsedRealtime)
+        assertEquals(4, context.screenOffGeneration)
+    }
+
 }
