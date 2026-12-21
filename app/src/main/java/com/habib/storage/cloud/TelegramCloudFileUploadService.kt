@@ -577,6 +577,7 @@ class TelegramCloudFileUploadService(context: Context) {
             require(account.provider == CloudProvider.TELEGRAM && account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
                 "Reconnect ${account.displayName} to finish its pending Cloud catalogue sync."
             }
+            if (!uploadQueue.verifyPendingCatalogMetadata(job.jobId)) return@forEach
             val metadataPath = job.catalogMetadataPath ?: error("Encrypted metadata for a pending Telegram upload is missing.")
             val metadata = catalogMetadataStore.read(metadataPath, job.jobId, password.copyOf())
             val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)

@@ -453,6 +453,46 @@ class TelegramCloudUploadQueueStore(context: Context) {
         }
     }
 
+    /** Validate pending catalogue metadata before attempting foreground publication. */
+    fun verifyPendingCatalogMetadata(jobId: String): Boolean = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized false
+        val current = jobs[index]
+        if (current.state != TelegramCloudUploadJobState.CATALOG_PENDING) return@synchronized false
+        try {
+            val path = current.catalogMetadataPath
+                ?: error("Encrypted catalogue metadata is missing.")
+            validateCatalogMetadataPath(path, current.jobId)
+            val metadataFile = File(path).canonicalFile
+            check(metadataFile.isFile && metadataFile.length() > 0L) {
+                "Encrypted catalogue metadata is missing or empty."
+            }
+            val actualDigest = sha256(metadataFile)
+            check(current.catalogMetadataSha256 == null || actualDigest == current.catalogMetadataSha256) {
+                "Encrypted catalogue metadata failed its SHA-256 integrity check."
+            }
+            if (current.catalogMetadataSha256 == null) {
+                jobs[index] = current.copy(
+                    catalogMetadataSha256 = actualDigest,
+                    updatedAtEpochMillis = System.currentTimeMillis()
+                )
+                persist(jobs)
+            }
+            true
+        } catch (failure: Exception) {
+            jobs[index] = current.copy(
+                state = TelegramCloudUploadJobState.FAILED,
+                requiresRekeyBeforeUpload = false,
+                lastError = ("Catalogue recovery stopped: " +
+                    (failure.message ?: "Encrypted catalogue metadata is corrupt.")).take(240),
+                updatedAtEpochMillis = System.currentTimeMillis()
+            )
+            persist(jobs)
+            false
+        }
+    }
+
     /**
      * Re-keys a queued automatic retry only after the worker has removed every verified
      * Telegram message carrying the previous opaque name. Preserve retryCount so this

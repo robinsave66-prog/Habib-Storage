@@ -145,6 +145,34 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
     @Test
+    fun corruptCatalogPendingMetadataMarksJobFailedInsteadOfRemainingPending() {
+        val file = stagedFile()
+        val metadata = File(file.parentFile, "catalog-meta-" +
+            java.util.UUID.nameUUIDFromBytes("corrupt-pending-job".toByteArray()).toString() + ".hsc")
+            .apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val store = TelegramCloudUploadQueueStore(context)
+        val pending = job(file).copy(
+            jobId = "corrupt-pending-job",
+            catalogMetadataPath = metadata.absolutePath,
+            messageId = 456L,
+            remoteFileId = "remote-file-456",
+            remoteSizeBytes = file.length(),
+            uploadedAtEpochMillis = 1_700_000_000_000L,
+            state = TelegramCloudUploadJobState.CATALOG_PENDING
+        )
+        store.save(pending)
+        metadata.writeBytes(byteArrayOf(4, 3, 2, 1))
+
+        assertFalse(store.verifyPendingCatalogMetadata(pending.jobId))
+
+        val failed = store.get(pending.jobId)!!
+        assertEquals(TelegramCloudUploadJobState.FAILED, failed.state)
+        assertTrue(failed.lastError!!.contains("SHA-256"))
+        assertTrue(file.exists())
+        assertTrue(metadata.exists())
+    }
+
+    @Test
     fun automaticRetryRejectsChangedMetadataBeforeRemoteCleanupAndMarksJobFailed() {
         val file = stagedFile()
         val metadata = File(file.parentFile, "catalog-meta-" +
