@@ -265,8 +265,22 @@ internal fun DeviceGalleryScreen(
         pendingTrashTargets = emptyList()
         pendingTrashAction = null
         if (expired) {
-            refreshKey++
-            galleryActionMessage = "The Gallery request expired. The library was refreshed; check the current file status before retrying."
+            scope.launch {
+                val remaining = withContext(Dispatchers.IO) {
+                    targets.filter { item -> runCatching {
+                        context.contentResolver.query(item.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                            ?.use { it.moveToFirst() } ?: true
+                    }.getOrDefault(true) }
+                }
+                val removed = targets.filterNot { it in remaining }
+                if (action == "vault_move") removed.forEach { vaultImportFactory.markGallerySourceRemoved(it.uri) }
+                refreshKey++
+                galleryActionMessage = if (removed.isEmpty()) {
+                    "The Gallery request expired. No removal was confirmed; check the refreshed Gallery before retrying."
+                } else {
+                    "${removed.size} file(s) were removed by Android before the request expired. The Gallery has been refreshed; check remaining files before retrying."
+                }
+            }
         } else if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty() && action != null) {
             // Verify the provider state for every item; a system dialog result alone is not enough.
             val failed = targets.filter { item ->
@@ -1131,8 +1145,14 @@ internal fun DeviceGalleryScreen(
             onCopy = {
                 pendingFolderItem = item
                 pendingFolderAction = "Copy"
-                (context as? MainActivity)?.beginExternalPicker()
-                folderPicker.launch(null)
+                val activity = context as? MainActivity
+                activity?.beginExternalPicker()
+                runCatching { folderPicker.launch(null) }.onFailure {
+                    activity?.finishExternalPicker()
+                    pendingFolderItem = null
+                    pendingFolderAction = null
+                    galleryActionMessage = "Could not open the destination folder picker: " + (it.message ?: "Unknown error")
+                }
             },
             onMove = {
                 pendingFolderItem = item

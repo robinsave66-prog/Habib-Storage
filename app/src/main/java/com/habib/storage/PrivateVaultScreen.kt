@@ -616,15 +616,29 @@ fun VaultScreen() {
     val sourceDeleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        val permissionExpired = finishVaultPermissionDialog()
         val targets = pendingSourceDeleteUris
         val importedCount = pendingSourceDeleteImportedCount
         val unsupportedCount = pendingSourceDeleteUnsupportedCount
+        val permissionExpired = finishVaultPermissionDialog()
         pendingSourceDeleteUris = emptyList()
         pendingSourceDeleteImportedCount = 0
         pendingSourceDeleteUnsupportedCount = 0
         if (permissionExpired) {
-            Unit
+            if (targets.isNotEmpty()) scope.launch {
+                val remaining = withContext(Dispatchers.IO) {
+                    targets.filter { uri -> runCatching {
+                        context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                            ?.use { it.moveToFirst() } ?: true
+                    }.getOrDefault(true) }
+                }
+                val removed = targets.filterNot { it in remaining }
+                removed.forEach(factory::markGallerySourceRemoved)
+                message = if (removed.isEmpty()) {
+                    "The source-delete request expired. Gallery originals remain; unlock Vault again before continuing."
+                } else {
+                    "${removed.size} Gallery original(s) were removed by Android before the request expired. Encrypted Vault copies are retained. Unlock again to continue."
+                }
+            }
         } else if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty()) {
             val screenOffAtStart = currentVaultScreenOffSignal()
             scope.launch {
@@ -1380,7 +1394,8 @@ fun VaultScreen() {
         }
         if (vaultImportStartedAt <= 0L) vaultImportStartedAt = vaultPickerStartedAt
         showVaultGalleryPicker = false
-        (context as? MainActivity)?.beginExternalPicker()
+        val activity = context as? MainActivity
+        activity?.beginExternalPicker()
         val root = folder.substringBefore('/')
         val mime = when (root) {
             "Pictures" -> "image/*"
@@ -1395,7 +1410,13 @@ fun VaultScreen() {
         } else {
             arrayOf(mime)
         }
-        picker.launch(mimeTypes)
+        runCatching { picker.launch(mimeTypes) }.onFailure { failure ->
+            activity?.finishExternalPicker()
+            vaultPickerStartedAt = 0L
+            vaultImportStartedAt = 0L
+            pendingUris = emptyList()
+            error = failure.message ?: "Could not open the file picker."
+        }
     }
 
     fun persistCatalog(

@@ -102,6 +102,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkQuery
@@ -144,6 +145,7 @@ class MainActivity : FragmentActivity() {
     private var externalPickerInProgress = false
     private var externalPickerStartedAtElapsedRealtime = 0L
     private var externalPickerScreenOffGeneration = 0
+    private var externalPickerWatchdogJob: Job? = null
     private var screenOffReceiverRegistered = false
     private var backgroundLockCheckJob: Job? = null
     private var activeTaskIdleListener: AutoCloseable? = null
@@ -302,17 +304,27 @@ class MainActivity : FragmentActivity() {
 
     /** Keep the active app session while Android's system document picker is open. */
     fun beginExternalPicker() {
+        externalPickerWatchdogJob?.cancel()
         externalPickerInProgress = true
         externalPickerStartedAtElapsedRealtime = SystemClock.elapsedRealtime()
+        val pickerStartedAt = externalPickerStartedAtElapsedRealtime
         externalPickerScreenOffGeneration = vaultScreenOffGeneration
         // A picker launch starts a fresh grace-period measurement. App-switches
         // outside a picker continue to use the normal onStop/onStart path.
         AppLockBackgroundState(this).clear()
+        externalPickerWatchdogJob = lifecycleScope.launch {
+            delay(10L * 60L * 1000L)
+            if (externalPickerInProgress && externalPickerStartedAtElapsedRealtime == pickerStartedAt) {
+                finishExternalPicker()
+            }
+        }
     }
 
     /** Called after the user selects files or cancels the system picker. */
     fun finishExternalPicker(): Boolean {
         val pickerStartedAt = externalPickerStartedAtElapsedRealtime
+        externalPickerWatchdogJob?.cancel()
+        externalPickerWatchdogJob = null
         externalPickerStartedAtElapsedRealtime = 0L
         externalPickerInProgress = false
         AppLockBackgroundState(this).clear()
