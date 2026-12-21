@@ -46,6 +46,14 @@ internal object VaultSessionSecurityPolicy {
     /** Expired picker results must never be carried into a later password submission. */
     fun shouldKeepSelectedPickerUris(expired: Boolean): Boolean = !expired
 
+    /** Locked pending imports must be discarded when their originating screen-off generation changes. */
+    fun shouldInvalidatePendingImportAfterScreenOff(
+        hasPendingImports: Boolean,
+        pendingScreenOffGeneration: Int,
+        currentScreenOffGeneration: Int
+    ): Boolean = hasPendingImports &&
+        shouldLockAfterOperation(pendingScreenOffGeneration, currentScreenOffGeneration)
+
     /** A picker result is stale after its deadline or any screen-off during the dialog. */
     fun shouldRejectPickerResult(
         startedAtElapsedRealtime: Long,
