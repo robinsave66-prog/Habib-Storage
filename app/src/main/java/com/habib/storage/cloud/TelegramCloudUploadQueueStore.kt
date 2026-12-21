@@ -556,9 +556,18 @@ class TelegramCloudUploadQueueStore(context: Context) {
         if (index < 0) return@synchronized false
         val current = jobs[index]
         if (current.state != TelegramCloudUploadJobState.CATALOG_PENDING) return@synchronized false
-        if (owner != null && (current.leaseOwner != owner ||
-                (current.leaseExpiresAtEpochMillis ?: 0L) <= System.currentTimeMillis())
-        ) return@synchronized false
+        val now = System.currentTimeMillis()
+        if (owner != null) {
+            if (current.leaseOwner != owner || (current.leaseExpiresAtEpochMillis ?: 0L) <= now) {
+                return@synchronized false
+            }
+        } else if (current.leaseOwner != null &&
+            (current.leaseExpiresAtEpochMillis ?: 0L) > now
+        ) {
+            // Ownerless verification is a read-only preflight. Never mutate a job
+            // while a catalogue publisher still owns its live lease.
+            return@synchronized false
+        }
         try {
             val path = current.catalogMetadataPath
                 ?: error("Encrypted catalogue metadata is missing.")
@@ -676,8 +685,8 @@ class TelegramCloudUploadQueueStore(context: Context) {
     }
 
     /**
-     * Called only after the UI has cancelled and awaited the catalogue worker. A
-     * CATALOG_PENDING lease can then be released even if its recorded expiry is stale.
+     * A user action may release a catalogue lease only after its recorded expiry.
+     * Cancellation requests do not prove that a remote publisher has stopped.
      */
     fun releaseCatalogPendingLeaseAfterWorkerStopped(jobId: String): Boolean = synchronized(processLock) {
         val jobs = readAll().toMutableList()
@@ -686,11 +695,13 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val current = jobs[index]
         if (current.state != TelegramCloudUploadJobState.CATALOG_PENDING) return@synchronized false
         if (current.leaseOwner == null) return@synchronized true
+        val now = System.currentTimeMillis()
+        if ((current.leaseExpiresAtEpochMillis ?: 0L) > now) return@synchronized false
         jobs[index] = current.copy(
             leaseOwner = null,
             leaseExpiresAtEpochMillis = null,
-            lastError = "The previous catalogue sync worker was stopped. Retry Sync and Delete are available.",
-            updatedAtEpochMillis = System.currentTimeMillis()
+            lastError = "The previous catalogue publication lease expired. Retry Sync and Delete are available.",
+            updatedAtEpochMillis = now
         )
         persist(jobs)
         true
