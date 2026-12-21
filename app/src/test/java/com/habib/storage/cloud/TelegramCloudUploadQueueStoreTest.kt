@@ -1119,4 +1119,94 @@ class TelegramCloudUploadQueueStoreTest {
         assertEquals("current-worker", store.get(queued.jobId)?.leaseOwner)
     }
 
+
+    @Test
+    fun expiredLeasesAreReleasedForPausedQueuedAndFailedJobs() {
+        listOf(
+            TelegramCloudUploadJobState.PAUSED,
+            TelegramCloudUploadJobState.QUEUED,
+            TelegramCloudUploadJobState.FAILED
+        ).forEachIndexed { index, state ->
+            val file = stagedFile("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.hsv")
+            val store = TelegramCloudUploadQueueStore(context)
+            val queued = job(file).copy(
+                jobId = "expired-lease-$index",
+                state = state,
+                leaseOwner = "stuck-worker",
+                leaseExpiresAtEpochMillis = 10L
+            )
+            store.save(queued)
+            val recovered = store.recoverExpiredLeases(nowEpochMillis = 11L)
+            val updated = recovered.single { it.jobId == queued.jobId }
+            assertEquals(state, updated.state)
+            assertNull(updated.leaseOwner)
+            assertNull(updated.leaseExpiresAtEpochMillis)
+            assertNull(store.get(queued.jobId)?.leaseOwner)
+        }
+    }
+
+    @Test
+    fun retryReleasesExpiredLeaseButNeverStealsLiveLease() {
+        val file = stagedFile("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.hsv")
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file).copy(
+            jobId = "retry-expired-lease",
+            state = TelegramCloudUploadJobState.FAILED,
+            leaseOwner = "stale-worker",
+            leaseExpiresAtEpochMillis = 1L
+        )
+        store.save(queued)
+        val retried = store.retry(queued.jobId)
+        assertEquals(TelegramCloudUploadJobState.QUEUED, retried?.state)
+        assertNotEquals(queued.opaqueFileName, retried?.opaqueFileName)
+
+        val activeFile = stagedFile("cccccccccccccccccccccccccccccccc.hsv")
+        val active = job(activeFile).copy(
+            jobId = "retry-live-lease",
+            state = TelegramCloudUploadJobState.FAILED,
+            leaseOwner = "live-worker",
+            leaseExpiresAtEpochMillis = System.currentTimeMillis() + 60_000L
+        )
+        store.save(active)
+        assertThrows(IllegalStateException::class.java) { store.retry(active.jobId) }
+        assertEquals("live-worker", store.get(active.jobId)?.leaseOwner)
+    }
+
+    @Test
+    fun deletedJobCannotBeResurrectedByAnOlderSnapshot() {
+        val file = stagedFile("dddddddddddddddddddddddddddddddd.hsv")
+        val store = TelegramCloudUploadQueueStore(context)
+        val original = job(file).copy(jobId = "deleted-snapshot-job")
+        store.save(original)
+        assertTrue(store.removeAndDelete(original.jobId))
+        assertThrows(IllegalStateException::class.java) { store.save(original) }
+        assertNull(store.get(original.jobId))
+        assertTrue(TelegramCloudUploadQueueStore(context).getAll().none { it.jobId == original.jobId })
+    }
+
+    @Test
+    fun deleteReleasesExpiredLeaseButRejectsLivePublicationLease() {
+        val store = TelegramCloudUploadQueueStore(context)
+        val expiredFile = stagedFile("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.hsv")
+        val expired = job(expiredFile).copy(
+            jobId = "delete-expired-lease",
+            state = TelegramCloudUploadJobState.PAUSED,
+            leaseOwner = "stale-worker",
+            leaseExpiresAtEpochMillis = 1L
+        )
+        store.save(expired)
+        assertTrue(store.removeAndDelete(expired.jobId))
+
+        val activeFile = stagedFile("ffffffffffffffffffffffffffffffff.hsv")
+        val active = job(activeFile).copy(
+            jobId = "delete-live-lease",
+            state = TelegramCloudUploadJobState.PAUSED,
+            leaseOwner = "publishing-worker",
+            leaseExpiresAtEpochMillis = System.currentTimeMillis() + 60_000L
+        )
+        store.save(active)
+        assertThrows(IllegalStateException::class.java) { store.removeAndDelete(active.jobId) }
+        assertEquals("publishing-worker", store.get(active.jobId)?.leaseOwner)
+    }
+
 }

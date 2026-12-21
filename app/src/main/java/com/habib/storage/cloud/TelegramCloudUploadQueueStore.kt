@@ -85,6 +85,25 @@ class TelegramCloudUploadQueueStore(context: Context) {
         "telegram_cloud_upload_staging"
     ).canonicalFile
 
+    /** Durable deletion markers prevent an older worker snapshot from resurrecting a removed job. */
+    private fun readDeletedJobIds(): Set<String> {
+        val encoded = preferences.getString(KEY_DELETED_JOB_IDS, null) ?: return emptySet()
+        return runCatching {
+            val array = JSONArray(encoded)
+            buildSet { for (index in 0 until array.length()) add(array.getString(index)) }
+        }.getOrElse {
+            throw IllegalStateException("Saved Telegram Cloud upload deletion markers are invalid; they were not overwritten.", it)
+        }
+    }
+
+    private fun clearExpiredLeaseForUserAction(current: TelegramCloudUploadJob, nowEpochMillis: Long = System.currentTimeMillis()): TelegramCloudUploadJob {
+        if (current.leaseOwner == null) return current
+        check((current.leaseExpiresAtEpochMillis ?: 0L) <= nowEpochMillis) {
+            "This upload is still active. Wait for its current worker or catalogue publication to stop."
+        }
+        return current.copy(leaseOwner = null, leaseExpiresAtEpochMillis = null, updatedAtEpochMillis = nowEpochMillis)
+    }
+
     fun getAll(): List<TelegramCloudUploadJob> = synchronized(processLock) {
         readAll()
     }
@@ -166,6 +185,9 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val jobs = getAll().toMutableList()
         validateStagingPath(jobInput.stagingPath)
         validateCatalogMetadataPath(jobInput.catalogMetadataPath, jobInput.jobId)
+        check(jobInput.jobId !in readDeletedJobIds()) {
+            "This upload was deleted and cannot be restored by an older queue snapshot."
+        }
         val previousRecord = jobs.firstOrNull { it.jobId == jobInput.jobId }
         val stagingDigest = jobInput.stagingSha256 ?: previousRecord?.stagingSha256 ?:
             if (previousRecord == null) sha256(File(jobInput.stagingPath))
@@ -328,7 +350,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val jobs = readAll().toMutableList()
         val index = jobs.indexOfFirst { it.jobId == jobId }
         if (index < 0) return@synchronized null
-        val current = jobs[index]
+        var current = jobs[index]
         if (current.state !in setOf(
                 TelegramCloudUploadJobState.FAILED,
                 TelegramCloudUploadJobState.CANCELLED,
@@ -337,7 +359,8 @@ class TelegramCloudUploadQueueStore(context: Context) {
             )) {
             return@synchronized null
         }
-        check(current.leaseOwner == null) { "This upload is still being processed and cannot be retried yet." }
+        current = clearExpiredLeaseForUserAction(current)
+        jobs[index] = current
         validateStagingPath(current.stagingPath)
         validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
         val stagedFile = File(current.stagingPath).canonicalFile
@@ -675,8 +698,8 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val jobs = readAll().toMutableList()
         val index = jobs.indexOfFirst { it.jobId == jobId }
         if (index < 0) return@synchronized false
-        val current = jobs[index]
-        check(current.leaseOwner == null) { "This upload is still active. Wait for it to stop before deleting it." }
+        val current = clearExpiredLeaseForUserAction(jobs[index])
+        jobs[index] = current
         validateStagingPath(current.stagingPath)
         validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
         val stagedFile = File(current.stagingPath).canonicalFile
@@ -700,7 +723,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         TelegramCloudUploadCatalogMetadataStore(stagingDirectory)
             .delete(current.catalogMetadataPath, current.jobId)
         jobs.removeAt(index)
-        persist(jobs)
+        persist(jobs, readDeletedJobIds() + jobId)
         true
     }
 
@@ -724,9 +747,12 @@ class TelegramCloudUploadQueueStore(context: Context) {
 
     fun remove(jobId: String): Boolean = synchronized(processLock) {
         val jobs = readAll().toMutableList()
-        val removed = jobs.removeAll { it.jobId == jobId }
-        if (removed) persist(jobs)
-        removed
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized false
+        val current = clearExpiredLeaseForUserAction(jobs[index])
+        jobs.removeAt(index)
+        persist(jobs, readDeletedJobIds() + current.jobId)
+        true
     }
 
     /**
@@ -739,23 +765,20 @@ class TelegramCloudUploadQueueStore(context: Context) {
             val recovered = mutableListOf<TelegramCloudUploadJob>()
             jobs.indices.forEach { index ->
                 val current = jobs[index]
-                val expiredUploadLease = current.state == TelegramCloudUploadJobState.UPLOADING &&
-                    (current.leaseOwner == null ||
-                        (current.leaseExpiresAtEpochMillis ?: Long.MAX_VALUE) <= nowEpochMillis)
-                val expiredCatalogLease = current.state == TelegramCloudUploadJobState.CATALOG_PENDING &&
-                    current.leaseOwner != null &&
+                val hasExpiredLease = current.leaseOwner != null &&
                     (current.leaseExpiresAtEpochMillis ?: 0L) <= nowEpochMillis
-                if (expiredUploadLease || expiredCatalogLease) {
+                val orphanedUploadLease = current.state == TelegramCloudUploadJobState.UPLOADING && current.leaseOwner == null
+                if (hasExpiredLease || orphanedUploadLease) {
+                    val expiredUploadLease = current.state == TelegramCloudUploadJobState.UPLOADING
                     val updated = current.copy(
-                        state = if (expiredUploadLease) TelegramCloudUploadJobState.QUEUED
-                            else TelegramCloudUploadJobState.CATALOG_PENDING,
+                        state = if (expiredUploadLease) TelegramCloudUploadJobState.QUEUED else current.state,
                         leaseOwner = null,
                         leaseExpiresAtEpochMillis = null,
                         requiresRekeyBeforeUpload = if (expiredUploadLease) true else current.requiresRekeyBeforeUpload,
-                        lastError = if (expiredUploadLease) {
-                            "Previous upload worker stopped responding. The encrypted copy was retained and safely re-queued."
-                        } else {
-                            "Previous catalogue sync worker stopped responding. The encrypted upload and Telegram copy were retained; Retry Sync and Delete are available again."
+                        lastError = when (current.state) {
+                            TelegramCloudUploadJobState.UPLOADING -> "Previous upload worker stopped responding. The encrypted copy was retained and safely re-queued."
+                            TelegramCloudUploadJobState.CATALOG_PENDING -> "Previous catalogue publication lease expired. The encrypted upload and Telegram copy were retained; Retry Sync and Delete are available again."
+                            else -> current.lastError ?: "An expired processing lease was released. Retry and Delete are available again."
                         },
                         updatedAtEpochMillis = nowEpochMillis
                     )
@@ -980,12 +1003,16 @@ class TelegramCloudUploadQueueStore(context: Context) {
         }
     }
 
-    private fun persist(jobs: List<TelegramCloudUploadJob>) {
+    private fun persist(jobs: List<TelegramCloudUploadJob>, deletedJobIds: Set<String>? = null) {
         val array = JSONArray()
         jobs.forEach { array.put(it.toJson()) }
-        check(preferences.edit().putString(KEY_JOBS, array.toString()).commit()) {
-            "Could not persist Telegram Cloud upload queue."
+        val editor = preferences.edit().putString(KEY_JOBS, array.toString())
+        if (deletedJobIds != null) {
+            val deleted = JSONArray()
+            deletedJobIds.sorted().forEach(deleted::put)
+            editor.putString(KEY_DELETED_JOB_IDS, deleted.toString())
         }
+        check(editor.commit()) { "Could not persist Telegram Cloud upload queue." }
     }
 
     private fun TelegramCloudUploadJob.toJson(): JSONObject = JSONObject().apply {
@@ -1056,6 +1083,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
     internal companion object {
         const val MAX_RETRIES = 3
         const val KEY_JOBS = "jobs_v1"
+        const val KEY_DELETED_JOB_IDS = "deleted_job_ids_v1"
         const val DEFAULT_LEASE_MILLIS = 5 * 60 * 1000L
         val processLock = Any()
     }
