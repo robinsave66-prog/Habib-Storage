@@ -308,7 +308,10 @@ class AndroidVaultImportServiceFactory(
                 .putStringSet(VERIFIED_GALLERY_SOURCES, verified)
             prefs.all.entries
                 .filter { (key, value) -> key.startsWith(PENDING_SOURCE_PREFIX) && value == uri.toString() }
-                .forEach { (key, _) -> editor.remove(key) }
+                .forEach { (key, _) ->
+                    val queueId = key.removePrefix(PENDING_SOURCE_PREFIX)
+                    editor.remove(key).remove("$PENDING_SOURCE_FINGERPRINT_PREFIX$queueId")
+                }
             check(editor.commit()) {
                 "Could not clear Gallery verification evidence after the original was removed."
             }
