@@ -685,18 +685,19 @@ internal fun DeviceGalleryScreen(
     val renamePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
+        val callbackToken = galleryConsentPickerToken
         val expired = finishGallerySystemDialog()
         if (galleryConsentCallbackStale) {
             galleryConsentCallbackStale = false
             return@rememberLauncherForActivityResult
         }
         val pendingOperation = GalleryPendingOperationStore(context).read(
-            "rename", galleryConsentPickerToken
+            "rename", callbackToken
         )
         val pending = pendingOperation?.let { it.toDeviceMediaItem() to it.newName.orEmpty() }
             ?: pendingRenameAuthorization
-        if (pendingOperation != null && !galleryConsentPickerToken.isNullOrBlank()) {
-            GalleryPendingOperationStore(context).clear("rename", galleryConsentPickerToken!!)
+        if (pendingOperation != null) {
+            GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
         }
         pendingRenameAuthorization = null
         if (expired) {
@@ -1604,8 +1605,9 @@ internal fun DeviceGalleryScreen(
                                     showRenameDialog = false
                                     pendingRenameItem = null
                                 }.onFailure {
+                                    val failedToken = galleryConsentPickerToken
                                     finishGallerySystemDialog()
-                                    galleryConsentPickerToken?.let {
+                                    failedToken?.let {
                                         GalleryPendingOperationStore(context).clear("rename", it)
                                     }
                                     pendingRenameAuthorization = null
