@@ -484,6 +484,11 @@ internal fun TelegramCloudUploadScreen(
                                                     account.connectionState == CloudConnectionState.CONNECTED) {
                                                     "Reconnect the selected Telegram account before retrying."
                                                 }
+                                                check(withContext(Dispatchers.IO) {
+                                                    uploadQueue.verifyStagingAndMetadataForManualRetry(current.jobId)
+                                                }) {
+                                                    "The encrypted retry data could not be verified. Telegram channel files were left untouched."
+                                                }
                                                 val client = TelegramTdLibSessionRegistry.getOrCreate(context, account.id)
                                                 client.start(
                                                     TelegramApiCredentials.fromBuildConfig(),

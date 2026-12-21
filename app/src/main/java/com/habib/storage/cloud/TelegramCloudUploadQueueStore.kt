@@ -41,6 +41,8 @@ data class TelegramCloudUploadJob(
     val leaseOwner: String? = null,
     val leaseExpiresAtEpochMillis: Long? = null,
     val catalogMetadataPath: String? = null,
+    /** SHA-256 captured for encrypted catalogue metadata before remote retry cleanup. */
+    val catalogMetadataSha256: String? = null,
     val remoteFileId: String? = null,
     val remoteSizeBytes: Long? = null,
     val uploadedAtEpochMillis: Long? = null,
@@ -114,7 +116,9 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val stagingDigest = jobInput.stagingSha256 ?: previousRecord?.stagingSha256 ?:
             if (previousRecord == null) sha256(File(jobInput.stagingPath))
             else runCatching { sha256(File(jobInput.stagingPath)) }.getOrNull()
-        val job = jobInput.copy(stagingSha256 = stagingDigest)
+        val metadataDigest = jobInput.catalogMetadataSha256 ?: previousRecord?.catalogMetadataSha256 ?:
+            jobInput.catalogMetadataPath?.let { path -> runCatching { sha256(File(path)) }.getOrNull() }
+        val job = jobInput.copy(stagingSha256 = stagingDigest, catalogMetadataSha256 = metadataDigest)
         validateStagingPath(job.stagingPath)
         validateCatalogMetadataPath(job.catalogMetadataPath, job.jobId)
         require(jobs.none {
@@ -159,7 +163,8 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     remoteFileId = job.remoteFileId ?: previous.remoteFileId,
                     remoteSizeBytes = job.remoteSizeBytes ?: previous.remoteSizeBytes,
                     uploadedAtEpochMillis = job.uploadedAtEpochMillis ?: previous.uploadedAtEpochMillis,
-                    requiresRekeyBeforeUpload = previous.requiresRekeyBeforeUpload || job.requiresRekeyBeforeUpload
+                    requiresRekeyBeforeUpload = previous.requiresRekeyBeforeUpload || job.requiresRekeyBeforeUpload,
+                    catalogMetadataSha256 = job.catalogMetadataSha256 ?: previous.catalogMetadataSha256
                 )
             }
             jobs[index] = merged
@@ -325,6 +330,70 @@ class TelegramCloudUploadQueueStore(context: Context) {
         }
         if (!sharedStagingFile) runCatching { stagedFile.delete() }
         retried
+    }
+
+    /**
+     * Verify both durable encrypted inputs before a user-triggered retry is allowed to
+     * delete any Telegram message. The metadata digest is captured when the queue record
+     * is first saved and is retained across store recreation and progress updates.
+     */
+    fun verifyStagingAndMetadataForManualRetry(jobId: String): Boolean = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized false
+        val current = jobs[index]
+        check(current.state in setOf(
+            TelegramCloudUploadJobState.FAILED,
+            TelegramCloudUploadJobState.CANCELLED,
+            TelegramCloudUploadJobState.PAUSED,
+            TelegramCloudUploadJobState.QUEUED
+        )) { "This upload is not in a retryable state." }
+        check(current.leaseOwner == null) { "This upload is still being processed and cannot be retried yet." }
+        try {
+            validateStagingPath(current.stagingPath)
+            validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
+            val stagedFile = File(current.stagingPath).canonicalFile
+            check(stagedFile.isFile && stagedFile.length() == current.expectedSizeBytes) {
+                "The encrypted staging copy is missing or incomplete."
+            }
+            val stagedDigest = sha256(stagedFile)
+            check(current.stagingSha256 == null || stagedDigest == current.stagingSha256) {
+                "The encrypted staging copy failed its SHA-256 integrity check."
+            }
+            var metadataDigest = current.catalogMetadataSha256
+            if (current.catalogMetadataPath != null) {
+                val metadataFile = File(current.catalogMetadataPath).canonicalFile
+                check(metadataFile.isFile && metadataFile.length() > 0L) {
+                    "Encrypted catalogue metadata is missing or empty."
+                }
+                val actualMetadataDigest = sha256(metadataFile)
+                check(metadataDigest == null || actualMetadataDigest == metadataDigest) {
+                    "Encrypted catalogue metadata failed its SHA-256 integrity check."
+                }
+                metadataDigest = actualMetadataDigest
+            }
+            if (current.stagingSha256 == null || current.catalogMetadataSha256 != metadataDigest) {
+                jobs[index] = current.copy(
+                    stagingSha256 = current.stagingSha256 ?: stagedDigest,
+                    catalogMetadataSha256 = metadataDigest,
+                    updatedAtEpochMillis = System.currentTimeMillis()
+                )
+                persist(jobs)
+            }
+            true
+        } catch (failure: Exception) {
+            val reason = failure.message ?: "Encrypted retry data could not be verified."
+            jobs[index] = current.copy(
+                state = TelegramCloudUploadJobState.FAILED,
+                lastError = "Manual re-key stopped: $reason".take(240),
+                updatedAtEpochMillis = System.currentTimeMillis()
+            )
+            persist(jobs)
+            throw IllegalStateException(
+                "$reason Telegram channel files were left untouched.",
+                failure
+            )
+        }
     }
 
     /** Validate the app-private encrypted copy before any stale Telegram message is deleted. */
@@ -623,6 +692,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         put("leaseOwner", leaseOwner ?: JSONObject.NULL)
         put("leaseExpiresAtEpochMillis", leaseExpiresAtEpochMillis ?: JSONObject.NULL)
         put("catalogMetadataPath", catalogMetadataPath ?: JSONObject.NULL)
+        put("catalogMetadataSha256", catalogMetadataSha256 ?: JSONObject.NULL)
         put("remoteFileId", remoteFileId ?: JSONObject.NULL)
         put("remoteSizeBytes", remoteSizeBytes ?: JSONObject.NULL)
         put("uploadedAtEpochMillis", uploadedAtEpochMillis ?: JSONObject.NULL)
@@ -647,6 +717,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         leaseOwner = if (!has("leaseOwner") || isNull("leaseOwner")) null else getString("leaseOwner"),
         leaseExpiresAtEpochMillis = if (!has("leaseExpiresAtEpochMillis") || isNull("leaseExpiresAtEpochMillis")) null else getLong("leaseExpiresAtEpochMillis"),
         catalogMetadataPath = if (!has("catalogMetadataPath") || isNull("catalogMetadataPath")) null else getString("catalogMetadataPath"),
+        catalogMetadataSha256 = if (!has("catalogMetadataSha256") || isNull("catalogMetadataSha256")) null else getString("catalogMetadataSha256"),
         remoteFileId = if (!has("remoteFileId") || isNull("remoteFileId")) null else getString("remoteFileId"),
         remoteSizeBytes = if (!has("remoteSizeBytes") || isNull("remoteSizeBytes")) null else getLong("remoteSizeBytes"),
         uploadedAtEpochMillis = if (!has("uploadedAtEpochMillis") || isNull("uploadedAtEpochMillis")) null else getLong("uploadedAtEpochMillis"),
