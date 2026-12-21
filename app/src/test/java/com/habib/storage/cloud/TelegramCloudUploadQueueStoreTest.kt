@@ -1128,9 +1128,9 @@ class TelegramCloudUploadQueueStoreTest {
             TelegramCloudUploadJobState.FAILED
         ).forEachIndexed { index, state ->
             val uniqueName = listOf(
-                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.hsv",
-                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.hsv",
-                "cccccccccccccccccccccccccccccccc.hsv"
+                "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1.hsv",
+                "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2.hsv",
+                "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3.hsv"
             )[index]
             val file = stagedFile(uniqueName)
             val store = TelegramCloudUploadQueueStore(context)
