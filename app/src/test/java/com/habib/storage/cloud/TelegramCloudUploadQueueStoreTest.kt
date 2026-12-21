@@ -189,7 +189,10 @@ class TelegramCloudUploadQueueStoreTest {
 
         val preferences = context.getSharedPreferences("telegram_cloud_upload_queue_v1", Context.MODE_PRIVATE)
         val saved = org.json.JSONArray(preferences.getString(TelegramCloudUploadQueueStore.KEY_JOBS, null))
-        saved.getJSONObject(0).remove("catalogMetadataSha256")
+        val legacyIndex = (0 until saved.length()).first { index ->
+            saved.getJSONObject(index).optString("jobId") == jobId
+        }
+        saved.getJSONObject(legacyIndex).remove("catalogMetadataSha256")
         assertTrue(preferences.edit()
             .putString(TelegramCloudUploadQueueStore.KEY_JOBS, saved.toString())
             .commit())
