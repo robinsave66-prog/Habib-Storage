@@ -148,4 +148,17 @@ class DeviceGalleryConsentFlowTest {
         assertTrue(store.clear("rename", "rename-current"))
     }
 
+    @Test
+    fun folderMoveRequiresProviderConfirmedRemovalAndKeepsCopyFallbackTruthful() {
+        assertTrue(
+            galleryConsentActionConfirmed("folder_move", GalleryConsentFileState.TRASHED) == true
+        )
+        assertFalse(
+            galleryConsentActionConfirmed("folder_move", GalleryConsentFileState.ACTIVE) == true
+        )
+        assertFalse(
+            galleryConsentActionConfirmed("folder_move", GalleryConsentFileState.UNKNOWN) == true
+        )
+    }
+
 }
