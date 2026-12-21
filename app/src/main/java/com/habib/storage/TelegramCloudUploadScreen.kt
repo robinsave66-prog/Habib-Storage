@@ -165,15 +165,14 @@ internal fun TelegramCloudUploadScreen(
             )
         val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
         notificationPermissionStartedAt = 0L
-        notificationPermissionStatus = if (expired) {
-            if (screenOff) {
-                "The phone screen was turned off during the notification permission request. The late result was not accepted; reopen Upload Manager to request again."
-            } else {
-                "The notification permission request exceeded ten minutes. The late result was not accepted; reopen Upload Manager to request again."
-            }
-        } else {
-            TelegramCloudUploadNotifications.permissionStatus(context)
-        }
+        val permissionGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        notificationPermissionStatus = TelegramCloudUploadNotifications.permissionResultMessage(
+            actualStatus = TelegramCloudUploadNotifications.permissionStatus(context),
+            permissionGranted = permissionGranted,
+            expired = expired,
+            screenOff = screenOff
+        )
     }
     LaunchedEffect(Unit) {
         notificationPermissionStatus = TelegramCloudUploadNotifications.permissionStatus(context)
