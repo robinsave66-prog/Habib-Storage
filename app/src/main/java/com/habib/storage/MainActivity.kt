@@ -453,6 +453,12 @@ class MainActivity : FragmentActivity() {
             it.isNotBlank() && externalPickerKind == expectedPickerKind
         }
 
+    /** A callback may consume state only when it presents the exact launch token. */
+    fun isExternalPickerTokenCurrent(expectedPickerKind: String, expectedPickerToken: String?): Boolean =
+        VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            externalPickerToken, expectedPickerToken, externalPickerKind, expectedPickerKind
+        )
+
     fun finishExternalPicker(expectedPickerKind: String, expectedPickerToken: String?): Boolean {
         if (!VaultSessionSecurityPolicy.matchesExternalPickerToken(
                 externalPickerToken, expectedPickerToken, externalPickerKind, expectedPickerKind
