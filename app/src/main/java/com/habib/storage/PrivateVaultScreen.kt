@@ -2323,7 +2323,9 @@ fun VaultScreen() {
         if (selectedCloudGalleryAccountId != null && sessionVaultKind == VaultKind.ORIGINAL) {
             TelegramCloudGalleryScreen(
                 accountId = selectedCloudGalleryAccountId,
-                onBack = { selectedCloudGalleryAccountId = null }
+                onBack = { selectedCloudGalleryAccountId = null },
+                screenOffSignal = ::currentVaultScreenOffSignal,
+                onScreenOffDuringOperation = { lockVaultIfScreenOffDuringOperation(it) }
             )
         } else if (catalog == null) {
             Card(
@@ -2681,7 +2683,9 @@ fun VaultScreen() {
                             updated.fill('\u0000')
                         },
                         onMessage = { message = it },
-                        onError = { error = it }
+                        onError = { error = it },
+                        screenOffSignal = ::currentVaultScreenOffSignal,
+                        onScreenOffDuringOperation = { lockVaultIfScreenOffDuringOperation(it) }
                     )
                 }
                 Text("Open a folder to browse, organize, or add files.", color = Color.White.copy(alpha = .75f), fontSize = 11.sp)
@@ -2756,6 +2760,8 @@ fun VaultScreen() {
                                 if (thumbnailCache.containsKey(file.fileId)) factory.releasePreviewFile(thumbnail)
                                 else thumbnailCache[file.fileId] = thumbnail
                             },
+                            screenOffSignal = ::currentVaultScreenOffSignal,
+                            onScreenOffDuringOperation = { lockVaultIfScreenOffDuringOperation(it) },
                             onPreview = { previewFile = file; previewError = null; previewContentFile = null },
                             onMove = { selectedFileForAction = file; folderAction = "Move"; showDestinationDialog = true },
                             onCopy = { selectedFileForAction = file; folderAction = "Copy"; showDestinationDialog = true },
@@ -3198,6 +3204,8 @@ private fun VaultFileRow(
     canDownload: Boolean,
     actionsEnabled: Boolean,
     onThumbnailReady: (java.io.File) -> Unit,
+    screenOffSignal: () -> Int,
+    onScreenOffDuringOperation: (Int) -> Unit,
     onPreview: () -> Unit,
     onMove: () -> Unit,
     onCopy: () -> Unit,
@@ -3218,6 +3226,7 @@ private fun VaultFileRow(
         val objectId = file.localEncryptedObjectId
         if (isImage && activePassphrase != null && objectId != null) {
             val credential = activePassphrase.copyOf()
+            val screenOffAtStart = screenOffSignal()
             try {
                 val result = vaultThumbnailSemaphore.withPermit {
                     withContext(Dispatchers.IO) {
@@ -3230,6 +3239,10 @@ private fun VaultFileRow(
                             )
                         }
                     }
+                }
+                if (screenOffSignal() != screenOffAtStart) {
+                    onScreenOffDuringOperation(screenOffAtStart)
+                    return@LaunchedEffect
                 }
                 result.onSuccess {
                     thumbnailFile = it
