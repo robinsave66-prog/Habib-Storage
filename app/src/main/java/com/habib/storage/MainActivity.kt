@@ -344,7 +344,11 @@ class MainActivity : FragmentActivity() {
     }
 
     fun launchExternalPickerSafely(launch: () -> Unit): Exception? =
-        launchExternalPickerWithCleanup(::beginExternalPicker, launch, ::finishExternalPicker)
+        launchExternalPickerWithCleanup(
+            begin = { beginExternalPicker() },
+            launch = launch,
+            finish = { finishExternalPicker() }
+        )
 
     /** Called after the user selects files or cancels the system picker. */
     fun finishExternalPicker(): Boolean {

@@ -363,7 +363,7 @@ internal fun DeviceGalleryScreen(
                         else -> preview
                     }
                 }
-                if (previewItem?.uri in missingUris) {
+                if (previewItem?.uri?.let { it in missingUris } == true) {
                     previewItem = null
                 } else {
                     previewItem = previewItem?.let { preview ->

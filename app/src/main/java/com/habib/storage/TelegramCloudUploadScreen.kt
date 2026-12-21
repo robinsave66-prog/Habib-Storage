@@ -151,7 +151,7 @@ internal fun TelegramCloudUploadScreen(
     }
     var notificationPermissionStatus by remember { mutableStateOf<String?>(null) }
     var externalPickerScreenOffAtStart by remember {
-        mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
+        mutableStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
     }
     var notificationPermissionStartedAt by remember { mutableStateOf(0L) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
