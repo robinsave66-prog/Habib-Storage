@@ -557,6 +557,23 @@ fun VaultScreen() {
         }
     }
 
+    fun refreshAutomaticCloudBackupAfterRestore(passphrase: CharArray) {
+        try {
+            val credentialStore = VaultCloudBackupCredentialStore(context)
+            if (BackupSettingsRepository(context).getSettings().automaticBackupEnabled) {
+                credentialStore.saveOriginalVaultPassword(passphrase)
+                VaultCloudBackupScheduler.enqueue(context)
+            } else {
+                passphrase.fill('\u0000')
+                if (credentialStore.hasCredential()) runCatching { credentialStore.clear() }
+            }
+        } catch (failure: Exception) {
+            passphrase.fill('\u0000')
+            error = "Vault was restored, but automatic Telegram backup credentials could not be refreshed: " +
+                (failure.message ?: "Unknown error")
+        }
+    }
+
     fun restoreTelegramVault(candidate: Pair<String, TelegramVaultChannelCandidate>, passphrase: CharArray) {
         busy = true
         error = null
@@ -568,6 +585,9 @@ fun VaultScreen() {
                 }
                 val restored = withContext(Dispatchers.IO) {
                     factory.openByPassword(passphrase.copyOf())
+                }
+                if (restored.kind == VaultKind.ORIGINAL) {
+                    refreshAutomaticCloudBackupAfterRestore(passphrase.copyOf())
                 }
                 catalog = restored.catalog
                 sessionPassphrase?.fill('\u0000')
@@ -621,6 +641,9 @@ fun VaultScreen() {
                 restoredPassphrase = restored.vaultPassphrase
                 val opened = withContext(Dispatchers.IO) {
                     factory.openByPassword(restored.vaultPassphrase.copyOf())
+                }
+                if (opened.kind == VaultKind.ORIGINAL) {
+                    refreshAutomaticCloudBackupAfterRestore(restored.vaultPassphrase.copyOf())
                 }
                 catalog = opened.catalog
                 sessionPassphrase?.fill('\u0000')
