@@ -9,7 +9,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.Semaphore
 import kotlinx.coroutines.CancellationException
 
 /** Cross-entry-point barrier that prevents a backup worker from racing any Vault restore. */
@@ -19,7 +19,7 @@ internal object LocalVaultRestoreGate {
     private const val KEY_STARTED_AT = "restore_started_at"
     private const val MAX_RESTORE_AGE_MILLIS = 24L * 60L * 60L * 1000L
     private val stateLock = Any()
-    private val backupLock = ReentrantLock(true)
+    private val backupLock = Semaphore(1, true)
 
     /** Sets the durable gate first, then waits for any already-running backup to finish. */
     fun begin(context: Context): Boolean {
@@ -33,7 +33,7 @@ internal object LocalVaultRestoreGate {
                 "Could not safely pause automatic Vault backup for restore."
             }
         }
-        backupLock.lock()
+        backupLock.acquire()
         return true
     }
 
@@ -46,7 +46,7 @@ internal object LocalVaultRestoreGate {
                 }
             }
         } finally {
-            backupLock.unlock()
+            backupLock.release()
         }
     }
 
