@@ -43,6 +43,9 @@ internal object VaultSessionSecurityPolicy {
     fun shouldPromptForPasswordAfterScreenOff(hasVault: Boolean, screenOffGeneration: Int): Boolean =
         hasVault && screenOffGeneration > 0
 
+    /** Expired picker results must never be carried into a later password submission. */
+    fun shouldKeepSelectedPickerUris(expired: Boolean): Boolean = !expired
+
     /** A picker result is stale after its deadline or any screen-off during the dialog. */
     fun shouldRejectPickerResult(
         startedAtElapsedRealtime: Long,
