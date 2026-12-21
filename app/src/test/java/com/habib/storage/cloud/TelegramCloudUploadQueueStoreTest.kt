@@ -794,6 +794,11 @@ class TelegramCloudUploadQueueStoreTest {
         val pending = job(file).copy(
             jobId = "pending-missing-metadata",
             state = TelegramCloudUploadJobState.CATALOG_PENDING,
+            messageId = 789L,
+            remoteFileId = "pending-remote-file",
+            remoteSizeBytes = file.length(),
+            uploadedAtEpochMillis = 1_700_000_000_000L,
+            uploadedBytes = file.length(),
             catalogMetadataPath = metadata.absolutePath
         )
         store.save(pending)
