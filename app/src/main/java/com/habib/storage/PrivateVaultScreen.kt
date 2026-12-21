@@ -1378,19 +1378,23 @@ fun VaultScreen() {
         val importStartedAt = vaultImportStartedAt
         val expired = finishVaultExternalPicker()
         showVaultGalleryPicker = false
-        if (expired) showPasswordDialog = true
-        if (uris.isNotEmpty()) {
+        if (!VaultSessionSecurityPolicy.shouldKeepSelectedPickerUris(expired) || uris.isEmpty()) {
+            // lockVault() inside finishVaultExternalPicker() clears pending state. Never
+            // repopulate it with a late callback: the next password entry is a fresh unlock,
+            // not permission to import files selected by an expired picker.
+            pendingUris = emptyList()
+            vaultImportStartedAt = 0L
+            if (expired) {
+                showPasswordDialog = true
+                message = "The ten-minute picker permission expired. The selected files were discarded. Unlock Private Vault and select them again."
+            }
+        } else {
             pendingUris = uris
-            val activePassphrase = if (expired) null else sessionPassphrase
+            val activePassphrase = sessionPassphrase
             if (activePassphrase != null) openVaultAndImport(
                 activePassphrase.copyOf(), uris, importTargetFolder, importStartedAt,
                 vaultPickerScreenOffAtStart
-            )
-            else showPasswordDialog = true
-        } else {
-            pendingUris = emptyList()
-            vaultImportStartedAt = 0L
-            if (expired) showPasswordDialog = true
+            ) else showPasswordDialog = true
         }
     }
 
@@ -3148,15 +3152,21 @@ fun VaultScreen() {
                             currentVaultScreenOffSignal()
                         )
                         vaultPickerStartedAt = 0L
-                        pendingUris = uris
                         showVaultGalleryPicker = false
-                        if (expired) lockVault()
-                        val activePassphrase = if (expired) null else sessionPassphrase
-                        if (activePassphrase != null) openVaultAndImport(
-                            activePassphrase.copyOf(), uris, targetFolder, importStartedAt,
-                            vaultPickerScreenOffAtStart
-                        )
-                        else showPasswordDialog = true
+                        if (expired) {
+                            pendingUris = emptyList()
+                            vaultImportStartedAt = 0L
+                            lockVault()
+                            showPasswordDialog = true
+                            message = "The ten-minute Gallery selection expired. The selected files were discarded. Unlock Private Vault and select files again."
+                        } else {
+                            pendingUris = uris
+                            val activePassphrase = sessionPassphrase
+                            if (activePassphrase != null) openVaultAndImport(
+                                activePassphrase.copyOf(), uris, targetFolder, importStartedAt,
+                                vaultPickerScreenOffAtStart
+                            ) else showPasswordDialog = true
+                        }
                     },
                     onCancelVaultImport = {
                         val expired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
