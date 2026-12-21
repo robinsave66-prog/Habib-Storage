@@ -78,7 +78,7 @@ class AndroidVaultImportServiceFactory(
                 if (kind == VaultKind.ORIGINAL && !catalogFile.isFile) {
                     if (hasRecoverableVaultDataWithoutOriginalCatalog()) {
                         throw VaultRestoreRequiredException(
-                            "Your previous Vault data or a Telegram Vault backup was found, but its local encrypted catalogue is missing. Restore the previous Vault before importing new files. Existing encrypted files and cloud backups have been left untouched."
+                            "Your previous Vault data or a Telegram Vault backup was found, but its local encrypted catalogue is missing. Restore your previous Vault backup before importing new files. Existing encrypted files and cloud backups have been left untouched."
                         )
                     }
                     firstInitializationAllowed = true
@@ -341,7 +341,7 @@ class AndroidVaultImportServiceFactory(
             val opened = if (file.isFile) store.load(vaultPassphrase.copyOf()) else {
                 if (kind == VaultKind.ORIGINAL && hasRecoverableVaultDataWithoutOriginalCatalog()) {
                     throw VaultRestoreRequiredException(
-                        "Your previous Vault data or a Telegram Vault backup was found, but its local encrypted catalogue is missing. Restore the previous Vault before opening or creating a new one. Existing encrypted files and cloud backups have been left untouched."
+                        "Your previous Vault data or a Telegram Vault backup was found, but its local encrypted catalogue is missing. Restore your previous Vault backup before opening or creating a new one. Existing encrypted files and cloud backups have been left untouched."
                     )
                 }
                 val emptyCatalog = VaultCatalog(uploadsAllowed = kind == VaultKind.ORIGINAL)
@@ -410,7 +410,7 @@ class AndroidVaultImportServiceFactory(
                 LocalVaultRecoveryArchive(privateRoot(), VaultKind.ORIGINAL).recoverInterruptedRestore()
                 if (hasRecoverableVaultDataWithoutOriginalCatalog()) {
                     throw VaultRestoreRequiredException(
-                        "Your previous Vault data or a Telegram Vault backup was found, but its local encrypted catalogue is missing. Restore the previous Vault before opening or creating a new one. Existing encrypted files and cloud backups have been left untouched."
+                        "Your previous Vault data or a Telegram Vault backup was found, but its local encrypted catalogue is missing. Restore your previous Vault backup before opening or creating a new one. Existing encrypted files and cloud backups have been left untouched."
                     )
                 }
                 val firstVault = openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true)
