@@ -1214,8 +1214,13 @@ private fun ManualFoldersScreen() {
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker("device-folder-browser", folderPickerToken) == true ||
-            (activity != null && folderPickerToken == null)
+        if (activity != null &&
+            !activity.isExternalPickerTokenCurrent("device-folder-browser", folderPickerToken)
+        ) {
+            errorMessage = "A stale folder-picker result was ignored. Open the folder picker again."
+            return@rememberLauncherForActivityResult
+        }
+        val pickerExpired = activity?.finishExternalPicker("device-folder-browser", folderPickerToken) == true
         folderPickerToken = null
         val screenOff = activity?.vaultScreenOffSignal != folderPickerScreenOffAtStart
         if (pickerExpired) {
