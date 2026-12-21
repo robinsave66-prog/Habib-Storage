@@ -777,7 +777,6 @@ fun VaultScreen() {
                 activeTask.close()
                 lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 passphrase.fill('\u0000')
-                if (vaultImportStartedAt == operationStartedAt) vaultImportStartedAt = 0L
                 busy = false
             }
         }
@@ -1154,6 +1153,7 @@ fun VaultScreen() {
                 activeTask.close()
                 lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 passphrase.fill('\u0000')
+                if (vaultImportStartedAt == operationStartedAt) vaultImportStartedAt = 0L
                 busy = false
             }
         }
