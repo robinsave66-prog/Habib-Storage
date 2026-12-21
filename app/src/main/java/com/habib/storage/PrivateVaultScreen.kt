@@ -707,7 +707,9 @@ fun VaultScreen() {
                             // Re-establish device-local worker credentials without modifying
                             // the restored backup set. The next generation refreshes its envelope.
                             backupRecoveryCode = backupConfiguration.configureAfterRestore(
-                                uri, restored.vaultPassphrase.copyOf()
+                                uri,
+                                restored.vaultPassphrase.copyOf(),
+                                restoredFromSelectedBackupFolder = true
                             )
                         }
                         localBackupReconnectUri = null

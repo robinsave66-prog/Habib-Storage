@@ -114,6 +114,22 @@ class AndroidVaultImportServiceFactory(
         synchronized(galleryImportLock) {
             val sourceKey = sourceUri?.toString()
             if (sourceKey != null && prefs != null) {
+                val verifiedProof = prefs.getString(GallerySourceProofPolicy.proofKey(sourceKey), null)
+                val proofParts = verifiedProof?.split('|', limit = 2).orEmpty()
+                val proofStillValid = proofParts.size == 2 &&
+                    proofParts[0].isNotBlank() && proofParts[1].isNotBlank() &&
+                    runCatching {
+                        VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
+                            .containsObject(proofParts[1])
+                    }.getOrDefault(false)
+                check(!proofStillValid) {
+                    "This Gallery file has already been verified in Private Vault."
+                }
+                if (verifiedProof != null && !proofStillValid) {
+                    check(prefs.edit().remove(GallerySourceProofPolicy.proofKey(sourceKey)).commit()) {
+                        "A stale Gallery verification record could not be cleared safely."
+                    }
+                }
                 check(sourceKey !in prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet()).orEmpty()) {
                     "This Gallery file has already been verified in Private Vault."
                 }
@@ -154,7 +170,7 @@ class AndroidVaultImportServiceFactory(
     fun isGallerySourceVerified(uri: Uri): Boolean = synchronized(galleryImportLock) {
         val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
         // A proof is valid only while its referenced encrypted local Vault object still exists.
-        val proof = prefs.getString(VERIFIED_SOURCE_FILE_PREFIX + uri.toString(), null)
+        val proof = prefs.getString(GallerySourceProofPolicy.proofKey(uri.toString()), null)
         val proofParts = proof?.split('|', limit = 2).orEmpty()
         proofParts.size == 2 && proofParts[0].isNotBlank() && proofParts[1].isNotBlank() && runCatching {
             VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY)).containsObject(proofParts[1])
@@ -186,10 +202,22 @@ class AndroidVaultImportServiceFactory(
     }
 
     fun markGallerySourceRemoved(uri: Uri) {
-        val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
-        val verified = prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet()).orEmpty().toMutableSet()
-        verified.remove(uri.toString())
-        prefs.edit().putStringSet(VERIFIED_GALLERY_SOURCES, verified).apply()
+        synchronized(galleryImportLock) {
+            val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
+            val verified = prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet()).orEmpty().toMutableSet()
+            verified.remove(uri.toString())
+            val editor = prefs.edit()
+                // The actual deletion proof is stored under this per-URI key. Removing only
+                // the legacy StringSet left stale proof behind when MediaStore reused an ID.
+                .remove(GallerySourceProofPolicy.proofKey(uri.toString()))
+                .putStringSet(VERIFIED_GALLERY_SOURCES, verified)
+            prefs.all.entries
+                .filter { (key, value) -> key.startsWith(PENDING_SOURCE_PREFIX) && value == uri.toString() }
+                .forEach { (key, _) -> editor.remove(key) }
+            check(editor.commit()) {
+                "Could not clear Gallery verification evidence after the original was removed."
+            }
+        }
     }
 
     fun openCatalog(vaultPassphrase: CharArray): VaultCatalog =
@@ -1544,4 +1572,20 @@ class AndroidVaultImportServiceFactory(
         private val activePreviewPaths: MutableSet<String> =
             java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     }
+}
+
+
+/** Stable key and pure state helpers for Gallery deletion evidence. */
+internal object GallerySourceProofPolicy {
+    fun proofKey(sourceUri: String): String = "verified_source_file_" + sourceUri
+
+    fun hasProof(preferences: Map<String, String?>, sourceUri: String): Boolean {
+        val parts = preferences[proofKey(sourceUri)]?.split('|', limit = 2).orEmpty()
+        return parts.size == 2 && parts.all { it.isNotBlank() }
+    }
+
+    fun afterSourceRemoved(
+        preferences: Map<String, String?>,
+        sourceUri: String
+    ): Map<String, String?> = preferences - proofKey(sourceUri)
 }

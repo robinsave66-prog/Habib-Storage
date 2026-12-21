@@ -118,11 +118,30 @@ internal class LocalVaultBackupConfiguration(context: Context) {
      * selected backup folder or any existing backup files.
      */
     @Synchronized
-    fun configureAfterRestore(treeUri: Uri, vaultPassphrase: CharArray): String {
+    fun configureAfterRestore(
+        treeUri: Uri,
+        vaultPassphrase: CharArray,
+        restoredFromSelectedBackupFolder: Boolean = false
+    ): String {
         require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(treeUri)) {
             "Choose a folder in this phone's local Internal storage or SD card. Cloud providers are not supported."
         }
         require(vaultPassphrase.size in 6..128) { "Vault password is invalid." }
+        val hasExistingBackup = try {
+            LocalVaultIncrementalBackupStore(app).hasExistingBackupContent(treeUri)
+        } catch (failure: Exception) {
+            vaultPassphrase.fill('\u0000')
+            throw failure
+        }
+        if (!LocalVaultBackupFolderReusePolicy.canReconnectAfterRestore(
+                hasExistingBackupContent = hasExistingBackup,
+                restoredFromThatFolder = restoredFromSelectedBackupFolder
+            )) {
+            vaultPassphrase.fill('\u0000')
+            throw IllegalStateException(
+                "This folder already contains a previous Vault backup. It cannot be reconnected to a restored or different Vault because the next backup could mix two Vaults and hide the old recovery path. Existing backup files were not changed. Cancel and restore the old backup from this folder, or choose a new empty folder."
+            )
+        }
         val recoveryCode = createRecoveryCode()
         val encodedPassword = StandardCharsets.UTF_8.encode(CharBuffer.wrap(vaultPassphrase))
         val passBytes = ByteArray(encodedPassword.remaining()).also { encodedPassword.get(it) }
@@ -314,4 +333,10 @@ internal object LocalVaultBackupLocationPolicy {
 internal object LocalVaultBackupFolderReusePolicy {
     fun canStartFreshSetup(hasExistingBackupContent: Boolean): Boolean =
         !hasExistingBackupContent
+
+    /** An occupied folder is reusable only when that exact backup folder was just restored. */
+    fun canReconnectAfterRestore(
+        hasExistingBackupContent: Boolean,
+        restoredFromThatFolder: Boolean = false
+    ): Boolean = restoredFromThatFolder || !hasExistingBackupContent
 }
