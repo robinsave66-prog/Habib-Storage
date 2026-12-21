@@ -437,7 +437,13 @@ class MainActivity : FragmentActivity() {
 
     /** Pass the exact launch identity to the caller for its eventual result callback. */
     fun launchExternalPickerSafelyWithToken(pickerKind: String, launch: (String) -> Unit): Exception? {
-        val token = beginExternalPicker(pickerKind)
+        // A previous picker may still own the single Activity result slot. Treat that
+        // as a recoverable launch failure instead of letting a stale token crash UI.
+        val token = try {
+            beginExternalPicker(pickerKind)
+        } catch (failure: Exception) {
+            return failure
+        }
         return try {
             launch(token)
             null
