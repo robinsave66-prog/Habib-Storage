@@ -201,8 +201,10 @@ class MainActivity : FragmentActivity() {
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
-                // Vault must lock on a deliberate screen-off even when App Lock is disabled.
-                vaultScreenOffGeneration += 1
+                // Persist the monotonic screen-off generation independently of the
+                // picker session so process recreation cannot erase a security event.
+                vaultScreenOffGeneration = VaultScreenOffGenerationStore(this@MainActivity)
+                    .incrementAndGet(vaultScreenOffGeneration)
                 if (externalPickerToken.isNotBlank()) {
                     externalPickerExpired = true
                     externalPickerInProgress = false
@@ -391,6 +393,7 @@ class MainActivity : FragmentActivity() {
 
     /** Restore the exact outstanding picker identity after Activity/process recreation. */
     private fun restoreExternalPickerSession() {
+        vaultScreenOffGeneration = VaultScreenOffGenerationStore(this).read()
         externalPickerToken = externalPickerPreferences.getString("token", "").orEmpty()
         externalPickerKind = externalPickerPreferences.getString("kind", "").orEmpty()
         externalPickerStartedAtElapsedRealtime = externalPickerPreferences.getLong("started_at", 0L)
