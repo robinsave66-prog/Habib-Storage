@@ -71,6 +71,26 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
     @Test
+    fun automaticRetryVerifiesPersistedEncryptedCopyHashBeforeRemoteCleanup() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file).copy(requiresRekeyBeforeUpload = true)
+        store.save(queued)
+
+        val restored = TelegramCloudUploadQueueStore(context).get(queued.jobId)!!
+        assertTrue(restored.stagingSha256?.matches(Regex("^[a-f0-9]{64}$")) == true)
+        assertTrue(store.verifyStagingCopyForAutomaticRetry(queued.jobId))
+
+        // Keep the exact byte count while corrupting the encrypted staging data.
+        file.writeBytes(byteArrayOf(4, 3, 2, 1))
+        val failure = assertThrows(IllegalStateException::class.java) {
+            store.verifyStagingCopyForAutomaticRetry(queued.jobId)
+        }
+        assertTrue(failure.message!!.contains("SHA-256"))
+        assertTrue(file.exists())
+    }
+
+    @Test
     fun sameEncryptedFileCanBeQueuedForDifferentTelegramAccounts() {
         val file = stagedFile()
         val store = TelegramCloudUploadQueueStore(context)
