@@ -17,11 +17,21 @@ class LocalVaultBackupFolderReusePolicyTest {
 
     @Test
     fun externalRestoreCannotReconnectToFolderContainingAnotherVaultBackup() {
-        assertFalse(LocalVaultBackupFolderReusePolicy.canReconnectAfterExternalRestore(hasExistingBackupContent = true))
+        assertFalse(LocalVaultBackupFolderReusePolicy.canReconnectAfterRestore(hasExistingBackupContent = true))
     }
 
     @Test
-    fun externalRestoreCanReconnectOnlyToAnEmptyFolder() {
-        assertTrue(LocalVaultBackupFolderReusePolicy.canReconnectAfterExternalRestore(hasExistingBackupContent = false))
+    fun externalRestoreCanReconnectToAnEmptyFolder() {
+        assertTrue(LocalVaultBackupFolderReusePolicy.canReconnectAfterRestore(hasExistingBackupContent = false))
+    }
+
+    @Test
+    fun restoreFromTheSelectedBackupFolderCanReconnectToThatSameFolder() {
+        assertTrue(
+            LocalVaultBackupFolderReusePolicy.canReconnectAfterRestore(
+                hasExistingBackupContent = true,
+                restoredFromThatFolder = true
+            )
+        )
     }
 }
