@@ -468,7 +468,9 @@ class MainActivity : FragmentActivity() {
         )
         clearExternalPickerSession()
         AppLockBackgroundState(this).clear()
-        if (timedOut && AppLockRepository(this).isConfigured()) lockApp()
+        // The watchdog already enforced App Lock at the original expiry. A user may
+        // have unlocked while Android kept the picker result pending; never re-lock
+        // that fresh session when the stale callback finally arrives.
         return timedOut
     }
 
