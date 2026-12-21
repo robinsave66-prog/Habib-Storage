@@ -474,19 +474,17 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         val tree = DocumentFile.fromTreeUri(context, treeUri)
             ?: throw IOException("The selected phone folder is unavailable.")
         val folder = resolveBackupFolder(tree, create = false)
-        val existing = folder.findFile(OWNER_MARKER_NAME)
-        if (existing != null) {
-            require(readOwnerMarker(existing, recoveryCode) == vaultId) {
-                "This backup folder is already bound to a different Vault. Its previous recovery files were not changed."
-            }
-            return
-        }
-        publishOwnerMarker(folder, vaultId, recoveryCode)
+        publishOwnerMarker(folder, vaultId, recoveryCode, allowReplaceAfterVerifiedRestore = true)
     }
 
-    private fun publishOwnerMarker(folder: DocumentFile, vaultId: String, recoveryCode: CharArray) {
+    private fun publishOwnerMarker(
+        folder: DocumentFile,
+        vaultId: String,
+        recoveryCode: CharArray,
+        allowReplaceAfterVerifiedRestore: Boolean = false
+    ) {
         val existing = folder.findFile(OWNER_MARKER_NAME)
-        if (existing != null) {
+        if (existing != null && !allowReplaceAfterVerifiedRestore) {
             require(readOwnerMarker(existing, recoveryCode) == vaultId) {
                 "This Local Vault backup folder belongs to a different Vault. Existing recovery files were left untouched."
             }
@@ -511,8 +509,20 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             require(readOwnerMarker(pending, recoveryCode) == vaultId) {
                 "Vault ownership marker verification failed."
             }
-            require(pending.renameTo(OWNER_MARKER_NAME)) {
-                "Could not safely publish the Vault ownership marker."
+            if (existing != null) {
+                val previousName = OWNER_MARKER_NAME + ".previous-" + UUID.randomUUID().toString()
+                require(existing.renameTo(previousName)) {
+                    "Could not safely rotate the Vault ownership marker."
+                }
+                if (!pending.renameTo(OWNER_MARKER_NAME)) {
+                    existing.renameTo(OWNER_MARKER_NAME)
+                    throw IOException("Could not safely publish the restored Vault ownership marker.")
+                }
+                folder.findFile(previousName)?.delete()
+            } else {
+                require(pending.renameTo(OWNER_MARKER_NAME)) {
+                    "Could not safely publish the Vault ownership marker."
+                }
             }
         } catch (failure: Exception) {
             pending.delete()
