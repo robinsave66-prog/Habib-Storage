@@ -245,7 +245,7 @@ fun VaultScreen() {
     var showRecycleBin by remember { mutableStateOf(false) }
     // Declare busy before BackHandlers so their lambdas can reference it.
     var busy by remember { mutableStateOf(false) }
-    var importTargetFolder by remember { mutableStateOf("Files") }
+    var importTargetFolder by rememberSaveable { mutableStateOf("Files") }
     val vaultImportPendingStore = remember(context) { VaultImportPendingStore(context) }
     var vaultImportOperationToken by rememberSaveable { mutableStateOf<String?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
@@ -582,14 +582,26 @@ fun VaultScreen() {
         pickerKind: String,
         pickerToken: String?
     ): Boolean {
-        val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
-            vaultPickerScreenOffAtStart,
-            currentVaultScreenOffSignal()
-        )
         val pickerActivity = context as? MainActivity
+        val savedImport = if (pickerKind == "private-vault-files") {
+            vaultImportPendingStore.read(vaultImportOperationToken)
+        } else null
+        if (pickerKind == "private-vault-files" && savedImport == null) {
+            if (pickerActivity?.isExternalPickerTokenCurrent(pickerKind, pickerToken) == true) {
+                pickerActivity.finishExternalPicker(pickerKind, pickerToken)
+            }
+            return true
+        }
+        if (pickerKind == "private-vault-files" && savedImport?.pickerToken != pickerToken) return true
         if (pickerActivity != null &&
             !pickerActivity.isExternalPickerTokenCurrent(pickerKind, pickerToken)
         ) return true
+        val screenOffGenerationAtStart = savedImport?.screenOffGeneration ?: vaultPickerScreenOffAtStart
+        val startedAt = savedImport?.startedAtElapsedRealtime ?: vaultPickerStartedAt
+        val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
+            screenOffGenerationAtStart,
+            currentVaultScreenOffSignal()
+        )
         val appExpired = pickerActivity?.finishExternalPicker(pickerKind, pickerToken) == true
         when (pickerKind) {
             "private-vault-files" -> vaultFilesPickerToken = null
@@ -599,12 +611,17 @@ fun VaultScreen() {
             "private-vault-local-recovery-folder" -> localRecoveryFolderPickerToken = null
         }
         val vaultExpired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
-            vaultPickerStartedAt,
+            startedAt,
             android.os.SystemClock.elapsedRealtime(),
-            vaultPickerScreenOffAtStart,
+            screenOffGenerationAtStart,
             currentVaultScreenOffSignal()
         )
         vaultPickerStartedAt = 0L
+        if (pickerKind == "private-vault-files") {
+            savedImport?.let { vaultImportPendingStore.clear(it.operationToken) }
+            vaultImportOperationToken = null
+            vaultImportStartedAt = 0L
+        }
         val expired = appExpired || vaultExpired
         if (expired) {
             if (screenWasTurnedOff) {
