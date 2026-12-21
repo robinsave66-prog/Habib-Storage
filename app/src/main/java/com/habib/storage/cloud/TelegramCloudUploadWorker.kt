@@ -137,6 +137,15 @@ internal class TelegramCloudUploadWorker(
         val job = store.claim(jobId, owner)
             ?: return@withContext Result.success()
 
+        if (job.catalogMetadataPath.isNullOrBlank()) {
+            val reason = "Encrypted catalogue metadata is missing for this saved upload. It was not sent to Telegram, so it cannot become an invisible Gallery item. Select the original file and upload it again."
+            finishOwnedJob(store, jobId, owner, TelegramCloudUploadJobState.FAILED, reason)
+            TelegramCloudUploadNotifications.showResult(
+                applicationContext, "Telegram upload stopped", reason.take(240)
+            )
+            return@withContext Result.failure(workDataOf(KEY_ERROR to reason.take(240)))
+        }
+
         try {
             if (TelegramAccountDeletionGate.isDeleting(applicationContext, job.accountId)) {
                 store.release(jobId, owner)
@@ -237,16 +246,16 @@ internal class TelegramCloudUploadWorker(
                 // catalogue publication has been verified.
                 store.release(jobId, owner)
             } else {
-                // Upgrade compatibility for queue records created by older app versions.
-                store.save(current.copy(
-                    uploadedBytes = current.expectedSizeBytes,
-                    state = TelegramCloudUploadJobState.VERIFIED,
-                    lastError = null,
-                    updatedAtEpochMillis = uploadedAt
-                ))
-                check(stagedFile.delete() || !stagedFile.exists()) {
-                    "The verified encrypted staging file could not be removed; it will be checked again."
-                }
+                // Defensive fallback: never mark a remote upload VERIFIED if its encrypted
+                // catalogue metadata is absent. Keep the local encrypted copy and explain
+                // that the user must select the original file to create a new indexed upload.
+                val reason = "Telegram received the encrypted file, but its catalogue metadata is missing. It was not added to Gallery; the local encrypted copy was retained. Select the original file and upload it again."
+                finishOwnedJob(store, jobId, owner, TelegramCloudUploadJobState.FAILED, reason)
+                TelegramCloudUploadNotifications.showResult(
+                    applicationContext, "Upload needs attention", reason.take(240)
+                )
+                return@withContext Result.failure(workDataOf(KEY_ERROR to reason.take(240)))
+            }
                 if (validJobPath) check(stagedParent?.delete() != false) {
                     "The isolated encrypted staging directory could not be removed."
                 }
