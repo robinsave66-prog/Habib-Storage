@@ -1327,7 +1327,7 @@ class TdLibTelegramPersonalAccountClient(
     ): Boolean {
         awaitReady()
         require(channelId != 0L && messageId > 0L)
-        require(expectedOpaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\\\.hsv$")))
+        require(expectedOpaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$")))
         require(expectedRemoteFileId.isNotBlank() && expectedEncryptedSizeBytes > 0L)
         requirePrivateChannel(channelId)
         val message = try {
@@ -1359,7 +1359,7 @@ class TdLibTelegramPersonalAccountClient(
     ) {
         awaitReady()
         require(channelId != 0L && messageId != 0L)
-        require(expectedOpaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\\\.hsv$")))
+        require(expectedOpaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$")))
         require(expectedRemoteFileId.isNotBlank() && expectedEncryptedSizeBytes > 0L)
         requirePrivateChannel(channelId)
 
