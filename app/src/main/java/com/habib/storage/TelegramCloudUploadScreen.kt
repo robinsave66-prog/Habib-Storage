@@ -173,16 +173,10 @@ internal fun TelegramCloudUploadScreen(
         while (true) {
             val recovered = withContext(Dispatchers.IO) { uploadQueue.recoverExpiredLeases() }
             recovered.forEach { job ->
+                // A failed enqueue leaves the recovered job in QUEUED state with its
+                // diagnostic reason intact, so the user can retry or delete it below.
                 runCatching {
                     TelegramCloudUploadScheduler.enqueue(context, job.jobId, replaceExisting = true)
-                }.onFailure { failure ->
-                    withContext(Dispatchers.IO) {
-                        uploadQueue.recordFailure(
-                            job.jobId,
-                            owner = job.leaseOwner ?: "",
-                            reason = failure.message ?: "Could not restart the expired upload worker."
-                        )
-                    }
                 }
             }
             uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
