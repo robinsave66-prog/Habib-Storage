@@ -35,7 +35,9 @@ internal fun FakeVaultSettingsSection(
     enabled: Boolean,
     onBusyChange: (Boolean) -> Unit,
     onMessage: (String) -> Unit,
-    onError: (String) -> Unit
+    onError: (String) -> Unit,
+    screenOffSignal: () -> Int,
+    onScreenOffDuringOperation: (Int) -> Boolean
 ) {
     val scope = rememberCoroutineScope()
     var showSettings by remember { mutableStateOf(false) }
@@ -122,16 +124,26 @@ internal fun FakeVaultSettingsSection(
                     val credential = originalPassphrase?.copyOf()
                     if (credential == null) { dialogError = "Unlock Original Vault before creating Fake Vault."; return@TextButton }
                     val fake = next.toCharArray()
+                    val screenOffAtStart = screenOffSignal()
                     onBusyChange(true)
                     scope.launch {
-                        val result = withContext(Dispatchers.IO) { runCatching { factory.createFakeVault(credential, fake) } }
-                        onBusyChange(false)
-                        result.onSuccess {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { factory.createFakeVault(credential, fake) }
+                            }
+                            if (onScreenOffDuringOperation(screenOffAtStart)) return@launch
+                            result.onSuccess {
                             showCreate = false
                             next = ""; confirmation = ""
                             dialogError = null
                             onMessage("Fake Vault created. Recovery is configured with your Original Vault password.")
-                        }.onFailure { dialogError = it.message ?: "Unable to create Fake Vault." }
+                            }.onFailure { dialogError = it.message ?: "Unable to create Fake Vault." }
+                        } finally {
+                            credential.fill('\\u0000')
+                            fake.fill('\\u0000')
+                            onScreenOffDuringOperation(screenOffAtStart)
+                            onBusyChange(false)
+                        }
                     }
                 }) { Text("Create") }
             },
@@ -170,21 +182,30 @@ internal fun FakeVaultSettingsSection(
                             else originalPassphrase?.copyOf() ?: return@TextButton
                         val oldFake = currentFake.toCharArray()
                         val newFake = next.toCharArray()
+                        val screenOffAtStart = screenOffSignal()
                         onBusyChange(true)
                         scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    if (isRecovery) factory.recoverFakeVaultPassword(originalCredential, newFake)
-                                    else factory.changeFakeVaultPassword(originalCredential, oldFake, newFake)
+                            try {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        if (isRecovery) factory.recoverFakeVaultPassword(originalCredential, newFake)
+                                        else factory.changeFakeVaultPassword(originalCredential, oldFake, newFake)
+                                    }
                                 }
-                            }
-                            onBusyChange(false)
-                            result.onSuccess {
+                                if (onScreenOffDuringOperation(screenOffAtStart)) return@launch
+                                result.onSuccess {
                                 showPasswordDialog = false
                                 currentFake = ""; original = ""; next = ""; confirmation = ""
                                 dialogError = null
                                 onMessage(if (isRecovery) "Fake Vault password recovered. The encrypted catalogue and all local files were re-encrypted and verified." else "Fake Vault password changed. Recovery is now configured.")
-                            }.onFailure { dialogError = it.message ?: "Fake Vault password could not be changed." }
+                                }.onFailure { dialogError = it.message ?: "Fake Vault password could not be changed." }
+                            } finally {
+                                originalCredential.fill('\\u0000')
+                                oldFake.fill('\\u0000')
+                                newFake.fill('\\u0000')
+                                onScreenOffDuringOperation(screenOffAtStart)
+                                onBusyChange(false)
+                            }
                         }
                     }
                 ) { Text(if (isRecovery) "Recover" else "Change") }

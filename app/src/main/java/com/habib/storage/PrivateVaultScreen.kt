@@ -2667,7 +2667,9 @@ fun VaultScreen() {
                         enabled = !busy,
                         onBusyChange = { busy = it },
                         onMessage = { message = it },
-                        onError = { error = it }
+                        onError = { error = it },
+                        screenOffSignal = ::currentVaultScreenOffSignal,
+                        onScreenOffDuringOperation = { lockVaultIfScreenOffDuringOperation(it) }
                     )
                     OriginalVaultPasswordSection(
                         factory = factory,
