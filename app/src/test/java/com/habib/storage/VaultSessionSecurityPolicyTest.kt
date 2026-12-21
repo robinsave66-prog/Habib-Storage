@@ -119,6 +119,31 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun lockedPendingImportIsInvalidatedByScreenOffGenerationChange() {
+        assertTrue(
+            VaultSessionSecurityPolicy.shouldInvalidatePendingImportAfterScreenOff(
+                hasPendingImports = true,
+                pendingScreenOffGeneration = 4,
+                currentScreenOffGeneration = 5
+            )
+        )
+        assertFalse(
+            VaultSessionSecurityPolicy.shouldInvalidatePendingImportAfterScreenOff(
+                hasPendingImports = false,
+                pendingScreenOffGeneration = 4,
+                currentScreenOffGeneration = 5
+            )
+        )
+        assertFalse(
+            VaultSessionSecurityPolicy.shouldInvalidatePendingImportAfterScreenOff(
+                hasPendingImports = true,
+                pendingScreenOffGeneration = 5,
+                currentScreenOffGeneration = 5
+            )
+        )
+    }
+
+    @Test
     fun screenOffDuringAnyLongVaultOperationRequiresRelockBeforeResultCanBeShown() {
         listOf("restore", "import", "download", "upload").forEach { _ ->
             assertTrue(VaultSessionSecurityPolicy.shouldLockAfterOperation(12, 13))
