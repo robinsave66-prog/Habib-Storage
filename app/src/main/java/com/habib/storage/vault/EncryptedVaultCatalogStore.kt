@@ -29,9 +29,14 @@ data class VaultCatalog(
     /** False for a decoy Vault; blocks both manual and automatic upload paths. */
     val uploadsAllowed: Boolean = true,
     /** Deleted entries remain encrypted and isolated until explicitly restored or purged. */
-    val recycleBin: List<VaultRecycleBinEntry> = emptyList()
+    val recycleBin: List<VaultRecycleBinEntry> = emptyList(),
+    /** Stable namespace identity carried inside the encrypted catalogue and all new backups. */
+    val vaultId: String = UUID.randomUUID().toString()
 ) {
     init {
+        require(runCatching { UUID.fromString(vaultId).toString() == vaultId }.getOrDefault(false)) {
+            "Vault catalogue identity is invalid."
+        }
         require(files.map { it.fileId }.distinct().size == files.size) {
             "Vault catalogue contains duplicate file IDs."
         }
@@ -410,17 +415,31 @@ class EncryptedVaultCatalogStore(
                 val encryptedInput = storage.openCommitted(MAX_CATALOG_FILE_BYTES)
                     ?: throw IOException("Vault catalogue is missing. Restore your previous Vault backup before continuing; a new empty Vault was not created.")
                 val plaintext = WipingByteArrayOutputStream()
+                val migrationPassword = passphrase.copyOf()
                 try {
                     encryptedInput.use { input ->
                         crypto.decrypt(input, plaintext, passphrase)
                     }
                     val decodedBytes = plaintext.copyBytes()
                     try {
-                        VaultCatalogCodec.decode(decodedBytes)
+                        val needsIdentityMigration = VaultCatalogCodec.needsIdentityMigration(decodedBytes)
+                        val catalog = VaultCatalogCodec.decode(decodedBytes)
+                        if (needsIdentityMigration) {
+                            val upgraded = VaultCatalogCodec.encode(catalog)
+                            try {
+                                storage.writeAtomically { output ->
+                                    crypto.encrypt(ByteArrayInputStream(upgraded), output, migrationPassword.copyOf())
+                                }
+                            } finally {
+                                upgraded.fill(0)
+                            }
+                        }
+                        catalog
                     } finally {
                         decodedBytes.fill(0)
                     }
                 } finally {
+                    migrationPassword.fill(0.toChar())
                     plaintext.wipe()
                 }
             }
