@@ -1313,6 +1313,43 @@ class TdLibTelegramPersonalAccountClient(
      * Deletes one ordinary Cloud document only after all authenticated remote metadata
      * matches the selected catalogue entry. This affects only this account's channel.
      */
+    /**
+     * Confirms that a catalogue entry still points to the same completed Telegram document.
+     * Returns false only when Telegram confirms the message is missing; mismatched metadata
+     * or an inaccessible channel fails closed so an uncertain entry never triggers a duplicate.
+     */
+    suspend fun isVerifiedCloudDocumentPresent(
+        channelId: Long,
+        messageId: Long,
+        expectedOpaqueFileName: String,
+        expectedRemoteFileId: String,
+        expectedEncryptedSizeBytes: Long
+    ): Boolean {
+        awaitReady()
+        require(channelId != 0L && messageId > 0L)
+        require(expectedOpaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\\\.hsv$")))
+        require(expectedRemoteFileId.isNotBlank() && expectedEncryptedSizeBytes > 0L)
+        requirePrivateChannel(channelId)
+        val message = try {
+            sendRequest(TdApi.GetMessage(channelId, messageId)) as? TdApi.Message
+        } catch (failure: Exception) {
+            if (isMissingTelegramMessage(failure)) return false
+            throw failure
+        } ?: return false
+        val document = (message.content as? TdApi.MessageDocument)?.document
+            ?: error("The catalogue entry points to a Telegram message that is not a document.")
+        check(document.fileName == expectedOpaqueFileName) {
+            "The saved Cloud file name no longer matches its catalogue entry. Upload stopped for safety."
+        }
+        check(document.document.remote.isUploadingCompleted &&
+            document.document.remote.id == expectedRemoteFileId &&
+            document.document.size == expectedEncryptedSizeBytes
+        ) {
+            "The saved Cloud file reference or size changed. Upload stopped for safety."
+        }
+        return true
+    }
+
     suspend fun deleteVerifiedCloudDocument(
         channelId: Long,
         messageId: Long,
