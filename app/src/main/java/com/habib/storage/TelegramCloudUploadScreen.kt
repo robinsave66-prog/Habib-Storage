@@ -318,10 +318,6 @@ internal fun TelegramCloudUploadScreen(
                                 withContext(Dispatchers.IO) {
                                     uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(selectedJob.jobId)
                                 }
-                                TelegramCloudUploadScheduler.cancelAndAwait(context, selectedJob.jobId)
-                                withContext(Dispatchers.IO) {
-                                    uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(selectedJob.jobId)
-                                }
                                 uploadService.resumePendingUploads(selectedJob.accountId, enteredPassword)
                                 val current = withContext(Dispatchers.IO) { uploadQueue.get(selectedJob.jobId) }
                                 uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }

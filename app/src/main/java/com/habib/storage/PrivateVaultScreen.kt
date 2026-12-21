@@ -1,21 +1,4 @@
 package com.habib.storage
-
-internal enum class VaultPickerExpiryCause { SCREEN_OFF, TIMEOUT }
-
-internal fun vaultPickerExpiryMessage(cause: VaultPickerExpiryCause, selectedFileCount: Int): String {
-    val selection = if (selectedFileCount > 0) "The selected files were discarded." else "No files were selected."
-    return when (cause) {
-        VaultPickerExpiryCause.SCREEN_OFF -> "The phone screen was turned off while the picker was open. $selection Unlock Private Vault and choose files again."
-        VaultPickerExpiryCause.TIMEOUT -> "The ten-minute picker limit expired. $selection Unlock Private Vault and choose files again."
-    }
-}
-
-internal fun vaultGalleryCancelMessage(cause: VaultPickerExpiryCause): String = when (cause) {
-    VaultPickerExpiryCause.SCREEN_OFF -> "The Gallery selection was cancelled because the phone screen was turned off. Unlock Private Vault before choosing files again."
-    VaultPickerExpiryCause.TIMEOUT -> "The Gallery selection timed out after ten minutes. Unlock Private Vault before choosing files again."
-}
-
-
 import android.Manifest
 import android.net.Uri
 import android.content.Intent
@@ -115,6 +98,22 @@ private val vaultThumbnailSemaphore = Semaphore(permits = 2)
 private class VaultImportDeadlineExceededException : IllegalStateException(
     "The Vault import exceeded its ten-minute time limit, including time spent in Gallery."
 )
+
+
+internal enum class VaultPickerExpiryCause { SCREEN_OFF, TIMEOUT }
+
+internal fun vaultPickerExpiryMessage(cause: VaultPickerExpiryCause, selectedFileCount: Int): String {
+    val selection = if (selectedFileCount > 0) "The selected files were discarded." else "No files were selected."
+    return when (cause) {
+        VaultPickerExpiryCause.SCREEN_OFF -> "The phone screen was turned off while the picker was open. $selection Unlock Private Vault and choose files again."
+        VaultPickerExpiryCause.TIMEOUT -> "The ten-minute picker limit expired. $selection Unlock Private Vault and choose files again."
+    }
+}
+
+internal fun vaultGalleryCancelMessage(cause: VaultPickerExpiryCause): String = when (cause) {
+    VaultPickerExpiryCause.SCREEN_OFF -> "The Gallery selection was cancelled because the phone screen was turned off. Unlock Private Vault before choosing files again."
+    VaultPickerExpiryCause.TIMEOUT -> "The Gallery selection timed out after ten minutes. Unlock Private Vault before choosing files again."
+}
 
 @Composable
 fun VaultScreen() {
@@ -3223,6 +3222,10 @@ fun VaultScreen() {
                     onBrowseStorage = { launchVaultPicker(importTargetFolder) },
                     onVaultImportSelected = { uris, targetFolder ->
                         val importStartedAt = vaultImportStartedAt.takeIf { it > 0L } ?: vaultPickerStartedAt
+                        val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
+                            vaultPickerScreenOffAtStart,
+                            currentVaultScreenOffSignal()
+                        )
                         val expired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
                             importStartedAt,
                             android.os.SystemClock.elapsedRealtime(),
@@ -3236,7 +3239,10 @@ fun VaultScreen() {
                             vaultImportStartedAt = 0L
                             lockVault()
                             showPasswordDialog = true
-                            message = "The ten-minute Gallery selection expired. The selected files were discarded. Unlock Private Vault and select files again."
+                            message = vaultPickerExpiryMessage(
+                                if (screenWasTurnedOff) VaultPickerExpiryCause.SCREEN_OFF else VaultPickerExpiryCause.TIMEOUT,
+                                uris.size
+                            )
                         } else {
                             pendingUris = uris
                             val activePassphrase = sessionPassphrase
