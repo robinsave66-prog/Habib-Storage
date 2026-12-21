@@ -126,6 +126,16 @@ internal class TelegramCloudUploadWorker(
             return@withContext Result.success()
         }
         if (queued.state == TelegramCloudUploadJobState.VERIFIED) {
+            val legacyFailure = store.failVerifiedJobsMissingCatalogMetadata()
+                .firstOrNull { it.jobId == jobId }
+            if (legacyFailure != null) {
+                TelegramCloudUploadNotifications.showResult(
+                    applicationContext,
+                    "Telegram upload needs attention",
+                    legacyFailure.lastError.orEmpty().take(240)
+                )
+                return@withContext Result.success()
+            }
             store.remove(jobId)
             return@withContext Result.success()
         }
