@@ -16,6 +16,11 @@ internal object VaultSessionSecurityPolicy {
 
     fun shouldLockOnScreenOff(isVaultUnlocked: Boolean): Boolean = isVaultUnlocked
 
+    /** A configured Vault must request its own password after any observed screen-off,
+     * including when the Activity/App Lock gate recreated the already-locked screen. */
+    fun shouldPromptForPasswordAfterScreenOff(hasVault: Boolean, screenOffGeneration: Int): Boolean =
+        hasVault && screenOffGeneration > 0
+
     /** A picker result is stale after its deadline or any screen-off during the dialog. */
     fun shouldRejectPickerResult(
         startedAtElapsedRealtime: Long,
