@@ -43,4 +43,11 @@ class DeviceGalleryConsentFlowTest {
         assertTrue(galleryConsentActionConfirmed("permanent", missing) == true)
         assertTrue(galleryConsentActionConfirmed("vault_move", missing) == true)
     }
+    @Test
+    fun unknownProviderStateIsNeverReportedAsConfirmedRemovalOrRestore() {
+        assertFalse(galleryConsentActionConfirmed("vault_move", GalleryConsentFileState.UNKNOWN) == true)
+        assertFalse(galleryConsentActionConfirmed("permanent", GalleryConsentFileState.UNKNOWN) == true)
+        assertFalse(galleryConsentActionConfirmed("restore", GalleryConsentFileState.MISSING) == true)
+    }
+
 }

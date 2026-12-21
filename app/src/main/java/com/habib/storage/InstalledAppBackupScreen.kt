@@ -101,11 +101,11 @@ internal fun InstalledAppBackupScreen() {
         val pickerExpired = activity?.finishExternalPicker() == true
         val screenOff = activity?.vaultScreenOffSignal != pickerScreenOffAtStart
         if (pickerExpired) {
-            status = if (screenOff) {
-                "The phone screen was turned off while choosing the export location. No archive was saved."
-            } else {
-                "The export-location picker exceeded its ten-minute limit. No archive was saved."
-            }
+            status = externalPickerExpiryMessage(
+                itemDescription = "export location",
+                screenOff = screenOff,
+                hasSelection = uri != null
+            ) + " No archive was saved."
         } else if (uri == null) {
             status = "Export cancelled. No app files were changed."
         } else {

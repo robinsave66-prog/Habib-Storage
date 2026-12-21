@@ -42,11 +42,11 @@ internal fun CloudDownloadLocationScreen() {
         val pickerExpired = activity?.finishExternalPicker() == true
         val screenOff = activity?.vaultScreenOffSignal != pickerScreenOffAtStart
         if (pickerExpired) {
-            error = if (screenOff) {
-                "The phone screen was turned off while choosing the download folder. The previous location was kept."
-            } else {
-                "The download-folder picker exceeded its ten-minute limit. The previous location was kept."
-            }
+            error = externalPickerExpiryMessage(
+                itemDescription = "download folder",
+                screenOff = screenOff,
+                hasSelection = uri != null
+            ) + " The previous location was kept."
         } else if (!pickerExpired && uri != null) {
             try {
                 val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION

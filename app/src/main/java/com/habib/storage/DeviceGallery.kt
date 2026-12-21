@@ -146,6 +146,26 @@ internal fun galleryConsentActionConfirmed(
     else -> null
 }
 
+internal fun galleryMediaPermissionResultMessage(
+    expired: Boolean,
+    screenOff: Boolean,
+    hasAnyMediaAccess: Boolean,
+    hasFullMediaAccess: Boolean
+): String = when {
+    expired && hasFullMediaAccess ->
+        "Android granted full Device Gallery media access after the request expired${if (screenOff) " and the phone screen was turned off" else ""}. The expired action was not resumed; Gallery was refreshed. You can continue with the granted access."
+    expired && hasAnyMediaAccess ->
+        "Android granted limited Device Gallery media access after the request expired${if (screenOff) " and the phone screen was turned off" else ""}. The expired action was not resumed; Gallery was refreshed. You can continue with the available media."
+    expired ->
+        "The Device Gallery media-permission request expired${if (screenOff) " after the phone screen was turned off" else ""}, and Android has not granted media access. Gallery was refreshed; request access again before continuing."
+    hasFullMediaAccess ->
+        "Android granted full Device Gallery media access. Gallery was refreshed."
+    hasAnyMediaAccess ->
+        "Android granted limited Device Gallery media access. Gallery was refreshed."
+    else ->
+        "Android did not grant Device Gallery media access. Your local media was not changed."
+}
+
 private fun formatGalleryDuration(durationMs: Long): String {
     val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
     val minutes = totalSeconds / 60L
@@ -303,16 +323,17 @@ internal fun DeviceGalleryScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        if (finishGallerySystemDialog()) {
-            // Re-query MediaStore even when the permission callback itself is stale.
-            // This drops rows whose originals disappeared while Android's dialog was open.
-            refreshKey++
-            selectedMediaKeys = emptySet()
-            galleryActionMessage = "The media permission request expired. Gallery was refreshed; request access again before continuing."
-        } else {
-            refreshKey++
-            selectedMediaKeys = emptySet()
-        }
+        val screenOff = (context as? MainActivity)?.vaultScreenOffSignal !=
+            gallerySystemDialogScreenOffAtStart
+        val expired = finishGallerySystemDialog()
+        // Android's actual permission state wins over a late ActivityResult.
+        val hasAnyMediaAccess = hasGalleryAccess(context)
+        val hasFullMediaAccess = hasFullGalleryAccess(context)
+        refreshKey++
+        selectedMediaKeys = emptySet()
+        galleryActionMessage = galleryMediaPermissionResultMessage(
+            expired, screenOff, hasAnyMediaAccess, hasFullMediaAccess
+        )
     }
     val trashActionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -386,10 +407,10 @@ internal fun DeviceGalleryScreen(
                     else -> "The Gallery request expired. File states were checked and Gallery was refreshed."
                 }
             }
-        } else if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty() && action != null) {
+        } else if (targets.isNotEmpty() && action != null) {
             // Verify the provider state for every item; a system dialog result alone is not enough.
             val failed = targets.filter { item ->
-                runCatching {
+                val observedState = runCatching {
                     val verifyArgs = Bundle().apply {
                         putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
                     }
@@ -402,24 +423,9 @@ internal fun DeviceGalleryScreen(
                         verifyArgs,
                         null
                     )
-                    cursor?.use {
-                        if (action == "vault_move") {
-                            // A Vault move succeeds only when MediaStore can no longer find the original.
-                            it.moveToFirst()
-                        } else if (!it.moveToFirst()) {
-                            action != "permanent"
-                        } else {
-                            val trashedIndex = it.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
-                            val isTrashed = trashedIndex >= 0 && it.getInt(trashedIndex) != 0
-                            when (action) {
-                                "trash" -> !isTrashed
-                                "restore" -> isTrashed
-                                "permanent" -> true
-                                else -> true
-                            }
-                        }
-                    } ?: true
-                }.getOrDefault(true)
+                    galleryConsentFileState(cursor)
+                }.getOrDefault(GalleryConsentFileState.UNKNOWN)
+                galleryConsentActionConfirmed(action, observedState) != true
             }
             refreshKey++
             selectedMediaKeys = emptySet()
@@ -455,7 +461,7 @@ internal fun DeviceGalleryScreen(
             } else {
                 galleryActionMessage = when (action) {
                     "trash" -> "Could not move ${failed.size} of ${targets.size} file(s) to Recycle Bin. Those files were not confirmed as trashed."
-                    "restore" -> "Could not restore ${failed.size} of ${targets.size} file(s). They remain in Recycle Bin."
+                    "restore" -> "Could not confirm restoration for ${failed.size} of ${targets.size} file(s). Gallery was refreshed; check each file's current location."
                     "vault_move" -> "Could not verify removal of ${failed.size} original file(s). The encrypted Vault copy is retained; no further deletion was attempted."
                     else -> "Could not permanently delete ${failed.size} of ${targets.size} file(s)."
                 }
@@ -609,11 +615,11 @@ internal fun DeviceGalleryScreen(
         pendingFolderItem = null
         pendingFolderAction = null
         if (pickerExpired) {
-            galleryActionMessage = if (screenOff) {
-                "The phone screen was turned off while choosing the destination folder. The copy/move was cancelled."
-            } else {
-                "The destination-folder picker exceeded its ten-minute limit. The copy/move was cancelled."
-            }
+            galleryActionMessage = externalPickerExpiryMessage(
+                itemDescription = "destination folder",
+                screenOff = screenOff,
+                hasSelection = treeUri != null
+            ) + " The copy/move did not start."
         } else if (!pickerExpired && treeUri != null && item != null && action != null) {
             scope.launch {
                 val result = withContext(Dispatchers.IO) {

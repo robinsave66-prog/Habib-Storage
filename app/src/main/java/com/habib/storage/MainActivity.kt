@@ -139,6 +139,23 @@ private fun applyAccentPalette(accent: AppAccent) {
     }
 }
 
+internal fun externalPickerExpiryMessage(
+    itemDescription: String,
+    screenOff: Boolean,
+    hasSelection: Boolean
+): String {
+    val selection = if (hasSelection) {
+        "Android returned a selection for the $itemDescription, but the expired result was rejected."
+    } else {
+        "No $itemDescription was selected."
+    }
+    return if (screenOff) {
+        "The phone screen was turned off while choosing the $itemDescription. $selection"
+    } else {
+        "The $itemDescription picker exceeded its ten-minute limit. $selection"
+    }
+}
+
 internal fun launchExternalPickerWithCleanup(
     begin: () -> Unit,
     launch: () -> Unit,
@@ -170,6 +187,10 @@ class MainActivity : FragmentActivity() {
     /** Observable screen-off signal for Private Vault, independent of App Lock settings. */
     internal val vaultScreenOffSignal: Int
         get() = vaultScreenOffGeneration
+
+    /** True until Android delivers the picker callback, including after the watchdog expires. */
+    internal val isExternalPickerInProgress: Boolean
+        get() = externalPickerStartedAtElapsedRealtime > 0L
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -1107,11 +1128,11 @@ private fun ManualFoldersScreen() {
         val pickerExpired = activity?.finishExternalPicker() == true
         val screenOff = activity?.vaultScreenOffSignal != folderPickerScreenOffAtStart
         if (pickerExpired) {
-            errorMessage = if (screenOff) {
-                "The phone screen was turned off while choosing the folder. No folder was selected; choose it again."
-            } else {
-                "The folder picker exceeded its ten-minute limit. No folder was selected; choose it again."
-            }
+            errorMessage = externalPickerExpiryMessage(
+                itemDescription = "folder",
+                screenOff = screenOff,
+                hasSelection = uri != null
+            ) + " Choose it again."
         } else if (!pickerExpired && uri != null) {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(

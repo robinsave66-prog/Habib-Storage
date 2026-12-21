@@ -18,6 +18,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -318,8 +320,9 @@ class TelegramCloudFileUploadService(context: Context) {
                     )
                     val initialJob = jobIdentity.copy(catalogMetadataPath = encryptedMetadataPath)
                     uploadQueue.save(initialJob)
-                    queuedJob = uploadQueue.claim(initialJob.jobId, leaseOwner)
-                        ?: error("This upload is already being processed by another task.")
+                    queuedJob = uploadQueue.claim(
+                        initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
+                    ) ?: error("This upload is already being processed by another task.")
                     // The worker is durable recovery; the foreground upload keeps the lease.
                     // If the process dies, the worker resumes after the lease expires.
                     runCatching { TelegramCloudUploadScheduler.enqueue(appContext, initialJob.jobId) }
@@ -380,6 +383,11 @@ class TelegramCloudFileUploadService(context: Context) {
                         uploadedAtEpochMillis = System.currentTimeMillis(),
                         contentFingerprint = sourceSha256
                     )
+                    check(uploadQueue.renewLease(
+                        initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
+                    ) != null) {
+                        "The upload processing lease was lost before catalogue publication; encrypted staging was retained."
+                    }
                     catalogStore.appendEntry(
                         client = client,
                         channelId = channelId,
@@ -387,6 +395,11 @@ class TelegramCloudFileUploadService(context: Context) {
                         entry = catalogEntry,
                         password = password.copyOf()
                     )
+                    check(uploadQueue.renewLease(
+                        initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
+                    ) != null) {
+                        "The upload processing lease was lost after catalogue publication; retry will reconcile the same entry."
+                    }
                     // The staging file is released only after both the remote file and
                     // its encrypted catalogue entry have been verified.
                     // encrypted remote copy. Interrupted/failed sends keep their source.
@@ -405,8 +418,11 @@ class TelegramCloudFileUploadService(context: Context) {
                         "The isolated encrypted staging directory could not be cleaned up."
                     }
                     queuedJob?.let { job ->
-                        uploadQueue.release(job.jobId, leaseOwner)
-                        uploadQueue.remove(job.jobId)
+                        check(uploadQueue.removeOwned(
+                            job.jobId, leaseOwner, TelegramCloudUploadJobState.VERIFIED
+                        )) {
+                            "The verified upload could not be finalized under its original lease."
+                        }
                         catalogMetadataStore.delete(job.catalogMetadataPath, job.jobId)
                     }
                     TelegramCloudUploadResult(
@@ -604,75 +620,112 @@ class TelegramCloudFileUploadService(context: Context) {
             it.state == TelegramCloudUploadJobState.CATALOG_PENDING && it.accountId in accountById
         }
         pending.forEach { job ->
-            try {
-            val account = accountById[job.accountId] ?: error("Telegram account for pending catalogue entry is unavailable.")
-            require(account.provider == CloudProvider.TELEGRAM && account.enabled && account.connectionState == CloudConnectionState.CONNECTED) {
-                "Reconnect ${account.displayName} to finish its pending Cloud catalogue sync."
-            }
-            if (!uploadQueue.verifyPendingCatalogMetadata(job.jobId)) return@forEach
-            val metadataPath = job.catalogMetadataPath ?: error("Encrypted metadata for a pending Telegram upload is missing.")
-            val metadata = catalogMetadataStore.read(metadataPath, job.jobId, password.copyOf())
-            val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
-            client.start(TelegramApiCredentials.fromBuildConfig(), TelegramSessionLocation.forAccount(account.id))
-            client.awaitReady()
-            val storedVerifier = client.loadOrCreateCloudPasswordVerifier(job.channelId, remoteVerifier.copyOf())
-            try {
-                check(passwordManager.verifyRemoteVerifier(storedVerifier, password.copyOf())) {
-                    "The Telegram Cloud password for ${account.displayName} does not match. Pending catalogue data was retained."
+            val leaseOwner = "catalog-sync-" + UUID.randomUUID().toString()
+            val pendingJob = uploadQueue.claimCatalogPending(job.jobId, leaseOwner)
+                ?: return@forEach
+            val leaseHeartbeat = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).launch {
+                while (true) {
+                    delay(60_000L)
+                    check(uploadQueue.renewLease(
+                        pendingJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
+                    ) != null) {
+                        "Catalogue publisher lost its lease; the pending record was retained."
+                    }
                 }
-            } finally {
-                storedVerifier.fill(0)
             }
-            val messageId = job.messageId ?: error("Pending Telegram upload has no verified message reference.")
-            val remoteFileId = job.remoteFileId ?: error("Pending Telegram upload has no verified file reference.")
-            val remoteSize = job.remoteSizeBytes ?: error("Pending Telegram upload has no verified size.")
-            val uploadedAt = job.uploadedAtEpochMillis ?: error("Pending Telegram upload timestamp is missing.")
-            val entry = TelegramCloudCatalogEntry(
-                // Use the same per-job identity as the foreground path. A new upload
-                // of previously deleted content gets a new ID; this recovery path keeps
-                // the ID of the original durable job.
-                entryId = UUID.nameUUIDFromBytes(
-                    (account.id + ":" + job.jobId).toByteArray(Charsets.UTF_8)
-                ).toString(),
-                displayName = metadata.displayName,
-                mimeType = metadata.mimeType,
-                folderPath = metadata.folderPath,
-                originalSizeBytes = metadata.originalSizeBytes,
-                encryptedSizeBytes = remoteSize,
-                opaqueFileName = job.opaqueFileName,
-                messageId = messageId,
-                remoteFileId = remoteFileId,
-                uploadedAtEpochMillis = uploadedAt,
-                contentFingerprint = metadata.contentFingerprint
-            )
-            catalogStore.appendEntry(client, job.channelId, account.id, entry, password.copyOf())
-            val staged = File(job.stagingPath).canonicalFile
-            val stagingRoot = File(appContext.filesDir, "telegram_cloud_upload_staging").canonicalFile
-            val stagedParent = staged.parentFile
-            val validLegacyPath = stagedParent == stagingRoot
-            val validJobPath = stagedParent?.parentFile == stagingRoot &&
-                stagedParent.name == "job-${job.jobId}"
-            check((validLegacyPath || validJobPath) && staged.name == job.opaqueFileName) {
-                "Pending encrypted upload staging path failed validation."
-            }
-            check(staged.delete() || !staged.exists()) {
-                "Catalogue was synced, but encrypted staging cleanup failed. Retry to finish cleanup."
-            }
-            if (validJobPath) check(stagedParent?.delete() != false) {
-                "Catalogue was synced, but isolated staging directory cleanup failed. Retry to finish cleanup."
-            }
-            uploadQueue.remove(job.jobId)
-            catalogMetadataStore.delete(metadataPath, job.jobId)
+            try {
+                val account = accountById[pendingJob.accountId]
+                    ?: error("Telegram account for pending catalogue entry is unavailable.")
+                require(account.provider == CloudProvider.TELEGRAM && account.enabled &&
+                    account.connectionState == CloudConnectionState.CONNECTED
+                ) {
+                    "Reconnect ${account.displayName} to finish its pending Cloud catalogue sync."
+                }
+                if (!uploadQueue.verifyPendingCatalogMetadata(pendingJob.jobId, leaseOwner)) {
+                    return@forEach
+                }
+                val metadataPath = pendingJob.catalogMetadataPath
+                    ?: error("Encrypted metadata for a pending Telegram upload is missing.")
+                val metadata = catalogMetadataStore.read(metadataPath, pendingJob.jobId, password.copyOf())
+                val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
+                client.start(TelegramApiCredentials.fromBuildConfig(), TelegramSessionLocation.forAccount(account.id))
+                client.awaitReady()
+                val storedVerifier = client.loadOrCreateCloudPasswordVerifier(
+                    pendingJob.channelId, remoteVerifier.copyOf()
+                )
+                try {
+                    check(passwordManager.verifyRemoteVerifier(storedVerifier, password.copyOf())) {
+                        "The Telegram Cloud password for ${account.displayName} does not match. Pending catalogue data was retained."
+                    }
+                } finally {
+                    storedVerifier.fill(0)
+                }
+                val messageId = pendingJob.messageId
+                    ?: error("Pending Telegram upload has no verified message reference.")
+                val remoteFileId = pendingJob.remoteFileId
+                    ?: error("Pending Telegram upload has no verified file reference.")
+                val remoteSize = pendingJob.remoteSizeBytes
+                    ?: error("Pending Telegram upload has no verified size.")
+                val uploadedAt = pendingJob.uploadedAtEpochMillis
+                    ?: error("Pending Telegram upload timestamp is missing.")
+                val entry = TelegramCloudCatalogEntry(
+                    // One durable job maps to one deterministic entry. Retry reconciles
+                    // that row and cannot revive a tombstoned entry.
+                    entryId = UUID.nameUUIDFromBytes(
+                        (account.id + ":" + pendingJob.jobId).toByteArray(Charsets.UTF_8)
+                    ).toString(),
+                    displayName = metadata.displayName,
+                    mimeType = metadata.mimeType,
+                    folderPath = metadata.folderPath,
+                    originalSizeBytes = metadata.originalSizeBytes,
+                    encryptedSizeBytes = remoteSize,
+                    opaqueFileName = pendingJob.opaqueFileName,
+                    messageId = messageId,
+                    remoteFileId = remoteFileId,
+                    uploadedAtEpochMillis = uploadedAt,
+                    contentFingerprint = metadata.contentFingerprint
+                )
+                check(uploadQueue.renewLease(
+                    pendingJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
+                ) != null && uploadQueue.isCatalogPendingLeaseOwned(pendingJob.jobId, leaseOwner)) {
+                    "Catalogue publication lost its processing lease; the pending record was retained."
+                }
+                catalogStore.appendEntry(
+                    client, pendingJob.channelId, account.id, entry, password.copyOf()
+                )
+                check(uploadQueue.isCatalogPendingLeaseOwned(pendingJob.jobId, leaseOwner)) {
+                    "Catalogue publication completed after its lease was lost; retry will reconcile the same entry."
+                }
+                val staged = File(pendingJob.stagingPath).canonicalFile
+                val stagingRoot = File(appContext.filesDir, "telegram_cloud_upload_staging").canonicalFile
+                val stagedParent = staged.parentFile
+                val validLegacyPath = stagedParent == stagingRoot
+                val validJobPath = stagedParent?.parentFile == stagingRoot &&
+                    stagedParent.name == "job-${pendingJob.jobId}"
+                check((validLegacyPath || validJobPath) && staged.name == pendingJob.opaqueFileName) {
+                    "Pending encrypted upload staging path failed validation."
+                }
+                check(staged.delete() || !staged.exists()) {
+                    "Catalogue was synced, but encrypted staging cleanup failed. Retry to finish cleanup."
+                }
+                if (validJobPath) check(stagedParent?.delete() != false) {
+                    "Catalogue was synced, but isolated staging directory cleanup failed. Retry to finish cleanup."
+                }
+                check(uploadQueue.removeCatalogPending(pendingJob.jobId, leaseOwner)) {
+                    "Catalogue entry was published, but its pending queue row could not be finalized."
+                }
+                catalogMetadataStore.delete(metadataPath, pendingJob.jobId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                // Keep this job pending with its encrypted staging/metadata intact.
-                runCatching {
-                    uploadQueue.save(job.copy(
-                        lastError = (failure.message ?: "Catalogue recovery failed.").take(240),
-                        updatedAtEpochMillis = System.currentTimeMillis()
-                    ))
-                }
+                uploadQueue.recordCatalogPendingFailure(
+                    pendingJob.jobId,
+                    leaseOwner,
+                    failure.message ?: "Catalogue recovery failed."
+                )
+            } finally {
+                leaseHeartbeat.cancel()
+                uploadQueue.release(pendingJob.jobId, leaseOwner)
             }
         }
     }

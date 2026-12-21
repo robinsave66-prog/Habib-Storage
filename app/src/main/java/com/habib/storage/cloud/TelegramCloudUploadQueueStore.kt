@@ -226,7 +226,9 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     remoteSizeBytes = job.remoteSizeBytes ?: previous.remoteSizeBytes,
                     uploadedAtEpochMillis = job.uploadedAtEpochMillis ?: previous.uploadedAtEpochMillis,
                     requiresRekeyBeforeUpload = previous.requiresRekeyBeforeUpload || job.requiresRekeyBeforeUpload,
-                    catalogMetadataSha256 = previous.catalogMetadataSha256
+                    catalogMetadataSha256 = previous.catalogMetadataSha256,
+                    leaseOwner = previous.leaseOwner ?: job.leaseOwner,
+                    leaseExpiresAtEpochMillis = previous.leaseExpiresAtEpochMillis ?: job.leaseExpiresAtEpochMillis
                 )
             }
             jobs[index] = merged
@@ -522,12 +524,15 @@ class TelegramCloudUploadQueueStore(context: Context) {
     }
 
     /** Validate pending catalogue metadata before attempting foreground publication. */
-    fun verifyPendingCatalogMetadata(jobId: String): Boolean = synchronized(processLock) {
+    fun verifyPendingCatalogMetadata(jobId: String, owner: String? = null): Boolean = synchronized(processLock) {
         val jobs = readAll().toMutableList()
         val index = jobs.indexOfFirst { it.jobId == jobId }
         if (index < 0) return@synchronized false
         val current = jobs[index]
         if (current.state != TelegramCloudUploadJobState.CATALOG_PENDING) return@synchronized false
+        if (owner != null && (current.leaseOwner != owner ||
+                (current.leaseExpiresAtEpochMillis ?: 0L) <= System.currentTimeMillis())
+        ) return@synchronized false
         try {
             val path = current.catalogMetadataPath
                 ?: error("Encrypted catalogue metadata is missing.")
@@ -551,6 +556,8 @@ class TelegramCloudUploadQueueStore(context: Context) {
                 requiresRekeyBeforeUpload = false,
                 lastError = ("Catalogue recovery stopped: " +
                     (failure.message ?: "Encrypted catalogue metadata is corrupt.")).take(240),
+                leaseOwner = null,
+                leaseExpiresAtEpochMillis = null,
                 updatedAtEpochMillis = System.currentTimeMillis()
             )
             persist(jobs)
@@ -697,6 +704,24 @@ class TelegramCloudUploadQueueStore(context: Context) {
         true
     }
 
+    /** Atomically finalizes a foreground upload only while its original lease is still owned. */
+    fun removeOwned(
+        jobId: String,
+        owner: String,
+        expectedState: TelegramCloudUploadJobState
+    ): Boolean = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized false
+        val current = jobs[index]
+        check(current.state == expectedState && current.leaseOwner == owner &&
+            (current.leaseExpiresAtEpochMillis ?: 0L) > System.currentTimeMillis()
+        ) { "This upload no longer owns its processing lease; the queue record was retained." }
+        jobs.removeAt(index)
+        persist(jobs)
+        true
+    }
+
     fun remove(jobId: String): Boolean = synchronized(processLock) {
         val jobs = readAll().toMutableList()
         val removed = jobs.removeAll { it.jobId == jobId }
@@ -719,7 +744,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
                         (current.leaseExpiresAtEpochMillis ?: Long.MAX_VALUE) <= nowEpochMillis)
                 val expiredCatalogLease = current.state == TelegramCloudUploadJobState.CATALOG_PENDING &&
                     current.leaseOwner != null &&
-                    (current.leaseExpiresAtEpochMillis ?: Long.MAX_VALUE) <= nowEpochMillis
+                    (current.leaseExpiresAtEpochMillis ?: 0L) <= nowEpochMillis
                 if (expiredUploadLease || expiredCatalogLease) {
                     val updated = current.copy(
                         state = if (expiredUploadLease) TelegramCloudUploadJobState.QUEUED
@@ -788,6 +813,79 @@ class TelegramCloudUploadQueueStore(context: Context) {
         failed
     }
 
+    /** Atomically claims a completed upload while its encrypted catalogue entry is published. */
+    fun claimCatalogPending(
+        jobId: String,
+        owner: String,
+        leaseDurationMillis: Long = 15L * 60L * 1000L,
+        nowEpochMillis: Long = System.currentTimeMillis()
+    ): TelegramCloudUploadJob? = synchronized(processLock) {
+        require(owner.isNotBlank() && leaseDurationMillis > 0L)
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized null
+        val current = jobs[index]
+        if (current.state != TelegramCloudUploadJobState.CATALOG_PENDING) return@synchronized null
+        if (current.leaseOwner != null &&
+            (current.leaseExpiresAtEpochMillis ?: 0L) > nowEpochMillis
+        ) return@synchronized null
+        val claimed = current.copy(
+            leaseOwner = owner,
+            leaseExpiresAtEpochMillis = nowEpochMillis + leaseDurationMillis,
+            updatedAtEpochMillis = nowEpochMillis
+        )
+        jobs[index] = claimed
+        persist(jobs)
+        claimed
+    }
+
+    /** A catalogue publish must still own a live lease immediately before and after the remote write. */
+    fun isCatalogPendingLeaseOwned(
+        jobId: String,
+        owner: String,
+        nowEpochMillis: Long = System.currentTimeMillis()
+    ): Boolean = synchronized(processLock) {
+        val current = readAll().firstOrNull { it.jobId == jobId } ?: return@synchronized false
+        current.state == TelegramCloudUploadJobState.CATALOG_PENDING &&
+            current.leaseOwner == owner &&
+            (current.leaseExpiresAtEpochMillis ?: 0L) > nowEpochMillis
+    }
+
+    /** Save a publish diagnostic and release the lease without changing the pending remote upload. */
+    fun recordCatalogPendingFailure(jobId: String, owner: String, reason: String): Boolean =
+        synchronized(processLock) {
+            val jobs = readAll().toMutableList()
+            val index = jobs.indexOfFirst { it.jobId == jobId }
+            if (index < 0) return@synchronized false
+            val current = jobs[index]
+            if (current.state != TelegramCloudUploadJobState.CATALOG_PENDING ||
+                current.leaseOwner != owner
+            ) return@synchronized false
+            jobs[index] = current.copy(
+                lastError = reason.take(240),
+                leaseOwner = null,
+                leaseExpiresAtEpochMillis = null,
+                updatedAtEpochMillis = System.currentTimeMillis()
+            )
+            persist(jobs)
+            true
+        }
+
+    /** Remove a pending row only after its current publisher still owns the live lease. */
+    fun removeCatalogPending(jobId: String, owner: String): Boolean = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized false
+        val current = jobs[index]
+        check(current.state == TelegramCloudUploadJobState.CATALOG_PENDING &&
+            current.leaseOwner == owner &&
+            (current.leaseExpiresAtEpochMillis ?: 0L) > System.currentTimeMillis()
+        ) { "Catalogue publication no longer owns this upload lease; the pending record was retained." }
+        jobs.removeAt(index)
+        persist(jobs)
+        true
+    }
+
     /** Prevents a foreground upload and recovery worker from sending one job concurrently. */
     fun claim(jobId: String, owner: String, leaseDurationMillis: Long = DEFAULT_LEASE_MILLIS,
               nowEpochMillis: Long = System.currentTimeMillis()): TelegramCloudUploadJob? =
@@ -822,8 +920,12 @@ class TelegramCloudUploadQueueStore(context: Context) {
             require(owner.isNotBlank() && leaseDurationMillis > 0L)
             val jobs = readAll().toMutableList()
             val index = jobs.indexOfFirst { it.jobId == jobId }
-            if (index < 0 || jobs[index].leaseOwner != owner) return@synchronized null
-            val renewed = jobs[index].copy(
+            if (index < 0) return@synchronized null
+            val current = jobs[index]
+            if (current.leaseOwner != owner ||
+                (current.leaseExpiresAtEpochMillis ?: 0L) <= nowEpochMillis
+            ) return@synchronized null
+            val renewed = current.copy(
                 leaseExpiresAtEpochMillis = nowEpochMillis + leaseDurationMillis,
                 updatedAtEpochMillis = nowEpochMillis)
             jobs[index] = renewed
