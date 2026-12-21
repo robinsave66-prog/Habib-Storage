@@ -968,7 +968,11 @@ fun VaultScreen() {
                 val configuration = LocalVaultBackupConfiguration(context)
                 val passphrase = credential ?: throw IllegalStateException("Unlock the Original Vault first.")
                 if (localBackupReconnectUri != null) {
-                    configuration.configureAfterRestore(treeUri, passphrase)
+                    configuration.configureAfterRestore(
+                        treeUri,
+                        passphrase,
+                        restoredFromSelectedBackupFolder = localBackupReconnectUri == treeUri
+                    )
                 } else {
                     configuration.configure(treeUri, passphrase)
                 }
