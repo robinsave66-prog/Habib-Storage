@@ -478,6 +478,7 @@ fun VaultScreen() {
                 val exportedUri = withContext(Dispatchers.IO) {
                     factory.copyToGallery(file, credential, sessionVaultKind ?: VaultKind.ORIGINAL)
                 }
+                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) return@launch
                 message = "Copied ${file.encryptedName} to your phone's ${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "Gallery" else "media folder"}. The encrypted Vault original is unchanged."
                 pendingGalleryCopyFile = null
             } catch (failure: Exception) {
@@ -555,6 +556,7 @@ fun VaultScreen() {
                         catalogCredential.fill('\u0000')
                     }
                 }
+                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) return@launch
                 catalog = result.first
                 thumbnailCache.remove(file.fileId)?.let(factory::releasePreviewFile)
                 message = if (result.second) {
@@ -673,6 +675,10 @@ fun VaultScreen() {
                     val output = context.contentResolver.openOutputStream(uri, "w")
                         ?: throw IllegalStateException("Could not open the selected backup location.")
                     output.use { factory.exportLocalRecovery(it, credential, sessionVaultKind ?: VaultKind.ORIGINAL) }
+                }
+                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) {
+                    runCatching { context.contentResolver.delete(uri, null, null) }
+                    return@launch
                 }
                 backupRecoveryCode = result.recoveryCode
                 message = "Encrypted Vault recovery backup created and verified (${result.fileCount} item(s)). Save the recovery code shown on screen separately."
@@ -1247,6 +1253,7 @@ fun VaultScreen() {
                     configuration.configure(treeUri, passphrase)
                 }
             }
+            if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) return
             localBackupReconnectUri = null
             localBackupError = null
             backupRecoveryCode = recoveryCode
@@ -1968,6 +1975,7 @@ fun VaultScreen() {
                                 val refreshedCatalog = withContext(Dispatchers.IO) {
                                     runCatching { factory.openCatalog(refreshPassword) }
                                 }
+                                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) return@launch
                                 refreshedCatalog.onSuccess {
                                     if (!lockVaultIfScreenOffDuringOperation(screenOffAtStart)) catalog = it
                                 }.onFailure { error = it.message ?: "Backup completed, but the Vault list could not refresh." }
