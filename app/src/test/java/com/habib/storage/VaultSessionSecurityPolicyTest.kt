@@ -254,6 +254,37 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun expiredPickerSelectionIsDiscardedBeforePasswordCanTurnItIntoAnImport() {
+        val pickerStartedAt = 100_000L
+        val expiredAt = pickerStartedAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS
+        val expired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
+            pickerStartedAt,
+            expiredAt,
+            screenOffGenerationAtStart = 3,
+            currentScreenOffGeneration = 3
+        )
+
+        assertTrue(expired)
+        assertFalse(VaultSessionSecurityPolicy.shouldKeepSelectedPickerUris(expired))
+
+        // Once the expired selection is discarded, password entry starts a fresh unlock
+        // context with no pending import. The old URI cannot be attached to this context.
+        val now = expiredAt + 1L
+        val unlock = VaultSessionSecurityPolicy.createUnlockAttemptContext(
+            nowElapsedRealtime = now,
+            currentScreenOffGeneration = 3,
+            hasPendingImports = VaultSessionSecurityPolicy.shouldKeepSelectedPickerUris(expired),
+            pendingImportStartedAt = pickerStartedAt,
+            pendingImportScreenOffGeneration = 3
+        )
+        assertEquals(now, unlock.startedAtElapsedRealtime)
+        assertFalse(VaultSessionSecurityPolicy.shouldRejectPickerResult(
+            unlock.startedAtElapsedRealtime, now + 1L,
+            unlock.screenOffGeneration, 3
+        ))
+    }
+
+    @Test
     fun lateExternalPickerCallbackRemainsRejectedAfterWatchdogWithAppLockOnOrOff() {
         listOf(false, true).forEach { _ ->
             assertTrue(VaultSessionSecurityPolicy.shouldRejectExternalPickerResult(
