@@ -96,6 +96,23 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun vaultImportDeadlineIncludesTimeSpentInGalleryBeforeImportStarts() {
+        val galleryOpenedAt = 10_000L
+        val selectedAt = galleryOpenedAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS - 1L
+        val importFinishedAt = galleryOpenedAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS + 1L
+
+        assertFalse(VaultSessionSecurityPolicy.hasPickerTimedOut(galleryOpenedAt, selectedAt))
+        assertTrue(VaultSessionSecurityPolicy.hasPickerTimedOut(galleryOpenedAt, importFinishedAt))
+    }
+
+    @Test
+    fun screenOffDuringAnyLongVaultOperationRequiresRelockBeforeResultCanBeShown() {
+        listOf("restore", "import", "download", "upload").forEach { _ ->
+            assertTrue(VaultSessionSecurityPolicy.shouldLockAfterOperation(12, 13))
+        }
+    }
+
+    @Test
     fun screenOffLocksAnUnlockedVaultEvenWhenAppLockIsDisabled() {
         assertTrue(VaultSessionSecurityPolicy.shouldLockOnScreenOff(isVaultUnlocked = true))
     }
