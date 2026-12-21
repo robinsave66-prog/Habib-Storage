@@ -476,11 +476,15 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
 
     /** Called only after a successful restore from this exact selected backup folder. */
     fun claimBackupSetOwner(treeUri: Uri, vaultId: String, recoveryCode: CharArray) {
-        require(vaultId.isNotBlank())
-        val tree = DocumentFile.fromTreeUri(context, treeUri)
-            ?: throw IOException("The selected phone folder is unavailable.")
-        val folder = resolveBackupFolder(tree, create = false)
-        publishOwnerMarker(folder, vaultId, recoveryCode, allowReplaceAfterVerifiedRestore = true)
+        try {
+            require(vaultId.isNotBlank())
+            val tree = DocumentFile.fromTreeUri(context, treeUri)
+                ?: throw IOException("The selected phone folder is unavailable.")
+            val folder = resolveBackupFolder(tree, create = false)
+            publishOwnerMarker(folder, vaultId, recoveryCode, allowReplaceAfterVerifiedRestore = true)
+        } finally {
+            recoveryCode.fill(0.toChar())
+        }
     }
 
     private fun publishOwnerMarker(
