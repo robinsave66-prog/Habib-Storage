@@ -1238,7 +1238,7 @@ fun VaultScreen() {
         val expired = finishVaultExternalPicker()
         if (!expired && uri != null) {
             try {
-                require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(uri))
+                require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(uri)) {
                     "Choose the phone-local backup folder. Cloud providers are not supported."
                 }
                 context.contentResolver.takePersistableUriPermission(
