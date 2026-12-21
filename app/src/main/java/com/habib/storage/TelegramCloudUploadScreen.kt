@@ -318,9 +318,21 @@ internal fun TelegramCloudUploadScreen(
                         catalogRetryBusy = true
                         scope.launch {
                             try {
+                                val latest = withContext(Dispatchers.IO) { uploadQueue.get(selectedJob.jobId) }
+                                check(latest?.state == TelegramCloudUploadJobState.CATALOG_PENDING) {
+                                    "This pending catalogue item is no longer available. Refresh the upload list before retrying."
+                                }
+                                check(latest.leaseOwner == null ||
+                                    (latest.leaseExpiresAtEpochMillis ?: 0L) <= System.currentTimeMillis()
+                                ) {
+                                    "A catalogue publisher still owns this item. Retry Sync is blocked until its lease expires; the active publisher has not been interrupted."
+                                }
                                 TelegramCloudUploadScheduler.cancelAndAwait(context, selectedJob.jobId)
-                                withContext(Dispatchers.IO) {
+                                val leaseReleased = withContext(Dispatchers.IO) {
                                     uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(selectedJob.jobId)
+                                }
+                                check(leaseReleased) {
+                                    "The catalogue publisher lease is still active. Retry Sync was stopped; wait until the lease expires."
                                 }
                                 uploadService.resumePendingUploads(selectedJob.accountId, enteredPassword)
                                 val current = withContext(Dispatchers.IO) { uploadQueue.get(selectedJob.jobId) }
@@ -365,11 +377,23 @@ internal fun TelegramCloudUploadScreen(
                     jobPendingDelete = null
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) {
-                                TelegramCloudUploadScheduler.cancelAndAwait(context, job.jobId)
-                                uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(job.jobId)
-                                uploadQueue.removeAndDelete(job.jobId)
+                            val latest = withContext(Dispatchers.IO) { uploadQueue.get(job.jobId) }
+                            check(latest != null) {
+                                "This saved upload task is no longer available. Refresh the upload list."
                             }
+                            check(latest.leaseOwner == null ||
+                                (latest.leaseExpiresAtEpochMillis ?: 0L) <= System.currentTimeMillis()
+                            ) {
+                                "A catalogue publisher still owns this item. Delete is blocked until its lease expires; the active publisher has not been interrupted."
+                            }
+                            TelegramCloudUploadScheduler.cancelAndAwait(context, job.jobId)
+                            val leaseReleased = withContext(Dispatchers.IO) {
+                                uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(job.jobId)
+                            }
+                            check(leaseReleased) {
+                                "The catalogue publisher lease is still active. Delete was stopped; wait until the lease expires."
+                            }
+                            withContext(Dispatchers.IO) { uploadQueue.removeAndDelete(job.jobId) }
                             uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
                             message = "Saved upload task deleted. The original phone file was not changed."
                         } catch (error: Exception) {
