@@ -7,6 +7,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
+import java.security.MessageDigest
 
 /** Durable state for one encrypted Cloud Storage copy sent to one Telegram account. */
 enum class TelegramCloudUploadJobState {
@@ -30,6 +31,8 @@ data class TelegramCloudUploadJob(
     val opaqueFileName: String,
     val stagingPath: String,
     val expectedSizeBytes: Long,
+    /** SHA-256 captured when the encrypted staging copy first enters the durable queue. */
+    val stagingSha256: String? = null,
     val messageId: Long? = null,
     val uploadedBytes: Long = 0L,
     val retryCount: Int = 0,
@@ -105,7 +108,10 @@ class TelegramCloudUploadQueueStore(context: Context) {
         readAll().firstOrNull { it.jobId == jobId }
     }
 
-    fun save(job: TelegramCloudUploadJob) = synchronized(processLock) {
+    fun save(jobInput: TelegramCloudUploadJob) = synchronized(processLock) {
+        val job = jobInput.copy(
+            stagingSha256 = jobInput.stagingSha256 ?: sha256(File(jobInput.stagingPath))
+        )
         validateStagingPath(job.stagingPath)
         validateCatalogMetadataPath(job.catalogMetadataPath, job.jobId)
         val jobs = getAll().toMutableList()
@@ -270,6 +276,10 @@ class TelegramCloudUploadQueueStore(context: Context) {
         check(stagedFile.isFile && stagedFile.length() == current.expectedSizeBytes) {
             "The encrypted upload copy is missing or incomplete. Select the original file and upload it again."
         }
+        val sourceDigest = sha256(stagedFile)
+        check(current.stagingSha256 == null || sourceDigest == current.stagingSha256) {
+            "The encrypted upload copy failed its SHA-256 integrity check."
+        }
         val freshOpaqueName = newTelegramCloudOpaqueFileName()
         val freshStagedFile = File(stagedFile.parentFile ?: error("Upload staging directory is missing."), freshOpaqueName)
         check(!freshStagedFile.exists()) { "A fresh encrypted upload staging name is already in use." }
@@ -315,6 +325,25 @@ class TelegramCloudUploadQueueStore(context: Context) {
         retried
     }
 
+    /** Validate the app-private encrypted copy before any stale Telegram message is deleted. */
+    fun verifyStagingCopyForAutomaticRetry(jobId: String): Boolean = synchronized(processLock) {
+        val current = readAll().firstOrNull { it.jobId == jobId } ?: return@synchronized false
+        if (current.state !in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) ||
+            !current.requiresRekeyBeforeUpload || current.leaseOwner != null
+        ) return@synchronized false
+        validateStagingPath(current.stagingPath)
+        validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
+        val stagedFile = File(current.stagingPath).canonicalFile
+        check(stagedFile.isFile && stagedFile.length() == current.expectedSizeBytes) {
+            "The encrypted upload copy is missing or incomplete; Telegram channel files were left untouched."
+        }
+        val actualDigest = sha256(stagedFile)
+        check(current.stagingSha256 == null || actualDigest == current.stagingSha256) {
+            "The encrypted upload copy failed its SHA-256 integrity check; Telegram channel files were left untouched."
+        }
+        true
+    }
+
     /**
      * Re-keys a queued automatic retry only after the worker has removed every verified
      * Telegram message carrying the previous opaque name. Preserve retryCount so this
@@ -348,10 +377,13 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     destination.fd.sync()
                 }
             }
-            check(freshStagedFile.isFile && freshStagedFile.length() == current.expectedSizeBytes) {
-                "The fresh encrypted retry copy failed its size check."
+            check(freshStagedFile.isFile && freshStagedFile.length() == current.expectedSizeBytes &&
+                sha256(freshStagedFile) == sourceDigest
+            ) {
+                "The fresh encrypted retry copy failed its size or SHA-256 integrity check."
             }
             val retried = current.copy(
+                stagingSha256 = sourceDigest,
                 opaqueFileName = freshOpaqueName,
                 stagingPath = freshStagedFile.canonicalPath,
                 messageId = null,
@@ -516,6 +548,19 @@ class TelegramCloudUploadQueueStore(context: Context) {
         true
     }
 
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read > 0) digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+    }
+
     private fun validateStagingPath(path: String) {
         val candidate = File(path).canonicalFile
         val prefix = stagingDirectory.path + File.separator
@@ -555,6 +600,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         put("opaqueFileName", opaqueFileName)
         put("stagingPath", stagingPath)
         put("expectedSizeBytes", expectedSizeBytes)
+        put("stagingSha256", stagingSha256 ?: JSONObject.NULL)
         put("messageId", messageId ?: JSONObject.NULL)
         put("uploadedBytes", uploadedBytes)
         put("retryCount", retryCount)
@@ -578,6 +624,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         opaqueFileName = getString("opaqueFileName"),
         stagingPath = getString("stagingPath"),
         expectedSizeBytes = getLong("expectedSizeBytes"),
+        stagingSha256 = if (!has("stagingSha256") || isNull("stagingSha256")) null else getString("stagingSha256"),
         messageId = if (isNull("messageId")) null else getLong("messageId"),
         uploadedBytes = getLong("uploadedBytes"),
         retryCount = if (has("retryCount")) getInt("retryCount") else 0,
