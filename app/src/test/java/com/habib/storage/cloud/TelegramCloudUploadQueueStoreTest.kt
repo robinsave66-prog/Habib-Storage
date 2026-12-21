@@ -634,4 +634,32 @@ class TelegramCloudUploadQueueStoreTest {
         assertTrue(current.lastError!!.contains("Stopped after"))
         assertEquals(null, store.claim(queued.jobId, "worker-again", 500L, 10_000L))
     }
+    @Test
+    fun metadataWithoutRecordedDigestIsRejectedBeforeAnyTelegramCleanup() {
+        val file = stagedFile()
+        val metadata = File(file.parentFile, "catalog-meta-" +
+            java.util.UUID.nameUUIDFromBytes("missing-digest".toByteArray()).toString() + ".hsc")
+            .apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val queued = job(file).copy(
+            jobId = "missing-digest",
+            catalogMetadataPath = metadata.absolutePath,
+            catalogMetadataSha256 = null,
+            state = TelegramCloudUploadJobState.FAILED
+        )
+        val store = TelegramCloudUploadQueueStore(context)
+        store.save(queued)
+        val saved = store.get(queued.jobId)!!
+        assertTrue(!saved.catalogMetadataSha256.isNullOrBlank())
+
+        metadata.writeBytes(byteArrayOf(9, 8, 7, 6))
+        val failure = assertThrows(IllegalStateException::class.java) {
+            store.verifyStagingAndMetadataForManualRetry(queued.jobId)
+        }
+        assertTrue(failure.message!!.contains("metadata", ignoreCase = true))
+        assertTrue(failure.message!!.contains("left untouched"))
+        assertTrue(file.exists())
+        assertTrue(metadata.exists())
+        assertEquals(TelegramCloudUploadJobState.FAILED, store.get(queued.jobId)?.state)
+    }
+
 }
