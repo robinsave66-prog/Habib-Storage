@@ -168,7 +168,7 @@ internal class GalleryPendingConsentStore(context: Context) {
     )
 
     fun save(uris: List<Uri>, action: String) {
-        require(action in setOf("trash", "restore", "permanent", "vault_move"))
+        require(action in setOf("trash", "folder_move", "restore", "permanent", "vault_move"))
         val payload = org.json.JSONObject().apply {
             put("action", action)
             put("uris", org.json.JSONArray().apply { uris.map(Uri::toString).distinct().forEach { put(it) } })
@@ -182,7 +182,7 @@ internal class GalleryPendingConsentStore(context: Context) {
         val encoded = preferences.getString("pending_consent", null) ?: return null
         val payload = org.json.JSONObject(encoded)
         val action = payload.optString("action")
-        if (action !in setOf("trash", "restore", "permanent", "vault_move")) return null
+        if (action !in setOf("trash", "folder_move", "restore", "permanent", "vault_move")) return null
         val values = payload.optJSONArray("uris") ?: return null
         val uris = buildList {
             for (index in 0 until values.length()) add(Uri.parse(values.getString(index)))
@@ -221,7 +221,7 @@ internal fun galleryConsentActionConfirmed(
     action: String,
     state: GalleryConsentFileState
 ): Boolean? = when (action) {
-    "trash" -> state == GalleryConsentFileState.TRASHED
+    "trash", "folder_move" -> state == GalleryConsentFileState.TRASHED
     "restore" -> state == GalleryConsentFileState.ACTIVE
     "permanent", "vault_move" -> state == GalleryConsentFileState.MISSING
     else -> null
@@ -525,6 +525,7 @@ internal fun DeviceGalleryScreen(
                 galleryActionMessage = when (action) {
                     "restore" -> "${confirmed.size} file(s) confirmed restored; $trashedCount remain in Recycle Bin, $missingCount no longer exist, and $unknownCount could not be checked. Gallery refreshed."
                     "trash" -> "${confirmed.size} file(s) confirmed in Recycle Bin; $activeCount remain outside it, $missingCount no longer exist, and $unknownCount could not be checked. Gallery refreshed."
+                    "folder_move" -> "${confirmed.size} original file(s) confirmed removed after the destination copy; $activeCount original(s) remain in Gallery, $missingCount no longer exist, and $unknownCount could not be checked. Any completed destination copy was retained."
                     "permanent" -> "${confirmed.size} file(s) confirmed permanently removed; ${activeCount + trashedCount} still exist, and $unknownCount could not be checked. Gallery refreshed."
                     "vault_move" -> "${confirmed.size} original file(s) confirmed removed after Vault copy; ${activeCount + trashedCount} remain, and $unknownCount could not be checked. Gallery refreshed."
                     else -> "The Gallery request expired. File states were checked and Gallery was refreshed."
@@ -576,6 +577,7 @@ internal fun DeviceGalleryScreen(
                 if (!activePreviewWasRemoved) {
                     galleryActionMessage = when (action) {
                         "trash" -> "${targets.size} file(s) deleted successfully."
+                        "folder_move" -> "${targets.size} file(s) copied to the selected folder and the original(s) were removed."
                         "restore" -> "${targets.size} file(s) restored to their original locations."
                         "vault_move" -> "${targets.size} file(s) moved to encrypted Vault storage. Unlock Private Vault to view them."
                         else -> "${targets.size} file(s) permanently deleted."
@@ -584,25 +586,32 @@ internal fun DeviceGalleryScreen(
             } else {
                 galleryActionMessage = when (action) {
                     "trash" -> "Could not move ${failed.size} of ${targets.size} file(s) to Recycle Bin. Those files were not confirmed as trashed."
+                    "folder_move" -> "The destination copy was completed, but Android did not confirm removal of ${failed.size} original file(s). The copies remain in the selected folder and the originals remain in Gallery."
                     "restore" -> "Could not confirm restoration for ${failed.size} of ${targets.size} file(s). Gallery was refreshed; check each file's current location."
                     "vault_move" -> "Could not verify removal of ${failed.size} original file(s). The encrypted Vault copy is retained; no further deletion was attempted."
                     else -> "Could not permanently delete ${failed.size} of ${targets.size} file(s)."
                 }
             }
         } else if (targets.isNotEmpty()) {
-            galleryActionMessage = if (action == "vault_move") {
-                "Vault copy is safely encrypted on this phone, but the original remains in Gallery because removal was not approved."
-            } else "No changes made. The operation was cancelled."
+            galleryActionMessage = when (action) {
+                "vault_move" -> "Vault copy is safely encrypted on this phone, but the original remains in Gallery because removal was not approved."
+                "folder_move" -> "The destination copy is retained, but the original remains in Gallery because removal was not approved."
+                else -> "No changes made. The operation was cancelled."
+            }
         }
     }
-    val requestTrash: (List<DeviceMediaItem>) -> Unit = { targets ->
+    fun requestTrash(targets: List<DeviceMediaItem>, afterCopy: Boolean = false) {
         val eligible = targets.filterNot { it.isTrashed }
         if (eligible.isNotEmpty()) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 pendingDeleteConfirmationTargets = eligible
-                pendingDeleteConfirmationAction = "trash"
+                pendingDeleteConfirmationAction = if (afterCopy) "folder_move" else "trash"
             } else {
-                galleryActionMessage = "Recycle Bin requires Android 11 or newer. No files were deleted."
+                galleryActionMessage = if (afterCopy) {
+                    "The destination copy was completed, but Android 11 or newer is required to request removal of the original. The original remains in Gallery."
+                } else {
+                    "Recycle Bin requires Android 11 or newer. No files were deleted."
+                }
             }
         } else {
             showDeleteUnavailable = true
@@ -783,7 +792,7 @@ internal fun DeviceGalleryScreen(
                     galleryActionMessage = if (action == "Move") {
                         "Copy completed. Android will now ask permission to remove the original."
                     } else "File copied successfully."
-                    if (action == "Move") requestTrash(listOf(item))
+                    if (action == "Move") requestTrash(listOf(item), afterCopy = true)
                 }.onFailure {
                     galleryActionMessage = "Could not ${action.lowercase()} this file: ${it.message ?: "Unknown error"}"
                 }
