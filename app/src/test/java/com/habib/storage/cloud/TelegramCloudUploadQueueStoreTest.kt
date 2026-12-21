@@ -223,6 +223,31 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
     @Test
+    fun expiredUploadingLeaseBecomesRecoverableForRetryOrDelete() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        store.save(queued)
+
+        val claimed = store.claim(
+            jobId = queued.jobId,
+            owner = "stalled-worker",
+            leaseDurationMillis = 1_000L,
+            nowEpochMillis = 10_000L
+        )!!
+        assertEquals(TelegramCloudUploadJobState.UPLOADING, claimed.state)
+
+        val recovered = store.recoverExpiredLeases(nowEpochMillis = 11_001L)
+        assertEquals(1, recovered.size)
+        assertEquals(TelegramCloudUploadJobState.QUEUED, recovered.single().state)
+        assertNull(recovered.single().leaseOwner)
+        assertTrue(recovered.single().requiresRekeyBeforeUpload)
+        assertTrue(recovered.single().lastError!!.contains("stopped responding"))
+        assertTrue(store.removeAndDelete(queued.jobId))
+        assertTrue(store.getAll().isEmpty())
+    }
+
+    @Test
     fun sameEncryptedFileCanBeQueuedForDifferentTelegramAccounts() {
         val file = stagedFile()
         val store = TelegramCloudUploadQueueStore(context)
