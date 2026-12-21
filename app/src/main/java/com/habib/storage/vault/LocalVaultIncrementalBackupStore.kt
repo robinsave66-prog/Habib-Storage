@@ -85,24 +85,6 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         recoveryCode: CharArray,
         forceRecoveryRefresh: Boolean = false
     ): Result {
-        if (!LocalVaultRestoreGate.tryAcquireBackup(context)) {
-            passphrase.fill(0.toChar())
-            recoveryCode.fill(0.toChar())
-            throw IOException("Vault restore is in progress. Local backup was paused before writing any files.")
-        }
-        return try {
-            backupWhileLocked(treeUri, passphrase, recoveryCode, forceRecoveryRefresh)
-        } finally {
-            LocalVaultRestoreGate.releaseBackup()
-        }
-    }
-
-    private fun backupWhileLocked(
-        treeUri: Uri,
-        passphrase: CharArray,
-        recoveryCode: CharArray,
-        forceRecoveryRefresh: Boolean
-    ): Result {
         require(treeUri.scheme == "content" &&
             treeUri.authority == "com.android.externalstorage.documents" &&
             treeUri.path?.contains("/tree/") == true) {
