@@ -40,11 +40,75 @@ internal class TelegramCloudUploadWorker(
         val jobId = inputData.getString(KEY_JOB_ID)?.takeIf { it.isNotBlank() }
             ?: return@withContext Result.failure(workDataOf(KEY_ERROR to "Upload job identifier is missing."))
         val store = TelegramCloudUploadQueueStore(applicationContext)
-        val queued = try {
+        var queued = try {
             store.get(jobId)
         } catch (failure: Exception) {
             return@withContext Result.failure(workDataOf(KEY_ERROR to (failure.message ?: "Upload queue is unreadable.")))
         } ?: return@withContext Result.success()
+
+        if (queued.requiresRekeyBeforeUpload) {
+            if (queued.state !in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING)) {
+                return@withContext Result.success()
+            }
+            if (queued.leaseOwner != null) return@withContext Result.retry()
+            if (TelegramAccountDeletionGate.isDeleting(applicationContext, queued.accountId)) {
+                return@withContext Result.success()
+            }
+            val account = SharedPreferencesCloudAccountRepository(applicationContext)
+                .getAccounts().firstOrNull { it.id == queued.accountId }
+            if (account == null || account.provider != CloudProvider.TELEGRAM ||
+                !account.enabled || account.connectionState != CloudConnectionState.CONNECTED
+            ) {
+                store.failAutomaticRekey(jobId, "Reconnect the selected Telegram account before safely retrying this old upload.")
+                return@withContext Result.failure(
+                    workDataOf(KEY_ERROR to "The selected Telegram account is disconnected; old upload was not duplicated.")
+                )
+            }
+            try {
+                val cleanupClient = TelegramTdLibSessionRegistry.getOrCreate(applicationContext, account.id)
+                cleanupClient.start(
+                    TelegramApiCredentials.fromBuildConfig(),
+                    TelegramSessionLocation.forAccount(account.id)
+                )
+                cleanupClient.awaitReady()
+                // This scans the full private channel history and deletes only messages
+                // matching the old opaque name + encrypted size. No other channel files
+                // or catalogue snapshots are touched.
+                cleanupClient.deletePendingEncryptedUpload(
+                    channelId = queued.channelId,
+                    messageId = queued.messageId,
+                    expectedOpaqueFileName = queued.opaqueFileName,
+                    expectedEncryptedSizeBytes = queued.expectedSizeBytes,
+                    expectedRemoteFileId = null
+                )
+                queued = store.rekeyForAutomaticRetry(jobId)
+                    ?: return@withContext Result.success()
+            } catch (timeout: TimeoutCancellationException) {
+                // Keep the old queue identity pending until Telegram can be reached
+                // and every stale channel message can be removed safely.
+                return@withContext Result.retry()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val reason = failure.message ?: "Could not safely clean the previous Telegram upload."
+                val identityFailure = failure is SecurityException ||
+                    failure is IllegalArgumentException ||
+                    reason.contains("identity or size", ignoreCase = true) ||
+                    reason.contains("not a private channel", ignoreCase = true) ||
+                    reason.contains("encrypted upload copy is missing", ignoreCase = true) ||
+                    reason.contains("staging directory is missing", ignoreCase = true)
+                if (identityFailure) {
+                    store.failAutomaticRekey(jobId, reason)
+                    TelegramCloudUploadNotifications.showResult(
+                        applicationContext, "Telegram retry stopped", reason.take(240)
+                    )
+                    return@withContext Result.failure(workDataOf(KEY_ERROR to reason.take(240)))
+                }
+                // A network/session failure never falls back to the old name. WorkManager
+                // retries this same preflight until cleanup is verified.
+                return@withContext Result.retry()
+            }
+        }
 
         if (TelegramAccountDeletionGate.isDeleting(applicationContext, queued.accountId)) {
             return@withContext Result.success()
@@ -246,6 +310,8 @@ internal class TelegramCloudUploadWorker(
             if (current.leaseOwner != owner) return
             store.save(current.copy(
                 state = state,
+                requiresRekeyBeforeUpload = current.requiresRekeyBeforeUpload ||
+                    state == TelegramCloudUploadJobState.QUEUED,
                 lastError = reason.take(240),
                 updatedAtEpochMillis = System.currentTimeMillis()
             ))

@@ -143,6 +143,7 @@ class MainActivity : FragmentActivity() {
     private var lockCheckPending by mutableStateOf(false)
     private var externalPickerInProgress = false
     private var externalPickerStartedAtElapsedRealtime = 0L
+    private var externalPickerScreenOffGeneration = 0
     private var screenOffReceiverRegistered = false
     private var backgroundLockCheckJob: Job? = null
     private var activeTaskIdleListener: AutoCloseable? = null
@@ -280,6 +281,10 @@ class MainActivity : FragmentActivity() {
         backgroundLockCheckJob = null
         lockCheckPending = false
         AppLockBackgroundState(this).clear()
+        // A screen-off may lock the app while Android's picker is still on top.
+        // Keep the start timestamp for rejecting its eventual result, but stop
+        // treating the picker as an active app-switch grace period.
+        externalPickerInProgress = false
         AndroidVaultImportServiceFactory(this).clearPreviewCache()
         appUnlocked = false
     }
@@ -299,6 +304,7 @@ class MainActivity : FragmentActivity() {
     fun beginExternalPicker() {
         externalPickerInProgress = true
         externalPickerStartedAtElapsedRealtime = SystemClock.elapsedRealtime()
+        externalPickerScreenOffGeneration = vaultScreenOffGeneration
         // A picker launch starts a fresh grace-period measurement. App-switches
         // outside a picker continue to use the normal onStop/onStart path.
         AppLockBackgroundState(this).clear()
@@ -311,10 +317,17 @@ class MainActivity : FragmentActivity() {
         externalPickerInProgress = false
         AppLockBackgroundState(this).clear()
 
-        val timedOut = appUnlocked &&
-            AppLockRepository(this).isConfigured() &&
-            VaultSessionSecurityPolicy.hasPickerTimedOut(pickerStartedAt, SystemClock.elapsedRealtime())
-        if (timedOut) lockApp()
+        val timedOut = pickerStartedAt > 0L && (
+            VaultSessionSecurityPolicy.hasPickerTimedOut(pickerStartedAt, SystemClock.elapsedRealtime()) ||
+                VaultSessionSecurityPolicy.shouldLockAfterOperation(
+                    externalPickerScreenOffGeneration,
+                    vaultScreenOffGeneration
+                )
+            )
+        // Picker results are rejected even when App Lock is disabled. When App Lock
+        // is enabled, also return to the app password gate.
+        if (timedOut && AppLockRepository(this).isConfigured()) lockApp()
+        externalPickerScreenOffGeneration = vaultScreenOffGeneration
         return timedOut
     }
 

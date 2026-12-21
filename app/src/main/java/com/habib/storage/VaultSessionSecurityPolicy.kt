@@ -16,6 +16,15 @@ internal object VaultSessionSecurityPolicy {
 
     fun shouldLockOnScreenOff(isVaultUnlocked: Boolean): Boolean = isVaultUnlocked
 
+    /** A picker result is stale after its deadline or any screen-off during the dialog. */
+    fun shouldRejectPickerResult(
+        startedAtElapsedRealtime: Long,
+        nowElapsedRealtime: Long,
+        screenOffGenerationAtStart: Int,
+        currentScreenOffGeneration: Int
+    ): Boolean = hasPickerTimedOut(startedAtElapsedRealtime, nowElapsedRealtime) ||
+        shouldLockAfterOperation(screenOffGenerationAtStart, currentScreenOffGeneration)
+
     /** A long operation must not reopen a Vault after the phone screen was turned off. */
     fun shouldLockAfterOperation(
         screenOffGenerationAtStart: Int,

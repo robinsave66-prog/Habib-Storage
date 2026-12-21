@@ -245,6 +245,7 @@ class TelegramCloudUploadQueueStoreTest {
         assertEquals(queued.jobId, restored?.jobId)
         assertEquals(null, restored?.leaseOwner)
         assertEquals(null, restored?.leaseExpiresAtEpochMillis)
+        assertEquals(true, restored?.requiresRekeyBeforeUpload)
     }
 
     @Test
@@ -280,10 +281,15 @@ class TelegramCloudUploadQueueStoreTest {
         store.pauseForAccounts(setOf(queued.accountId))
         val restored = TelegramCloudUploadQueueStore(context).get(queued.jobId)
         assertEquals(TelegramCloudUploadJobState.PAUSED, restored?.state)
+        assertTrue(restored?.requiresRekeyBeforeUpload == true)
         assertEquals(null, store.claim(queued.jobId, "worker", 500L, System.currentTimeMillis()))
 
         val resumed = store.resumePausedForAccounts(setOf(queued.accountId)).single()
         assertEquals(TelegramCloudUploadJobState.QUEUED, resumed.state)
+        assertTrue(resumed.requiresRekeyBeforeUpload)
+        assertNull(store.claim(queued.jobId, "worker", 500L, System.currentTimeMillis()))
+        val rekeyed = store.rekeyForAutomaticRetry(queued.jobId)!!
+        assertNotEquals(resumed.opaqueFileName, rekeyed.opaqueFileName)
         assertEquals("worker", store.claim(queued.jobId, "worker", 500L, System.currentTimeMillis())?.leaseOwner)
     }
 
@@ -350,6 +356,56 @@ class TelegramCloudUploadQueueStoreTest {
             assertNull(retried.uploadedAtEpochMillis)
             assertEquals(0L, retried.uploadedBytes)
         }
+    }
+
+    @Test
+    fun legacyQueuedRecordRequiresRemoteCleanupAndFreshNameBeforeClaim() {
+        val file = stagedFile()
+        val queued = job(file)
+        val legacyRecord = org.json.JSONObject().apply {
+            put("jobId", queued.jobId)
+            put("accountId", queued.accountId)
+            put("channelId", queued.channelId)
+            put("opaqueFileName", queued.opaqueFileName)
+            put("stagingPath", queued.stagingPath)
+            put("expectedSizeBytes", queued.expectedSizeBytes)
+            put("messageId", 456L)
+            put("uploadedBytes", 2L)
+            put("retryCount", 1)
+            put("state", TelegramCloudUploadJobState.QUEUED.name)
+            put("lastError", "interrupted")
+            put("createdAtEpochMillis", queued.createdAtEpochMillis)
+            put("updatedAtEpochMillis", queued.updatedAtEpochMillis)
+        }
+        context.getSharedPreferences("telegram_cloud_upload_queue_v1", Context.MODE_PRIVATE)
+            .edit().putString("jobs_v1", org.json.JSONArray().put(legacyRecord).toString()).commit()
+
+        val store = TelegramCloudUploadQueueStore(context)
+        val restored = store.get(queued.jobId)!!
+        assertTrue(restored.requiresRekeyBeforeUpload)
+        assertNull(store.claim(queued.jobId, "worker", 500L, System.currentTimeMillis()))
+        val rekeyed = store.rekeyForAutomaticRetry(queued.jobId)!!
+        assertNotEquals(restored.opaqueFileName, rekeyed.opaqueFileName)
+        assertEquals(1, rekeyed.retryCount)
+        assertFalse(rekeyed.requiresRekeyBeforeUpload)
+        assertEquals("worker", store.claim(queued.jobId, "worker", 500L, System.currentTimeMillis())?.leaseOwner)
+    }
+
+    @Test
+    fun automaticFailureRequiresRekeyAndKeepsFiniteRetryCount() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file)
+        store.save(queued)
+        val claimed = store.claim(queued.jobId, "worker", 500L, 1_000L)!!
+        val failed = store.recordFailure(queued.jobId, "worker", "temporary network error")!!
+        assertEquals(1, failed.retryCount)
+        assertTrue(failed.requiresRekeyBeforeUpload)
+        assertNull(store.claim(queued.jobId, "worker-again", 500L, 2_000L))
+        val rekeyed = store.rekeyForAutomaticRetry(queued.jobId)!!
+        assertEquals(1, rekeyed.retryCount)
+        assertFalse(rekeyed.requiresRekeyBeforeUpload)
+        assertNotEquals(claimed.opaqueFileName, rekeyed.opaqueFileName)
     }
 
     @Test

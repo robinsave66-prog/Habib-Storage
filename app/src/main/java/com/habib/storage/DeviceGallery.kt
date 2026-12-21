@@ -217,20 +217,48 @@ internal fun DeviceGalleryScreen(
     }
     var pendingTrashTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     var pendingTrashAction by remember { mutableStateOf<String?>(null) }
+    var gallerySystemDialogStartedAt by remember { mutableStateOf(0L) }
+    var gallerySystemDialogScreenOffAtStart by remember { mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0) }
+    fun beginGallerySystemDialog() {
+        gallerySystemDialogStartedAt = android.os.SystemClock.elapsedRealtime()
+        gallerySystemDialogScreenOffAtStart = (context as? MainActivity)?.vaultScreenOffSignal ?: 0
+        (context as? MainActivity)?.beginExternalPicker()
+    }
+    fun finishGallerySystemDialog(): Boolean {
+        val startedAt = gallerySystemDialogStartedAt
+        gallerySystemDialogStartedAt = 0L
+        val activityExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        return activityExpired || VaultSessionSecurityPolicy.shouldRejectPickerResult(
+            startedAt,
+            android.os.SystemClock.elapsedRealtime(),
+            gallerySystemDialogScreenOffAtStart,
+            (context as? MainActivity)?.vaultScreenOffSignal ?: gallerySystemDialogScreenOffAtStart
+        )
+    }
+
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
     val hasFullAccess = remember(refreshKey) { hasFullGalleryAccess(context) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { refreshKey++ }
+    ) {
+        if (finishGallerySystemDialog()) {
+            galleryActionMessage = "The media permission request expired. Return to Gallery and request access again."
+        } else {
+            refreshKey++
+        }
+    }
     val trashActionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
+        val expired = finishGallerySystemDialog()
         val targets = pendingTrashTargets
         val action = pendingTrashAction
         pendingTrashTargets = emptyList()
         pendingTrashAction = null
-        if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty() && action != null) {
+        if (expired) {
+            galleryActionMessage = "The Gallery permission request expired. No files were changed."
+        } else if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty() && action != null) {
             // Verify the provider state for every item; a system dialog result alone is not enough.
             val failed = targets.filter { item ->
                 runCatching {
@@ -333,8 +361,10 @@ internal fun DeviceGalleryScreen(
                     pendingTrashTargets.map { it.uri }.distinct(),
                     false
                 )
+                beginGallerySystemDialog()
                 trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
             }.onFailure {
+                finishGallerySystemDialog()
                 pendingTrashTargets = emptyList()
                 pendingTrashAction = null
                 galleryActionMessage = "Could not restore selected file(s): ${it.message ?: "Unknown error"}"
@@ -374,8 +404,10 @@ internal fun DeviceGalleryScreen(
                             targets.map { it.uri }.distinct()
                         )
                     }
+                    beginGallerySystemDialog()
                     trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
                 }.onFailure {
+                    finishGallerySystemDialog()
                     pendingTrashTargets = emptyList()
                     pendingTrashAction = null
                     galleryActionMessage = if (action == "trash") {
@@ -393,9 +425,12 @@ internal fun DeviceGalleryScreen(
     val renamePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
+        val expired = finishGallerySystemDialog()
         val pending = pendingRenameAuthorization
         pendingRenameAuthorization = null
-        if (pending != null && result.resultCode == Activity.RESULT_OK) {
+        if (expired) {
+            galleryActionMessage = "The rename permission request expired. The original file name is unchanged."
+        } else if (pending != null && result.resultCode == Activity.RESULT_OK) {
             val (item, newName) = pending
             scope.launch {
                 val renamed = withContext(Dispatchers.IO) {
@@ -589,7 +624,13 @@ internal fun DeviceGalleryScreen(
                     color = Color(0xFF5B6B82), fontSize = 12.sp
                 )
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = { permissionLauncher.launch(permissions) }) {
+                Button(onClick = {
+                    beginGallerySystemDialog()
+                    runCatching { permissionLauncher.launch(permissions) }.onFailure {
+                        finishGallerySystemDialog()
+                        galleryActionMessage = "Could not request media access: ${it.message ?: "Unknown error"}"
+                    }
+                }) {
                     Text("Grant Media Access")
                 }
             }
@@ -605,7 +646,13 @@ internal fun DeviceGalleryScreen(
                         color = Color(0xFF8A5A00),
                         fontSize = 11.sp
                     )
-                    TextButton(onClick = { permissionLauncher.launch(permissions) }) {
+                    TextButton(onClick = {
+                        beginGallerySystemDialog()
+                        runCatching { permissionLauncher.launch(permissions) }.onFailure {
+                            finishGallerySystemDialog()
+                            galleryActionMessage = "Could not request full media access: ${it.message ?: "Unknown error"}"
+                        }
+                    }) {
                         Text("Allow all", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                     }
                 }
@@ -1106,8 +1153,10 @@ internal fun DeviceGalleryScreen(
                                 pendingTrashTargets = listOf(item)
                                 pendingTrashAction = "vault_move"
                                 galleryActionMessage = "The encrypted Vault copy has been verified. Approve Android's request to remove the Gallery original."
+                                beginGallerySystemDialog()
                                 trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
                             }.onFailure {
+                                finishGallerySystemDialog()
                                 pendingTrashTargets = emptyList()
                                 pendingTrashAction = null
                                 galleryActionMessage = "The verified Vault copy is safe. The original remains in Gallery because Android could not open the removal approval: ${it.message ?: "Unknown error"}"
@@ -1202,12 +1251,14 @@ internal fun DeviceGalleryScreen(
                                         context.contentResolver,
                                         listOf(item.uri)
                                     )
+                                    beginGallerySystemDialog()
                                     renamePermissionLauncher.launch(
                                         IntentSenderRequest.Builder(request.intentSender).build()
                                     )
                                     showRenameDialog = false
                                     pendingRenameItem = null
                                 }.onFailure {
+                                    finishGallerySystemDialog()
                                     pendingRenameAuthorization = null
                                     renameError = "Could not request rename permission: ${it.message ?: "Unknown error"}"
                                 }

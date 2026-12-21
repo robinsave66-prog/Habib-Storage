@@ -39,9 +39,60 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun deviceGalleryPermissionResultExpiresEvenWhenAppLockIsDisabled() {
+        val startedAt = 200_000L
+        assertTrue(
+            VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                startedAt,
+                startedAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS,
+                screenOffGenerationAtStart = 0,
+                currentScreenOffGeneration = 0
+            )
+        )
+    }
+
+    @Test
+    fun systemPermissionDialogResultIsRejectedAfterScreenOffBeforeTimeout() {
+        val startedAt = 300_000L
+        assertTrue(
+            VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                startedAt,
+                startedAt + 1_000L,
+                screenOffGenerationAtStart = 7,
+                currentScreenOffGeneration = 8
+            )
+        )
+        assertFalse(
+            VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                startedAt,
+                startedAt + 1_000L,
+                screenOffGenerationAtStart = 7,
+                currentScreenOffGeneration = 7
+            )
+        )
+    }
+
+    @Test
     fun pickerTimeoutUsesMonotonicClockAndFailsClosedAfterClockReset() {
         assertFalse(VaultSessionSecurityPolicy.hasPickerTimedOut(0L, 20_000L))
         assertTrue(VaultSessionSecurityPolicy.hasPickerTimedOut(20_000L, 1_000L))
+    }
+
+    @Test
+    fun pickerTimeoutIsEnforcedWithoutAppLockConfiguration() {
+        val startedAt = 120_000L
+        assertTrue(
+            VaultSessionSecurityPolicy.hasPickerTimedOut(
+                startedAt,
+                startedAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS
+            )
+        )
+    }
+
+    @Test
+    fun screenOffInvalidatesLongWorkBeforeItsResultCanReopenVault() {
+        assertTrue(VaultSessionSecurityPolicy.shouldLockAfterOperation(4, 5))
+        assertFalse(VaultSessionSecurityPolicy.shouldLockAfterOperation(5, 5))
     }
 
     @Test

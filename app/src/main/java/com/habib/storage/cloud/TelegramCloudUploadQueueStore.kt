@@ -41,6 +41,8 @@ data class TelegramCloudUploadJob(
     val remoteFileId: String? = null,
     val remoteSizeBytes: Long? = null,
     val uploadedAtEpochMillis: Long? = null,
+    /** Old queue entries and automatic retries require remote cleanup + a fresh opaque name. */
+    val requiresRekeyBeforeUpload: Boolean = false,
     val createdAtEpochMillis: Long = System.currentTimeMillis(),
     val updatedAtEpochMillis: Long = createdAtEpochMillis
 ) {
@@ -137,6 +139,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
                         uploadedBytes = maxOf(previous.uploadedBytes, job.uploadedBytes),
                         retryCount = maxOf(previous.retryCount, job.retryCount),
                         lastError = job.lastError ?: previous.lastError,
+                        requiresRekeyBeforeUpload = previous.requiresRekeyBeforeUpload || job.requiresRekeyBeforeUpload,
                         updatedAtEpochMillis = maxOf(previous.updatedAtEpochMillis, job.updatedAtEpochMillis)
                     )
                 job.updatedAtEpochMillis == previous.updatedAtEpochMillis &&
@@ -147,7 +150,8 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     messageId = job.messageId ?: previous.messageId,
                     remoteFileId = job.remoteFileId ?: previous.remoteFileId,
                     remoteSizeBytes = job.remoteSizeBytes ?: previous.remoteSizeBytes,
-                    uploadedAtEpochMillis = job.uploadedAtEpochMillis ?: previous.uploadedAtEpochMillis
+                    uploadedAtEpochMillis = job.uploadedAtEpochMillis ?: previous.uploadedAtEpochMillis,
+                    requiresRekeyBeforeUpload = previous.requiresRekeyBeforeUpload || job.requiresRekeyBeforeUpload
                 )
             }
             jobs[index] = merged
@@ -170,6 +174,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
                 )) {
                 val updated = current.copy(
                     state = TelegramCloudUploadJobState.PAUSED,
+                    requiresRekeyBeforeUpload = true,
                     lastError = "Paused by the user.",
                     updatedAtEpochMillis = now
                 )
@@ -193,6 +198,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
                 val updated = current.copy(
                     state = TelegramCloudUploadJobState.QUEUED,
                     retryCount = 0,
+                    requiresRekeyBeforeUpload = true,
                     lastError = null,
                     updatedAtEpochMillis = now
                 )
@@ -215,6 +221,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
             val exhausted = attempts >= MAX_RETRIES
             val updated = current.copy(
                 retryCount = attempts,
+                requiresRekeyBeforeUpload = !exhausted,
                 state = when {
                     exhausted -> TelegramCloudUploadJobState.FAILED
                     current.state == TelegramCloudUploadJobState.PAUSED -> TelegramCloudUploadJobState.PAUSED
@@ -294,6 +301,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
             remoteFileId = null,
             remoteSizeBytes = null,
             uploadedAtEpochMillis = null,
+            requiresRekeyBeforeUpload = false,
             updatedAtEpochMillis = System.currentTimeMillis()
         )
         jobs[index] = retried
@@ -305,6 +313,83 @@ class TelegramCloudUploadQueueStore(context: Context) {
         }
         if (!sharedStagingFile) runCatching { stagedFile.delete() }
         retried
+    }
+
+    /**
+     * Re-keys a queued automatic retry only after the worker has removed every verified
+     * Telegram message carrying the previous opaque name. Preserve retryCount so this
+     * path cannot reset or bypass the finite automatic retry budget.
+     */
+    fun rekeyForAutomaticRetry(jobId: String): TelegramCloudUploadJob? = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized null
+        val current = jobs[index]
+        if (current.state !in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) ||
+            !current.requiresRekeyBeforeUpload
+        ) return@synchronized null
+        check(current.leaseOwner == null) { "This upload is still being processed and cannot be re-keyed yet." }
+        validateStagingPath(current.stagingPath)
+        validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
+        val stagedFile = File(current.stagingPath).canonicalFile
+        val sharedStagingFile = jobs.indices.any { otherIndex ->
+            otherIndex != index && File(jobs[otherIndex].stagingPath).canonicalFile == stagedFile
+        }
+        check(stagedFile.isFile && stagedFile.length() == current.expectedSizeBytes) {
+            "The encrypted upload copy is missing or incomplete. Select the original file and upload it again."
+        }
+        val freshOpaqueName = newTelegramCloudOpaqueFileName()
+        val freshStagedFile = File(stagedFile.parentFile ?: error("Upload staging directory is missing."), freshOpaqueName)
+        check(!freshStagedFile.exists()) { "A fresh encrypted upload staging name is already in use." }
+        try {
+            FileInputStream(stagedFile).use { source ->
+                FileOutputStream(freshStagedFile).use { destination ->
+                    source.copyTo(destination)
+                    destination.fd.sync()
+                }
+            }
+            check(freshStagedFile.isFile && freshStagedFile.length() == current.expectedSizeBytes) {
+                "The fresh encrypted retry copy failed its size check."
+            }
+            val retried = current.copy(
+                opaqueFileName = freshOpaqueName,
+                stagingPath = freshStagedFile.canonicalPath,
+                messageId = null,
+                uploadedBytes = 0L,
+                state = TelegramCloudUploadJobState.QUEUED,
+                lastError = null,
+                leaseOwner = null,
+                leaseExpiresAtEpochMillis = null,
+                remoteFileId = null,
+                remoteSizeBytes = null,
+                uploadedAtEpochMillis = null,
+                requiresRekeyBeforeUpload = false,
+                updatedAtEpochMillis = System.currentTimeMillis()
+            )
+            jobs[index] = retried
+            persist(jobs)
+            if (!sharedStagingFile) runCatching { stagedFile.delete() }
+            retried
+        } catch (failure: Exception) {
+            freshStagedFile.delete()
+            throw failure
+        }
+    }
+
+    /** Mark a queued job as failed when remote cleanup is unsafe or its identity cannot be verified. */
+    fun failAutomaticRekey(jobId: String, reason: String): Boolean = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized false
+        val current = jobs[index]
+        if (!current.requiresRekeyBeforeUpload || current.leaseOwner != null) return@synchronized false
+        jobs[index] = current.copy(
+            state = TelegramCloudUploadJobState.FAILED,
+            lastError = reason.take(240),
+            updatedAtEpochMillis = System.currentTimeMillis()
+        )
+        persist(jobs)
+        true
     }
 
     /** Removes one inactive queue item and only its validated app-private encrypted staging data. */
@@ -366,6 +451,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
                         state = TelegramCloudUploadJobState.QUEUED,
                         leaseOwner = null,
                         leaseExpiresAtEpochMillis = null,
+                        requiresRekeyBeforeUpload = true,
                         lastError = "Previous upload worker stopped responding. The encrypted copy was retained and safely re-queued.",
                         updatedAtEpochMillis = nowEpochMillis
                     )
@@ -386,6 +472,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
             val index = jobs.indexOfFirst { it.jobId == jobId }
             if (index < 0) return@synchronized null
             val current = jobs[index]
+            if (current.requiresRekeyBeforeUpload) return@synchronized null
             if (current.state in setOf(
                     TelegramCloudUploadJobState.PAUSED,
                     TelegramCloudUploadJobState.FAILED,
@@ -479,6 +566,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         put("remoteFileId", remoteFileId ?: JSONObject.NULL)
         put("remoteSizeBytes", remoteSizeBytes ?: JSONObject.NULL)
         put("uploadedAtEpochMillis", uploadedAtEpochMillis ?: JSONObject.NULL)
+        put("requiresRekeyBeforeUpload", requiresRekeyBeforeUpload)
         put("createdAtEpochMillis", createdAtEpochMillis)
         put("updatedAtEpochMillis", updatedAtEpochMillis)
     }

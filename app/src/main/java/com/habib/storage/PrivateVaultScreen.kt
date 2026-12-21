@@ -158,6 +158,7 @@ fun VaultScreen() {
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showVaultGalleryPicker by remember { mutableStateOf(false) }
     var vaultPickerStartedAt by remember { mutableStateOf(0L) }
+    var vaultPickerScreenOffAtStart by remember { mutableIntStateOf(vaultScreenOffSignal) }
     var pendingSourceDeleteUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pendingSourceDeleteImportedCount by remember { mutableIntStateOf(0) }
     var pendingSourceDeleteUnsupportedCount by remember { mutableIntStateOf(0) }
@@ -260,11 +261,36 @@ fun VaultScreen() {
     }
 
     val lockVault: () -> Unit = {
+        // Clear only clipboard values that this Vault UI placed there; preserve unrelated user content.
+        runCatching {
+            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+            val label = clipboard?.primaryClipDescription?.label?.toString()
+            if (label == "Vault recovery code" || label == "Recovered Vault password") {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) clipboard?.clearPrimaryClip()
+                else clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
+            }
+        }
         clearVaultThumbnails()
         previewContentFile?.let(factory::releasePreviewFile)
         previewContentFile = null
         previewFile = null
         previewPassword = ""
+        password = ""
+        passwordConfirmation = ""
+        recoveryPassword = ""
+        backupRecoveryCode = null
+        recoveredVaultPassword = null
+        telegramRecoveryPassword = ""
+        fakePassword = ""
+        fakePasswordConfirmation = ""
+        showPassword = false
+        showFakePassword = false
+        showRecoveryPasswordDialog = false
+        showTelegramRecoveryPassword = false
+        showTelegramRecoveryCandidates = false
+        showFakeVaultSetup = false
+        pendingRecoveryUri = null
+        pendingRecoveryIsLocalFolder = false
         factory.clearPreviewCache()
         sessionPassphrase = clearVaultSessionPassphrase(sessionPassphrase)
         sessionVaultKind = null
@@ -280,6 +306,15 @@ fun VaultScreen() {
         fileToDelete = null
         folderToDelete = null
         pendingSourceDeleteUris = emptyList()
+        pendingSourceDeleteImportedCount = 0
+        pendingSourceDeleteUnsupportedCount = 0
+        pendingUris = emptyList()
+        showVaultGalleryPicker = false
+        pendingGalleryCopyFile = null
+        pendingGalleryMoveFile = null
+        fileToMoveToGallery = null
+        fileToBackup = null
+        fileToDownload = null
     }
 
     fun lockVaultIfScreenOffDuringOperation(screenOffAtStart: Int): Boolean {
@@ -298,10 +333,9 @@ fun VaultScreen() {
     }
 
     fun finishVaultPermissionDialog(): Boolean {
-        val timedOut = VaultSessionSecurityPolicy.hasPickerTimedOut(
+        val timedOut = VaultSessionSecurityPolicy.shouldRejectPickerResult(
             permissionDialogStartedAt,
-            android.os.SystemClock.elapsedRealtime()
-        ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
+            android.os.SystemClock.elapsedRealtime(),
             permissionDialogScreenOffAtStart,
             vaultScreenOffSignal
         )
@@ -315,10 +349,9 @@ fun VaultScreen() {
     }
 
     fun deleteConfirmationExpired(): Boolean {
-        val timedOut = VaultSessionSecurityPolicy.hasPickerTimedOut(
+        val timedOut = VaultSessionSecurityPolicy.shouldRejectPickerResult(
             deleteConfirmationStartedAt,
-            android.os.SystemClock.elapsedRealtime()
-        ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
+            android.os.SystemClock.elapsedRealtime(),
             deleteConfirmationScreenOffAtStart,
             vaultScreenOffSignal
         )
@@ -343,18 +376,25 @@ fun VaultScreen() {
 
     fun startVaultExternalPicker() {
         vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
+        vaultPickerScreenOffAtStart = vaultScreenOffSignal
         (context as? MainActivity)?.beginExternalPicker()
     }
 
     fun finishVaultExternalPicker(): Boolean {
         val appExpired = (context as? MainActivity)?.finishExternalPicker() == true
-        val vaultExpired = VaultSessionSecurityPolicy.hasPickerTimedOut(
+        val vaultExpired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
             vaultPickerStartedAt,
-            android.os.SystemClock.elapsedRealtime()
+            android.os.SystemClock.elapsedRealtime(),
+            vaultPickerScreenOffAtStart,
+            vaultScreenOffSignal
         )
         vaultPickerStartedAt = 0L
         val expired = appExpired || vaultExpired
-        if (expired) lockVault()
+        if (expired) {
+            lockVault()
+            showPasswordDialog = true
+            message = "The picker session expired or the phone screen was turned off. Unlock Private Vault again before continuing."
+        }
         return expired
     }
 
@@ -567,6 +607,7 @@ fun VaultScreen() {
                         }.getOrDefault(true)
                     }
                 }
+                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) return@launch
                 val removed = targets.filterNot { it in remaining }
                 removed.forEach(factory::markGallerySourceRemoved)
                 val removedCount = removed.size
@@ -637,6 +678,7 @@ fun VaultScreen() {
                         account to runCatching { factory.discoverTelegramVaultManifests(account.id) }
                     }
                 }
+                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) return@launch
                 val found = searchResults.flatMap { (account, result) ->
                     result.getOrDefault(emptyList()).map { account.id to it }
                 }
@@ -699,12 +741,12 @@ fun VaultScreen() {
                 val restored = withContext(Dispatchers.IO) {
                     factory.openByPassword(passphrase.copyOf())
                 }
-                if (restored.kind == VaultKind.ORIGINAL) {
-                    refreshAutomaticCloudBackupAfterRestore(passphrase.copyOf())
-                }
                 if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) {
                     message = "Telegram Vault recovery finished, but the phone screen was turned off. Unlock again to view the restored Vault."
                     return@launch
+                }
+                if (restored.kind == VaultKind.ORIGINAL) {
+                    refreshAutomaticCloudBackupAfterRestore(passphrase.copyOf())
                 }
                 catalog = restored.catalog
                 sessionPassphrase?.fill('\u0000')
@@ -762,9 +804,6 @@ fun VaultScreen() {
                 val opened = withContext(Dispatchers.IO) {
                     factory.openByPassword(restored.vaultPassphrase.copyOf())
                 }
-                if (opened.kind == VaultKind.ORIGINAL) {
-                    refreshAutomaticCloudBackupAfterRestore(restored.vaultPassphrase.copyOf())
-                }
                 if (VaultSessionSecurityPolicy.hasPickerTimedOut(
                         operationStartedAt,
                         android.os.SystemClock.elapsedRealtime()
@@ -777,6 +816,9 @@ fun VaultScreen() {
                     showPasswordDialog = true
                     message = "Vault recovery finished safely, but the session timed out. Unlock again to view the restored files."
                     return@launch
+                }
+                if (opened.kind == VaultKind.ORIGINAL) {
+                    refreshAutomaticCloudBackupAfterRestore(restored.vaultPassphrase.copyOf())
                 }
                 catalog = opened.catalog
                 sessionPassphrase?.fill('\u0000')
@@ -1149,6 +1191,7 @@ fun VaultScreen() {
     ) { treeUri ->
         val pickerExpired = finishVaultExternalPicker()
         if (!pickerExpired && treeUri != null) {
+            val screenOffAtStart = vaultScreenOffSignal
             scope.launch {
                 try {
                     require(sessionVaultKind == VaultKind.ORIGINAL) {
@@ -1164,6 +1207,7 @@ fun VaultScreen() {
                     val hasExistingBackup = withContext(Dispatchers.IO) {
                         LocalVaultIncrementalBackupStore(context).hasExistingBackupContent(treeUri)
                     }
+                    if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) return@launch
                     if (hasExistingBackup) {
                         pendingLocalBackupTreeUri = treeUri
                         showExistingLocalBackupWarning = true
@@ -1180,8 +1224,8 @@ fun VaultScreen() {
     val recoveryRestoreLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        finishVaultExternalPicker()
-        if (uri != null) {
+        val expired = finishVaultExternalPicker()
+        if (!expired && uri != null) {
             pendingRecoveryUri = uri
             pendingRecoveryIsLocalFolder = false
             recoveryPassword = ""
@@ -1191,10 +1235,10 @@ fun VaultScreen() {
     val localRecoveryFolderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        finishVaultExternalPicker()
-        if (uri != null) {
+        val expired = finishVaultExternalPicker()
+        if (!expired && uri != null) {
             try {
-                require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(uri)) {
+                require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(uri))
                     "Choose the phone-local backup folder. Cloud providers are not supported."
                 }
                 context.contentResolver.takePersistableUriPermission(
@@ -1311,6 +1355,7 @@ fun VaultScreen() {
             successMessage,
             mutation = { latest -> latest.copy(recycleBin = latest.recycleBin.filterNot { it.file.fileId in fileIds }) }
         ) {
+            val screenOffAtStart = vaultScreenOffSignal
             scope.launch {
                 val cleanup = withContext(Dispatchers.IO) {
                     objectIds.mapNotNull { objectId ->
@@ -1319,6 +1364,7 @@ fun VaultScreen() {
                         }.exceptionOrNull()
                     }
                 }
+                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) return@launch
                 message = when {
                     cleanup.isNotEmpty() -> "$successMessage Some unused encrypted storage could not be cleaned up; your remaining Vault files are safe."
                     objectIds.isEmpty() -> "$successMessage No unshared local encrypted objects needed cleanup."
@@ -1424,9 +1470,18 @@ fun VaultScreen() {
                         }
                     }
                     result.onSuccess { (readyFile, preview) ->
-                        previewFile = readyFile
-                        previewContentFile = preview
-                        previewError = null
+                        if (VaultSessionSecurityPolicy.shouldLockAfterOperation(
+                                screenOffAtStart,
+                                vaultScreenOffSignal
+                            )
+                        ) {
+                            factory.releasePreviewFile(preview)
+                            lockVaultIfScreenOffDuringOperation(screenOffAtStart)
+                        } else {
+                            previewFile = readyFile
+                            previewContentFile = preview
+                            previewError = null
+                        }
                     }.onFailure {
                         previewError = it.message ?: "Unable to download or decrypt this file preview."
                     }
@@ -2084,19 +2139,29 @@ fun VaultScreen() {
                     onClick = {
                         val original = sessionPassphrase?.copyOf() ?: return@TextButton
                         val fake = fakePassword.toCharArray()
+                        val screenOffAtStart = vaultScreenOffSignal
                         busy = true
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                runCatching { factory.createFakeVault(original, fake) }
-                            }
-                            busy = false
-                            showFakeVaultSetup = false
-                            fakePassword = ""
-                            fakePasswordConfirmation = ""
-                            result.onSuccess {
-                                message = "Fake Vault created. Lock this Vault, then enter its separate password to open it."
-                            }.onFailure {
-                                error = it.message ?: "Unable to create the separate Vault."
+                        activityTaskScope.launch {
+                            val activeTask = AppLockActiveTaskTracker.begin()
+                            try {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching { factory.createFakeVault(original, fake) }
+                                }
+                                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) return@launch
+                                showFakeVaultSetup = false
+                                fakePassword = ""
+                                fakePasswordConfirmation = ""
+                                result.onSuccess {
+                                    message = "Fake Vault created. Lock this Vault, then enter its separate password to open it."
+                                }.onFailure {
+                                    error = it.message ?: "Unable to create the separate Vault."
+                                }
+                            } finally {
+                                activeTask.close()
+                                lockVaultIfScreenOffDuringOperation(screenOffAtStart)
+                                original.fill('\u0000')
+                                fake.fill('\u0000')
+                                busy = false
                             }
                         }
                     }
