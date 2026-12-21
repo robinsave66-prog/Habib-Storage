@@ -923,21 +923,20 @@ internal fun TelegramCloudUploadScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
-                            uploadPaused = !uploadPaused
                             val targetAccounts = selectedAccountIds.toSet()
                             if (uploadPaused) {
-                                scope.launch(Dispatchers.IO) { uploadQueue.pauseForAccounts(targetAccounts) }
+                                // Continue only the current batch loop. Existing PAUSED queue items
+                                // stay paused until their per-job Re-key & Retry cleanup completes.
+                                uploadPaused = false
+                                message = "The current batch will continue. Previously paused uploads remain stopped; use Re-key & Retry below to remove old Telegram messages and assign fresh names."
                             } else {
-                                scope.launch(Dispatchers.IO) {
-                                    uploadQueue.resumePausedForAccounts(targetAccounts).forEach { job ->
-                                        TelegramCloudUploadScheduler.enqueue(context, job.jobId)
-                                    }
-                                }
+                                uploadPaused = true
+                                scope.launch(Dispatchers.IO) { uploadQueue.pauseForAccounts(targetAccounts) }
                             }
                         },
                         enabled = !cancelAfterCurrentFile,
                         modifier = Modifier.weight(1f)
-                    ) { Text(if (uploadPaused) "Resume" else "Pause after current file") }
+                    ) { Text(if (uploadPaused) "Continue batch" else "Pause after current file") }
                     OutlinedButton(
                         onClick = { cancelAfterCurrentFile = true; uploadPaused = false },
                         modifier = Modifier.weight(1f)

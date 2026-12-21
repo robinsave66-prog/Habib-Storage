@@ -102,6 +102,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.WorkQuery
 
 private var Blue by mutableStateOf(Color(0xFF0866E8))
 private var DeepBlue by mutableStateOf(Color(0xFF0645B5))
@@ -142,6 +145,7 @@ class MainActivity : FragmentActivity() {
     private var externalPickerStartedAtElapsedRealtime = 0L
     private var screenOffReceiverRegistered = false
     private var backgroundLockCheckJob: Job? = null
+    private var activeTaskIdleListener: AutoCloseable? = null
     private var vaultScreenOffGeneration by mutableIntStateOf(0)
 
     /** Observable screen-off signal for Private Vault, independent of App Lock settings. */
@@ -180,6 +184,16 @@ class MainActivity : FragmentActivity() {
         }
         screenOffReceiverRegistered = true
         appUnlocked = AppLockRepository(this).isDisabledByUser()
+        activeTaskIdleListener = AppLockActiveTaskTracker.addOnIdleListener {
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) recheckAppLockAfterActiveWork()
+            }
+        }
+        WorkManager.getInstance(this)
+            .getWorkInfosLiveData(WorkQuery.fromStates(listOf(WorkInfo.State.RUNNING)))
+            .observe(this) {
+                recheckAppLockAfterActiveWork()
+            }
         setContent {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {
@@ -205,10 +219,26 @@ class MainActivity : FragmentActivity() {
             return
         }
 
-        val backgroundedAt = AppLockBackgroundState(this).takeBackgroundedAt() ?: return
-        if (!AppLockBackgroundPolicy.hasTimedOut(backgroundedAt, SystemClock.elapsedRealtime())) return
+        val backgroundState = AppLockBackgroundState(this)
+        val backgroundedAt = backgroundState.getBackgroundedAt() ?: return
+        if (!AppLockBackgroundPolicy.hasTimedOut(backgroundedAt, SystemClock.elapsedRealtime())) {
+            backgroundState.clear()
+            return
+        }
+        recheckAppLockAfterActiveWork()
+    }
 
-        // Hide the previous screen while checking active work so expired sessions cannot flash content.
+    /**
+     * If the grace period expired while a long task was running, keep the original
+     * background timestamp and re-check when the last UI task or WorkManager job ends.
+     */
+    private fun recheckAppLockAfterActiveWork() {
+        if (externalPickerInProgress || !appUnlocked || !AppLockRepository(this).isConfigured()) return
+        val backgroundState = AppLockBackgroundState(this)
+        val backgroundedAt = backgroundState.getBackgroundedAt() ?: return
+        if (!AppLockBackgroundPolicy.hasTimedOut(backgroundedAt, SystemClock.elapsedRealtime())) return
+        if (AppLockActiveTaskTracker.hasActiveTasks()) return
+
         lockCheckPending = true
         backgroundLockCheckJob?.cancel()
         backgroundLockCheckJob = lifecycleScope.launch {
@@ -219,7 +249,16 @@ class MainActivity : FragmentActivity() {
             }.getOrDefault(false)
 
             lockCheckPending = false
-            if (!hasActiveWork && AppLockRepository(this@MainActivity).isConfigured()) {
+            val latestBackgroundedAt = backgroundState.getBackgroundedAt()
+            if (latestBackgroundedAt != null &&
+                AppLockBackgroundPolicy.shouldLockAfterWork(
+                    latestBackgroundedAt,
+                    SystemClock.elapsedRealtime(),
+                    hasActiveWork
+                ) &&
+                AppLockRepository(this@MainActivity).isConfigured()
+            ) {
+                backgroundState.clear()
                 lockApp()
             }
         }
@@ -247,6 +286,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         backgroundLockCheckJob?.cancel()
+        activeTaskIdleListener?.close()
+        activeTaskIdleListener = null
         if (screenOffReceiverRegistered) {
             unregisterReceiver(screenOffReceiver)
             screenOffReceiverRegistered = false
