@@ -339,12 +339,13 @@ class MainActivity : FragmentActivity() {
         externalPickerInProgress = false
         AppLockBackgroundState(this).clear()
 
-        val timedOut = pickerStartedAt > 0L && (expiredByWatchdog ||
-            VaultSessionSecurityPolicy.hasPickerTimedOut(pickerStartedAt, SystemClock.elapsedRealtime()) ||
-                VaultSessionSecurityPolicy.shouldLockAfterOperation(
-                    externalPickerScreenOffGeneration,
-                    vaultScreenOffGeneration
-                )
+        val timedOut = pickerStartedAt > 0L &&
+            VaultSessionSecurityPolicy.shouldRejectExternalPickerResult(
+                startedAtElapsedRealtime = pickerStartedAt,
+                nowElapsedRealtime = SystemClock.elapsedRealtime(),
+                expiredByWatchdog = expiredByWatchdog,
+                screenOffGenerationAtStart = externalPickerScreenOffGeneration,
+                currentScreenOffGeneration = vaultScreenOffGeneration
             )
         // Picker results are rejected even when App Lock is disabled. When App Lock
         // is enabled, also return to the app password gate.
