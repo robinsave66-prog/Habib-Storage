@@ -7,7 +7,7 @@ package com.habib.storage
  * extend the grace period. The timeout is applied to both selection and cancel/back.
  */
 internal object VaultSessionSecurityPolicy {
-    const val PICKER_TIMEOUT_MILLIS = 5L * 60L * 1000L
+    const val PICKER_TIMEOUT_MILLIS = 10L * 60L * 1000L
 
     fun hasPickerTimedOut(startedAtElapsedRealtime: Long, nowElapsedRealtime: Long): Boolean =
         startedAtElapsedRealtime > 0L &&
