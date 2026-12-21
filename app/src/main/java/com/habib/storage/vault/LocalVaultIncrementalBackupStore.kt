@@ -252,7 +252,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 manifestBytes.fill(0)
                 records.forEach { it.digest.fill(0) }
             }
-            if (needsOwnerMarker) publishOwnerMarker(backupFolder, catalog.vaultId, code)
+            if (needsOwnerMarker) publishOwnerMarker(backupFolder, catalog.vaultId)
             // Keep the newest two committed generations for rollback while pruning stale copies.
             runCatching { cleanupCommittedGenerations(backupFolder, objectFolder) }
             return Result(ids.size, copiedObjects, copiedBytes, catalogGeneration)
