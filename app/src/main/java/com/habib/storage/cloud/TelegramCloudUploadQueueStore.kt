@@ -117,10 +117,15 @@ class TelegramCloudUploadQueueStore(context: Context) {
             if (previousRecord == null) sha256(File(jobInput.stagingPath))
             else runCatching { sha256(File(jobInput.stagingPath)) }.getOrNull()
         val metadataDigest = jobInput.catalogMetadataSha256 ?: previousRecord?.catalogMetadataSha256 ?:
-            jobInput.catalogMetadataPath?.let { path -> runCatching { sha256(File(path)) }.getOrNull() }
+            jobInput.catalogMetadataPath?.let { path -> sha256(File(path)) }
         val job = jobInput.copy(stagingSha256 = stagingDigest, catalogMetadataSha256 = metadataDigest)
         validateStagingPath(job.stagingPath)
         validateCatalogMetadataPath(job.catalogMetadataPath, job.jobId)
+        if (job.catalogMetadataPath != null) {
+            require(!job.catalogMetadataSha256.isNullOrBlank()) {
+                "Encrypted catalogue metadata integrity digest could not be recorded."
+            }
+        }
         require(jobs.none {
             it.jobId != job.jobId &&
                 it.accountId == job.accountId &&
@@ -367,7 +372,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     "Encrypted catalogue metadata is missing or empty."
                 }
                 val actualMetadataDigest = sha256(metadataFile)
-                check(metadataDigest == null || actualMetadataDigest == metadataDigest) {
+                check(!metadataDigest.isNullOrBlank() && actualMetadataDigest == metadataDigest) {
                     "Encrypted catalogue metadata failed its SHA-256 integrity check."
                 }
                 metadataDigest = actualMetadataDigest
@@ -420,7 +425,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     "Encrypted catalogue metadata is missing or empty; Telegram channel files were left untouched."
                 }
                 val actualMetadataDigest = sha256(metadataFile)
-                check(metadataDigest == null || actualMetadataDigest == metadataDigest) {
+                check(!metadataDigest.isNullOrBlank() && actualMetadataDigest == metadataDigest) {
                     "Encrypted catalogue metadata failed its SHA-256 integrity check; Telegram channel files were left untouched."
                 }
                 metadataDigest = actualMetadataDigest
@@ -469,7 +474,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
                 "Encrypted catalogue metadata is missing or empty."
             }
             val actualDigest = sha256(metadataFile)
-            check(current.catalogMetadataSha256 == null || actualDigest == current.catalogMetadataSha256) {
+            check(!current.catalogMetadataSha256.isNullOrBlank() && actualDigest == current.catalogMetadataSha256) {
                 "Encrypted catalogue metadata failed its SHA-256 integrity check."
             }
             if (current.catalogMetadataSha256 == null) {
