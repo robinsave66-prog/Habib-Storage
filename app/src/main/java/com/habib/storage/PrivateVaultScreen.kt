@@ -464,10 +464,16 @@ fun VaultScreen() {
     }
 
     LaunchedEffect(currentVaultScreenOffSignal()) {
-        if (currentVaultScreenOffSignal() > 0 && catalog != null &&
-            VaultSessionSecurityPolicy.shouldLockOnScreenOff(isVaultUnlocked = true)
-        ) {
-            lockVault()
+        if (VaultSessionSecurityPolicy.shouldPromptForPasswordAfterScreenOff(
+                hasVault = factory.hasVault(),
+                screenOffGeneration = currentVaultScreenOffSignal()
+            )) {
+            // The Activity may have replaced the whole app with AppLockGate while the
+            // Vault was already locked. In that case catalog is null, but after App Lock
+            // succeeds the existing Vault must still ask for its own password immediately.
+            if (catalog != null && VaultSessionSecurityPolicy.shouldLockOnScreenOff(isVaultUnlocked = true)) {
+                lockVault()
+            }
             showPasswordDialog = true
         }
     }
