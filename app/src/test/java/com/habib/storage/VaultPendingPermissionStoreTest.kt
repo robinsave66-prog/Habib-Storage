@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -29,7 +31,7 @@ class VaultPendingPermissionStoreTest {
         store.save(copy)
         assertEquals(copy, VaultPendingPermissionStore(context).read("copy", "copy-token"))
 
-        val move = copy.copy(operation = "move", fileId = "vault-file-move")
+        val move = copy.copy(operation = "move", token = "move-token", fileId = "vault-file-move")
         store.save(move)
         assertEquals(move, VaultPendingPermissionStore(context).read("move", "move-token"))
         assertTrue(store.clear("move", "move-token"))
