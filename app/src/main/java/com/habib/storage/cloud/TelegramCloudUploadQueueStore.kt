@@ -589,6 +589,12 @@ class TelegramCloudUploadQueueStore(context: Context) {
         remoteFileId = if (!has("remoteFileId") || isNull("remoteFileId")) null else getString("remoteFileId"),
         remoteSizeBytes = if (!has("remoteSizeBytes") || isNull("remoteSizeBytes")) null else getLong("remoteSizeBytes"),
         uploadedAtEpochMillis = if (!has("uploadedAtEpochMillis") || isNull("uploadedAtEpochMillis")) null else getLong("uploadedAtEpochMillis"),
+        requiresRekeyBeforeUpload = if (has("requiresRekeyBeforeUpload")) getBoolean("requiresRekeyBeforeUpload") else
+            TelegramCloudUploadJobState.valueOf(getString("state")) in setOf(
+                TelegramCloudUploadJobState.QUEUED,
+                TelegramCloudUploadJobState.PAUSED,
+                TelegramCloudUploadJobState.UPLOADING
+            ),
         createdAtEpochMillis = getLong("createdAtEpochMillis"),
         updatedAtEpochMillis = getLong("updatedAtEpochMillis")
     )
