@@ -1213,8 +1213,8 @@ class AndroidVaultImportServiceFactory(
         passphrase: CharArray,
         existingVaultPassphrase: CharArray? = null
     ): LocalVaultRecoveryArchive.RestoreResult = withBackupRestoreLifecycle(
-        disconnectBackupOnSuccess = false,
-        successReason = "Local Vault restore completed. The selected folder will be reconnected only after its Vault identity is verified."
+        disconnectBackupOnSuccess = true,
+        successReason = "Local Vault restore completed. The previous backup connection was cleared; the selected folder will be reconnected only after its Vault identity is verified."
     ) {
         withRestoreLockout {
             LocalVaultIncrementalBackupStore(appContext).restore(
