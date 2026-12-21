@@ -783,4 +783,46 @@ class TelegramCloudUploadQueueStoreTest {
         assertEquals(TelegramCloudUploadJobState.FAILED, store.get(verified.jobId)?.state)
     }
 
+    @Test
+    fun catalogPendingUploadWithMissingMetadataIsConvertedToVisibleFailure() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val pending = job(file).copy(
+            state = TelegramCloudUploadJobState.CATALOG_PENDING,
+            catalogMetadataPath = null,
+            catalogMetadataSha256 = null
+        )
+        store.save(pending)
+
+        assertFalse(store.verifyPendingCatalogMetadata(pending.jobId))
+        val failed = store.get(pending.jobId)!!
+        assertEquals(TelegramCloudUploadJobState.FAILED, failed.state)
+        assertTrue(failed.lastError!!.contains("metadata", ignoreCase = true))
+        assertTrue(file.exists())
+    }
+
+    @Test
+    fun verifiedUploadWithDeletedMetadataFileIsNotSilentlyRemoved() {
+        val file = stagedFile()
+        val metadata = File(
+            file.parentFile,
+            "catalog-meta-" + java.util.UUID.nameUUIDFromBytes("verified-deleted-metadata".toByteArray()).toString() + ".hsc"
+        ).apply { writeBytes(byteArrayOf(7, 7, 7, 7)) }
+        val store = TelegramCloudUploadQueueStore(context)
+        val verified = job(file).copy(
+            jobId = "verified-deleted-metadata",
+            state = TelegramCloudUploadJobState.VERIFIED,
+            catalogMetadataPath = metadata.absolutePath
+        )
+        store.save(verified)
+        metadata.delete()
+
+        val failed = store.failVerifiedJobsMissingCatalogMetadata(nowEpochMillis = 4321L).single()
+
+        assertEquals(TelegramCloudUploadJobState.FAILED, failed.state)
+        assertTrue(failed.lastError!!.contains("missing", ignoreCase = true))
+        assertTrue(file.exists())
+        assertEquals(TelegramCloudUploadJobState.FAILED, store.get(verified.jobId)?.state)
+    }
+
 }
