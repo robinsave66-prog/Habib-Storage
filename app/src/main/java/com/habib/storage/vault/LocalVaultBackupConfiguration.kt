@@ -92,6 +92,17 @@ internal class LocalVaultBackupConfiguration(context: Context) {
             recoveryCode.all { it in "0123456789abcdefABCDEF" }) {
             "Vault recovery credentials are invalid."
         }
+        val vaultId: String
+        try {
+            vaultId = EncryptedVaultCatalogStore(
+                java.io.File(app.noBackupFilesDir, "private_vault/catalog.enc"), VaultFileCrypto(), true
+            ).load(vaultPassphrase.copyOf()).vaultId
+            LocalVaultIncrementalBackupStore(app).claimBackupSetOwner(treeUri, vaultId)
+        } catch (failure: Exception) {
+            vaultPassphrase.fill('\u0000')
+            recoveryCode.fill('\u0000')
+            throw failure
+        }
         val encodedPassword = StandardCharsets.UTF_8.encode(CharBuffer.wrap(vaultPassphrase))
         val passBytes = ByteArray(encodedPassword.remaining()).also { encodedPassword.get(it) }
         val codeBytes = ByteArray(recoveryCode.size) { recoveryCode[it].code.toByte() }
@@ -143,6 +154,17 @@ internal class LocalVaultBackupConfiguration(context: Context) {
             )
         }
         val recoveryCode = createRecoveryCode()
+        if (restoredFromSelectedBackupFolder) {
+            try {
+                val vaultId = EncryptedVaultCatalogStore(
+                    java.io.File(app.noBackupFilesDir, "private_vault/catalog.enc"), VaultFileCrypto(), true
+                ).load(vaultPassphrase.copyOf()).vaultId
+                LocalVaultIncrementalBackupStore(app).claimBackupSetOwner(treeUri, vaultId)
+            } catch (failure: Exception) {
+                vaultPassphrase.fill(0.toChar())
+                throw failure
+            }
+        }
         val encodedPassword = StandardCharsets.UTF_8.encode(CharBuffer.wrap(vaultPassphrase))
         val passBytes = ByteArray(encodedPassword.remaining()).also { encodedPassword.get(it) }
         val codeBytes = recoveryCode.toByteArray(StandardCharsets.US_ASCII)

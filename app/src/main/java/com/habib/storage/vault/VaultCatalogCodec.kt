@@ -7,6 +7,7 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.UUID
 import java.nio.charset.CodingErrorAction
 
 /** Stable binary codec. Keep field order and version gates backward-compatible. */
@@ -71,6 +72,7 @@ internal object VaultCatalogCodec {
                     out.writeNullableString(entry.originalFolder)
                     out.writeLong(entry.deletedAtEpochMillis)
                 }
+                out.writeString(catalog.vaultId)
             }
             return bytes.copyBytes()
         } finally {
@@ -179,13 +181,26 @@ internal object VaultCatalogCodec {
                     }
                 }
             } else emptyList()
+            val vaultId = if (version >= 8) input.readString() else UUID.randomUUID().toString()
             if (input.read() != -1) throw IOException("Unexpected trailing catalogue data.")
-            return VaultCatalog(files, folders, uploadsAllowed, recycleBin)
+            return VaultCatalog(files, folders, uploadsAllowed, recycleBin, vaultId)
             }
         } catch (error: EOFException) {
             throw IOException("Vault catalogue is truncated.", error)
         } finally {
             bytes.fill(0)
+        }
+    }
+
+    internal fun needsIdentityMigration(bytes: ByteArray): Boolean {
+        if (bytes.size < 8) throw IOException("Vault catalogue is truncated.")
+        DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+            if (input.readInt() != MAGIC) throw IOException("Invalid encrypted Vault catalogue.")
+            val version = input.readInt()
+            if (version !in MIN_SUPPORTED_FORMAT_VERSION..FORMAT_VERSION) {
+                throw IOException("Unsupported Vault catalogue version: $version")
+            }
+            return version < 8
         }
     }
 
@@ -258,7 +273,7 @@ internal object VaultCatalogCodec {
 
     private const val MAGIC = 0x48424331 // HBC1
     private const val MIN_SUPPORTED_FORMAT_VERSION = 1
-    private const val FORMAT_VERSION = 7
+    private const val FORMAT_VERSION = 8
     private const val MAX_FILES = 100_000
     private const val MAX_FOLDERS = 20_000
     private const val MAX_DESTINATIONS_PER_FILE = 128

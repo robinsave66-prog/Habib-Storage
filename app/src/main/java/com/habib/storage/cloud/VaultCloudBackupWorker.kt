@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
 import com.habib.storage.vault.LocalVaultBackupScheduler
+import com.habib.storage.vault.LocalVaultRestoreGate
 
 /** Uploads enrolled Original Vault files using the opt-in Keystore-protected password. */
 internal class VaultCloudBackupWorker(
@@ -30,7 +31,16 @@ internal class VaultCloudBackupWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result {
+        if (!LocalVaultRestoreGate.tryAcquireBackup(applicationContext)) return Result.retry()
+        return try {
+            performBackup()
+        } finally {
+            LocalVaultRestoreGate.releaseBackup()
+        }
+    }
+
+    private suspend fun performBackup(): Result = withContext(Dispatchers.IO) {
         val settings = BackupSettingsRepository(applicationContext).getSettings()
         if (!settings.automaticBackupEnabled) return@withContext Result.success()
         if (!settings.wifiEnabled && !settings.mobileDataEnabled) return@withContext Result.success()
@@ -133,6 +143,7 @@ internal object VaultCloudBackupScheduler {
     @Synchronized
     fun enqueue(context: Context) {
         val app = context.applicationContext
+        if (LocalVaultRestoreGate.isActive(app)) return
         val settings = BackupSettingsRepository(app).getSettings()
         if (!settings.automaticBackupEnabled) return
         if (!settings.wifiEnabled && !settings.mobileDataEnabled) return

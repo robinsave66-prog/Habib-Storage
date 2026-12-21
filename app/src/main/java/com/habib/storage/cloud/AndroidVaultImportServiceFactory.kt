@@ -8,6 +8,8 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import android.provider.MediaStore
 import com.habib.storage.AppUserPreferences
 import com.habib.storage.vault.EncryptedVaultCatalogStore
@@ -22,6 +24,8 @@ import com.habib.storage.vault.LocalVaultIncrementalBackupStore
 import com.habib.storage.vault.LocalVaultBackupScheduler
 import com.habib.storage.vault.LocalVaultBackupConfiguration
 import com.habib.storage.vault.LocalVaultBackupStatus
+import com.habib.storage.vault.LocalVaultIncrementalBackupWorker
+import com.habib.storage.vault.LocalVaultRestoreGate
 import com.habib.storage.vault.VaultKind
 import com.habib.storage.telegram.TelegramVaultChannelCandidate
 import com.habib.storage.vault.WipingByteArrayOutputStream
@@ -1086,6 +1090,95 @@ class AndroidVaultImportServiceFactory(
         }
     }
 
+    /**
+     * One restore boundary shared by Vault, Telegram Account, local-folder and ZIP entry points.
+     * The worker is gated before cancellation, and old status/configuration is never reported
+     * as current after a committed external restore.
+     */
+    private inline fun <T> withBackupRestoreLifecycle(
+        successReason: String,
+        action: () -> T
+    ): T {
+        val configuration = LocalVaultBackupConfiguration(appContext)
+        val wasConfigured = configuration.isConfigured()
+        val cloudBackupWasConfigured = VaultCloudBackupCredentialStore(appContext).hasCredential()
+        val workManager = try {
+            WorkManager.getInstance(appContext)
+        } catch (failure: IllegalStateException) {
+            if (wasConfigured || cloudBackupWasConfigured) {
+                throw IllegalStateException(
+                    "Automatic backup is configured but WorkManager is unavailable. Restore was stopped before changing Vault data.",
+                    failure
+                )
+            }
+            null
+        }
+        check(LocalVaultRestoreGate.begin(appContext)) {
+            "Another Vault restore is already in progress. Wait for it to finish before starting another restore."
+        }
+        var restoreCommitted = false
+        var resumePreviousBackup = false
+        var resumePreviousCloudBackup = false
+        try {
+            if (workManager != null) {
+                // Both the phone-local generation worker and Telegram cloud uploader can
+                // read or mutate the Original Vault catalogue. Stop and await both before restore.
+                runBlocking(Dispatchers.IO) { VaultCloudBackupScheduler.cancelAndAwait(appContext) }
+                workManager.cancelUniqueWork(LocalVaultIncrementalBackupWorker.UNIQUE_WORK_NAME).result.get()
+                val stillRunning = workManager.getWorkInfosForUniqueWork(
+                    LocalVaultIncrementalBackupWorker.UNIQUE_WORK_NAME
+                ).get().any { it.state == WorkInfo.State.RUNNING }
+                check(!stillRunning) {
+                    "Automatic local backup is still finishing. Restore was not started; try again shortly."
+                }
+            }
+            if (wasConfigured) {
+                LocalVaultBackupStatus(appContext).markFailure(
+                    "Vault restore is in progress. The previous backup status is temporarily invalid."
+                )
+            } else {
+                LocalVaultBackupStatus(appContext).markAfterExternalRestore(
+                    false, "Vault restore is in progress; no local backup is connected."
+                )
+            }
+            val result = action()
+            restoreCommitted = true
+            try {
+                configuration.clear()
+            } catch (failure: Exception) {
+                LocalVaultBackupStatus(appContext).markFailure(
+                    "Vault restore completed, but the previous backup connection could not be safely cleared. Automatic backup remains paused: ${failure.message ?: "settings error"}"
+                )
+                throw failure
+            }
+            LocalVaultBackupStatus(appContext).markAfterExternalRestore(wasConfigured, successReason)
+            return result
+        } catch (failure: Exception) {
+            if (!restoreCommitted && cloudBackupWasConfigured) {
+                resumePreviousCloudBackup = true
+            }
+            if (!restoreCommitted && wasConfigured && configuration.isConfigured()) {
+                LocalVaultBackupStatus(appContext).markFailure(
+                    "Restore did not complete. The previous local backup remains connected and is being resumed."
+                )
+                resumePreviousBackup = true
+            } else if (!wasConfigured) {
+                LocalVaultBackupStatus(appContext).markAfterExternalRestore(
+                    false, "Restore did not complete; no local backup is connected."
+                )
+            } else if (restoreCommitted) {
+                LocalVaultBackupStatus(appContext).markFailure(
+                    "Restore completed, but backup settings need attention. Automatic backup remains paused."
+                )
+            }
+            throw failure
+        } finally {
+            LocalVaultRestoreGate.end(appContext)
+            if (resumePreviousBackup) LocalVaultBackupScheduler.enqueue(appContext)
+            if (resumePreviousCloudBackup) VaultCloudBackupScheduler.enqueue(appContext)
+        }
+    }
+
     private inline fun <T> withRestoreLockout(action: () -> T): T {
         unlockLockout.requireUnlocked()
         return try {
@@ -1114,11 +1207,21 @@ class AndroidVaultImportServiceFactory(
         passphrase: CharArray,
         kind: VaultKind = VaultKind.ORIGINAL,
         existingVaultPassphrase: CharArray? = null
-    ): LocalVaultRecoveryArchive.RestoreResult = withRestoreLockout {
-        LocalVaultRecoveryArchive(privateRoot(), kind).restore(
-            input, passphrase, existingVaultPassphrase,
-            beforePublish = if (kind == VaultKind.ORIGINAL) ::validateRestoredOriginalPassword else null
-        )
+    ): LocalVaultRecoveryArchive.RestoreResult {
+        val restore = {
+            withRestoreLockout {
+                LocalVaultRecoveryArchive(privateRoot(), kind).restore(
+                    input, passphrase, existingVaultPassphrase,
+                    beforePublish = if (kind == VaultKind.ORIGINAL) ::validateRestoredOriginalPassword else null
+                )
+            }
+        }
+        return if (kind == VaultKind.ORIGINAL) {
+            withBackupRestoreLifecycle(
+                successReason = "Vault was restored from a Recovery ZIP. The previous phone-local backup was disconnected and preserved.",
+                action = restore
+            )
+        } else restore()
     }
 
     /** Restores a phone-local incremental set with the same password throttling and pre-publish guard. */
@@ -1126,10 +1229,14 @@ class AndroidVaultImportServiceFactory(
         treeUri: Uri,
         passphrase: CharArray,
         existingVaultPassphrase: CharArray? = null
-    ): LocalVaultRecoveryArchive.RestoreResult = withRestoreLockout {
-        LocalVaultIncrementalBackupStore(appContext).restore(
-            treeUri, passphrase, existingVaultPassphrase, ::validateRestoredOriginalPassword
-        )
+    ): LocalVaultRecoveryArchive.RestoreResult = withBackupRestoreLifecycle(
+        successReason = "Local Vault restore completed. The previous backup connection was cleared; the selected folder will be reconnected only after its Vault identity is verified."
+    ) {
+        withRestoreLockout {
+            LocalVaultIncrementalBackupStore(appContext).restore(
+                treeUri, passphrase, existingVaultPassphrase, ::validateRestoredOriginalPassword
+            )
+        }
     }
 
     /**
@@ -1140,8 +1247,12 @@ class AndroidVaultImportServiceFactory(
         accountId: String,
         candidate: TelegramVaultChannelCandidate,
         vaultPassphrase: CharArray
-    ): VaultCatalog = withRestoreLockout {
-        restoreTelegramVaultManifestUnlocked(accountId, candidate, vaultPassphrase)
+    ): VaultCatalog = withBackupRestoreLifecycle(
+        successReason = "Vault was restored from Telegram. The previous phone-local backup was disconnected and preserved."
+    ) {
+        withRestoreLockout {
+            restoreTelegramVaultManifestUnlocked(accountId, candidate, vaultPassphrase)
+        }
     }
 
     private fun restoreTelegramVaultManifestUnlocked(

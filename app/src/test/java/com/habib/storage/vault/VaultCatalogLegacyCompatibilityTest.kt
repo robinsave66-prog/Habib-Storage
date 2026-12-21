@@ -1,6 +1,7 @@
 package com.habib.storage.vault
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -8,6 +9,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FileInputStream
 import java.nio.file.Files
 
 /** Locks the on-disk catalogue compatibility contract before its persistence backend changes. */
@@ -41,6 +43,44 @@ class VaultCatalogLegacyCompatibilityTest {
                 assertTrue(restored.uploadsAllowed)
                 assertEquals(null, restored.files.single().automaticEnrollmentGenerationAtAdd)
                 assertEquals(null, restored.files.single().localEncryptedObjectId)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legacyCatalogueIdentityIsMigratedAndRemainsStableAcrossLoads() {
+        val directory = Files.createTempDirectory("habib-catalog-identity-migration").toFile()
+        try {
+            val file = File(directory, "catalog-v5.enc")
+            val plaintext = encodeLegacyCatalogue(version = 5)
+            try {
+                FileOutputStream(file).use { output ->
+                    VaultFileCrypto().encrypt(ByteArrayInputStream(plaintext), output, "legacy identity migration password".toCharArray())
+                }
+            } finally {
+                plaintext.fill(0)
+            }
+
+            val store = EncryptedVaultCatalogStore(file)
+            val first = store.load("legacy identity migration password".toCharArray())
+            val second = store.load("legacy identity migration password".toCharArray())
+
+            assertEquals(first.vaultId, second.vaultId)
+            val decrypted = WipingByteArrayOutputStream()
+            try {
+                FileInputStream(file).use { input ->
+                    VaultFileCrypto().decrypt(input, decrypted, "legacy identity migration password".toCharArray())
+                }
+                val migratedBytes = decrypted.copyBytes()
+                try {
+                    assertFalse(VaultCatalogCodec.needsIdentityMigration(migratedBytes))
+                } finally {
+                    migratedBytes.fill(0)
+                }
+            } finally {
+                decrypted.wipe()
             }
         } finally {
             directory.deleteRecursively()
