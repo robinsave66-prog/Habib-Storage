@@ -355,9 +355,14 @@ fun VaultScreen() {
         return true
     }
 
-    fun beginVaultPermissionDialog() {
-        permissionDialogStartedAt = android.os.SystemClock.elapsedRealtime()
-        permissionDialogScreenOffAtStart = currentVaultScreenOffSignal()
+    fun beginVaultPermissionDialog(
+        startedAtElapsedRealtime: Long? = null,
+        screenOffGenerationAtStart: Int? = null
+    ) {
+        permissionDialogStartedAt = startedAtElapsedRealtime
+            ?: android.os.SystemClock.elapsedRealtime()
+        permissionDialogScreenOffAtStart = screenOffGenerationAtStart
+            ?: currentVaultScreenOffSignal()
     }
 
     fun finishVaultPermissionDialog(): Boolean {
@@ -1138,7 +1143,10 @@ fun VaultScreen() {
                                     context.contentResolver,
                                     verifiedAgain
                                 )
-                                beginVaultPermissionDialog()
+                                beginVaultPermissionDialog(
+                                    startedAtElapsedRealtime = operationStartedAt,
+                                    screenOffGenerationAtStart = operationScreenOffAtStart
+                                )
                                 sourceDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
                             }.onFailure {
                                 pendingSourceDeleteUris = emptyList()
@@ -3083,6 +3091,8 @@ fun VaultScreen() {
             Box(Modifier.fillMaxSize().background(Color.White)) {
                 DeviceGalleryScreen(
                     vaultImportTargetFolder = importTargetFolder,
+                    vaultImportStartedAtElapsedRealtime = vaultImportStartedAt,
+                    vaultImportScreenOffGenerationAtStart = vaultPickerScreenOffAtStart,
                     onBrowseStorage = { launchVaultPicker(importTargetFolder) },
                     onVaultImportSelected = { uris, targetFolder ->
                         val importStartedAt = vaultImportStartedAt.takeIf { it > 0L } ?: vaultPickerStartedAt

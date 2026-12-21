@@ -135,6 +135,8 @@ internal fun DeviceGalleryScreen(
     isAppLocked: Boolean = false,
     onUploadSelected: ((List<Uri>) -> Unit)? = null,
     vaultImportTargetFolder: String? = null,
+    vaultImportStartedAtElapsedRealtime: Long? = null,
+    vaultImportScreenOffGenerationAtStart: Int? = null,
     onVaultImportSelected: ((List<Uri>, String) -> Unit)? = null,
     onCancelVaultImport: (() -> Unit)? = null
 ) {
@@ -220,8 +222,14 @@ internal fun DeviceGalleryScreen(
     var gallerySystemDialogStartedAt by remember { mutableStateOf(0L) }
     var gallerySystemDialogScreenOffAtStart by remember { mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0) }
     fun beginGallerySystemDialog() {
-        gallerySystemDialogStartedAt = android.os.SystemClock.elapsedRealtime()
-        gallerySystemDialogScreenOffAtStart = (context as? MainActivity)?.vaultScreenOffSignal ?: 0
+        gallerySystemDialogStartedAt = if (vaultImportMode) {
+            vaultImportStartedAtElapsedRealtime?.takeIf { it > 0L }
+                ?: android.os.SystemClock.elapsedRealtime()
+        } else android.os.SystemClock.elapsedRealtime()
+        gallerySystemDialogScreenOffAtStart = if (vaultImportMode) {
+            vaultImportScreenOffGenerationAtStart
+                ?: (context as? MainActivity)?.vaultScreenOffSignal ?: 0
+        } else (context as? MainActivity)?.vaultScreenOffSignal ?: 0
         (context as? MainActivity)?.beginExternalPicker()
     }
     fun finishGallerySystemDialog(): Boolean {
@@ -257,7 +265,8 @@ internal fun DeviceGalleryScreen(
         pendingTrashTargets = emptyList()
         pendingTrashAction = null
         if (expired) {
-            galleryActionMessage = "The Gallery permission request expired. No files were changed."
+            refreshKey++
+            galleryActionMessage = "The Gallery request expired. The library was refreshed; check the current file status before retrying."
         } else if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty() && action != null) {
             // Verify the provider state for every item; a system dialog result alone is not enough.
             val failed = targets.filter { item ->
