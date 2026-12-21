@@ -51,6 +51,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.UUID
 
 private data class ExportableInstalledApp(
     val packageName: String,
@@ -87,7 +88,13 @@ internal fun InstalledAppBackupScreen() {
             }
             .sortedBy { it.label.lowercase() }
     }
-    var selectedPackages by remember { mutableStateOf(emptySet<String>()) }
+    val pendingStore = remember(context) { InstalledAppExportPendingStore(context) }
+    var selectedPackages by remember { mutableStateOf(pendingStore.readSelection()) }
+    var exportPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
+    fun updateSelection(next: Set<String>) {
+        selectedPackages = next
+        pendingStore.saveSelection(next)
+    }
     var status by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var pickerScreenOffAtStart by remember {
@@ -98,8 +105,24 @@ internal fun InstalledAppBackupScreen() {
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker("installed-app-export", activity?.currentExternalPickerToken("installed-app-export")) == true
-        val screenOff = activity?.vaultScreenOffSignal != pickerScreenOffAtStart
+        val callbackToken = exportPickerToken
+        val pending = pendingStore.readPending(callbackToken)
+        val tokenIsCurrent = callbackToken != null &&
+            (activity == null || activity.isExternalPickerTokenCurrent("installed-app-export", callbackToken))
+        if (!tokenIsCurrent || pending == null) {
+            status = "The app-export result had no matching saved operation. No archive was created."
+            return@rememberLauncherForActivityResult
+        }
+        val pickerExpired = activity?.finishExternalPicker("installed-app-export", callbackToken) == true ||
+            VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                pending.startedAtElapsedRealtime,
+                android.os.SystemClock.elapsedRealtime(),
+                pending.screenOffGeneration,
+                activity?.vaultScreenOffSignal ?: pending.screenOffGeneration
+            )
+        pendingStore.clearPending(callbackToken)
+        exportPickerToken = null
+        val screenOff = (activity?.vaultScreenOffSignal ?: pending.screenOffGeneration) != pending.screenOffGeneration
         if (pickerExpired) {
             status = externalPickerExpiryMessage(
                 itemDescription = "export location",
@@ -109,7 +132,11 @@ internal fun InstalledAppBackupScreen() {
         } else if (uri == null) {
             status = "Export cancelled. No app files were changed."
         } else {
-            val selected = apps.filter { it.packageName in selectedPackages }
+            val selected = apps.filter { it.packageName in pending.selectedPackages }
+            if (selected.size != pending.selectedPackages.size) {
+                status = "One or more selected apps are no longer installed. No incomplete archive was saved."
+                return@rememberLauncherForActivityResult
+            }
             exporting = true
             scope.launch {
                 val result = runCatching {
@@ -223,7 +250,7 @@ internal fun InstalledAppBackupScreen() {
             ) {
                 Text("${selectedPackages.size} of ${apps.size} selected", color = Color(0xFF17243A), fontWeight = FontWeight.SemiBold)
                 TextButton(onClick = {
-                    selectedPackages = if (selectedPackages.size == apps.size) emptySet() else apps.map { it.packageName }.toSet()
+                    updateSelection(if (selectedPackages.size == apps.size) emptySet() else apps.map { it.packageName }.toSet())
                 }, enabled = !exporting) {
                     Text(if (selectedPackages.size == apps.size) "Clear all" else "Select all")
                 }
@@ -231,15 +258,36 @@ internal fun InstalledAppBackupScreen() {
             Button(
                 onClick = {
                     val activity = context as? MainActivity
-                    pickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
+                    val startedAt = android.os.SystemClock.elapsedRealtime()
+                    val screenOffGeneration = activity?.vaultScreenOffSignal ?: 0
+                    val selectedAtLaunch = selectedPackages.toSet()
                     val failure = if (activity != null) {
-                        activity.launchExternalPickerSafely("installed-app-export") {
+                        activity.launchExternalPickerSafelyWithToken("installed-app-export") { token ->
+                            pendingStore.savePending(InstalledAppExportPendingOperation(
+                                token = token,
+                                startedAtElapsedRealtime = startedAt,
+                                screenOffGeneration = screenOffGeneration,
+                                selectedPackages = selectedAtLaunch
+                            ))
+                            exportPickerToken = token
                             exportLauncher.launch("Habib_Storage_Apps_Backup.zip")
                         }
                     } else {
-                        runCatching { exportLauncher.launch("Habib_Storage_Apps_Backup.zip") }.exceptionOrNull()
+                        runCatching {
+                            val token = UUID.randomUUID().toString()
+                            pendingStore.savePending(InstalledAppExportPendingOperation(
+                                token = token,
+                                startedAtElapsedRealtime = startedAt,
+                                screenOffGeneration = screenOffGeneration,
+                                selectedPackages = selectedAtLaunch
+                            ))
+                            exportPickerToken = token
+                            exportLauncher.launch("Habib_Storage_Apps_Backup.zip")
+                        }.exceptionOrNull()
                     }
                     if (failure != null) {
+                        exportPickerToken?.let(pendingStore::clearPending)
+                        exportPickerToken = null
                         status = "Could not open the app-export location picker: ${failure.message ?: "Unknown error"}"
                     }
                 },
@@ -255,15 +303,15 @@ internal fun InstalledAppBackupScreen() {
             items(apps, key = { it.packageName }) { app ->
                 Row(
                     Modifier.fillMaxWidth().clickable {
-                        selectedPackages = if (app.packageName in selectedPackages) selectedPackages - app.packageName
-                        else selectedPackages + app.packageName
+                        updateSelection(if (app.packageName in selectedPackages) selectedPackages - app.packageName
+                        else selectedPackages + app.packageName)
                     }.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox(
                         checked = app.packageName in selectedPackages,
                         onCheckedChange = { checked ->
-                            selectedPackages = if (checked) selectedPackages + app.packageName else selectedPackages - app.packageName
+                            updateSelection(if (checked) selectedPackages + app.packageName else selectedPackages - app.packageName)
                         },
                         enabled = !exporting
                     )
