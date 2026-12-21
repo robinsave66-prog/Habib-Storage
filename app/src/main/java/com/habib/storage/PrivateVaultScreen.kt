@@ -582,7 +582,8 @@ fun VaultScreen() {
             vaultPickerScreenOffAtStart,
             currentVaultScreenOffSignal()
         )
-        val appExpired = (context as? MainActivity)?.finishExternalPicker(pickerKind, pickerToken) != false
+        val pickerActivity = context as? MainActivity
+        val appExpired = pickerActivity?.finishExternalPicker(pickerKind, pickerToken) == true
         when (pickerKind) {
             "private-vault-files" -> vaultFilesPickerToken = null
             "private-vault-phone-folder" -> phoneExportFolderPickerToken = null
