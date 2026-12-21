@@ -107,6 +107,7 @@ internal enum class VaultPickerExpiryCause { SCREEN_OFF, TIMEOUT }
 
 internal data class VaultPendingPermissionResult(
     val operation: String,
+    val token: String,
     val startedAtElapsedRealtime: Long,
     val screenOffGeneration: Int,
     val fileId: String? = null,
@@ -121,9 +122,12 @@ internal class VaultPendingPermissionStore(context: android.content.Context) {
     )
 
     fun save(result: VaultPendingPermissionResult) {
-        require(result.operation in setOf("copy", "move", "source_delete"))
+        require(result.operation in OPERATIONS)
+        require(result.token.isNotBlank())
+        require(result.startedAtElapsedRealtime > 0L)
         val payload = org.json.JSONObject().apply {
             put("operation", result.operation)
+            put("token", result.token)
             put("startedAt", result.startedAtElapsedRealtime)
             put("screenOffGeneration", result.screenOffGeneration)
             put("fileId", result.fileId ?: org.json.JSONObject.NULL)
@@ -138,32 +142,45 @@ internal class VaultPendingPermissionStore(context: android.content.Context) {
         }
     }
 
-    fun read(): VaultPendingPermissionResult? {
+    fun read(expectedOperation: String, expectedToken: String?): VaultPendingPermissionResult? {
+        if (expectedOperation !in OPERATIONS || expectedToken.isNullOrBlank()) return null
         val encoded = preferences.getString("pending", null) ?: return null
-        val payload = org.json.JSONObject(encoded)
-        val operation = payload.optString("operation")
-        if (operation !in setOf("copy", "move", "source_delete")) return null
-        val uris = payload.optJSONArray("sourceUris") ?: org.json.JSONArray()
-        return VaultPendingPermissionResult(
-            operation = operation,
-            startedAtElapsedRealtime = payload.optLong("startedAt", 0L),
-            screenOffGeneration = payload.optInt("screenOffGeneration", 0),
-            fileId = payload.optString("fileId").takeIf { it.isNotBlank() && it != "null" },
-            sourceUris = buildList {
-                for (index in 0 until uris.length()) add(Uri.parse(uris.getString(index)))
-            },
-            importedCount = payload.optInt("importedCount", 0),
-            unsupportedCount = payload.optInt("unsupportedCount", 0)
-        )
+        return runCatching {
+            val payload = org.json.JSONObject(encoded)
+            if (payload.optString("operation") != expectedOperation ||
+                payload.optString("token") != expectedToken
+            ) return null
+            val uris = payload.optJSONArray("sourceUris") ?: org.json.JSONArray()
+            VaultPendingPermissionResult(
+                operation = expectedOperation,
+                token = expectedToken,
+                startedAtElapsedRealtime = payload.optLong("startedAt", 0L),
+                screenOffGeneration = payload.optInt("screenOffGeneration", 0),
+                fileId = payload.optString("fileId").takeIf { it.isNotBlank() && it != "null" },
+                sourceUris = buildList {
+                    for (index in 0 until uris.length()) add(Uri.parse(uris.getString(index)))
+                },
+                importedCount = payload.optInt("importedCount", 0),
+                unsupportedCount = payload.optInt("unsupportedCount", 0)
+            ).takeIf { it.startedAtElapsedRealtime > 0L }
+        }.getOrNull()
     }
 
-    fun clear() {
-        check(preferences.edit().remove("pending").commit()) {
-            "Could not clear the completed Vault permission result."
-        }
+    @Synchronized
+    fun clear(expectedOperation: String, expectedToken: String): Boolean {
+        if (read(expectedOperation, expectedToken) == null) return false
+        val encoded = preferences.getString("pending", null) ?: return false
+        val payload = runCatching { org.json.JSONObject(encoded) }.getOrNull() ?: return false
+        if (payload.optString("operation") != expectedOperation ||
+            payload.optString("token") != expectedToken
+        ) return false
+        return preferences.edit().remove("pending").commit()
+    }
+
+    companion object {
+        private val OPERATIONS = setOf("copy", "move", "source_delete")
     }
 }
-
 internal fun vaultPickerExpiryMessage(
     cause: VaultPickerExpiryCause,
     selectedItemCount: Int,
@@ -303,6 +320,9 @@ fun VaultScreen() {
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
     var showLockConfirmation by remember { mutableStateOf(false) }
     var permissionDialogStartedAt by remember { mutableStateOf(0L) }
+    var galleryCopyPermissionToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var galleryMovePermissionToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var sourceDeletePermissionToken by rememberSaveable { mutableStateOf<String?>(null) }
     var permissionDialogScreenOffAtStart by remember { mutableIntStateOf(0) }
     var deleteConfirmationStartedAt by remember { mutableStateOf(0L) }
     var deleteConfirmationScreenOffAtStart by remember { mutableIntStateOf(0) }
@@ -521,23 +541,17 @@ fun VaultScreen() {
     fun beginVaultPermissionDialog(
         startedAtElapsedRealtime: Long? = null,
         screenOffGenerationAtStart: Int? = null
-    ) {
+    ): String {
         permissionDialogStartedAt = startedAtElapsedRealtime
             ?: android.os.SystemClock.elapsedRealtime()
         permissionDialogScreenOffAtStart = screenOffGenerationAtStart
             ?: currentVaultScreenOffSignal()
+        return java.util.UUID.randomUUID().toString()
     }
 
-    fun finishVaultPermissionDialog(
-        pendingResult: VaultPendingPermissionResult? = VaultPendingPermissionStore(context).read()
-    ): Boolean {
-        val startedAt = permissionDialogStartedAt.takeIf { it > 0L }
-            ?: pendingResult?.startedAtElapsedRealtime ?: 0L
-        val screenOffAtStart = if (permissionDialogStartedAt > 0L) {
-            permissionDialogScreenOffAtStart
-        } else {
-            pendingResult?.screenOffGeneration ?: currentVaultScreenOffSignal()
-        }
+    fun finishVaultPermissionDialog(pendingResult: VaultPendingPermissionResult): Boolean {
+        val startedAt = pendingResult.startedAtElapsedRealtime
+        val screenOffAtStart = pendingResult.screenOffGeneration
         val timedOut = VaultSessionSecurityPolicy.shouldRejectPickerResult(
             startedAt,
             android.os.SystemClock.elapsedRealtime(),
