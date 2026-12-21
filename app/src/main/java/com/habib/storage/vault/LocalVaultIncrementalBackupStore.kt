@@ -1058,7 +1058,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
 
     private companion object {
         const val VERSION = 2
-        private const val OWNER_MARKER_NAME = "vault-owner.enc"
+        private const val OWNER_MARKER_NAME = "vault-owner.bin"
         private val OWNER_MARKER_MAGIC = "HABIBVAULTOWNER".toByteArray(Charsets.US_ASCII)
         const val MAX_OBJECTS = 99_997
         const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
