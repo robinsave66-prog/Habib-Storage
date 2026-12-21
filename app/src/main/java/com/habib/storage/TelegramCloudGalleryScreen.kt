@@ -105,7 +105,9 @@ internal fun telegramCloudPreviewUnsupportedReason(displayName: String, mimeType
 @Composable
 internal fun TelegramCloudGalleryScreen(
     accountId: String? = null,
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    screenOffSignal: () -> Int = { 0 },
+    onScreenOffDuringOperation: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -204,15 +206,22 @@ internal fun TelegramCloudGalleryScreen(
             previewOperationLabel = "Downloading for preview"
             previewSuccess = null
             previewError = null
+            val screenOffAtStart = screenOffSignal()
             previewJob = scope.launch {
                 try {
-                    previewFile = withTimeout(180_000L) {
+                    val decryptedPreview = withTimeout(180_000L) {
                         previewService.downloadForPreview(selectedAccountId, entry, secret) { downloaded, total ->
                             withContext(Dispatchers.Main.immediate) {
                                 previewDownloadPercent = if (total > 0L) ((downloaded.coerceIn(0L, total) * 100L) / total).toInt() else null
                             }
                         }
                     }
+                    if (screenOffSignal() != screenOffAtStart) {
+                        decryptedPreview.delete()
+                        onScreenOffDuringOperation(screenOffAtStart)
+                        return@launch
+                    }
+                    previewFile = decryptedPreview
                     previewEntry = null
                 } catch (timeout: TimeoutCancellationException) {
                     previewError = "Cloud file preview timed out while downloading or decrypting. Check your connection and try again."
@@ -237,6 +246,7 @@ internal fun TelegramCloudGalleryScreen(
         previewOperationLabel = "Saving to phone"
         previewSuccess = null
         previewError = null
+        val screenOffAtStart = screenOffSignal()
         previewJob = scope.launch {
             var plaintextFile: File? = null
             try {
@@ -256,6 +266,10 @@ internal fun TelegramCloudGalleryScreen(
                     }
                     }
                 }
+                if (screenOffSignal() != screenOffAtStart) {
+                    onScreenOffDuringOperation(screenOffAtStart)
+                    return@launch
+                }
                 withContext(Dispatchers.IO) {
                     downloadExportService.export(
                         treeUri = location.treeUri,
@@ -264,6 +278,10 @@ internal fun TelegramCloudGalleryScreen(
                         mimeType = entry.mimeType,
                         expectedSizeBytes = entry.originalSizeBytes
                     )
+                }
+                if (screenOffSignal() != screenOffAtStart) {
+                    onScreenOffDuringOperation(screenOffAtStart)
+                    return@launch
                 }
                 previewDownloadPercent = 100
                 previewSuccess = "Saved ${entry.displayName} to ${location.displayName}. The encrypted Telegram Cloud original was not changed."
@@ -451,6 +469,7 @@ internal fun TelegramCloudGalleryScreen(
                                 unlockProgress = "Connecting to Telegram…"
                                 error = null
                                 val unlockAccountId = selectedAccountId
+                                val screenOffAtStart = screenOffSignal()
                                 val secret = password.toCharArray()
                                 val sessionSecret = secret.copyOf()
                                 var keepSessionSecret = false
@@ -464,6 +483,10 @@ internal fun TelegramCloudGalleryScreen(
                                                 secret,
                                                 onProgress = { stage -> unlockProgress = stage }
                                             )
+                                        }
+                                        if (screenOffSignal() != screenOffAtStart) {
+                                            onScreenOffDuringOperation(screenOffAtStart)
+                                            return@launch
                                         }
                                         if (selectedAccountId == unlockAccountId) {
                                             catalog = unlockedCatalog
