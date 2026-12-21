@@ -440,18 +440,21 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                 try {
                     val legacyIdentity = VaultCatalogCodec.needsIdentityMigration(bytes)
                     val previous = VaultCatalogCodec.decode(bytes)
-                    val sameVault = if (!legacyIdentity) {
-                        previous.vaultId == current.vaultId
-                    } else {
-                        val previousFileIds = (previous.files.map { it.fileId } + previous.recycleBin.map { it.file.fileId }).toSet()
-                        val currentFileIds = (current.files.map { it.fileId } + current.recycleBin.map { it.file.fileId }).toSet()
-                        val previousObjectIds = (previous.files.mapNotNull { it.localEncryptedObjectId } +
-                            previous.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSet()
-                        val currentObjectIds = (current.files.mapNotNull { it.localEncryptedObjectId } +
-                            current.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSet()
-                        previousFileIds.intersect(currentFileIds).isNotEmpty() ||
-                            previousObjectIds.intersect(currentObjectIds).isNotEmpty()
-                    }
+                    val previousFileIds = (previous.files.map { it.fileId } + previous.recycleBin.map { it.file.fileId }).toSet()
+                    val currentFileIds = (current.files.map { it.fileId } + current.recycleBin.map { it.file.fileId }).toSet()
+                    val previousObjectIds = (previous.files.mapNotNull { it.localEncryptedObjectId } +
+                        previous.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSet()
+                    val currentObjectIds = (current.files.mapNotNull { it.localEncryptedObjectId } +
+                        current.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSet()
+                    val sameVault = LocalVaultBackupOwnerPolicy.matches(
+                        currentVaultId = current.vaultId,
+                        backupVaultId = previous.vaultId,
+                        legacyIdentity = legacyIdentity,
+                        currentFileIds = currentFileIds,
+                        backupFileIds = previousFileIds,
+                        currentObjectIds = currentObjectIds,
+                        backupObjectIds = previousObjectIds
+                    )
                     require(sameVault) {
                         "This backup folder contains a different or unverifiable Vault. The current Vault identity does not match its previous backup, so a new generation was blocked and all previous recovery files were preserved. Restore the original Vault from this folder or choose a new empty folder."
                     }
