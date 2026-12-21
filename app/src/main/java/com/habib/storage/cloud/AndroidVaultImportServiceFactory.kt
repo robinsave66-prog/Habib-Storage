@@ -1101,11 +1101,13 @@ class AndroidVaultImportServiceFactory(
     ): T {
         val configuration = LocalVaultBackupConfiguration(appContext)
         val wasConfigured = configuration.isConfigured()
+        val cloudBackupWasConfigured = VaultCloudBackupCredentialStore(appContext).hasCredential()
         check(LocalVaultRestoreGate.begin(appContext)) {
             "Another Vault restore is already in progress. Wait for it to finish before starting another restore."
         }
         var restoreCommitted = false
         var resumePreviousBackup = false
+        var resumePreviousCloudBackup = false
         try {
             // Both the phone-local generation worker and Telegram cloud uploader can
             // read or mutate the Original Vault catalogue. Stop and await both before restore.
@@ -1140,6 +1142,9 @@ class AndroidVaultImportServiceFactory(
             LocalVaultBackupStatus(appContext).markAfterExternalRestore(wasConfigured, successReason)
             return result
         } catch (failure: Exception) {
+            if (!restoreCommitted && cloudBackupWasConfigured) {
+                resumePreviousCloudBackup = true
+            }
             if (!restoreCommitted && wasConfigured && configuration.isConfigured()) {
                 LocalVaultBackupStatus(appContext).markFailure(
                     "Restore did not complete. The previous local backup remains connected and is being resumed."
@@ -1158,6 +1163,7 @@ class AndroidVaultImportServiceFactory(
         } finally {
             LocalVaultRestoreGate.end(appContext)
             if (resumePreviousBackup) LocalVaultBackupScheduler.enqueue(appContext)
+            if (resumePreviousCloudBackup) VaultCloudBackupScheduler.enqueue(appContext)
         }
     }
 
