@@ -11,12 +11,40 @@ import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 
+/** Cross-entry-point barrier that prevents a backup worker from racing any Vault restore. */
+internal object LocalVaultRestoreGate {
+    private const val PREFERENCES = "local_vault_restore_gate"
+    private const val KEY_ACTIVE = "restore_in_progress"
+
+    @Synchronized
+    fun begin(context: Context): Boolean = context.applicationContext
+        .getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).let { prefs ->
+            if (prefs.getBoolean(KEY_ACTIVE, false)) return false
+            check(prefs.edit().putBoolean(KEY_ACTIVE, true).commit()) {
+                "Could not safely pause automatic Vault backup for restore."
+            }
+            true
+        }
+
+    @Synchronized
+    fun end(context: Context) {
+        check(context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_ACTIVE, false).commit()) {
+            "Could not release the Vault restore safety lock."
+        }
+    }
+
+    fun isActive(context: Context): Boolean = context.applicationContext
+        .getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(KEY_ACTIVE, false)
+}
+
 /** Runs phone-local Vault backup without requiring the Vault screen to remain open. */
 internal class LocalVaultIncrementalBackupWorker(
     appContext: Context,
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
+        if (LocalVaultRestoreGate.isActive(applicationContext)) return Result.retry()
         val configuration = LocalVaultBackupConfiguration(applicationContext)
         val setup = try {
             configuration.setup()
@@ -168,6 +196,7 @@ internal object LocalVaultBackupScheduler {
     @Synchronized
     fun enqueue(context: Context) {
         val app = context.applicationContext
+        if (LocalVaultRestoreGate.isActive(app)) return
         if (!LocalVaultBackupConfiguration(app).isConfigured()) return
         val status = LocalVaultBackupStatus(app)
         if ((status.state() == LocalVaultBackupStatus.STATE_PENDING ||
