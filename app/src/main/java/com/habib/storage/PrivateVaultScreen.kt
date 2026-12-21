@@ -477,8 +477,12 @@ fun VaultScreen() {
                 hasVault = factory.hasVault(),
                 screenOffGeneration = currentGeneration
             )) {
-            val hadPendingImport = pendingUris.isNotEmpty() ||
-                vaultImportStartedAt > 0L || vaultPickerStartedAt > 0L
+            val hadPendingImport = VaultSessionSecurityPolicy.shouldInvalidatePendingImportAfterScreenOff(
+                hasPendingImports = pendingUris.isNotEmpty() ||
+                    vaultImportStartedAt > 0L || vaultPickerStartedAt > 0L,
+                pendingScreenOffGeneration = vaultPickerScreenOffAtStart,
+                currentScreenOffGeneration = currentGeneration
+            )
             if (catalog != null && VaultSessionSecurityPolicy.shouldLockOnScreenOff(isVaultUnlocked = true)) {
                 lockVault()
             } else {
