@@ -673,19 +673,34 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val failed = mutableListOf<TelegramCloudUploadJob>()
         jobs.indices.forEach { index ->
             val current = jobs[index]
-            if (current.state == TelegramCloudUploadJobState.VERIFIED &&
-                current.catalogMetadataPath.isNullOrBlank()
-            ) {
-                val updated = current.copy(
-                    state = TelegramCloudUploadJobState.FAILED,
-                    requiresRekeyBeforeUpload = false,
-                    lastError = "An older app version marked this Telegram upload complete, but encrypted catalogue metadata is missing. The Telegram file was retained and cannot appear in Gallery. Select the original file and upload it again.",
-                    leaseOwner = null,
-                    leaseExpiresAtEpochMillis = null,
-                    updatedAtEpochMillis = nowEpochMillis
-                )
-                jobs[index] = updated
-                failed += updated
+            if (current.state == TelegramCloudUploadJobState.VERIFIED) {
+                val metadataFailure = runCatching {
+                    val path = current.catalogMetadataPath
+                        ?: error("Encrypted catalogue metadata path is missing.")
+                    validateCatalogMetadataPath(path, current.jobId)
+                    val metadataFile = File(path).canonicalFile
+                    check(metadataFile.isFile && metadataFile.length() > 0L) {
+                        "Encrypted catalogue metadata file is missing or empty."
+                    }
+                    val actualDigest = sha256(metadataFile)
+                    check(!current.catalogMetadataSha256.isNullOrBlank() &&
+                        actualDigest == current.catalogMetadataSha256
+                    ) { "Encrypted catalogue metadata failed its SHA-256 integrity check." }
+                }.exceptionOrNull()
+                if (metadataFailure != null) {
+                    val updated = current.copy(
+                        state = TelegramCloudUploadJobState.FAILED,
+                        requiresRekeyBeforeUpload = false,
+                        lastError = ("An older app version marked this Telegram upload complete, but its encrypted catalogue metadata is unavailable or invalid: " +
+                            (metadataFailure.message ?: "metadata verification failed") +
+                            " The Telegram file was retained and cannot appear in Gallery. Select the original file and upload it again.").take(240),
+                        leaseOwner = null,
+                        leaseExpiresAtEpochMillis = null,
+                        updatedAtEpochMillis = nowEpochMillis
+                    )
+                    jobs[index] = updated
+                    failed += updated
+                }
             }
         }
         if (failed.isNotEmpty()) persist(jobs)
