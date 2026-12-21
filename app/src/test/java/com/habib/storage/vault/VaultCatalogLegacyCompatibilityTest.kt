@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FileInputStream
 import java.nio.file.Files
 
 /** Locks the on-disk catalogue compatibility contract before its persistence backend changes. */
