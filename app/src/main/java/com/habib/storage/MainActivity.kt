@@ -178,7 +178,12 @@ class MainActivity : FragmentActivity() {
     private var externalPickerStartedAtElapsedRealtime = 0L
     private var externalPickerExpired = false
     private var externalPickerScreenOffGeneration = 0
+    private var externalPickerToken = ""
+    private var externalPickerKind = ""
     private var externalPickerWatchdogJob: Job? = null
+    private val externalPickerPreferences by lazy {
+        getSharedPreferences("external_picker_session_v2", Context.MODE_PRIVATE)
+    }
     private var screenOffReceiverRegistered = false
     private var backgroundLockCheckJob: Job? = null
     private var activeTaskIdleListener: AutoCloseable? = null
@@ -197,6 +202,11 @@ class MainActivity : FragmentActivity() {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
                 // Vault must lock on a deliberate screen-off even when App Lock is disabled.
                 vaultScreenOffGeneration += 1
+                if (externalPickerToken.isNotBlank()) {
+                    externalPickerExpired = true
+                    externalPickerInProgress = false
+                    persistExternalPickerSession()
+                }
                 if (AppLockRepository(this@MainActivity).isConfigured()) {
                     // A deliberate phone lock always overrides the background grace period and active work.
                     lockApp()
@@ -208,6 +218,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         CloudGalleryCrashLog.install(this)
         super.onCreate(savedInstanceState)
+        restoreExternalPickerSession()
         // Remove decrypted Vault previews once per process, not on configuration-driven Activity recreation.
         if (!vaultPreviewCacheCleanedForProcess) {
             AndroidVaultImportServiceFactory(this).clearPreviewCache()
@@ -339,61 +350,125 @@ class MainActivity : FragmentActivity() {
         super.onDestroy()
     }
 
-    /** Keep the active app session while Android's system document picker is open. */
-    fun beginExternalPicker() {
-        externalPickerWatchdogJob?.cancel()
-        externalPickerInProgress = true
+    private fun persistExternalPickerSession() {
+        externalPickerPreferences.edit()
+            .putString("token", externalPickerToken)
+            .putString("kind", externalPickerKind)
+            .putLong("started_at", externalPickerStartedAtElapsedRealtime)
+            .putBoolean("expired", externalPickerExpired)
+            .putInt("screen_off_generation", externalPickerScreenOffGeneration)
+            .commit()
+    }
+
+    private fun clearExternalPickerSession() {
+        externalPickerPreferences.edit().clear().commit()
+        externalPickerToken = ""
+        externalPickerKind = ""
+        externalPickerStartedAtElapsedRealtime = 0L
         externalPickerExpired = false
-        externalPickerStartedAtElapsedRealtime = SystemClock.elapsedRealtime()
-        val pickerStartedAt = externalPickerStartedAtElapsedRealtime
-        externalPickerScreenOffGeneration = vaultScreenOffGeneration
-        // A picker launch starts a fresh grace-period measurement. App-switches
-        // outside a picker continue to use the normal onStop/onStart path.
-        AppLockBackgroundState(this).clear()
+        externalPickerInProgress = false
+        externalPickerWatchdogJob?.cancel()
+        externalPickerWatchdogJob = null
+    }
+
+    private fun scheduleExternalPickerWatchdog(token: String) {
+        externalPickerWatchdogJob?.cancel()
+        val elapsed = SystemClock.elapsedRealtime()
+        val remaining = (externalPickerStartedAtElapsedRealtime +
+            VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS - elapsed).coerceAtLeast(0L)
         externalPickerWatchdogJob = lifecycleScope.launch {
-            delay(10L * 60L * 1000L)
-            if (externalPickerInProgress && externalPickerStartedAtElapsedRealtime == pickerStartedAt) {
-                // Mark the result expired, but keep its token until Android delivers the
-                // picker callback. Otherwise a callback arriving after the watchdog would
-                // see a cleared timestamp and incorrectly accept the late selection.
+            delay(remaining)
+            if (externalPickerToken == token && externalPickerStartedAtElapsedRealtime > 0L) {
                 externalPickerExpired = true
                 externalPickerInProgress = false
+                persistExternalPickerSession()
                 AppLockBackgroundState(this@MainActivity).clear()
                 if (AppLockRepository(this@MainActivity).isConfigured()) lockApp()
             }
         }
     }
 
-    fun launchExternalPickerSafely(launch: () -> Unit): Exception? =
-        launchExternalPickerWithCleanup(
-            begin = { beginExternalPicker() },
-            launch = launch,
-            finish = { finishExternalPicker() }
-        )
+    /** Restore the exact outstanding picker identity after Activity/process recreation. */
+    private fun restoreExternalPickerSession() {
+        externalPickerToken = externalPickerPreferences.getString("token", "").orEmpty()
+        externalPickerKind = externalPickerPreferences.getString("kind", "").orEmpty()
+        externalPickerStartedAtElapsedRealtime = externalPickerPreferences.getLong("started_at", 0L)
+        externalPickerExpired = externalPickerPreferences.getBoolean("expired", false)
+        externalPickerScreenOffGeneration = externalPickerPreferences.getInt("screen_off_generation", 0)
+        if (externalPickerToken.isBlank() || externalPickerKind.isBlank() ||
+            externalPickerStartedAtElapsedRealtime <= 0L
+        ) {
+            clearExternalPickerSession()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (VaultSessionSecurityPolicy.hasPickerTimedOut(externalPickerStartedAtElapsedRealtime, now)) {
+            externalPickerExpired = true
+            externalPickerInProgress = false
+            persistExternalPickerSession()
+        } else if (!externalPickerExpired) {
+            externalPickerInProgress = true
+            scheduleExternalPickerWatchdog(externalPickerToken)
+        }
+    }
 
-    /** Called after the user selects files or cancels the system picker. */
-    fun finishExternalPicker(): Boolean {
+    /** Keep the active app session while one named Android system picker is open. */
+    fun beginExternalPicker(pickerKind: String): String {
+        require(pickerKind.isNotBlank())
+        check(externalPickerToken.isBlank()) {
+            "The previous Android picker result is still pending. Finish that selection before opening another picker."
+        }
+        externalPickerInProgress = true
+        externalPickerExpired = false
+        externalPickerStartedAtElapsedRealtime = SystemClock.elapsedRealtime()
+        externalPickerScreenOffGeneration = vaultScreenOffGeneration
+        externalPickerKind = pickerKind
+        externalPickerToken = java.util.UUID.randomUUID().toString()
+        val token = externalPickerToken
+        persistExternalPickerSession()
+        AppLockBackgroundState(this).clear()
+        scheduleExternalPickerWatchdog(token)
+        return token
+    }
+
+    fun launchExternalPickerSafely(pickerKind: String, launch: () -> Unit): Exception? {
+        val token = beginExternalPicker(pickerKind)
+        return try {
+            launch()
+            null
+        } catch (failure: Exception) {
+            runCatching { finishExternalPicker(pickerKind, token) }
+            failure
+        }
+    }
+
+    /** The callback must present the persisted token and the picker kind that launched it. */
+    fun currentExternalPickerToken(expectedPickerKind: String): String? =
+        externalPickerToken.takeIf {
+            it.isNotBlank() && externalPickerKind == expectedPickerKind
+        }
+
+    fun finishExternalPicker(expectedPickerKind: String, expectedPickerToken: String?): Boolean {
+        if (!VaultSessionSecurityPolicy.matchesExternalPickerToken(
+                externalPickerToken, expectedPickerToken, externalPickerKind, expectedPickerKind
+            )
+        ) {
+            // A stale callback or a tokenless result is rejected without consuming a newer token.
+            return true
+        }
         val pickerStartedAt = externalPickerStartedAtElapsedRealtime
         val expiredByWatchdog = externalPickerExpired
-        externalPickerWatchdogJob?.cancel()
-        externalPickerWatchdogJob = null
-        externalPickerStartedAtElapsedRealtime = 0L
-        externalPickerExpired = false
-        externalPickerInProgress = false
+        val screenOffGenerationAtStart = externalPickerScreenOffGeneration
+        val timedOut = pickerStartedAt <= 0L || VaultSessionSecurityPolicy.shouldRejectExternalPickerResult(
+            startedAtElapsedRealtime = pickerStartedAt,
+            nowElapsedRealtime = SystemClock.elapsedRealtime(),
+            expiredByWatchdog = expiredByWatchdog,
+            screenOffGenerationAtStart = screenOffGenerationAtStart,
+            currentScreenOffGeneration = vaultScreenOffGeneration
+        )
+        clearExternalPickerSession()
         AppLockBackgroundState(this).clear()
-
-        val timedOut = pickerStartedAt > 0L &&
-            VaultSessionSecurityPolicy.shouldRejectExternalPickerResult(
-                startedAtElapsedRealtime = pickerStartedAt,
-                nowElapsedRealtime = SystemClock.elapsedRealtime(),
-                expiredByWatchdog = expiredByWatchdog,
-                screenOffGenerationAtStart = externalPickerScreenOffGeneration,
-                currentScreenOffGeneration = vaultScreenOffGeneration
-            )
-        // Picker results are rejected even when App Lock is disabled. When App Lock
-        // is enabled, also return to the app password gate.
         if (timedOut && AppLockRepository(this).isConfigured()) lockApp()
-        externalPickerScreenOffGeneration = vaultScreenOffGeneration
         return timedOut
     }
 

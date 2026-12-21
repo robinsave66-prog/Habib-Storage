@@ -341,7 +341,10 @@ class TelegramCloudUploadQueueStore(context: Context) {
         require(accountId.isNotBlank())
         val jobs = readAll()
         val removed = jobs.filter { it.accountId == accountId }
-        if (removed.isNotEmpty()) persist(jobs.filterNot { it.accountId == accountId })
+        if (removed.isNotEmpty()) persist(
+            jobs.filterNot { it.accountId == accountId },
+            readDeletedJobIds() + removed.map { it.jobId }
+        )
         removed
     }
 
@@ -741,7 +744,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
             (current.leaseExpiresAtEpochMillis ?: 0L) > System.currentTimeMillis()
         ) { "This upload no longer owns its processing lease; the queue record was retained." }
         jobs.removeAt(index)
-        persist(jobs)
+        persist(jobs, readDeletedJobIds() + jobId)
         true
     }
 
@@ -905,7 +908,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
             (current.leaseExpiresAtEpochMillis ?: 0L) > System.currentTimeMillis()
         ) { "Catalogue publication no longer owns this upload lease; the pending record was retained." }
         jobs.removeAt(index)
-        persist(jobs)
+        persist(jobs, readDeletedJobIds() + jobId)
         true
     }
 

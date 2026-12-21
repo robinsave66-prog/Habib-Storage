@@ -98,7 +98,7 @@ internal fun InstalledAppBackupScreen() {
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker() == true
+        val pickerExpired = activity?.finishExternalPicker("installed-app-export", activity?.currentExternalPickerToken("installed-app-export")) == true
         val screenOff = activity?.vaultScreenOffSignal != pickerScreenOffAtStart
         if (pickerExpired) {
             status = externalPickerExpiryMessage(
@@ -233,7 +233,7 @@ internal fun InstalledAppBackupScreen() {
                     val activity = context as? MainActivity
                     pickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
                     val failure = if (activity != null) {
-                        activity.launchExternalPickerSafely {
+                        activity.launchExternalPickerSafely("installed-app-export") {
                             exportLauncher.launch("Habib_Storage_Apps_Backup.zip")
                         }
                     } else {

@@ -32,4 +32,44 @@ class ExternalPickerLaunchPolicyTest {
         assertEquals(1, began)
         assertEquals(0, finished)
     }
+    @Test
+    fun pickerResultRequiresTheExactPersistedTokenAndPickerKind() {
+        assertEquals(
+            true,
+            VaultSessionSecurityPolicy.matchesExternalPickerToken(
+                storedToken = "token-current",
+                expectedToken = "token-current",
+                storedPickerKind = "vault-document",
+                expectedPickerKind = "vault-document"
+            )
+        )
+        assertEquals(
+            false,
+            VaultSessionSecurityPolicy.matchesExternalPickerToken(
+                storedToken = "token-current",
+                expectedToken = "token-old",
+                storedPickerKind = "vault-document",
+                expectedPickerKind = "vault-document"
+            )
+        )
+        assertEquals(
+            false,
+            VaultSessionSecurityPolicy.matchesExternalPickerToken(
+                storedToken = "token-current",
+                expectedToken = null,
+                storedPickerKind = "vault-document",
+                expectedPickerKind = "vault-document"
+            )
+        )
+        assertEquals(
+            false,
+            VaultSessionSecurityPolicy.matchesExternalPickerToken(
+                storedToken = "token-current",
+                expectedToken = "token-current",
+                storedPickerKind = "vault-document",
+                expectedPickerKind = "device-gallery"
+            )
+        )
+    }
+
 }

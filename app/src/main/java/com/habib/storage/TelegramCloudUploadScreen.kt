@@ -158,7 +158,7 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
         val activity = context as? MainActivity
-        val expired = activity?.finishExternalPicker() == true ||
+        val expired = activity?.finishExternalPicker("telegram-notification-permission", activity?.currentExternalPickerToken("telegram-notification-permission")) == true ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(
                 notificationPermissionStartedAt,
                 android.os.SystemClock.elapsedRealtime()
@@ -183,7 +183,7 @@ internal fun TelegramCloudUploadScreen(
             notificationPermissionStartedAt = android.os.SystemClock.elapsedRealtime()
             externalPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
             val failure = if (activity != null) {
-                activity.launchExternalPickerSafely {
+                activity.launchExternalPickerSafely("telegram-notification-permission") {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             } else {
@@ -199,11 +199,15 @@ internal fun TelegramCloudUploadScreen(
     }
     var progress by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    fun launchUploadExternalPicker(failureLabel: String, launch: () -> Unit) {
+    fun launchUploadExternalPicker(
+        failureLabel: String,
+        pickerKind: String = "telegram-upload-files",
+        launch: () -> Unit
+    ) {
         val activity = context as? MainActivity
         externalPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
         val failure = if (activity != null) {
-            activity.launchExternalPickerSafely(launch)
+            activity.launchExternalPickerSafely(pickerKind, launch)
         } else {
             runCatching(launch).exceptionOrNull()
         }
@@ -389,7 +393,7 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker() == true
+        val pickerExpired = activity?.finishExternalPicker("telegram-upload-files", activity?.currentExternalPickerToken("telegram-upload-files")) == true
         val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
         if (pickerExpired) {
             message = when {
@@ -440,7 +444,7 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker() == true
+        val pickerExpired = activity?.finishExternalPicker("telegram-recovery-export", activity?.currentExternalPickerToken("telegram-recovery-export")) == true
         val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
         if (pickerExpired) {
             message = if (uri == null) {
@@ -473,7 +477,7 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker() == true
+        val pickerExpired = activity?.finishExternalPicker("telegram-recovery-import", activity?.currentExternalPickerToken("telegram-recovery-import")) == true
         val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
         if (pickerExpired) {
             message = if (uri == null) {
@@ -1037,7 +1041,7 @@ internal fun TelegramCloudUploadScreen(
                         }) { Text("Copy Recovery Code") }
                         OutlinedButton(
                             onClick = {
-                                launchUploadExternalPicker("Could not open the Cloud recovery export picker") {
+                                launchUploadExternalPicker("Could not open the Cloud recovery export picker", "telegram-recovery-export") {
                                     recoveryPackageExporter.launch("Habib_Storage_Cloud_Recovery.hcr")
                                 }
                             },
@@ -1120,7 +1124,7 @@ internal fun TelegramCloudUploadScreen(
                 )
                 OutlinedButton(
                     onClick = {
-                        launchUploadExternalPicker("Could not open the Cloud recovery import picker") {
+                        launchUploadExternalPicker("Could not open the Cloud recovery import picker", "telegram-recovery-import") {
                             recoveryPackageImporter.launch(arrayOf("application/octet-stream", "*/*"))
                         }
                     },

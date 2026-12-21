@@ -1,6 +1,9 @@
 package com.habib.storage
 
 import android.database.MatrixCursor
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import android.content.Context
 import android.provider.MediaStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +51,34 @@ class DeviceGalleryConsentFlowTest {
         assertFalse(galleryConsentActionConfirmed("vault_move", GalleryConsentFileState.UNKNOWN) == true)
         assertFalse(galleryConsentActionConfirmed("permanent", GalleryConsentFileState.UNKNOWN) == true)
         assertFalse(galleryConsentActionConfirmed("restore", GalleryConsentFileState.MISSING) == true)
+    }
+
+    @Test
+    fun pendingTrashRestoreConsentSurvivesStoreRecreationUntilActualResultIsConsumed() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = GalleryPendingConsentStore(context)
+        val targets = listOf(
+            Uri.parse("content://media/external/images/media/42"),
+            Uri.parse("content://media/external/video/media/84")
+        )
+        store.save(targets, "restore")
+        val restoredAfterCompositionRecreation = GalleryPendingConsentStore(context).read()
+        assertEquals("restore", restoredAfterCompositionRecreation?.action)
+        assertEquals(targets, restoredAfterCompositionRecreation?.uris)
+        GalleryPendingConsentStore(context).clear()
+        assertEquals(null, GalleryPendingConsentStore(context).read())
+    }
+
+    @Test
+    fun pendingVaultSourceDeleteConsentRetainsActionAndEveryOriginalUri() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = GalleryPendingConsentStore(context)
+        val target = Uri.parse("content://media/external/images/media/123")
+        store.save(listOf(target), "vault_move")
+        val restored = GalleryPendingConsentStore(context).read()
+        assertEquals("vault_move", restored?.action)
+        assertEquals(listOf(target), restored?.uris)
+        store.clear()
     }
 
 }

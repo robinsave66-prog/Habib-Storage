@@ -39,7 +39,7 @@ internal fun CloudDownloadLocationScreen() {
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker() == true
+        val pickerExpired = activity?.finishExternalPicker("download-location-folder", activity?.currentExternalPickerToken("download-location-folder")) == true
         val screenOff = activity?.vaultScreenOffSignal != pickerScreenOffAtStart
         if (pickerExpired) {
             error = externalPickerExpiryMessage(
@@ -104,7 +104,7 @@ internal fun CloudDownloadLocationScreen() {
                             val activity = context as? MainActivity
                             pickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
                             val failure = if (activity != null) {
-                                activity.launchExternalPickerSafely { folderPicker.launch(location?.treeUri) }
+                                activity.launchExternalPickerSafely("download-location-folder") { folderPicker.launch(location?.treeUri) }
                             } else {
                                 runCatching { folderPicker.launch(location?.treeUri) }.exceptionOrNull()
                             }

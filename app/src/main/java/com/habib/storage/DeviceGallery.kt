@@ -120,6 +120,47 @@ private data class DeviceMediaItem(
     val mediaKey: String get() = "${if (isVideo) "video" else if (isAudio) "audio" else "image"}-$id"
 }
 
+internal data class GalleryConsentRequest(val uris: List<Uri>, val action: String)
+
+internal class GalleryPendingConsentStore(context: Context) {
+    private val preferences = context.applicationContext.getSharedPreferences(
+        "device_gallery_pending_consent_v1", Context.MODE_PRIVATE
+    )
+
+    fun save(uris: List<Uri>, action: String) {
+        require(action in setOf("trash", "restore", "permanent", "vault_move"))
+        val payload = org.json.JSONObject().apply {
+            put("action", action)
+            put("uris", org.json.JSONArray().apply { uris.map(Uri::toString).distinct().forEach(::put) })
+        }
+        check(preferences.edit().putString("pending_consent", payload.toString()).commit()) {
+            "Could not preserve the pending Android Gallery consent result."
+        }
+    }
+
+    fun read(): GalleryConsentRequest? {
+        val encoded = preferences.getString("pending_consent", null) ?: return null
+        val payload = org.json.JSONObject(encoded)
+        val action = payload.optString("action")
+        if (action !in setOf("trash", "restore", "permanent", "vault_move")) return null
+        val values = payload.optJSONArray("uris") ?: return null
+        val uris = buildList {
+            for (index in 0 until values.length()) add(Uri.parse(values.getString(index)))
+        }
+        return GalleryConsentRequest(uris, action)
+    }
+
+    fun clear() {
+        check(preferences.edit().remove("pending_consent").commit()) {
+            "Could not clear the completed Android Gallery consent result."
+        }
+    }
+}
+
+private const val GALLERY_PENDING_CONSENT_PREFS = "device_gallery_pending_consent_v1"
+private const val GALLERY_DIALOG_STARTED_AT = "dialog_started_at"
+private const val GALLERY_DIALOG_SCREEN_OFF = "dialog_screen_off"
+
 internal enum class GalleryConsentFileState { MISSING, ACTIVE, TRASHED, UNKNOWN }
 
 internal fun galleryConsentFileState(cursor: android.database.Cursor?): GalleryConsentFileState {
@@ -292,8 +333,18 @@ internal fun DeviceGalleryScreen(
     var folderPickerScreenOffAtStart by remember {
         mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
     }
-    var gallerySystemDialogStartedAt by remember { mutableStateOf(0L) }
-    var gallerySystemDialogScreenOffAtStart by remember { mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0) }
+    val galleryConsentPrefs = remember(context) {
+        context.getSharedPreferences(GALLERY_PENDING_CONSENT_PREFS, Context.MODE_PRIVATE)
+    }
+    var gallerySystemDialogStartedAt by remember(galleryConsentPrefs) {
+        mutableStateOf(galleryConsentPrefs.getLong(GALLERY_DIALOG_STARTED_AT, 0L))
+    }
+    var gallerySystemDialogScreenOffAtStart by remember(galleryConsentPrefs) {
+        mutableIntStateOf(galleryConsentPrefs.getInt(
+            GALLERY_DIALOG_SCREEN_OFF,
+            (context as? MainActivity)?.vaultScreenOffSignal ?: 0
+        ))
+    }
     fun beginGallerySystemDialog() {
         gallerySystemDialogStartedAt = if (vaultImportMode) {
             vaultImportStartedAtElapsedRealtime?.takeIf { it > 0L }
@@ -303,17 +354,25 @@ internal fun DeviceGalleryScreen(
             vaultImportScreenOffGenerationAtStart
                 ?: (context as? MainActivity)?.vaultScreenOffSignal ?: 0
         } else (context as? MainActivity)?.vaultScreenOffSignal ?: 0
-        (context as? MainActivity)?.beginExternalPicker()
+        galleryConsentPrefs.edit()
+            .putLong(GALLERY_DIALOG_STARTED_AT, gallerySystemDialogStartedAt)
+            .putInt(GALLERY_DIALOG_SCREEN_OFF, gallerySystemDialogScreenOffAtStart)
+            .commit()
+        (context as? MainActivity)?.beginExternalPicker("device-gallery-consent")
     }
     fun finishGallerySystemDialog(): Boolean {
-        val startedAt = gallerySystemDialogStartedAt
+        val startedAt = gallerySystemDialogStartedAt.takeIf { it > 0L }
+            ?: galleryConsentPrefs.getLong(GALLERY_DIALOG_STARTED_AT, 0L)
+        val screenOffAtStart = gallerySystemDialogScreenOffAtStart.takeIf { it > 0 }
+            ?: galleryConsentPrefs.getInt(GALLERY_DIALOG_SCREEN_OFF, 0)
         gallerySystemDialogStartedAt = 0L
-        val activityExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        galleryConsentPrefs.edit().remove(GALLERY_DIALOG_STARTED_AT).remove(GALLERY_DIALOG_SCREEN_OFF).commit()
+        val activityExpired = (context as? MainActivity)?.finishExternalPicker("device-gallery-consent", activity?.currentExternalPickerToken("device-gallery-consent")) == true
         return activityExpired || VaultSessionSecurityPolicy.shouldRejectPickerResult(
             startedAt,
             android.os.SystemClock.elapsedRealtime(),
-            gallerySystemDialogScreenOffAtStart,
-            (context as? MainActivity)?.vaultScreenOffSignal ?: gallerySystemDialogScreenOffAtStart
+            screenOffAtStart,
+            (context as? MainActivity)?.vaultScreenOffSignal ?: screenOffAtStart
         )
     }
 
@@ -339,8 +398,12 @@ internal fun DeviceGalleryScreen(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         val expired = finishGallerySystemDialog()
-        val targets = pendingTrashTargets
-        val action = pendingTrashAction
+        val restoredPending = GalleryPendingConsentStore(context).read()
+        val targets = restoredPending?.uris?.map { uri ->
+            DeviceMediaItem(-1L, uri, uri.lastPathSegment.orEmpty(), "", 0L, 0L, false)
+        }?.takeIf { it.isNotEmpty() } ?: pendingTrashTargets
+        val action = restoredPending?.action ?: pendingTrashAction
+        GalleryPendingConsentStore(context).clear()
         pendingTrashTargets = emptyList()
         pendingTrashAction = null
         if (expired) {
@@ -490,6 +553,7 @@ internal fun DeviceGalleryScreen(
             runCatching {
                 pendingTrashTargets = targets.filter { it.isTrashed }
                 pendingTrashAction = "restore"
+                GalleryPendingConsentStore(context).save(pendingTrashTargets.map { it.uri }, "restore")
                 val pending = MediaStore.createTrashRequest(
                     context.contentResolver,
                     pendingTrashTargets.map { it.uri }.distinct(),
@@ -526,6 +590,7 @@ internal fun DeviceGalleryScreen(
                 runCatching {
                     pendingTrashTargets = targets
                     pendingTrashAction = action
+                    GalleryPendingConsentStore(context).save(targets.map { it.uri }, action)
                     val pending = if (action == "trash") {
                         MediaStore.createTrashRequest(
                             context.contentResolver,
@@ -542,6 +607,7 @@ internal fun DeviceGalleryScreen(
                     trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
                 }.onFailure {
                     finishGallerySystemDialog()
+                    GalleryPendingConsentStore(context).clear()
                     pendingTrashTargets = emptyList()
                     pendingTrashAction = null
                     galleryActionMessage = if (action == "trash") {
@@ -603,7 +669,7 @@ internal fun DeviceGalleryScreen(
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker() == true ||
+        val pickerExpired = activity?.finishExternalPicker("device-gallery-folder", activity?.currentExternalPickerToken("device-gallery-folder")) == true ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(
                 folderPickerStartedAt,
                 android.os.SystemClock.elapsedRealtime()
@@ -644,7 +710,7 @@ internal fun DeviceGalleryScreen(
         folderPickerStartedAt = android.os.SystemClock.elapsedRealtime()
         folderPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
         val failure = if (activity != null) {
-            activity.launchExternalPickerSafely { folderPicker.launch(null) }
+            activity.launchExternalPickerSafely("device-gallery-folder") { folderPicker.launch(null) }
         } else {
             runCatching { folderPicker.launch(null) }.exceptionOrNull()
         }
@@ -1307,6 +1373,7 @@ internal fun DeviceGalleryScreen(
                                 )
                                 pendingTrashTargets = listOf(item)
                                 pendingTrashAction = "vault_move"
+                                GalleryPendingConsentStore(context).save(pendingTrashTargets.map { it.uri }, "vault_move")
                                 galleryActionMessage = "The encrypted Vault copy has been verified. Approve Android's request to remove the Gallery original."
                                 beginGallerySystemDialog()
                                 trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())

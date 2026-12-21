@@ -14,6 +14,17 @@ internal data class VaultUnlockAttemptContext(
 internal object VaultSessionSecurityPolicy {
     const val PICKER_TIMEOUT_MILLIS = 10L * 60L * 1000L
 
+    /** Only the exact outstanding picker token and its originating picker may consume a result. */
+    fun matchesExternalPickerToken(
+        storedToken: String?,
+        expectedToken: String?,
+        storedPickerKind: String?,
+        expectedPickerKind: String
+    ): Boolean = !storedToken.isNullOrBlank() &&
+        storedToken == expectedToken &&
+        !expectedPickerKind.isBlank() &&
+        storedPickerKind == expectedPickerKind
+
     fun hasPickerTimedOut(startedAtElapsedRealtime: Long, nowElapsedRealtime: Long): Boolean =
         startedAtElapsedRealtime > 0L &&
             (nowElapsedRealtime < startedAtElapsedRealtime ||

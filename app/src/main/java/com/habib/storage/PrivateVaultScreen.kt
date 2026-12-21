@@ -472,14 +472,14 @@ fun VaultScreen() {
         vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
         vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
         lastVaultPickerScreenOffMessageGeneration = -1
-        (context as? MainActivity)?.beginExternalPicker()
+        (context as? MainActivity)?.beginExternalPicker("private-vault")
     }
 
     fun launchVaultExternalPicker(failureMessage: String, launch: () -> Unit) {
         startVaultExternalPicker()
         val failure = runCatching(launch).exceptionOrNull()
         if (failure != null) {
-            (context as? MainActivity)?.finishExternalPicker()
+            (context as? MainActivity)?.finishExternalPicker("private-vault", activity?.currentExternalPickerToken("private-vault"))
             vaultPickerStartedAt = 0L
             vaultImportStartedAt = 0L
             pendingUris = emptyList()
@@ -492,7 +492,7 @@ fun VaultScreen() {
             vaultPickerScreenOffAtStart,
             currentVaultScreenOffSignal()
         )
-        val appExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        val appExpired = (context as? MainActivity)?.finishExternalPicker("private-vault", activity?.currentExternalPickerToken("private-vault")) == true
         val vaultExpired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
             vaultPickerStartedAt,
             android.os.SystemClock.elapsedRealtime(),
@@ -1544,7 +1544,7 @@ fun VaultScreen() {
         lastVaultPickerScreenOffMessageGeneration = -1
         showVaultGalleryPicker = false
         val activity = context as? MainActivity
-        activity?.beginExternalPicker()
+        activity?.beginExternalPicker("private-vault")
         val root = folder.substringBefore('/')
         val mime = when (root) {
             "Pictures" -> "image/*"
@@ -1560,7 +1560,7 @@ fun VaultScreen() {
             arrayOf(mime)
         }
         runCatching { picker.launch(mimeTypes) }.onFailure { failure ->
-            activity?.finishExternalPicker()
+            activity?.finishExternalPicker("private-vault", activity?.currentExternalPickerToken("private-vault"))
             vaultPickerStartedAt = 0L
             vaultImportStartedAt = 0L
             pendingUris = emptyList()
