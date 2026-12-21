@@ -1743,9 +1743,17 @@ fun VaultScreen() {
                         password = ""
                         passwordConfirmation = ""
                         showPasswordDialog = false
+                        val unlockContext = VaultSessionSecurityPolicy.createUnlockAttemptContext(
+                            nowElapsedRealtime = android.os.SystemClock.elapsedRealtime(),
+                            currentScreenOffGeneration = currentVaultScreenOffSignal(),
+                            hasPendingImports = pendingUris.isNotEmpty(),
+                            pendingImportStartedAt = vaultImportStartedAt,
+                            pendingImportScreenOffGeneration = vaultPickerScreenOffAtStart
+                        )
                         openVaultAndImport(
-                            entered, pendingUris, importTargetFolder, vaultImportStartedAt,
-                            vaultPickerScreenOffAtStart
+                            entered, pendingUris, importTargetFolder,
+                            unlockContext.startedAtElapsedRealtime,
+                            unlockContext.screenOffGeneration
                         )
                     }
                 ) { Text(if (factory.hasVault()) "Unlock & Import" else "Create & Import") }
