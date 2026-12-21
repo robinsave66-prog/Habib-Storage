@@ -134,6 +134,48 @@ class TelegramCloudCatalogMutationsTest {
     }
 
     @Test
+    fun concurrentEqualTimeRemoteReplacementsRemainVisibleAndMergeDeterministically() {
+        val base = snapshot()
+        val original = base.entries.first()
+        val sharedTimestamp = base.updatedAtEpochMillis + 10L
+        val deviceOneEntry = original.copy(
+            opaqueFileName = "11111111-1111-1111-1111-111111111111.hsv",
+            messageId = 920L,
+            remoteFileId = "concurrent-migration-one",
+            modifiedAtEpochMillis = sharedTimestamp
+        )
+        val deviceTwoEntry = original.copy(
+            opaqueFileName = "22222222-2222-2222-2222-222222222222.hsv",
+            messageId = 921L,
+            remoteFileId = "concurrent-migration-two",
+            modifiedAtEpochMillis = sharedTimestamp
+        )
+        val deviceOne = base.copy(
+            revision = 5L,
+            updatedAtEpochMillis = sharedTimestamp,
+            entries = base.entries.map { if (it.entryId == original.entryId) deviceOneEntry else it }
+        )
+        val deviceTwo = base.copy(
+            revision = 5L,
+            updatedAtEpochMillis = sharedTimestamp,
+            entries = base.entries.map { if (it.entryId == original.entryId) deviceTwoEntry else it }
+        )
+
+        val merged = TelegramCloudCatalogMutations.mergeConcurrentSnapshots(
+            listOf(deviceOne, deviceTwo, base)
+        )!!
+        val reversed = TelegramCloudCatalogMutations.mergeConcurrentSnapshots(
+            listOf(base, deviceTwo, deviceOne)
+        )!!
+
+        assertEquals(3, merged.entries.size)
+        assertTrue(merged.entries.any { it.remoteFileId == "concurrent-migration-one" })
+        assertTrue(merged.entries.any { it.remoteFileId == "concurrent-migration-two" })
+        assertEquals(merged, reversed)
+        assertEquals(merged.entries.size, merged.entries.map { it.entryId }.distinct().size)
+    }
+
+    @Test
     fun deleteMarkerPreventsOlderDeviceSnapshotFromRestoringFile() {
         val base = snapshot()
         val deletedEntryId = base.entries.first().entryId

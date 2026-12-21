@@ -411,7 +411,38 @@ class AndroidVaultImportServiceFactoryTest {
     }
 
     @Test
-    fun galleryHideProofSurvivesVaultRenameAndIsClearedWhenEntryIsRemoved() {
+    fun savedVaultChannelOnAnyTelegramAccountRequiresRecoveryBeforeEmptyInitialization() {
+        val disconnectedAccount = CloudAccount.new(
+            provider = CloudProvider.TELEGRAM,
+            displayName = "Telegram Account 01",
+            enabled = false
+        )
+        val secondAccount = CloudAccount.new(
+            provider = CloudProvider.TELEGRAM,
+            displayName = "Telegram Account 02"
+        )
+        val unrelatedAccount = CloudAccount.new(
+            provider = CloudProvider.GOOGLE_DRIVE,
+            displayName = "Google Drive"
+        )
+        val savedChannels = mapOf(secondAccount.id to 987654321L)
+
+        assertFalse(
+            TelegramVaultRecoveryGuardPolicy.hasSavedChannelForAnyAccount(
+                listOf(disconnectedAccount, unrelatedAccount),
+                savedChannels::get
+            )
+        )
+        assertTrue(
+            TelegramVaultRecoveryGuardPolicy.hasSavedChannelForAnyAccount(
+                listOf(disconnectedAccount, secondAccount, unrelatedAccount),
+                savedChannels::get
+            )
+        )
+    }
+
+    @Test
+    fun legacyGalleryProofCannotAuthorizeDeletionAfterVaultRenameOrEntryRemoval() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val factory = AndroidVaultImportServiceFactory(context)
         val fixtureId = System.nanoTime()
@@ -429,11 +460,13 @@ class AndroidVaultImportServiceFactoryTest {
         val importedCatalog = factory.openCatalog("correct horse battery".toCharArray())
         val imported = importedCatalog.files.single { it.fileId == importedResult.fileId }
         val objectId = requireNotNull(imported.localEncryptedObjectId)
+        // A legacy URI-only proof has no content fingerprint. It must never authorize
+        // deletion after an external Gallery app may have replaced the item at this URI.
         context.getSharedPreferences("vault_gallery_import_sources", Context.MODE_PRIVATE)
             .edit()
             .putString("verified_source_file_$sourceUri", imported.fileId + "|" + objectId)
             .commit()
-        assertTrue(factory.isGallerySourceVerified(sourceUri))
+        assertFalse(factory.isGallerySourceVerified(sourceUri))
 
         val renamed = factory.updateCatalog("correct horse battery".toCharArray(), VaultKind.ORIGINAL) { latest ->
             latest.copy(files = latest.files.map { file ->
@@ -441,7 +474,7 @@ class AndroidVaultImportServiceFactoryTest {
             })
         }
         assertEquals("renamed-gallery-source.jpg", renamed.files.single { it.fileId == imported.fileId }.encryptedName)
-        assertTrue("Rename must retain proof for the same encrypted Vault object.", factory.isGallerySourceVerified(sourceUri))
+        assertFalse("A legacy proof must remain unauthorized after rename.", factory.isGallerySourceVerified(sourceUri))
 
         factory.updateCatalog("correct horse battery".toCharArray(), VaultKind.ORIGINAL) { latest ->
             latest.copy(files = latest.files.filterNot { it.fileId == imported.fileId })

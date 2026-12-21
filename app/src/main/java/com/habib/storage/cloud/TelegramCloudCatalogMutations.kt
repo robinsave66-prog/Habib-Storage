@@ -1,5 +1,7 @@
 package com.habib.storage.cloud
 
+import java.util.UUID
+
 /**
  * Pure mutations and deterministic reconciliation for the encrypted Telegram Cloud
  * catalogue. Snapshots are append-only on Telegram, so every device can publish from
@@ -11,7 +13,7 @@ object TelegramCloudCatalogMutations {
     ): TelegramCloudCatalogSnapshot? {
         if (snapshots.isEmpty()) return null
 
-        val entriesById = linkedMapOf<String, TelegramCloudCatalogEntry>()
+        val versionsById = linkedMapOf<String, MutableList<TelegramCloudCatalogEntry>>()
         val tombstonesById = linkedMapOf<String, Long>()
         snapshots.forEach { snapshot ->
             snapshot.deletedEntries.forEach { marker ->
@@ -21,31 +23,52 @@ object TelegramCloudCatalogMutations {
                 )
             }
             snapshot.entries.forEach { incoming ->
-                val existing = entriesById[incoming.entryId]
-                if (existing != null) {
-                    val sameRemoteReference =
-                        existing.opaqueFileName == incoming.opaqueFileName &&
-                            existing.messageId == incoming.messageId &&
-                            existing.remoteFileId == incoming.remoteFileId
-                    // A migration replaces the remote reference for one logical entry.
-                    // Accept only a strictly newer entry version; equal-time conflicts
-                    // remain ambiguous and are rejected.
-                    require(sameRemoteReference ||
-                        existing.modifiedAtEpochMillis != incoming.modifiedAtEpochMillis) {
-                        "Telegram Cloud snapshots contain conflicting remote references for one file."
-                    }
+                versionsById.getOrPut(incoming.entryId) { mutableListOf() } += incoming
+            }
+        }
+
+        val entriesById = linkedMapOf<String, TelegramCloudCatalogEntry>()
+        versionsById.forEach { (entryId, versions) ->
+            if (entryId in tombstonesById) return@forEach
+
+            // First reconcile versions that point to the same remote object. A normal
+            // rename/update keeps that reference and the newest per-entry timestamp wins.
+            val latestPerRemoteObject = versions
+                .groupBy(::remoteReferenceKey)
+                .values
+                .map { sameObject ->
+                    sameObject.maxWith(
+                        compareBy<TelegramCloudCatalogEntry> { it.modifiedAtEpochMillis }
+                            .thenBy(::stableEntryKey)
+                    )
                 }
-                val shouldReplace = existing == null ||
-                    incoming.modifiedAtEpochMillis > existing.modifiedAtEpochMillis ||
-                    (incoming.modifiedAtEpochMillis == existing.modifiedAtEpochMillis &&
-                        stableEntryKey(incoming) > stableEntryKey(existing))
-                if (shouldReplace) entriesById[incoming.entryId] = incoming
+            val newestTimestamp = latestPerRemoteObject.maxOf { it.modifiedAtEpochMillis }
+            val newestVariants = latestPerRemoteObject
+                .filter { it.modifiedAtEpochMillis == newestTimestamp }
+                .sortedBy(::remoteReferenceKey)
+
+            // Two devices can migrate the same legacy file at the same time and upload
+            // different verified encrypted objects with equal device-clock timestamps.
+            // Do not make the entire Cloud list unreadable or silently discard either
+            // remote file. Keep one under the original ID and give each concurrent
+            // alternative a deterministic, stable ID so later merges converge.
+            newestVariants.forEachIndexed { index, entry ->
+                val resolvedId = if (index == 0) entryId else concurrentVariantId(entryId, entry)
+                val resolved = entry.copy(entryId = resolvedId)
+                val previous = entriesById[resolvedId]
+                if (previous == null ||
+                    resolved.modifiedAtEpochMillis > previous.modifiedAtEpochMillis ||
+                    (resolved.modifiedAtEpochMillis == previous.modifiedAtEpochMillis &&
+                        stableEntryKey(resolved) > stableEntryKey(previous))
+                ) {
+                    entriesById[resolvedId] = resolved
+                }
             }
         }
 
         val liveEntries = entriesById.values
             .filterNot { entry -> tombstonesById.containsKey(entry.entryId) }
-            .sortedBy { it.messageId }
+            .sortedWith(compareBy<TelegramCloudCatalogEntry> { it.messageId }.thenBy { it.entryId })
         val tombstones = tombstonesById.entries
             .sortedBy { it.key }
             .map { TelegramCloudCatalogTombstone(it.key, it.value) }
@@ -56,6 +79,16 @@ object TelegramCloudCatalogMutations {
             deletedEntries = tombstones
         )
     }
+
+    private fun remoteReferenceKey(entry: TelegramCloudCatalogEntry): String =
+        "${entry.opaqueFileName}\u0000${entry.messageId}\u0000${entry.remoteFileId}"
+
+    private fun concurrentVariantId(
+        originalEntryId: String,
+        entry: TelegramCloudCatalogEntry
+    ): String = UUID.nameUUIDFromBytes(
+        "${originalEntryId}\u0000${remoteReferenceKey(entry)}".toByteArray(Charsets.UTF_8)
+    ).toString()
 
     private fun stableEntryKey(entry: TelegramCloudCatalogEntry): String =
         listOf(entry.displayName, entry.mimeType, entry.folderPath, entry.contentFingerprint.orEmpty())

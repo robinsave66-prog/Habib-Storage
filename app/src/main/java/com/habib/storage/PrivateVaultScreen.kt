@@ -464,21 +464,23 @@ fun VaultScreen() {
                         }.getOrDefault(true)
                     }
                 }
-                val removedCount = targets.size - remaining.size
+                val removed = targets.filterNot { it in remaining }
+                removed.forEach(factory::markGallerySourceRemoved)
+                val removedCount = removed.size
                 message = "$importedCount file(s) encrypted in Vault; $removedCount original media file(s) removed from Gallery."
                 val warnings = mutableListOf<String>()
                 if (remaining.isNotEmpty()) {
                     warnings += "${remaining.size} original file(s) could not be verified as removed. Their encrypted Vault copies are retained."
                 }
                 if (unsupportedCount > 0) {
-                    warnings += "$unsupportedCount selected source file(s) came from providers that do not support safe MediaStore removal; those originals remain unchanged."
+                    warnings += "$unsupportedCount source file(s) could not be safely verified as the same imported file or do not support MediaStore removal. Their originals remain unchanged; import the current file before trying again."
                 }
                 if (warnings.isNotEmpty()) error = warnings.joinToString("\n")
             }
         } else if (importedCount > 0) {
             message = "$importedCount file(s) encrypted in Vault. Original media files remain in Gallery because deletion permission was not approved."
             if (unsupportedCount > 0) {
-                error = "$unsupportedCount source file(s) are from providers that do not support safe MediaStore removal; their originals remain unchanged."
+                error = "$unsupportedCount source file(s) could not be safely verified as the same imported file or do not support MediaStore removal; their originals remain unchanged."
             }
         }
     }
@@ -745,7 +747,7 @@ fun VaultScreen() {
                                 val displayName = metadata?.takeIf { it.isNotBlank() } ?: "Imported file"
                                 val mime = resolver.getType(uri)
                                 val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Cannot open $displayName")
-                                input.use { source ->
+                                val importedFile = input.use { source ->
                                     service.import(
                                         source = source,
                                         displayName = displayName,
@@ -757,8 +759,19 @@ fun VaultScreen() {
                                 importedCount++
                                 if (mime?.startsWith("image/") == true || mime?.startsWith("video/") == true) {
                                     val mediaUri = mediaStoreUriForVaultImport(context, uri, mime)
-                                    if (mediaUri != null) importedMediaUris += mediaUri
-                                    else unsupportedMediaSourceCount++
+                                    if (mediaUri != null && factory.recordGallerySourceProof(
+                                            mediaUri,
+                                            importedFile,
+                                            passphrase.copyOf(),
+                                            opened.kind
+                                        )
+                                    ) {
+                                        importedMediaUris += mediaUri
+                                    } else {
+                                        // Without a fresh content-identity proof, never ask Android
+                                        // to delete the selected Gallery item.
+                                        unsupportedMediaSourceCount++
+                                    }
                                 }
                             } catch (failure: Exception) {
                                 failures += failure.message ?: "Import failed"
@@ -817,27 +830,42 @@ fun VaultScreen() {
                     else if (opened.catalog.files.isEmpty()) "Private Vault is ready. Choose files to add."
                     else "Vault unlocked."
                 if (count > 0 && batch.importedMediaUris.isNotEmpty()) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        pendingSourceDeleteUris = batch.importedMediaUris
-                        pendingSourceDeleteImportedCount = count
-                        pendingSourceDeleteUnsupportedCount = batch.unsupportedMediaSourceCount
-                        runCatching {
-                            val request = MediaStore.createDeleteRequest(
-                                context.contentResolver,
-                                batch.importedMediaUris
-                            )
-                            sourceDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
-                        }.onFailure {
-                            pendingSourceDeleteUris = emptyList()
-                            pendingSourceDeleteImportedCount = 0
-                            pendingSourceDeleteUnsupportedCount = 0
-                            error = "Vault copy is safely encrypted, but Android could not request removal of the original media. Originals remain unchanged: ${it.message ?: "Unknown error"}"
+                    val stillVerified = withContext(Dispatchers.IO) {
+                        batch.importedMediaUris.filter(factory::isGallerySourceVerified)
+                    }
+                    val changedSinceImport = batch.importedMediaUris.size - stillVerified.size
+                    if (changedSinceImport > 0) {
+                        error = "$changedSinceImport Gallery file(s) changed or could not be re-verified after import. They were not deleted; import the current files first."
+                    }
+                    if (stillVerified.isNotEmpty()) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            pendingSourceDeleteUris = stillVerified
+                            pendingSourceDeleteImportedCount = count
+                            pendingSourceDeleteUnsupportedCount = batch.unsupportedMediaSourceCount
+                            runCatching {
+                                // Recheck immediately before requesting deletion. The proof
+                                // binds this URI to the exact encrypted Vault object.
+                                val verifiedAgain = stillVerified.filter(factory::isGallerySourceVerified)
+                                check(verifiedAgain.size == stillVerified.size) {
+                                    "A Gallery file changed after import. It was kept; import the current file before deleting it."
+                                }
+                                val request = MediaStore.createDeleteRequest(
+                                    context.contentResolver,
+                                    verifiedAgain
+                                )
+                                sourceDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                            }.onFailure {
+                                pendingSourceDeleteUris = emptyList()
+                                pendingSourceDeleteImportedCount = 0
+                                pendingSourceDeleteUnsupportedCount = 0
+                                error = "Vault copy is safely encrypted, but Android could not safely request removal of the original media. Originals remain unchanged: ${it.message ?: "Unknown error"}"
+                            }
+                        } else {
+                            error = "Vault copy is safely encrypted. Removing originals requires Android 11 or newer; original media files remain unchanged."
                         }
-                    } else {
-                        error = "Vault copy is safely encrypted. Removing originals requires Android 11 or newer; original media files remain unchanged."
                     }
                 } else if (count > 0 && batch.unsupportedMediaSourceCount > 0) {
-                    error = "Vault copy is safely encrypted. ${batch.unsupportedMediaSourceCount} source file(s) cannot be safely removed through MediaStore, so their originals remain unchanged."
+                    error = "Vault copy is safely encrypted. ${batch.unsupportedMediaSourceCount} source file(s) could not be verified as the same imported file or do not support safe MediaStore removal; originals remain unchanged."
                 }
                 if (failures.isNotEmpty()) error = failures.joinToString("\n")
                 val pendingCount = if (opened.kind == VaultKind.ORIGINAL) factory.pendingImportCount() else 0
