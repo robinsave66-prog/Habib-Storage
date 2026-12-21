@@ -1307,6 +1307,7 @@ fun VaultScreen() {
             else showPasswordDialog = true
         } else {
             pendingUris = emptyList()
+            vaultImportStartedAt = 0L
             if (expired) showPasswordDialog = true
         }
     }
