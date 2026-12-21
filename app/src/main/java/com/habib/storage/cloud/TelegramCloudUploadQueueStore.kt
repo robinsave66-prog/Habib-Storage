@@ -357,6 +357,9 @@ class TelegramCloudUploadQueueStore(context: Context) {
         )) { "This upload is not in a retryable state." }
         check(current.leaseOwner == null) { "This upload is still being processed and cannot be retried yet." }
         try {
+            check(!current.catalogMetadataPath.isNullOrBlank()) {
+                "Encrypted catalogue metadata is missing for this older upload. It cannot be safely retried or listed in Gallery; Telegram channel files were left untouched. Select the original file and upload it again."
+            }
             validateStagingPath(current.stagingPath)
             validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
             val stagedFile = File(current.stagingPath).canonicalFile
@@ -410,6 +413,9 @@ class TelegramCloudUploadQueueStore(context: Context) {
             !current.requiresRekeyBeforeUpload || current.leaseOwner != null
         ) return@synchronized false
         try {
+            check(!current.catalogMetadataPath.isNullOrBlank()) {
+                "Encrypted catalogue metadata is missing for this older upload. Telegram channel files were left untouched; select the original file and upload it again."
+            }
             validateStagingPath(current.stagingPath)
             validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
             val stagedFile = File(current.stagingPath).canonicalFile
@@ -636,8 +642,8 @@ class TelegramCloudUploadQueueStore(context: Context) {
             jobs.indices.forEach { index ->
                 val current = jobs[index]
                 val expired = current.state == TelegramCloudUploadJobState.UPLOADING &&
-                    current.leaseOwner != null &&
-                    (current.leaseExpiresAtEpochMillis ?: Long.MAX_VALUE) <= nowEpochMillis
+                    (current.leaseOwner == null ||
+                        (current.leaseExpiresAtEpochMillis ?: Long.MAX_VALUE) <= nowEpochMillis)
                 if (expired) {
                     val updated = current.copy(
                         state = TelegramCloudUploadJobState.QUEUED,
