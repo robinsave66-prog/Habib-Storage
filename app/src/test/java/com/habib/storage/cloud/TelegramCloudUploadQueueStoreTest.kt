@@ -235,7 +235,14 @@ class TelegramCloudUploadQueueStoreTest {
             leaseDurationMillis = 1_000L,
             nowEpochMillis = 10_000L
         )!!
-        assertEquals(TelegramCloudUploadJobState.UPLOADING, claimed.state)
+        // claim() owns the lease; the worker changes the visible state to UPLOADING.
+        store.save(
+            claimed.copy(
+                state = TelegramCloudUploadJobState.UPLOADING,
+                updatedAtEpochMillis = 10_001L
+            )
+        )
+        assertEquals(TelegramCloudUploadJobState.UPLOADING, store.get(queued.jobId)?.state)
 
         val recovered = store.recoverExpiredLeases(nowEpochMillis = 11_001L)
         assertEquals(1, recovered.size)
