@@ -232,16 +232,46 @@ class TelegramCloudFileUploadService(context: Context) {
                     // inside the password-encrypted catalogue for duplicate detection.
                     val opaqueName = newTelegramCloudOpaqueFileName()
                     val legacyName = legacyCloudFingerprintFileName(sourceSha256, password)
-                    if (existingSnapshot?.entries?.any {
-                            it.contentFingerprint == sourceSha256 ||
-                                (it.contentFingerprint == null && it.opaqueFileName == legacyName)
-                        } == true) {
+                    val matchingEntries = existingSnapshot?.entries?.filter {
+                        it.contentFingerprint == sourceSha256 ||
+                            (it.contentFingerprint == null && it.opaqueFileName == legacyName)
+                    }.orEmpty()
+                    var matchingRemoteCopyExists = false
+                    matchingEntries.forEach { entry ->
+                        if (client.isVerifiedCloudDocumentPresent(
+                                channelId = channelId,
+                                messageId = entry.messageId,
+                                expectedOpaqueFileName = entry.opaqueFileName,
+                                expectedRemoteFileId = entry.remoteFileId,
+                                expectedEncryptedSizeBytes = entry.encryptedSizeBytes
+                            )
+                        ) {
+                            matchingRemoteCopyExists = true
+                        } else {
+                            // Telegram confirms the old file was deleted outside the app.
+                            // Repair the encrypted catalogue before creating a new upload.
+                            catalogStore.deleteEntry(
+                                client = client,
+                                channelId = channelId,
+                                accountId = account.id,
+                                expectedEntry = entry,
+                                password = password.copyOf()
+                            )
+                        }
+                    }
+                    if (matchingRemoteCopyExists) {
                         return@map TelegramCloudUploadResult(
                             accountId = account.id,
                             accountName = account.displayName,
                             success = true,
                             message = "This file is already present in this Telegram account. No duplicate was uploaded." +
                                 (catalogueWarning?.let { " Cloud list warning: $it" } ?: "")
+                        )
+                    }
+                    if (matchingEntries.isNotEmpty()) {
+                        reportProgress(
+                            "A previous copy of this file was deleted from ${account.displayName}. " +
+                                "The old catalogue entry was repaired; uploading a fresh encrypted copy…"
                         )
                     }
 
