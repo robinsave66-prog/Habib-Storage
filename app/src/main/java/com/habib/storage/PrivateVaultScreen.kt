@@ -433,9 +433,17 @@ fun VaultScreen() {
         vaultPickerStartedAt = 0L
         val expired = appExpired || vaultExpired
         if (expired) {
+            val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
+                vaultPickerScreenOffAtStart,
+                currentVaultScreenOffSignal()
+            )
             lockVault()
             showPasswordDialog = true
-            message = "The picker session expired or the phone screen was turned off. Unlock Private Vault again before continuing."
+            message = if (screenWasTurnedOff) {
+                "The phone screen was turned off while the picker was open. The selection was rejected. Unlock Private Vault and choose files again."
+            } else {
+                "The ten-minute picker limit expired. The selection was rejected. Unlock Private Vault and choose files again."
+            }
         }
         return expired
     }
@@ -464,17 +472,31 @@ fun VaultScreen() {
     }
 
     LaunchedEffect(currentVaultScreenOffSignal()) {
+        val currentGeneration = currentVaultScreenOffSignal()
         if (VaultSessionSecurityPolicy.shouldPromptForPasswordAfterScreenOff(
                 hasVault = factory.hasVault(),
-                screenOffGeneration = currentVaultScreenOffSignal()
+                screenOffGeneration = currentGeneration
             )) {
-            // The Activity may have replaced the whole app with AppLockGate while the
-            // Vault was already locked. In that case catalog is null, but after App Lock
-            // succeeds the existing Vault must still ask for its own password immediately.
+            val hadPendingImport = pendingUris.isNotEmpty() ||
+                vaultImportStartedAt > 0L || vaultPickerStartedAt > 0L
             if (catalog != null && VaultSessionSecurityPolicy.shouldLockOnScreenOff(isVaultUnlocked = true)) {
                 lockVault()
+            } else {
+                // Screen-off also invalidates selections while the Vault is already locked.
+                // Otherwise the next password submission reuses the old generation and
+                // incorrectly reports a picker timeout instead of starting a fresh unlock.
+                pendingUris = emptyList()
+                vaultImportStartedAt = 0L
+                vaultPickerStartedAt = 0L
+                vaultPickerScreenOffAtStart = currentGeneration
+                showVaultGalleryPicker = false
             }
             showPasswordDialog = true
+            message = if (hadPendingImport) {
+                "The phone screen was turned off. The pending file selection was discarded. Unlock Private Vault and select files again."
+            } else {
+                "The phone screen was turned off. Unlock Private Vault to continue."
+            }
         }
     }
 
@@ -982,19 +1004,25 @@ fun VaultScreen() {
             ?: vaultImportStartedAt.takeIf { it > 0L }
             ?: android.os.SystemClock.elapsedRealtime()
         val operationScreenOffAtStart = importScreenOffGenerationAtStart ?: currentVaultScreenOffSignal()
-        if (VaultSessionSecurityPolicy.shouldRejectPickerResult(
-                operationStartedAt,
-                android.os.SystemClock.elapsedRealtime(),
-                operationScreenOffAtStart,
-                currentVaultScreenOffSignal()
-            )
-        ) {
+        val importRejectedForScreenOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
+            operationScreenOffAtStart,
+            currentVaultScreenOffSignal()
+        )
+        val importDeadlineExpired = VaultSessionSecurityPolicy.hasPickerTimedOut(
+            operationStartedAt,
+            android.os.SystemClock.elapsedRealtime()
+        )
+        if (importRejectedForScreenOff || importDeadlineExpired) {
             passphrase.fill('\u0000')
             pendingUris = emptyList()
             vaultImportStartedAt = 0L
             lockVault()
             showPasswordDialog = true
-            message = "The ten-minute Vault import limit expired while Gallery was open. Unlock again and select files again."
+            message = if (importRejectedForScreenOff) {
+                "The phone screen was turned off while Gallery was open. The pending selection was discarded. Unlock again and select files again."
+            } else {
+                "The ten-minute Vault import limit expired while Gallery was open. Unlock again and select files again."
+            }
             return
         }
         val isFirstVaultCreation = !factory.hasVault()
@@ -1702,7 +1730,8 @@ fun VaultScreen() {
             text = {
                 Column {
                     Text(
-                        if (factory.hasVault()) "Enter your existing Vault password to import selected files."
+                        if (factory.hasVault() && pendingUris.isNotEmpty()) "Enter your existing Vault password to import selected files."
+                        else if (factory.hasVault()) "Enter your existing Vault password to unlock Private Vault."
                         else "Create a Vault password. A separate recovery code will be generated when you create a backup.",
                         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
