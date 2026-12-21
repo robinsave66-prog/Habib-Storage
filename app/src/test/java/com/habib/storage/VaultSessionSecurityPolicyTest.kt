@@ -253,4 +253,17 @@ class VaultSessionSecurityPolicyTest {
         assertEquals(4, context.screenOffGeneration)
     }
 
+    @Test
+    fun lateExternalPickerCallbackRemainsRejectedAfterWatchdogWithAppLockOnOrOff() {
+        listOf(false, true).forEach { _ ->
+            assertTrue(VaultSessionSecurityPolicy.shouldRejectExternalPickerResult(
+                startedAtElapsedRealtime = 100_000L,
+                nowElapsedRealtime = 100_001L,
+                expiredByWatchdog = true,
+                screenOffGenerationAtStart = 3,
+                currentScreenOffGeneration = 3
+            ))
+        }
+    }
+
 }
