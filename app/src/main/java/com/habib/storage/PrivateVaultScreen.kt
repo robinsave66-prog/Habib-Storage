@@ -108,6 +108,7 @@ fun VaultScreen() {
     // Long-running Vault operations outlive screen disposal when App Lock is engaged.
     val activityTaskScope = (context as? MainActivity)?.lifecycleScope ?: scope
     val vaultScreenOffSignal = (context as? MainActivity)?.vaultScreenOffSignal ?: 0
+    val liveVaultScreenOffSignal by rememberUpdatedState(vaultScreenOffSignal)
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
     var connectedCloudAccounts by remember { mutableStateOf<List<CloudAccount>>(emptyList()) }
     var pendingTelegramRecoveries by remember { mutableStateOf<List<Pair<String, TelegramVaultChannelCandidate>>>(emptyList()) }
@@ -163,7 +164,7 @@ fun VaultScreen() {
     var showVaultGalleryPicker by remember { mutableStateOf(false) }
     var vaultPickerStartedAt by remember { mutableStateOf(0L) }
     var vaultImportStartedAt by remember { mutableStateOf(0L) }
-    var vaultPickerScreenOffAtStart by remember { mutableIntStateOf(vaultScreenOffSignal) }
+    var vaultPickerScreenOffAtStart by remember { mutableIntStateOf(liveVaultScreenOffSignal) }
     var pendingSourceDeleteUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pendingSourceDeleteImportedCount by remember { mutableIntStateOf(0) }
     var pendingSourceDeleteUnsupportedCount by remember { mutableIntStateOf(0) }
@@ -323,7 +324,7 @@ fun VaultScreen() {
     }
 
     fun lockVaultIfScreenOffDuringOperation(screenOffAtStart: Int): Boolean {
-        if (!VaultSessionSecurityPolicy.shouldLockAfterOperation(screenOffAtStart, vaultScreenOffSignal)) {
+        if (!VaultSessionSecurityPolicy.shouldLockAfterOperation(screenOffAtStart, liveVaultScreenOffSignal)) {
             return false
         }
         lockVault()
@@ -334,7 +335,7 @@ fun VaultScreen() {
 
     fun beginVaultPermissionDialog() {
         permissionDialogStartedAt = android.os.SystemClock.elapsedRealtime()
-        permissionDialogScreenOffAtStart = vaultScreenOffSignal
+        permissionDialogScreenOffAtStart = liveVaultScreenOffSignal
     }
 
     fun finishVaultPermissionDialog(): Boolean {
@@ -342,7 +343,7 @@ fun VaultScreen() {
             permissionDialogStartedAt,
             android.os.SystemClock.elapsedRealtime(),
             permissionDialogScreenOffAtStart,
-            vaultScreenOffSignal
+            liveVaultScreenOffSignal
         )
         permissionDialogStartedAt = 0L
         if (timedOut) {
@@ -358,7 +359,7 @@ fun VaultScreen() {
             deleteConfirmationStartedAt,
             android.os.SystemClock.elapsedRealtime(),
             deleteConfirmationScreenOffAtStart,
-            vaultScreenOffSignal
+            liveVaultScreenOffSignal
         )
         if (timedOut) {
             lockVault()
@@ -373,7 +374,7 @@ fun VaultScreen() {
             folderToDelete != null || showEmptyRecycleBinConfirmation
         if (confirmationVisible) {
             deleteConfirmationStartedAt = android.os.SystemClock.elapsedRealtime()
-            deleteConfirmationScreenOffAtStart = vaultScreenOffSignal
+            deleteConfirmationScreenOffAtStart = liveVaultScreenOffSignal
         } else {
             deleteConfirmationStartedAt = 0L
         }
@@ -381,7 +382,7 @@ fun VaultScreen() {
 
     fun startVaultExternalPicker() {
         vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
-        vaultPickerScreenOffAtStart = vaultScreenOffSignal
+        vaultPickerScreenOffAtStart = liveVaultScreenOffSignal
         (context as? MainActivity)?.beginExternalPicker()
     }
 
@@ -391,7 +392,7 @@ fun VaultScreen() {
             vaultPickerStartedAt,
             android.os.SystemClock.elapsedRealtime(),
             vaultPickerScreenOffAtStart,
-            vaultScreenOffSignal
+            liveVaultScreenOffSignal
         )
         vaultPickerStartedAt = 0L
         val expired = appExpired || vaultExpired
@@ -426,8 +427,8 @@ fun VaultScreen() {
         }
     }
 
-    LaunchedEffect(vaultScreenOffSignal) {
-        if (vaultScreenOffSignal > 0 && catalog != null &&
+    LaunchedEffect(liveVaultScreenOffSignal) {
+        if (liveVaultScreenOffSignal > 0 && catalog != null &&
             VaultSessionSecurityPolicy.shouldLockOnScreenOff(isVaultUnlocked = true)
         ) {
             lockVault()
@@ -448,7 +449,7 @@ fun VaultScreen() {
         }
         busy = true
         error = null
-        val screenOffAtStart = vaultScreenOffSignal
+        val screenOffAtStart = liveVaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -510,7 +511,7 @@ fun VaultScreen() {
         }
         busy = true
         error = null
-        val screenOffAtStart = vaultScreenOffSignal
+        val screenOffAtStart = liveVaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -596,7 +597,7 @@ fun VaultScreen() {
         if (permissionExpired) {
             Unit
         } else if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty()) {
-            val screenOffAtStart = vaultScreenOffSignal
+            val screenOffAtStart = liveVaultScreenOffSignal
             scope.launch {
                 try {
                 val remaining = withContext(Dispatchers.IO) {
@@ -642,7 +643,7 @@ fun VaultScreen() {
         if (credential == null) { error = "Unlock the Vault before creating a recovery backup."; return }
         busy = true
         error = null
-        val screenOffAtStart = vaultScreenOffSignal
+        val screenOffAtStart = liveVaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -674,7 +675,7 @@ fun VaultScreen() {
         busy = true
         error = null
         message = null
-        val screenOffAtStart = vaultScreenOffSignal
+        val screenOffAtStart = liveVaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -736,7 +737,7 @@ fun VaultScreen() {
     fun restoreTelegramVault(candidate: Pair<String, TelegramVaultChannelCandidate>, passphrase: CharArray) {
         busy = true
         error = null
-        val screenOffAtStart = vaultScreenOffSignal
+        val screenOffAtStart = liveVaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -790,7 +791,7 @@ fun VaultScreen() {
         // Keep the currently unlocked (possibly empty) Vault credential separate from
         // the old backup credential entered in the recovery dialog.
         val existingVaultCredential = sessionPassphrase?.copyOf()
-        val screenOffAtStart = vaultScreenOffSignal
+        val screenOffAtStart = liveVaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             var restoredPassphrase: CharArray? = null
@@ -814,7 +815,7 @@ fun VaultScreen() {
                         android.os.SystemClock.elapsedRealtime()
                     ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
                         screenOffAtStart,
-                        vaultScreenOffSignal
+                        liveVaultScreenOffSignal
                     )
                 ) {
                     lockVault()
@@ -887,7 +888,7 @@ fun VaultScreen() {
                         android.os.SystemClock.elapsedRealtime()
                     ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
                         screenOffAtStart,
-                        vaultScreenOffSignal
+                        liveVaultScreenOffSignal
                     )
                 ) {
                     val previousError = error
@@ -918,12 +919,12 @@ fun VaultScreen() {
         val operationStartedAt = importStartedAtElapsedRealtime.takeIf { it > 0L }
             ?: vaultImportStartedAt.takeIf { it > 0L }
             ?: android.os.SystemClock.elapsedRealtime()
-        val operationScreenOffAtStart = importScreenOffGenerationAtStart ?: vaultScreenOffSignal
+        val operationScreenOffAtStart = importScreenOffGenerationAtStart ?: liveVaultScreenOffSignal
         if (VaultSessionSecurityPolicy.shouldRejectPickerResult(
                 operationStartedAt,
                 android.os.SystemClock.elapsedRealtime(),
                 operationScreenOffAtStart,
-                vaultScreenOffSignal
+                liveVaultScreenOffSignal
             )
         ) {
             passphrase.fill('\u0000')
@@ -956,7 +957,7 @@ fun VaultScreen() {
                                     operationStartedAt,
                                     android.os.SystemClock.elapsedRealtime(),
                                     operationScreenOffAtStart,
-                                    vaultScreenOffSignal
+                                    liveVaultScreenOffSignal
                                 )
                             ) throw VaultImportDeadlineExceededException()
                             try {
@@ -988,7 +989,7 @@ fun VaultScreen() {
                                         operationStartedAt,
                                         android.os.SystemClock.elapsedRealtime(),
                                         operationScreenOffAtStart,
-                                        vaultScreenOffSignal
+                                        liveVaultScreenOffSignal
                                     )
                                 ) throw VaultImportDeadlineExceededException()
                                 if (mime?.startsWith("image/") == true || mime?.startsWith("video/") == true) {
@@ -1017,7 +1018,7 @@ fun VaultScreen() {
                             operationStartedAt,
                             android.os.SystemClock.elapsedRealtime(),
                             operationScreenOffAtStart,
-                            vaultScreenOffSignal
+                            liveVaultScreenOffSignal
                         )
                     ) throw VaultImportDeadlineExceededException()
                     if (imports.isNotEmpty() && importedCount > 0) {
@@ -1032,7 +1033,7 @@ fun VaultScreen() {
                         android.os.SystemClock.elapsedRealtime()
                     ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
                         screenOffAtStart,
-                        vaultScreenOffSignal
+                        liveVaultScreenOffSignal
                     )
                 ) {
                     lockVault()
@@ -1138,7 +1139,7 @@ fun VaultScreen() {
                         android.os.SystemClock.elapsedRealtime()
                     ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
                         screenOffAtStart,
-                        vaultScreenOffSignal
+                        liveVaultScreenOffSignal
                     )
                 ) {
                     val previousError = error
@@ -1205,7 +1206,7 @@ fun VaultScreen() {
     }
 
     suspend fun configureLocalBackupFolder(treeUri: Uri) {
-        val screenOffAtStart = vaultScreenOffSignal
+        val screenOffAtStart = liveVaultScreenOffSignal
         val credential = sessionPassphrase?.copyOf()
         try {
             require(sessionVaultKind == VaultKind.ORIGINAL) {
@@ -1243,7 +1244,7 @@ fun VaultScreen() {
     ) { treeUri ->
         val pickerExpired = finishVaultExternalPicker()
         if (!pickerExpired && treeUri != null) {
-            val screenOffAtStart = vaultScreenOffSignal
+            val screenOffAtStart = liveVaultScreenOffSignal
             scope.launch {
                 try {
                     require(sessionVaultKind == VaultKind.ORIGINAL) {
@@ -1372,7 +1373,7 @@ fun VaultScreen() {
         val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
         busy = true
         error = null
-        val screenOffAtStart = vaultScreenOffSignal
+        val screenOffAtStart = liveVaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -1415,7 +1416,7 @@ fun VaultScreen() {
             successMessage,
             mutation = { latest -> latest.copy(recycleBin = latest.recycleBin.filterNot { it.file.fileId in fileIds }) }
         ) {
-            val screenOffAtStart = vaultScreenOffSignal
+            val screenOffAtStart = liveVaultScreenOffSignal
             scope.launch {
                 val cleanup = withContext(Dispatchers.IO) {
                     objectIds.mapNotNull { objectId ->
@@ -1486,7 +1487,7 @@ fun VaultScreen() {
                 } else null
                 val entered = activePassphrase.copyOf()
                 val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
-                val screenOffAtStart = vaultScreenOffSignal
+                val screenOffAtStart = liveVaultScreenOffSignal
                 val activeTask = AppLockActiveTaskTracker.begin()
                 try {
                     val result = withContext(Dispatchers.IO) {
@@ -1532,7 +1533,7 @@ fun VaultScreen() {
                     result.onSuccess { (readyFile, preview) ->
                         if (VaultSessionSecurityPolicy.shouldLockAfterOperation(
                                 screenOffAtStart,
-                                vaultScreenOffSignal
+                                liveVaultScreenOffSignal
                             )
                         ) {
                             factory.releasePreviewFile(preview)
@@ -1763,7 +1764,7 @@ fun VaultScreen() {
             return
         }
         fileToDownload = null
-        val screenOffAtStart = vaultScreenOffSignal
+        val screenOffAtStart = liveVaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             busy = true
@@ -1933,7 +1934,7 @@ fun VaultScreen() {
                         selectedTelegramBackupAccountIds = emptySet()
                         busy = true
                         error = null
-                        val screenOffAtStart = vaultScreenOffSignal
+                        val screenOffAtStart = liveVaultScreenOffSignal
                         activityTaskScope.launch {
                             val activeTask = AppLockActiveTaskTracker.begin()
                             try {
@@ -2202,7 +2203,7 @@ fun VaultScreen() {
                     onClick = {
                         val original = sessionPassphrase?.copyOf() ?: return@TextButton
                         val fake = fakePassword.toCharArray()
-                        val screenOffAtStart = vaultScreenOffSignal
+                        val screenOffAtStart = liveVaultScreenOffSignal
                         busy = true
                         activityTaskScope.launch {
                             val activeTask = AppLockActiveTaskTracker.begin()
@@ -3051,7 +3052,7 @@ fun VaultScreen() {
                             importStartedAt,
                             android.os.SystemClock.elapsedRealtime(),
                             vaultPickerScreenOffAtStart,
-                            vaultScreenOffSignal
+                            liveVaultScreenOffSignal
                         )
                         vaultPickerStartedAt = 0L
                         pendingUris = uris
