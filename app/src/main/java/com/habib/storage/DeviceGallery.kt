@@ -83,6 +83,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -330,6 +331,8 @@ internal fun DeviceGalleryScreen(
     var pendingTrashTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     var pendingTrashAction by remember { mutableStateOf<String?>(null) }
     var folderPickerStartedAt by remember { mutableStateOf(0L) }
+    var folderPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var galleryConsentPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
     var folderPickerScreenOffAtStart by remember {
         mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
     }
@@ -358,7 +361,7 @@ internal fun DeviceGalleryScreen(
             .putLong(GALLERY_DIALOG_STARTED_AT, gallerySystemDialogStartedAt)
             .putInt(GALLERY_DIALOG_SCREEN_OFF, gallerySystemDialogScreenOffAtStart)
             .commit()
-        (context as? MainActivity)?.beginExternalPicker("device-gallery-consent")
+        galleryConsentPickerToken = (context as? MainActivity)?.beginExternalPicker("device-gallery-consent")
     }
     fun finishGallerySystemDialog(): Boolean {
         val startedAt = gallerySystemDialogStartedAt.takeIf { it > 0L }
@@ -367,7 +370,8 @@ internal fun DeviceGalleryScreen(
             ?: galleryConsentPrefs.getInt(GALLERY_DIALOG_SCREEN_OFF, 0)
         gallerySystemDialogStartedAt = 0L
         galleryConsentPrefs.edit().remove(GALLERY_DIALOG_STARTED_AT).remove(GALLERY_DIALOG_SCREEN_OFF).commit()
-        val activityExpired = (context as? MainActivity)?.finishExternalPicker("device-gallery-consent", (context as? MainActivity)?.currentExternalPickerToken("device-gallery-consent")) == true
+        val activityExpired = (context as? MainActivity)?.finishExternalPicker("device-gallery-consent", galleryConsentPickerToken) == true
+        galleryConsentPickerToken = null
         return activityExpired || VaultSessionSecurityPolicy.shouldRejectPickerResult(
             startedAt,
             android.os.SystemClock.elapsedRealtime(),
@@ -669,13 +673,15 @@ internal fun DeviceGalleryScreen(
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker("device-gallery-folder", (context as? MainActivity)?.currentExternalPickerToken("device-gallery-folder")) == true ||
+        val pickerExpired = activity?.finishExternalPicker("device-gallery-folder", folderPickerToken) == true ||
+            (activity != null && folderPickerToken == null) ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(
                 folderPickerStartedAt,
                 android.os.SystemClock.elapsedRealtime()
             )
         val screenOff = activity?.vaultScreenOffSignal != folderPickerScreenOffAtStart
         folderPickerStartedAt = 0L
+        folderPickerToken = null
         val item = pendingFolderItem
         val action = pendingFolderAction
         pendingFolderItem = null
@@ -710,12 +716,16 @@ internal fun DeviceGalleryScreen(
         folderPickerStartedAt = android.os.SystemClock.elapsedRealtime()
         folderPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
         val failure = if (activity != null) {
-            activity.launchExternalPickerSafely("device-gallery-folder") { folderPicker.launch(null) }
+            activity.launchExternalPickerSafely("device-gallery-folder") { token ->
+                folderPickerToken = token
+                folderPicker.launch(null)
+            }
         } else {
             runCatching { folderPicker.launch(null) }.exceptionOrNull()
         }
         if (failure != null) {
             folderPickerStartedAt = 0L
+            folderPickerToken = null
             pendingFolderItem = null
             pendingFolderAction = null
             galleryActionMessage = "Could not open the destination folder picker: ${failure.message ?: "Unknown error"}"
