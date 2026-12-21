@@ -411,6 +411,37 @@ class AndroidVaultImportServiceFactoryTest {
     }
 
     @Test
+    fun savedVaultChannelOnAnyTelegramAccountRequiresRecoveryBeforeEmptyInitialization() {
+        val disconnectedAccount = CloudAccount.new(
+            provider = CloudProvider.TELEGRAM,
+            displayName = "Telegram Account 01",
+            enabled = false
+        )
+        val secondAccount = CloudAccount.new(
+            provider = CloudProvider.TELEGRAM,
+            displayName = "Telegram Account 02"
+        )
+        val unrelatedAccount = CloudAccount.new(
+            provider = CloudProvider.GOOGLE_DRIVE,
+            displayName = "Google Drive"
+        )
+        val savedChannels = mapOf(secondAccount.id to 987654321L)
+
+        assertFalse(
+            TelegramVaultRecoveryGuardPolicy.hasSavedChannelForAnyAccount(
+                listOf(disconnectedAccount, unrelatedAccount),
+                savedChannels::get
+            )
+        )
+        assertTrue(
+            TelegramVaultRecoveryGuardPolicy.hasSavedChannelForAnyAccount(
+                listOf(disconnectedAccount, secondAccount, unrelatedAccount),
+                savedChannels::get
+            )
+        )
+    }
+
+    @Test
     fun legacyGalleryProofCannotAuthorizeDeletionAfterVaultRenameOrEntryRemoval() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val factory = AndroidVaultImportServiceFactory(context)
