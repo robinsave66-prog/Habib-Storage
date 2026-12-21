@@ -741,7 +741,7 @@ internal fun DeviceGalleryScreen(
         folderPickerStartedAt = android.os.SystemClock.elapsedRealtime()
         folderPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
         val failure = if (activity != null) {
-            activity.launchExternalPickerSafely("device-gallery-folder") { token ->
+            activity.launchExternalPickerSafelyWithToken("device-gallery-folder") { token ->
                 folderPickerToken = token
                 folderPicker.launch(null)
             }
