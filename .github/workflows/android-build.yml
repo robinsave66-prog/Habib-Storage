@@ -56,3 +56,5 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest --stacktrace --info
       - name: Run Android Lint
         run: gradle --no-daemon :app:lintDebug --stacktrace
+      - name: Compile device-side security flow tests (without emulator)
+        run: gradle --no-daemon :app:compileDebugAndroidTestKotlin --stacktrace
