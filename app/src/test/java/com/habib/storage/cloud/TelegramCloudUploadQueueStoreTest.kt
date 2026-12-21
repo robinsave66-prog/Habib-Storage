@@ -786,13 +786,18 @@ class TelegramCloudUploadQueueStoreTest {
     @Test
     fun catalogPendingUploadWithMissingMetadataIsConvertedToVisibleFailure() {
         val file = stagedFile()
+        val metadata = File(
+            file.parentFile,
+            "catalog-meta-" + java.util.UUID.nameUUIDFromBytes("pending-missing-metadata".toByteArray()).toString() + ".hsc"
+        ).apply { writeBytes(byteArrayOf(3, 5, 7, 9)) }
         val store = TelegramCloudUploadQueueStore(context)
         val pending = job(file).copy(
+            jobId = "pending-missing-metadata",
             state = TelegramCloudUploadJobState.CATALOG_PENDING,
-            catalogMetadataPath = null,
-            catalogMetadataSha256 = null
+            catalogMetadataPath = metadata.absolutePath
         )
         store.save(pending)
+        metadata.delete()
 
         assertFalse(store.verifyPendingCatalogMetadata(pending.jobId))
         val failed = store.get(pending.jobId)!!
