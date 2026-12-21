@@ -101,7 +101,8 @@ internal class GallerySourceFingerprintStore(context: Context) {
             KeyGenParameterSpec.Builder(
                 KEY_ALIAS,
                 KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
-            ).setDigests(KeyProperties.DIGEST_SHA256).build()
+            ).setKeySize(256)
+                .setDigests(KeyProperties.DIGEST_SHA256).build()
         )
         return generator.generateKey()
     }
