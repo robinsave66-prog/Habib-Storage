@@ -256,12 +256,6 @@ internal class TelegramCloudUploadWorker(
                 )
                 return@withContext Result.failure(workDataOf(KEY_ERROR to reason.take(240)))
             }
-                if (validJobPath) check(stagedParent?.delete() != false) {
-                    "The isolated encrypted staging directory could not be removed."
-                }
-                store.release(jobId, owner)
-                store.remove(jobId)
-            }
             updateNotification(account.displayName, 100, completed = true)
             Result.success()
         } catch (timeout: TimeoutCancellationException) {
