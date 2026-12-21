@@ -918,6 +918,15 @@ fun VaultScreen() {
         val operationStartedAt = importStartedAtElapsedRealtime.takeIf { it > 0L }
             ?: vaultImportStartedAt.takeIf { it > 0L }
             ?: android.os.SystemClock.elapsedRealtime()
+        if (VaultSessionSecurityPolicy.hasPickerTimedOut(operationStartedAt, android.os.SystemClock.elapsedRealtime())) {
+            passphrase.fill('\\u0000')
+            pendingUris = emptyList()
+            vaultImportStartedAt = 0L
+            lockVault()
+            showPasswordDialog = true
+            message = "The five-minute Vault import limit expired while Gallery was open. Unlock again and select files again."
+            return
+        }
         val isFirstVaultCreation = !factory.hasVault()
         busy = true
         error = null
@@ -3039,6 +3048,7 @@ fun VaultScreen() {
                             android.os.SystemClock.elapsedRealtime()
                         )
                         vaultPickerStartedAt = 0L
+                        vaultImportStartedAt = 0L
                         showVaultGalleryPicker = false
                         if (expired) {
                             pendingUris = emptyList()
