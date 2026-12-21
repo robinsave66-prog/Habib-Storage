@@ -1102,6 +1102,17 @@ class AndroidVaultImportServiceFactory(
         val configuration = LocalVaultBackupConfiguration(appContext)
         val wasConfigured = configuration.isConfigured()
         val cloudBackupWasConfigured = VaultCloudBackupCredentialStore(appContext).hasCredential()
+        val workManager = try {
+            WorkManager.getInstance(appContext)
+        } catch (failure: IllegalStateException) {
+            if (wasConfigured || cloudBackupWasConfigured) {
+                throw IllegalStateException(
+                    "Automatic backup is configured but WorkManager is unavailable. Restore was stopped before changing Vault data.",
+                    failure
+                )
+            }
+            null
+        }
         check(LocalVaultRestoreGate.begin(appContext)) {
             "Another Vault restore is already in progress. Wait for it to finish before starting another restore."
         }
@@ -1109,16 +1120,17 @@ class AndroidVaultImportServiceFactory(
         var resumePreviousBackup = false
         var resumePreviousCloudBackup = false
         try {
-            // Both the phone-local generation worker and Telegram cloud uploader can
-            // read or mutate the Original Vault catalogue. Stop and await both before restore.
-            runBlocking(Dispatchers.IO) { VaultCloudBackupScheduler.cancelAndAwait(appContext) }
-            val workManager = WorkManager.getInstance(appContext)
-            workManager.cancelUniqueWork(LocalVaultIncrementalBackupWorker.UNIQUE_WORK_NAME).result.get()
-            val stillRunning = workManager.getWorkInfosForUniqueWork(
-                LocalVaultIncrementalBackupWorker.UNIQUE_WORK_NAME
-            ).get().any { it.state == WorkInfo.State.RUNNING }
-            check(!stillRunning) {
-                "Automatic local backup is still finishing. Restore was not started; try again shortly."
+            if (workManager != null) {
+                // Both the phone-local generation worker and Telegram cloud uploader can
+                // read or mutate the Original Vault catalogue. Stop and await both before restore.
+                runBlocking(Dispatchers.IO) { VaultCloudBackupScheduler.cancelAndAwait(appContext) }
+                workManager.cancelUniqueWork(LocalVaultIncrementalBackupWorker.UNIQUE_WORK_NAME).result.get()
+                val stillRunning = workManager.getWorkInfosForUniqueWork(
+                    LocalVaultIncrementalBackupWorker.UNIQUE_WORK_NAME
+                ).get().any { it.state == WorkInfo.State.RUNNING }
+                check(!stillRunning) {
+                    "Automatic local backup is still finishing. Restore was not started; try again shortly."
+                }
             }
             if (wasConfigured) {
                 LocalVaultBackupStatus(appContext).markFailure(
