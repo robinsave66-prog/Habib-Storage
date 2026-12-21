@@ -125,6 +125,23 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun restoreStartedWhileLockedCannotExposeVaultAfterScreenOffDuringRestore() {
+        val generationAtRestoreStart = 21
+        var vaultUnlocked = false
+
+        // Activity.ACTION_SCREEN_OFF increments this live generation while restore suspends.
+        val liveActivityGenerationAfterRestore = 22
+        val mustRemainLocked = VaultSessionSecurityPolicy.shouldLockAfterOperation(
+            generationAtRestoreStart,
+            liveActivityGenerationAfterRestore
+        )
+        if (!mustRemainLocked) vaultUnlocked = true
+
+        assertTrue(mustRemainLocked)
+        assertFalse(vaultUnlocked)
+    }
+
+    @Test
     fun screenOffLocksAnUnlockedVaultEvenWhenAppLockIsDisabled() {
         assertTrue(VaultSessionSecurityPolicy.shouldLockOnScreenOff(isVaultUnlocked = true))
     }
