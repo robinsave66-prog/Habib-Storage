@@ -153,6 +153,7 @@ internal fun TelegramCloudUploadScreen(
     var externalPickerScreenOffAtStart by remember {
         mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
     }
+    var notificationPermissionStartedAt by remember { mutableStateOf(0L) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
@@ -174,7 +175,6 @@ internal fun TelegramCloudUploadScreen(
             TelegramCloudUploadNotifications.permissionStatus(context)
         }
     }
-    var notificationPermissionStartedAt by remember { mutableStateOf(0L) }
     LaunchedEffect(Unit) {
         notificationPermissionStatus = TelegramCloudUploadNotifications.permissionStatus(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -388,10 +388,15 @@ internal fun TelegramCloudUploadScreen(
         val pickerExpired = activity?.finishExternalPicker() == true
         val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
         if (pickerExpired) {
-            message = if (screenOff) {
-                "The phone screen was turned off while the file picker was open. The late selection was discarded."
-            } else {
-                "The file picker exceeded its ten-minute limit. The late selection was discarded."
+            message = when {
+                uris.isEmpty() && screenOff ->
+                    "The phone screen was turned off after file selection was cancelled. No files were selected."
+                uris.isEmpty() ->
+                    "The file picker expired after it was cancelled. No files were selected."
+                screenOff ->
+                    "The phone screen was turned off while the file picker was open. The late selection was discarded."
+                else ->
+                    "The file picker exceeded its ten-minute limit. The late selection was discarded."
             }
         } else if (uris.isEmpty()) {
             message = "File selection was cancelled. No files were added."
@@ -430,9 +435,17 @@ internal fun TelegramCloudUploadScreen(
     val recoveryPackageExporter = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
-        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        val activity = context as? MainActivity
+        val pickerExpired = activity?.finishExternalPicker() == true
+        val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
         if (pickerExpired) {
-            message = "App session timed out. Unlock Habib Storage and retry the recovery package action."
+            message = if (uri == null) {
+                "The recovery export picker expired after cancellation. No package was saved."
+            } else if (screenOff) {
+                "The phone screen was turned off while choosing the recovery export location. The late selection was rejected."
+            } else {
+                "The recovery export picker exceeded ten minutes. The late selection was rejected."
+            }
         } else if (uri == null) {
             message = "Recovery package was not saved."
         } else {
@@ -455,9 +468,17 @@ internal fun TelegramCloudUploadScreen(
     val recoveryPackageImporter = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        val activity = context as? MainActivity
+        val pickerExpired = activity?.finishExternalPicker() == true
+        val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
         if (pickerExpired) {
-            message = "App session timed out. Unlock Habib Storage and retry recovery."
+            message = if (uri == null) {
+                "The recovery import picker expired after cancellation. No package was selected."
+            } else if (screenOff) {
+                "The phone screen was turned off while choosing the recovery package. The late selection was rejected."
+            } else {
+                "The recovery import picker exceeded ten minutes. The late selection was rejected."
+            }
         } else if (uri != null) {
             try {
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
