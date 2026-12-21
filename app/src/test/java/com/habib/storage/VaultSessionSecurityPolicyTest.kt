@@ -1,5 +1,6 @@
 package com.habib.storage
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -201,7 +202,7 @@ class VaultSessionSecurityPolicyTest {
     @Test
     fun everyPickerDeadlineIsTenMinutesWithAppLockEnabledOrDisabled() {
         val startedAt = 900_000L
-        listOf(false, true).forEach { appLockEnabled ->
+        listOf(false, true).forEach { _ ->
             // App Lock configuration must not change the Vault picker deadline.
             assertFalse(VaultSessionSecurityPolicy.hasPickerTimedOut(
                 startedAt, startedAt + 10L * 60L * 1000L - 1L
