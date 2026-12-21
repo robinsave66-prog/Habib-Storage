@@ -41,6 +41,18 @@ import java.security.MessageDigest
 
 data class OpenedPrivateVault(val catalog: VaultCatalog, val kind: VaultKind)
 
+/** Conservative recovery check: a saved channel on any Telegram account blocks empty initialization. */
+internal object TelegramVaultRecoveryGuardPolicy {
+    fun hasSavedChannelForAnyAccount(
+        accounts: List<CloudAccount>,
+        channelIdForAccount: (String) -> Long?
+    ): Boolean = accounts
+        .asSequence()
+        .filter { it.provider == CloudProvider.TELEGRAM }
+        .any { account -> channelIdForAccount(account.id) != null }
+}
+
+
 /** Private Vault pipeline backed only by Android no-backup app-private storage. */
 class AndroidVaultImportServiceFactory(
     context: Context,
@@ -1480,6 +1492,10 @@ class AndroidVaultImportServiceFactory(
         // password. Never initialize a new empty catalogue while that recoverable
         // user data exists; if the queue cannot be inspected, fail closed as well.
         if (runCatching { pendingImports.pendingCount() }.getOrElse { return true } > 0) return true
+        // A channel reference can outlive the discovery-candidate cache. Check every
+        // Telegram account, including disabled/disconnected accounts, before allowing
+        // an empty Vault to be initialized.
+        if (hasSavedTelegramVaultChannel()) return true
         // Saved Telegram Vault manifest candidates are encrypted in the per-account
         // recovery state. Their presence must offer recovery before empty initialization.
         if (hasPendingTelegramVaultRecovery()) return true
@@ -1495,6 +1511,21 @@ class AndroidVaultImportServiceFactory(
                 entry.name.startsWith(".original-vault-rotation-") ||
                 entry.name.startsWith(".fake-vault-migration-")
         }
+    }
+
+    private fun hasSavedTelegramVaultChannel(): Boolean {
+        val telegramAccounts = runCatching {
+            SharedPreferencesCloudAccountRepository(appContext).getAccounts()
+                .filter { it.provider == CloudProvider.TELEGRAM }
+        }.getOrElse { return true }
+        if (telegramAccounts.isEmpty()) return false
+        val channels = TelegramVaultChannelRepository(appContext)
+        return runCatching {
+            TelegramVaultRecoveryGuardPolicy.hasSavedChannelForAnyAccount(
+                telegramAccounts,
+                channels::getChannelId
+            )
+        }.getOrElse { true }
     }
 
     private fun hasPendingTelegramVaultRecovery(): Boolean {
