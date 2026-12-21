@@ -883,9 +883,8 @@ class TelegramCloudUploadQueueStoreTest {
         assertEquals(TelegramCloudUploadJobState.FAILED, store.get(verified.jobId)?.state)
     }
 
-}
 
-    @Test
+@Test
     fun claimedWorkerRejectsChangedCatalogueMetadataBeforeRemoteUploadAndKeepsStaging() {
         val file = stagedFile()
         val metadata = File(file.parentFile, "catalog-meta-" +
@@ -1000,3 +999,4 @@ class TelegramCloudUploadQueueStoreTest {
         assertEquals(TelegramCloudUploadJobState.CATALOG_PENDING, available.state)
         assertTrue(store.removeAndDelete(pending.jobId))
     }
+}

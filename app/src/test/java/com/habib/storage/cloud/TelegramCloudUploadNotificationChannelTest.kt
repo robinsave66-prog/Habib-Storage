@@ -27,9 +27,8 @@ class TelegramCloudUploadNotificationChannelTest {
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel!!.importance)
         assertNotNull(channel.sound)
     }
-}
 
-    @Test
+@Test
     fun lateNotificationPermissionResultReportsAndroidGrantInsteadOfPretendingToRejectIt() {
         val granted = TelegramCloudUploadNotifications.permissionResultMessage(
             actualStatus = "Upload progress notifications are enabled.",
@@ -50,3 +49,4 @@ class TelegramCloudUploadNotificationChannelTest {
         assertTrue(denied.contains("screen was turned off"))
         assertTrue(denied.contains("Android did not grant notification permission"))
     }
+}
