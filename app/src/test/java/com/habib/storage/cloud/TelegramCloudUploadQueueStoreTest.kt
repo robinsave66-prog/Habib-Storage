@@ -762,4 +762,25 @@ class TelegramCloudUploadQueueStoreTest {
         assertEquals(TelegramCloudUploadJobState.FAILED, store.get(queued.jobId)?.state)
     }
 
+    @Test
+    fun legacyVerifiedUploadWithoutCatalogueMetadataRemainsVisibleAsFailed() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val verified = job(file).copy(
+            state = TelegramCloudUploadJobState.VERIFIED,
+            catalogMetadataPath = null,
+            catalogMetadataSha256 = null
+        )
+        store.save(verified)
+
+        val failed = store.failVerifiedJobsMissingCatalogMetadata(nowEpochMillis = 1234L).single()
+
+        assertEquals(verified.jobId, failed.jobId)
+        assertEquals(TelegramCloudUploadJobState.FAILED, failed.state)
+        assertTrue(failed.lastError!!.contains("catalogue metadata", ignoreCase = true))
+        assertTrue(failed.lastError!!.contains("retained", ignoreCase = true))
+        assertTrue(file.exists())
+        assertEquals(TelegramCloudUploadJobState.FAILED, store.get(verified.jobId)?.state)
+    }
+
 }
