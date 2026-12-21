@@ -28,6 +28,7 @@ import com.habib.storage.vault.LocalVaultIncrementalBackupWorker
 import com.habib.storage.vault.LocalVaultRestoreGate
 import com.habib.storage.vault.VaultKind
 import com.habib.storage.telegram.TelegramVaultChannelCandidate
+import com.habib.storage.telegram.TelegramVaultRecoveryStateStore
 import com.habib.storage.vault.WipingByteArrayOutputStream
 import com.habib.storage.vault.PendingVaultImportStore
 import java.io.InputStream
@@ -47,6 +48,7 @@ class AndroidVaultImportServiceFactory(
     private val appContext = context.applicationContext
     private val unlockLockout = VaultUnlockLockout(appContext, currentTimeMillis)
     private val pendingImports = PendingVaultImportStore(appContext)
+    private val gallerySourceFingerprints by lazy { GallerySourceFingerprintStore(appContext) }
     private val fakePasswordManager by lazy { FakeVaultPasswordManager(privateRoot()) }
     private val originalPasswordManager by lazy { OriginalVaultPasswordManager(privateRoot()) }
 
@@ -118,45 +120,72 @@ class AndroidVaultImportServiceFactory(
         synchronized(galleryImportLock) {
             val sourceKey = sourceUri?.toString()
             if (sourceKey != null && prefs != null) {
-                val verifiedProof = prefs.getString(GallerySourceProofPolicy.proofKey(sourceKey), null)
-                val proofParts = verifiedProof?.split('|', limit = 2).orEmpty()
-                val proofStillValid = proofParts.size == 2 &&
+                val proofKey = GallerySourceProofPolicy.proofKey(sourceKey)
+                val verifiedProof = prefs.getString(proofKey, null)
+                val proofParts = verifiedProof?.split('|', limit = 3).orEmpty()
+                val proofStillValid = proofParts.size == 3 &&
                     proofParts[0].isNotBlank() && proofParts[1].isNotBlank() &&
+                    gallerySourceFingerprints.isValid(proofParts[2]) &&
                     runCatching {
                         VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
-                            .containsObject(proofParts[1])
+                            .containsObject(proofParts[1]) &&
+                            gallerySourceFingerprints.matches(
+                                proofParts[2],
+                                gallerySourceFingerprints.fingerprint(sourceUri!!)
+                            )
                     }.getOrDefault(false)
                 check(!proofStillValid) {
-                    "This Gallery file has already been verified in Private Vault."
+                    "This exact Gallery file is already verified in Private Vault."
                 }
                 if (verifiedProof != null && !proofStillValid) {
-                    check(prefs.edit().remove(GallerySourceProofPolicy.proofKey(sourceKey)).commit()) {
+                    val legacyVerified = prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet()).orEmpty() - sourceKey
+                    check(prefs.edit().remove(proofKey)
+                        .putStringSet(VERIFIED_GALLERY_SOURCES, legacyVerified).commit()) {
                         "A stale Gallery verification record could not be cleared safely."
                     }
                 }
-                check(sourceKey !in prefs.getStringSet(VERIFIED_GALLERY_SOURCES, emptySet()).orEmpty()) {
-                    "This Gallery file has already been verified in Private Vault."
-                }
+
                 val existingId = prefs.all.entries.firstOrNull { (key, value) ->
                     key.startsWith(PENDING_SOURCE_PREFIX) && value == sourceKey
                 }?.key?.removePrefix(PENDING_SOURCE_PREFIX)
                 if (!existingId.isNullOrBlank()) {
-                    source.close()
-                    return existingId
+                    val pendingFingerprint = prefs.getString("$PENDING_SOURCE_FINGERPRINT_PREFIX$existingId", null)
+                    val samePendingSource = pendingFingerprint?.let { expected ->
+                        runCatching {
+                            gallerySourceFingerprints.matches(expected, gallerySourceFingerprints.fingerprint(sourceUri!!))
+                        }.getOrDefault(false)
+                    } ?: false
+                    if (samePendingSource) {
+                        source.close()
+                        return existingId
+                    }
+                    check(prefs.edit()
+                        .remove("$PENDING_SOURCE_PREFIX$existingId")
+                        .remove("$PENDING_SOURCE_FINGERPRINT_PREFIX$existingId")
+                        .commit()) {
+                        "A stale pending Gallery identity record could not be cleared safely."
+                    }
                 }
             }
-            val id = pendingImports.enqueue(
-                source = source,
-                displayName = displayName,
-                mimeType = mimeType,
-                folder = when {
-                    isVideo -> PendingVaultImportStore.VIDEOS_FOLDER
-                    isAudio -> PendingVaultImportStore.AUDIO_FOLDER
-                    else -> PendingVaultImportStore.PICTURES_FOLDER
+
+            val destinationFolder = when {
+                isVideo -> PendingVaultImportStore.VIDEOS_FOLDER
+                isAudio -> PendingVaultImportStore.AUDIO_FOLDER
+                else -> PendingVaultImportStore.PICTURES_FOLDER
+            }
+            val idAndFingerprint = if (sourceUri != null) {
+                gallerySourceFingerprints.consumeAndFingerprint(source) { fingerprintedSource ->
+                    pendingImports.enqueue(fingerprintedSource, displayName, mimeType, destinationFolder)
                 }
-            )
+            } else {
+                pendingImports.enqueue(source, displayName, mimeType, destinationFolder) to null
+            }
+            val id = idAndFingerprint.first
+            val fingerprint = idAndFingerprint.second
             if (sourceKey != null && prefs != null) {
-                check(prefs.edit().putString("$PENDING_SOURCE_PREFIX$id", sourceKey).commit()) {
+                val editor = prefs.edit().putString("$PENDING_SOURCE_PREFIX$id", sourceKey)
+                if (fingerprint != null) editor.putString("$PENDING_SOURCE_FINGERPRINT_PREFIX$id", fingerprint)
+                check(editor.commit()) {
                     "The encrypted Vault transfer was queued, but its duplicate-protection record could not be saved."
                 }
             }
@@ -173,12 +202,68 @@ class AndroidVaultImportServiceFactory(
 
     fun isGallerySourceVerified(uri: Uri): Boolean = synchronized(galleryImportLock) {
         val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
-        // A proof is valid only while its referenced encrypted local Vault object still exists.
-        val proof = prefs.getString(GallerySourceProofPolicy.proofKey(uri.toString()), null)
-        val proofParts = proof?.split('|', limit = 2).orEmpty()
-        proofParts.size == 2 && proofParts[0].isNotBlank() && proofParts[1].isNotBlank() && runCatching {
+        val proofKey = GallerySourceProofPolicy.proofKey(uri.toString())
+        val proof = prefs.getString(proofKey, null) ?: return@synchronized false
+        val proofParts = proof.split('|', limit = 3)
+        if (proofParts.size != 3 || proofParts[0].isBlank() || proofParts[1].isBlank() ||
+            !gallerySourceFingerprints.isValid(proofParts[2])
+        ) {
+            check(prefs.edit().remove(proofKey).commit()) {
+                "A legacy Gallery proof could not be cleared safely; import was stopped."
+            }
+            return@synchronized false
+        }
+        val objectExists = runCatching {
             VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY)).containsObject(proofParts[1])
         }.getOrDefault(false)
+        if (!objectExists) return@synchronized false
+        val currentFingerprint = runCatching { gallerySourceFingerprints.fingerprint(uri) }.getOrNull()
+            ?: return@synchronized false
+        if (!gallerySourceFingerprints.matches(proofParts[2], currentFingerprint)) {
+            check(prefs.edit().remove(proofKey).commit()) {
+                "The Gallery file changed after its earlier Vault import. Its old verification proof was cleared; import the current file before removing it."
+            }
+            return@synchronized false
+        }
+        true
+    }
+
+    /**
+     * Records deletion evidence only after the current Gallery bytes match the
+     * authenticated plaintext of the exact encrypted object imported into Vault.
+     */
+    fun recordGallerySourceProof(
+        uri: Uri,
+        file: VaultCatalogFile,
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
+    ): Boolean {
+        val objectId = file.localEncryptedObjectId ?: run {
+            vaultPassphrase.fill('\u0000')
+            return false
+        }
+        try {
+            val sourceFingerprint = gallerySourceFingerprints.fingerprint(uri)
+            val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
+            val importedFingerprint = gallerySourceFingerprints.produceAndFingerprint { output ->
+                staged.openEncrypted(objectId).use { encrypted ->
+                    VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                }
+            }.second
+            if (!gallerySourceFingerprints.matches(sourceFingerprint, importedFingerprint)) return false
+            synchronized(galleryImportLock) {
+                val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
+                check(prefs.edit()
+                    .putString(
+                        GallerySourceProofPolicy.proofKey(uri.toString()),
+                        "${file.fileId}|${objectId}|${sourceFingerprint}"
+                    )
+                    .commit()) { "Could not safely save the Gallery file identity proof." }
+            }
+            return true
+        } finally {
+            vaultPassphrase.fill('\u0000')
+        }
     }
 
     fun reconcileVerifiedGallerySources(catalog: VaultCatalog) = synchronized(galleryImportLock) {
@@ -187,7 +272,8 @@ class AndroidVaultImportServiceFactory(
         val editor = prefs.edit()
         prefs.all.keys.filter { it.startsWith(VERIFIED_SOURCE_FILE_PREFIX) }.forEach { key ->
             val proofParts = prefs.getString(key, null)?.split('|', limit = 2).orEmpty()
-            if (proofParts.size != 2 || proofParts[0].isBlank() || proofParts[1].isBlank() ||
+            if (proofParts.size != 3 || proofParts[0].isBlank() || proofParts[1].isBlank() ||
+                !gallerySourceFingerprints.isValid(proofParts[2]) ||
                 proofParts[0] !in retainedIds ||
                 !runCatching {
                     VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY)).containsObject(proofParts[1])
@@ -275,13 +361,19 @@ class AndroidVaultImportServiceFactory(
                                 val prefs = appContext.getSharedPreferences(GALLERY_IMPORT_PREFERENCES, Context.MODE_PRIVATE)
                                 val sourceUri = prefs.getString("$PENDING_SOURCE_PREFIX${metadata.queueId}", null)
                                 val proof = importedFileIdsByQueue[metadata.queueId]
-                                if (sourceUri != null && !proof.isNullOrBlank()) {
-                                    prefs.edit()
-                                        .remove("$PENDING_SOURCE_PREFIX${metadata.queueId}")
-                                        .putString(VERIFIED_SOURCE_FILE_PREFIX + sourceUri, proof)
-                                        .apply()
-                                } else if (sourceUri != null) {
-                                    prefs.edit().remove("$PENDING_SOURCE_PREFIX${metadata.queueId}").apply()
+                                val fingerprint = prefs.getString(
+                                    "$PENDING_SOURCE_FINGERPRINT_PREFIX${metadata.queueId}", null
+                                )
+                                val editor = prefs.edit()
+                                    .remove("$PENDING_SOURCE_PREFIX${metadata.queueId}")
+                                    .remove("$PENDING_SOURCE_FINGERPRINT_PREFIX${metadata.queueId}")
+                                if (sourceUri != null && !proof.isNullOrBlank() &&
+                                    !fingerprint.isNullOrBlank() && gallerySourceFingerprints.isValid(fingerprint)
+                                ) {
+                                    editor.putString(VERIFIED_SOURCE_FILE_PREFIX + sourceUri, "$proof|$fingerprint")
+                                }
+                                check(editor.commit()) {
+                                    "Could not safely persist the imported Gallery file identity."
                                 }
                             }
                         }
@@ -1375,6 +1467,7 @@ class AndroidVaultImportServiceFactory(
         val staged = File(root, STAGED_DIRECTORY)
         if (staged.isDirectory && staged.listFiles().orEmpty().any { it.isFile || it.isDirectory }) return true
         if (LocalVaultBackupConfiguration(appContext).isConfigured()) return true
+        if (hasPendingTelegramVaultRecovery()) return true
         return root.listFiles().orEmpty().any { entry ->
             entry.name == "catalog.enc.old" ||
                 entry.name == "catalog.enc.lock" ||
@@ -1386,6 +1479,21 @@ class AndroidVaultImportServiceFactory(
                 entry.name == "decoy_staged.old" ||
                 entry.name.startsWith(".original-vault-rotation-") ||
                 entry.name.startsWith(".fake-vault-migration-")
+        }
+    }
+
+    private fun hasPendingTelegramVaultRecovery(): Boolean {
+        val telegramAccounts = runCatching {
+            SharedPreferencesCloudAccountRepository(appContext).getAccounts()
+                .filter { it.provider == CloudProvider.TELEGRAM }
+        }.getOrElse { return true }
+        if (telegramAccounts.isEmpty()) return false
+        val recoveryDirectory = File(appContext.noBackupFilesDir, "telegram_vault_recovery_v1")
+        val stateStore = TelegramVaultRecoveryStateStore(appContext)
+        return telegramAccounts.any { account ->
+            val stateFile = File(recoveryDirectory, "${account.id}.state")
+            if (!stateFile.isFile) false
+            else runCatching { stateStore.load(account.id).candidates.isNotEmpty() }.getOrElse { true }
         }
     }
 
@@ -1676,6 +1784,7 @@ class AndroidVaultImportServiceFactory(
         const val MANIFEST_RETRY_UNKNOWN_ACCOUNT = "unknown"
         const val GALLERY_IMPORT_PREFERENCES = "vault_gallery_import_sources"
         const val PENDING_SOURCE_PREFIX = "pending_source_"
+        const val PENDING_SOURCE_FINGERPRINT_PREFIX = "pending_source_fingerprint_"
         private val galleryImportLock = Any()
         const val VERIFIED_GALLERY_SOURCES = "verified_gallery_sources"
         const val VERIFIED_SOURCE_FILE_PREFIX = "verified_source_file_"
@@ -1691,8 +1800,9 @@ internal object GallerySourceProofPolicy {
     fun proofKey(sourceUri: String): String = "verified_source_file_" + sourceUri
 
     fun hasProof(preferences: Map<String, String?>, sourceUri: String): Boolean {
-        val parts = preferences[proofKey(sourceUri)]?.split('|', limit = 2).orEmpty()
-        return parts.size == 2 && parts.all { it.isNotBlank() }
+        val parts = preferences[proofKey(sourceUri)]?.split('|', limit = 3).orEmpty()
+        return parts.size == 3 && parts.all { it.isNotBlank() } &&
+            parts[2].matches(Regex("^[a-f0-9]{64}$"))
     }
 
     fun afterSourceRemoved(
