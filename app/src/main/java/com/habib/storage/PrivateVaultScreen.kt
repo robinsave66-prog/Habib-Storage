@@ -913,12 +913,20 @@ fun VaultScreen() {
         passphrase: CharArray,
         imports: List<Uri>,
         targetFolder: String = "Files",
-        importStartedAtElapsedRealtime: Long = 0L
+        importStartedAtElapsedRealtime: Long = 0L,
+        importScreenOffGenerationAtStart: Int? = null
     ) {
         val operationStartedAt = importStartedAtElapsedRealtime.takeIf { it > 0L }
             ?: vaultImportStartedAt.takeIf { it > 0L }
             ?: android.os.SystemClock.elapsedRealtime()
-        if (VaultSessionSecurityPolicy.hasPickerTimedOut(operationStartedAt, android.os.SystemClock.elapsedRealtime())) {
+        val operationScreenOffAtStart = importScreenOffGenerationAtStart ?: vaultScreenOffSignal
+        if (VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                operationStartedAt,
+                android.os.SystemClock.elapsedRealtime(),
+                operationScreenOffAtStart,
+                vaultScreenOffSignal
+            )
+        ) {
             passphrase.fill('\u0000')
             pendingUris = emptyList()
             vaultImportStartedAt = 0L
@@ -931,7 +939,7 @@ fun VaultScreen() {
         busy = true
         error = null
         message = null
-        val screenOffAtStart = vaultScreenOffSignal
+        val screenOffAtStart = operationScreenOffAtStart
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -945,9 +953,11 @@ fun VaultScreen() {
                     if (imports.isNotEmpty()) {
                         val service = factory.create(opened.kind)
                         imports.forEach { uri ->
-                            if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                            if (VaultSessionSecurityPolicy.shouldRejectPickerResult(
                                     operationStartedAt,
-                                    android.os.SystemClock.elapsedRealtime()
+                                    android.os.SystemClock.elapsedRealtime(),
+                                    operationScreenOffAtStart,
+                                    vaultScreenOffSignal
                                 )
                             ) throw VaultImportDeadlineExceededException()
                             try {
@@ -975,9 +985,11 @@ fun VaultScreen() {
                                     )
                                 }
                                 importedCount++
-                                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                                if (VaultSessionSecurityPolicy.shouldRejectPickerResult(
                                         operationStartedAt,
-                                        android.os.SystemClock.elapsedRealtime()
+                                        android.os.SystemClock.elapsedRealtime(),
+                                        operationScreenOffAtStart,
+                                        vaultScreenOffSignal
                                     )
                                 ) throw VaultImportDeadlineExceededException()
                                 if (mime?.startsWith("image/") == true || mime?.startsWith("video/") == true) {
@@ -1002,9 +1014,11 @@ fun VaultScreen() {
                             }
                         }
                     }
-                    if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                    if (VaultSessionSecurityPolicy.shouldRejectPickerResult(
                             operationStartedAt,
-                            android.os.SystemClock.elapsedRealtime()
+                            android.os.SystemClock.elapsedRealtime(),
+                            operationScreenOffAtStart,
+                            vaultScreenOffSignal
                         )
                     ) throw VaultImportDeadlineExceededException()
                     if (imports.isNotEmpty() && importedCount > 0) {
@@ -1302,7 +1316,8 @@ fun VaultScreen() {
             pendingUris = uris
             val activePassphrase = if (expired) null else sessionPassphrase
             if (activePassphrase != null) openVaultAndImport(
-                activePassphrase.copyOf(), uris, importTargetFolder, importStartedAt
+                activePassphrase.copyOf(), uris, importTargetFolder, importStartedAt,
+                vaultPickerScreenOffAtStart
             )
             else showPasswordDialog = true
         } else {
@@ -1653,7 +1668,10 @@ fun VaultScreen() {
                         password = ""
                         passwordConfirmation = ""
                         showPasswordDialog = false
-                        openVaultAndImport(entered, pendingUris, importTargetFolder, vaultImportStartedAt)
+                        openVaultAndImport(
+                            entered, pendingUris, importTargetFolder, vaultImportStartedAt,
+                            vaultPickerScreenOffAtStart
+                        )
                     }
                 ) { Text(if (factory.hasVault()) "Unlock & Import" else "Create & Import") }
             },
@@ -3029,9 +3047,11 @@ fun VaultScreen() {
                     onBrowseStorage = { launchVaultPicker(importTargetFolder) },
                     onVaultImportSelected = { uris, targetFolder ->
                         val importStartedAt = vaultImportStartedAt.takeIf { it > 0L } ?: vaultPickerStartedAt
-                        val expired = VaultSessionSecurityPolicy.hasPickerTimedOut(
+                        val expired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
                             importStartedAt,
-                            android.os.SystemClock.elapsedRealtime()
+                            android.os.SystemClock.elapsedRealtime(),
+                            vaultPickerScreenOffAtStart,
+                            vaultScreenOffSignal
                         )
                         vaultPickerStartedAt = 0L
                         pendingUris = uris
@@ -3039,7 +3059,8 @@ fun VaultScreen() {
                         if (expired) lockVault()
                         val activePassphrase = if (expired) null else sessionPassphrase
                         if (activePassphrase != null) openVaultAndImport(
-                            activePassphrase.copyOf(), uris, targetFolder, importStartedAt
+                            activePassphrase.copyOf(), uris, targetFolder, importStartedAt,
+                            vaultPickerScreenOffAtStart
                         )
                         else showPasswordDialog = true
                     },
