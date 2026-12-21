@@ -662,4 +662,30 @@ class TelegramCloudUploadQueueStoreTest {
         assertEquals(TelegramCloudUploadJobState.FAILED, store.get(queued.jobId)?.state)
     }
 
+    @Test
+    fun automaticRetryRejectsInternallyCorruptedMetadataBeforeRemoteCleanup() {
+        val file = stagedFile()
+        val metadata = File(file.parentFile, "catalog-meta-" +
+            java.util.UUID.nameUUIDFromBytes("automatic-corruption".toByteArray()).toString() + ".hsc")
+            .apply { writeBytes(byteArrayOf(1, 3, 5, 7)) }
+        val queued = job(file).copy(
+            jobId = "automatic-corruption",
+            catalogMetadataPath = metadata.absolutePath,
+            state = TelegramCloudUploadJobState.QUEUED,
+            requiresRekeyBeforeUpload = true
+        )
+        val store = TelegramCloudUploadQueueStore(context)
+        store.save(queued)
+        metadata.writeBytes(byteArrayOf(2, 4, 6, 8))
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            store.verifyStagingCopyForAutomaticRetry(queued.jobId)
+        }
+        assertTrue(failure.message!!.contains("metadata", ignoreCase = true))
+        assertTrue(failure.message!!.contains("Telegram channel files were left untouched"))
+        assertTrue(file.exists())
+        assertTrue(metadata.exists())
+        assertEquals(TelegramCloudUploadJobState.FAILED, store.get(queued.jobId)?.state)
+    }
+
 }
