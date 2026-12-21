@@ -38,6 +38,25 @@ class TelegramCloudUploadQueueStoreTest {
         )
 
     @Test
+    fun unleasedUploadingJobIsRecoveredIntoVisibleRetryableQueueState() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file).copy(
+            state = TelegramCloudUploadJobState.UPLOADING,
+            leaseOwner = null,
+            leaseExpiresAtEpochMillis = null
+        )
+        store.save(queued)
+
+        val recovered = store.recoverExpiredLeases(nowEpochMillis = System.currentTimeMillis())
+        assertEquals(1, recovered.size)
+        assertEquals(TelegramCloudUploadJobState.QUEUED, recovered.single().state)
+        assertNull(recovered.single().leaseOwner)
+        assertTrue(recovered.single().lastError!!.contains("stopped responding"))
+        assertEquals(TelegramCloudUploadJobState.QUEUED, store.get(queued.jobId)?.state)
+    }
+
+    @Test
     fun queueSurvivesStoreRecreationAndPersistsProgressAndMessageId() {
         val file = stagedFile()
         val firstStore = TelegramCloudUploadQueueStore(context)
@@ -170,6 +189,49 @@ class TelegramCloudUploadQueueStoreTest {
         assertTrue(failed.lastError!!.contains("SHA-256"))
         assertTrue(file.exists())
         assertTrue(metadata.exists())
+    }
+
+    @Test
+    fun manualRetryRejectsLegacyJobWithoutCatalogueMetadataBeforeRemoteCleanup() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file).copy(
+            jobId = "legacy-manual-no-metadata",
+            state = TelegramCloudUploadJobState.FAILED,
+            catalogMetadataPath = null
+        )
+        store.save(queued)
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            store.verifyStagingAndMetadataForManualRetry(queued.jobId)
+        }
+
+        assertTrue(failure.message!!.contains("catalogue metadata", ignoreCase = true))
+        assertTrue(failure.message!!.contains("left untouched"))
+        assertTrue(file.exists())
+        assertEquals(TelegramCloudUploadJobState.FAILED, store.get(queued.jobId)?.state)
+    }
+
+    @Test
+    fun automaticRetryRejectsLegacyJobWithoutCatalogueMetadataBeforeRemoteCleanup() {
+        val file = stagedFile()
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file).copy(
+            jobId = "legacy-auto-no-metadata",
+            state = TelegramCloudUploadJobState.QUEUED,
+            requiresRekeyBeforeUpload = true,
+            catalogMetadataPath = null
+        )
+        store.save(queued)
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            store.verifyStagingCopyForAutomaticRetry(queued.jobId)
+        }
+
+        assertTrue(failure.message!!.contains("catalogue metadata", ignoreCase = true))
+        assertTrue(failure.message!!.contains("left untouched"))
+        assertTrue(file.exists())
+        assertEquals(TelegramCloudUploadJobState.FAILED, store.get(queued.jobId)?.state)
     }
 
     @Test
