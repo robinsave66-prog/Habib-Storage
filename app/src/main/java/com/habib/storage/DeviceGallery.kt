@@ -120,6 +120,32 @@ private data class DeviceMediaItem(
     val mediaKey: String get() = "${if (isVideo) "video" else if (isAudio) "audio" else "image"}-$id"
 }
 
+internal enum class GalleryConsentFileState { MISSING, ACTIVE, TRASHED, UNKNOWN }
+
+internal fun galleryConsentFileState(cursor: android.database.Cursor?): GalleryConsentFileState {
+    if (cursor == null) return GalleryConsentFileState.UNKNOWN
+    return cursor.use {
+        if (!it.moveToFirst()) {
+            GalleryConsentFileState.MISSING
+        } else {
+            val trashedColumn = it.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
+            if (trashedColumn < 0) GalleryConsentFileState.UNKNOWN
+            else if (it.getInt(trashedColumn) != 0) GalleryConsentFileState.TRASHED
+            else GalleryConsentFileState.ACTIVE
+        }
+    }
+}
+
+internal fun galleryConsentActionConfirmed(
+    action: String,
+    state: GalleryConsentFileState
+): Boolean? = when (action) {
+    "trash" -> state == GalleryConsentFileState.TRASHED
+    "restore" -> state == GalleryConsentFileState.ACTIVE
+    "permanent", "vault_move" -> state == GalleryConsentFileState.MISSING
+    else -> null
+}
+
 private fun formatGalleryDuration(durationMs: Long): String {
     val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
     val minutes = totalSeconds / 60L
@@ -242,6 +268,10 @@ internal fun DeviceGalleryScreen(
     }
     var pendingTrashTargets by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     var pendingTrashAction by remember { mutableStateOf<String?>(null) }
+    var folderPickerStartedAt by remember { mutableStateOf(0L) }
+    var folderPickerScreenOffAtStart by remember {
+        mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
+    }
     var gallerySystemDialogStartedAt by remember { mutableStateOf(0L) }
     var gallerySystemDialogScreenOffAtStart by remember { mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0) }
     fun beginGallerySystemDialog() {
@@ -294,19 +324,66 @@ internal fun DeviceGalleryScreen(
         pendingTrashAction = null
         if (expired) {
             scope.launch {
-                val remaining = withContext(Dispatchers.IO) {
-                    targets.filter { item -> runCatching {
-                        context.contentResolver.query(item.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
-                            ?.use { it.moveToFirst() } ?: true
-                    }.getOrDefault(true) }
+                val observedStates = withContext(Dispatchers.IO) {
+                    targets.associate { item ->
+                        val state = runCatching {
+                            val queryArgs = Bundle().apply {
+                                putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                            }
+                            val cursor = context.contentResolver.query(
+                                item.uri,
+                                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.IS_TRASHED),
+                                queryArgs,
+                                null
+                            )
+                            galleryConsentFileState(cursor)
+                        }.getOrDefault(GalleryConsentFileState.UNKNOWN)
+                        item.uri to state
+                    }
                 }
-                val removed = targets.filterNot { it in remaining }
-                if (action == "vault_move") removed.forEach { vaultImportFactory.markGallerySourceRemoved(it.uri) }
+                val confirmed = targets.filter {
+                    galleryConsentActionConfirmed(
+                        action.orEmpty(),
+                        observedStates[it.uri] ?: GalleryConsentFileState.UNKNOWN
+                    ) == true
+                }
+                val missingUris = observedStates.filterValues {
+                    it == GalleryConsentFileState.MISSING
+                }.keys
+                if (action == "vault_move") {
+                    confirmed.forEach { vaultImportFactory.markGallerySourceRemoved(it.uri) }
+                }
                 refreshKey++
-                galleryActionMessage = if (removed.isEmpty()) {
-                    "The Gallery request expired. No removal was confirmed; check the refreshed Gallery before retrying."
+                selectedMediaKeys = emptySet()
+                previewItems = previewItems.mapNotNull { preview ->
+                    when (observedStates[preview.uri]) {
+                        GalleryConsentFileState.MISSING -> null
+                        GalleryConsentFileState.ACTIVE -> preview.copy(isTrashed = false)
+                        GalleryConsentFileState.TRASHED -> preview.copy(isTrashed = true)
+                        else -> preview
+                    }
+                }
+                if (previewItem?.uri in missingUris) {
+                    previewItem = null
                 } else {
-                    "${removed.size} file(s) were removed by Android before the request expired. The Gallery has been refreshed; check remaining files before retrying."
+                    previewItem = previewItem?.let { preview ->
+                        when (observedStates[preview.uri]) {
+                            GalleryConsentFileState.ACTIVE -> preview.copy(isTrashed = false)
+                            GalleryConsentFileState.TRASHED -> preview.copy(isTrashed = true)
+                            else -> preview
+                        }
+                    }
+                }
+                val activeCount = observedStates.values.count { it == GalleryConsentFileState.ACTIVE }
+                val trashedCount = observedStates.values.count { it == GalleryConsentFileState.TRASHED }
+                val missingCount = observedStates.values.count { it == GalleryConsentFileState.MISSING }
+                val unknownCount = observedStates.values.count { it == GalleryConsentFileState.UNKNOWN }
+                galleryActionMessage = when (action) {
+                    "restore" -> "${confirmed.size} file(s) confirmed restored; $trashedCount remain in Recycle Bin, $missingCount no longer exist, and $unknownCount could not be checked. Gallery refreshed."
+                    "trash" -> "${confirmed.size} file(s) confirmed in Recycle Bin; $activeCount remain outside it, $missingCount no longer exist, and $unknownCount could not be checked. Gallery refreshed."
+                    "permanent" -> "${confirmed.size} file(s) confirmed permanently removed; ${activeCount + trashedCount} still exist, and $unknownCount could not be checked. Gallery refreshed."
+                    "vault_move" -> "${confirmed.size} original file(s) confirmed removed after Vault copy; ${activeCount + trashedCount} remain, and $unknownCount could not be checked. Gallery refreshed."
+                    else -> "The Gallery request expired. File states were checked and Gallery was refreshed."
                 }
             }
         } else if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty() && action != null) {
@@ -519,12 +596,25 @@ internal fun DeviceGalleryScreen(
     }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
-        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        val activity = context as? MainActivity
+        val pickerExpired = activity?.finishExternalPicker() == true ||
+            VaultSessionSecurityPolicy.hasPickerTimedOut(
+                folderPickerStartedAt,
+                android.os.SystemClock.elapsedRealtime()
+            )
+        val screenOff = activity?.vaultScreenOffSignal != folderPickerScreenOffAtStart
+        folderPickerStartedAt = 0L
         val item = pendingFolderItem
         val action = pendingFolderAction
         pendingFolderItem = null
         pendingFolderAction = null
-        if (!pickerExpired && treeUri != null && item != null && action != null) {
+        if (pickerExpired) {
+            galleryActionMessage = if (screenOff) {
+                "The phone screen was turned off while choosing the destination folder. The copy/move was cancelled."
+            } else {
+                "The destination-folder picker exceeded its ten-minute limit. The copy/move was cancelled."
+            }
+        } else if (!pickerExpired && treeUri != null && item != null && action != null) {
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching { copyGalleryItemToFolder(context, item, treeUri) }
@@ -539,6 +629,24 @@ internal fun DeviceGalleryScreen(
                     galleryActionMessage = "Could not ${action.lowercase()} this file: ${it.message ?: "Unknown error"}"
                 }
             }
+        }
+    }
+    fun launchGalleryFolderPicker(item: DeviceMediaItem, action: String) {
+        pendingFolderItem = item
+        pendingFolderAction = action
+        val activity = context as? MainActivity
+        folderPickerStartedAt = android.os.SystemClock.elapsedRealtime()
+        folderPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
+        val failure = if (activity != null) {
+            activity.launchExternalPickerSafely { folderPicker.launch(null) }
+        } else {
+            runCatching { folderPicker.launch(null) }.exceptionOrNull()
+        }
+        if (failure != null) {
+            folderPickerStartedAt = 0L
+            pendingFolderItem = null
+            pendingFolderAction = null
+            galleryActionMessage = "Could not open the destination folder picker: ${failure.message ?: "Unknown error"}"
         }
     }
 
@@ -1170,24 +1278,8 @@ internal fun DeviceGalleryScreen(
                     context.startActivity(Intent.createChooser(edit, "Edit ${item.name}"))
                 }.onFailure { galleryActionMessage = "No compatible editor was found: ${it.message}" }
             },
-            onCopy = {
-                pendingFolderItem = item
-                pendingFolderAction = "Copy"
-                val activity = context as? MainActivity
-                activity?.beginExternalPicker()
-                runCatching { folderPicker.launch(null) }.onFailure {
-                    activity?.finishExternalPicker()
-                    pendingFolderItem = null
-                    pendingFolderAction = null
-                    galleryActionMessage = "Could not open the destination folder picker: " + (it.message ?: "Unknown error")
-                }
-            },
-            onMove = {
-                pendingFolderItem = item
-                pendingFolderAction = "Move"
-                (context as? MainActivity)?.beginExternalPicker()
-                folderPicker.launch(null)
-            },
+            onCopy = { launchGalleryFolderPicker(item, "Copy") },
+            onMove = { launchGalleryFolderPicker(item, "Move") },
             isHideInProgress = item.uri.toString() in hideInProgressUris,
             onHide = {
                 val sourceKey = item.uri.toString()
