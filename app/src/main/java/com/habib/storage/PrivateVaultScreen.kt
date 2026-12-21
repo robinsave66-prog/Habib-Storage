@@ -157,7 +157,8 @@ fun VaultScreen() {
     val phoneExportFolderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        if (uri != null) {
+        val pickerExpired = finishVaultExternalPicker()
+        if (!pickerExpired && uri != null) {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             val permission = runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
             if (permission.isFailure) {
@@ -293,6 +294,23 @@ fun VaultScreen() {
         message = null
         error = null
         showLockConfirmation = false
+    }
+
+    fun startVaultExternalPicker() {
+        vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
+        (context as? MainActivity)?.beginExternalPicker()
+    }
+
+    fun finishVaultExternalPicker(): Boolean {
+        val appExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        val vaultExpired = VaultSessionSecurityPolicy.hasPickerTimedOut(
+            vaultPickerStartedAt,
+            android.os.SystemClock.elapsedRealtime()
+        )
+        vaultPickerStartedAt = 0L
+        val expired = appExpired || vaultExpired
+        if (expired) lockVault()
+        return expired
     }
 
     val vaultScreenOffSignal = (context as? MainActivity)?.vaultScreenOffSignal ?: 0
@@ -620,6 +638,7 @@ fun VaultScreen() {
     }
 
     fun restoreLocalVault(uri: Uri, passphrase: CharArray) {
+        val operationStartedAt = android.os.SystemClock.elapsedRealtime()
         busy = true
         error = null
         val enteredCredential = passphrase.copyOf()
@@ -646,6 +665,16 @@ fun VaultScreen() {
                 }
                 if (opened.kind == VaultKind.ORIGINAL) {
                     refreshAutomaticCloudBackupAfterRestore(restored.vaultPassphrase.copyOf())
+                }
+                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                        operationStartedAt,
+                        android.os.SystemClock.elapsedRealtime()
+                    )
+                ) {
+                    lockVault()
+                    showPasswordDialog = true
+                    message = "Restore completed safely, but the Vault session timed out. Unlock again to view the restored files."
+                    return@launch
                 }
                 catalog = opened.catalog
                 sessionPassphrase?.fill('\u0000')
@@ -715,6 +744,7 @@ fun VaultScreen() {
     }
 
     fun openVaultAndImport(passphrase: CharArray, imports: List<Uri>, targetFolder: String = "Files") {
+        val operationStartedAt = android.os.SystemClock.elapsedRealtime()
         val isFirstVaultCreation = !factory.hasVault()
         busy = true
         error = null
@@ -785,6 +815,17 @@ fun VaultScreen() {
                 }
             }
             result.onSuccess { batch ->
+                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                        operationStartedAt,
+                        android.os.SystemClock.elapsedRealtime()
+                    )
+                ) {
+                    lockVault()
+                    showPasswordDialog = true
+                    pendingUris = emptyList()
+                    message = "Import completed safely, but the Vault session timed out. Unlock again to view the imported files."
+                    return@onSuccess
+                }
                 val opened = batch.opened
                 val count = batch.importedCount
                 val failures = batch.failures
@@ -964,7 +1005,8 @@ fun VaultScreen() {
     val recoveryBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
-        if (treeUri != null) {
+        val pickerExpired = finishVaultExternalPicker()
+        if (!pickerExpired && treeUri != null) {
             scope.launch {
                 try {
                     require(sessionVaultKind == VaultKind.ORIGINAL) {
@@ -996,6 +1038,7 @@ fun VaultScreen() {
     val recoveryRestoreLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
+        finishVaultExternalPicker()
         if (uri != null) {
             pendingRecoveryUri = uri
             pendingRecoveryIsLocalFolder = false
@@ -1006,6 +1049,7 @@ fun VaultScreen() {
     val localRecoveryFolderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
+        finishVaultExternalPicker()
         if (uri != null) {
             try {
                 require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(uri)) {
@@ -1026,14 +1070,9 @@ fun VaultScreen() {
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        (context as? MainActivity)?.finishExternalPicker()
+        val expired = finishVaultExternalPicker()
         showVaultGalleryPicker = false
-        val expired = VaultSessionSecurityPolicy.hasPickerTimedOut(
-                            vaultPickerStartedAt,
-                            android.os.SystemClock.elapsedRealtime()
-                        )
-        vaultPickerStartedAt = 0L
-        if (expired) lockVault()
+        if (expired) showPasswordDialog = true
         if (uris.isNotEmpty()) {
             pendingUris = uris
             val activePassphrase = if (expired) null else sessionPassphrase
@@ -1430,7 +1469,7 @@ fun VaultScreen() {
                     enabled = !busy,
                     onClick = {
                         showLocalBackupSetupPrompt = false
-                        recoveryBackupLauncher.launch(null)
+                        startVaultExternalPicker(); recoveryBackupLauncher.launch(null)
                     }
                 ) { Text("Allow") }
             },
@@ -1534,6 +1573,7 @@ fun VaultScreen() {
                         enabled = !busy,
                         onClick = {
                             if (savedDownloadLocation == null) {
+                                startVaultExternalPicker()
                                 phoneExportFolderPicker.launch(null)
                             } else {
                                 performTelegramDownload(downloadFile, saveOutsideVault = true)
@@ -2007,7 +2047,7 @@ fun VaultScreen() {
                     Spacer(Modifier.height(16.dp))
                     if (catalog == null) {
                         Button(
-                            onClick = { localRecoveryFolderLauncher.launch(null) },
+                            onClick = { startVaultExternalPicker(); localRecoveryFolderLauncher.launch(null) },
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Restore Previous Vault") }
@@ -2018,7 +2058,7 @@ fun VaultScreen() {
                         )
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
-                            onClick = { recoveryRestoreLauncher.launch(arrayOf("*/*")) },
+                            onClick = { startVaultExternalPicker(); recoveryRestoreLauncher.launch(arrayOf("*/*")) },
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Restore from older recovery ZIP") }

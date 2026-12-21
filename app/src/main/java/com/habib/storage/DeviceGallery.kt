@@ -433,11 +433,12 @@ internal fun DeviceGalleryScreen(
     }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
         val item = pendingFolderItem
         val action = pendingFolderAction
         pendingFolderItem = null
         pendingFolderAction = null
-        if (treeUri != null && item != null && action != null) {
+        if (!pickerExpired && treeUri != null && item != null && action != null) {
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching { copyGalleryItemToFolder(context, item, treeUri) }
@@ -1074,6 +1075,7 @@ internal fun DeviceGalleryScreen(
             onCopy = {
                 pendingFolderItem = item
                 pendingFolderAction = "Copy"
+                (context as? MainActivity)?.beginExternalPicker()
                 folderPicker.launch(null)
             },
             onMove = {

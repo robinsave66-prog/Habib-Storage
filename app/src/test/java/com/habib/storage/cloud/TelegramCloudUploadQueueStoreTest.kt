@@ -3,8 +3,11 @@ package com.habib.storage.cloud
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
 import java.io.File
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -282,6 +285,36 @@ class TelegramCloudUploadQueueStoreTest {
         val resumed = store.resumePausedForAccounts(setOf(queued.accountId)).single()
         assertEquals(TelegramCloudUploadJobState.QUEUED, resumed.state)
         assertEquals("worker", store.claim(queued.jobId, "worker", 500L, System.currentTimeMillis())?.leaseOwner)
+    }
+
+    @Test
+    fun retryUsesFreshOpaqueNameAndClearsStaleRemoteMessageIdentity() {
+        val oldFile = stagedFile()
+        val originalBytes = oldFile.readBytes()
+        val store = TelegramCloudUploadQueueStore(context)
+        val failed = job(oldFile).copy(
+            state = TelegramCloudUploadJobState.FAILED,
+            retryCount = TelegramCloudUploadQueueStore.MAX_RETRIES,
+            messageId = 456L,
+            uploadedBytes = 2L
+        )
+        store.save(failed)
+
+        val retried = store.retry(failed.jobId)!!
+        val newFile = File(retried.stagingPath)
+
+        assertNotEquals(failed.opaqueFileName, retried.opaqueFileName)
+        assertTrue(retried.opaqueFileName.matches(Regex("^[a-f0-9]{32}\\.hsv$")))
+        assertEquals(retried.opaqueFileName, newFile.name)
+        assertTrue(newFile.isFile)
+        assertArrayEquals(originalBytes, newFile.readBytes())
+        assertFalse(oldFile.exists())
+        assertNull(retried.messageId)
+        assertNull(retried.remoteFileId)
+        assertNull(retried.remoteSizeBytes)
+        assertNull(retried.uploadedAtEpochMillis)
+        assertEquals(0L, retried.uploadedBytes)
+        assertEquals(TelegramCloudUploadJobState.QUEUED, retried.state)
     }
 
     @Test

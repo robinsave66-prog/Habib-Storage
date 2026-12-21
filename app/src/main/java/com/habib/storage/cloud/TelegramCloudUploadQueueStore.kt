@@ -4,6 +4,8 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.UUID
 
 /** Durable state for one encrypted Cloud Storage copy sent to one Telegram account. */
@@ -237,7 +239,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         removed
     }
 
-    /** Explicitly restarts a terminal upload while preserving its encrypted identity and remote message reference. */
+    /** Restarts a terminal upload with a fresh opaque name and no stale remote message reference. */
     fun retry(jobId: String): TelegramCloudUploadJob? = synchronized(processLock) {
         val jobs = readAll().toMutableList()
         val index = jobs.indexOfFirst { it.jobId == jobId }
@@ -253,16 +255,42 @@ class TelegramCloudUploadQueueStore(context: Context) {
         check(stagedFile.isFile && stagedFile.length() == current.expectedSizeBytes) {
             "The encrypted upload copy is missing or incomplete. Select the original file and upload it again."
         }
+        val freshOpaqueName = newTelegramCloudOpaqueFileName()
+        val freshStagedFile = File(stagedFile.parentFile ?: error("Upload staging directory is missing."), freshOpaqueName)
+        check(!freshStagedFile.exists()) { "A fresh encrypted upload staging name is already in use." }
+        FileInputStream(stagedFile).use { source ->
+            FileOutputStream(freshStagedFile).use { destination ->
+                source.copyTo(destination)
+                destination.fd.sync()
+            }
+        }
+        check(freshStagedFile.isFile && freshStagedFile.length() == current.expectedSizeBytes) {
+            freshStagedFile.delete()
+            "The fresh encrypted retry copy failed its size check."
+        }
         val retried = current.copy(
-            state = TelegramCloudUploadJobState.QUEUED,
+            opaqueFileName = freshOpaqueName,
+            stagingPath = freshStagedFile.canonicalPath,
+            messageId = null,
+            uploadedBytes = 0L,
             retryCount = 0,
+            state = TelegramCloudUploadJobState.QUEUED,
             lastError = null,
             leaseOwner = null,
             leaseExpiresAtEpochMillis = null,
+            remoteFileId = null,
+            remoteSizeBytes = null,
+            uploadedAtEpochMillis = null,
             updatedAtEpochMillis = System.currentTimeMillis()
         )
         jobs[index] = retried
-        persist(jobs)
+        try {
+            persist(jobs)
+        } catch (failure: Exception) {
+            freshStagedFile.delete()
+            throw failure
+        }
+        runCatching { stagedFile.delete() }
         retried
     }
 

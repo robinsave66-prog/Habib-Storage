@@ -35,7 +35,8 @@ internal fun CloudDownloadLocationScreen() {
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        if (uri != null) {
+        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        if (!pickerExpired && uri != null) {
             try {
                 val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 context.contentResolver.takePersistableUriPermission(uri, flags)
@@ -88,7 +89,10 @@ internal fun CloudDownloadLocationScreen() {
                     }
                     Spacer(Modifier.height(14.dp))
                     Button(
-                        onClick = { folderPicker.launch(location?.treeUri) },
+                        onClick = {
+                            (context as? MainActivity)?.beginExternalPicker()
+                            folderPicker.launch(location?.treeUri)
+                        },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.FolderOpen, contentDescription = null)

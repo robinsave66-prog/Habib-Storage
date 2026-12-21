@@ -264,19 +264,17 @@ class MainActivity : FragmentActivity() {
     }
 
     /** Called after the user selects files or cancels the system picker. */
-    fun finishExternalPicker() {
+    fun finishExternalPicker(): Boolean {
         val pickerStartedAt = externalPickerStartedAtElapsedRealtime
         externalPickerStartedAtElapsedRealtime = 0L
         externalPickerInProgress = false
         AppLockBackgroundState(this).clear()
 
-        if (
-            appUnlocked &&
+        val timedOut = appUnlocked &&
             AppLockRepository(this).isConfigured() &&
-            AppLockBackgroundPolicy.hasTimedOut(pickerStartedAt, SystemClock.elapsedRealtime())
-        ) {
-            lockApp()
-        }
+            VaultSessionSecurityPolicy.hasPickerTimedOut(pickerStartedAt, SystemClock.elapsedRealtime())
+        if (timedOut) lockApp()
+        return timedOut
     }
 
 }
@@ -1003,7 +1001,8 @@ private fun ManualFoldersScreen() {
     var previewEntry by remember { mutableStateOf<DeviceDocumentEntry?>(null) }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
+        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        if (!pickerExpired && uri != null) {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
@@ -1087,7 +1086,10 @@ private fun ManualFoldersScreen() {
                 Text("Choose a device folder", color = Ink, fontWeight = FontWeight.Bold)
                 Text("Select a folder such as Downloads or Documents. Habib Storage will show its real contents; nothing is uploaded.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))
-                Button(onClick = { folderPicker.launch(null) }) { Text("Choose Folder") }
+                Button(onClick = {
+                    (context as? MainActivity)?.beginExternalPicker()
+                    folderPicker.launch(null)
+                }) { Text("Choose Folder") }
             }
         } else {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {

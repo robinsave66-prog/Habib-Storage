@@ -24,6 +24,13 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun longPickerFollowUpWorkMustRecheckTheSameFiveMinuteDeadlineBeforeUnlocking() {
+        val pickerStartedAt = 50_000L
+        val workCompletedAt = pickerStartedAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS + 1L
+        assertTrue(VaultSessionSecurityPolicy.hasPickerTimedOut(pickerStartedAt, workCompletedAt))
+    }
+
+    @Test
     fun pickerTimeoutUsesMonotonicClockAndFailsClosedAfterClockReset() {
         assertFalse(VaultSessionSecurityPolicy.hasPickerTimedOut(0L, 20_000L))
         assertTrue(VaultSessionSecurityPolicy.hasPickerTimedOut(20_000L, 1_000L))

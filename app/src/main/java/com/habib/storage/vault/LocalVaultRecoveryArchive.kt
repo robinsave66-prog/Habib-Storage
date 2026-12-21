@@ -208,7 +208,9 @@ class LocalVaultRecoveryArchive(
                 require(parsed.none { it.path == path }) { "Recovery archive contains duplicate entries." }
                 parsed += Item(path, size, ByteArray(digestLength).also { manifest.readFully(it) })
             }
-            require(parsed.firstOrNull()?.path == "catalog.enc" && parsed.any { it.path == "recovery.enc" } && parsed.any { it.path == "recovery-auth.enc" }) { "Recovery catalogue or password envelope is missing." }
+            require(parsed.firstOrNull()?.path == "catalog.enc" && parsed.any { it.path == "recovery.enc" }) {
+                "Recovery catalogue or password envelope is missing."
+            }
             itemsToWipe = parsed
             zip.closeEntry()
 
@@ -259,24 +261,29 @@ class LocalVaultRecoveryArchive(
                 EncryptedVaultCatalogStore(catalogFile, crypto, kind == VaultKind.ORIGINAL)
                     .load(recovered.copyOf())
             }
-            val authOutput = WipingByteArrayOutputStream()
-            val expectedRecoveryHash = try {
-                FileInputStream(File(work, "recovery-auth.enc")).use { encrypted ->
-                    crypto.decrypt(encrypted, authOutput, requireNotNull(resolvedPassphrase).copyOf())
+            val recoveryAuthFile = File(work, "recovery-auth.enc")
+            if (recoveryAuthFile.isFile) {
+                val authOutput = WipingByteArrayOutputStream()
+                val expectedRecoveryHash = try {
+                    FileInputStream(recoveryAuthFile).use { encrypted ->
+                        crypto.decrypt(encrypted, authOutput, requireNotNull(resolvedPassphrase).copyOf())
+                    }
+                    authOutput.toByteArray()
+                } finally {
+                    authOutput.wipe()
                 }
-                authOutput.toByteArray()
-            } finally {
-                authOutput.wipe()
-            }
-            val actualRecoveryHash = sha256(File(work, "recovery.enc"))
-            try {
-                require(expectedRecoveryHash.contentEquals(actualRecoveryHash)) {
-                    "Recovery code envelope authentication failed."
+                val actualRecoveryHash = sha256(File(work, "recovery.enc"))
+                try {
+                    require(expectedRecoveryHash.contentEquals(actualRecoveryHash)) {
+                        "Recovery code envelope authentication failed."
+                    }
+                } finally {
+                    expectedRecoveryHash.fill(0)
+                    actualRecoveryHash.fill(0)
                 }
-            } finally {
-                expectedRecoveryHash.fill(0)
-                actualRecoveryHash.fill(0)
             }
+            // Legacy version-1 ZIPs predate recovery-auth.enc. The Vault catalogue
+            // and every referenced encrypted object are still authenticated below.
             val referencedIds = (catalog.files.mapNotNull { it.localEncryptedObjectId } +
                 catalog.recycleBin.mapNotNull { it.file.localEncryptedObjectId }).toSet()
             val archiveIds = parsed.mapNotNull { item ->

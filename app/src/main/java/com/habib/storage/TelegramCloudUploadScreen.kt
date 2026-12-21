@@ -227,6 +227,10 @@ internal fun TelegramCloudUploadScreen(
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
+        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        if (pickerExpired) {
+            message = "App session timed out. Unlock Habib Storage and select files again."
+        } else {
         val newlySelected = uris.map { uri ->
             try {
                 context.contentResolver.takePersistableUriPermission(
@@ -242,6 +246,7 @@ internal fun TelegramCloudUploadScreen(
         selectedFiles = (selectedFiles + newlySelected).distinctBy { it.uri }
         message = null
         results = emptyList()
+        }
     }
 
     LaunchedEffect(initialFileUris) {
@@ -260,7 +265,10 @@ internal fun TelegramCloudUploadScreen(
     val recoveryPackageExporter = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
-        if (uri == null) {
+        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        if (pickerExpired) {
+            message = "App session timed out. Unlock Habib Storage and retry the recovery package action."
+        } else if (uri == null) {
             message = "Recovery package was not saved."
         } else {
             try {
@@ -282,7 +290,10 @@ internal fun TelegramCloudUploadScreen(
     val recoveryPackageImporter = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
+        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        if (pickerExpired) {
+            message = "App session timed out. Unlock Habib Storage and retry recovery."
+        } else if (uri != null) {
             try {
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("Could not read the selected recovery package.")
@@ -464,7 +475,7 @@ internal fun TelegramCloudUploadScreen(
                                                         uploadQueue.retry(job.jobId)
                                                     }
                                                     check(retried != null) { "This upload is no longer available to retry." }
-                                                    TelegramCloudUploadScheduler.enqueue(context, job.jobId)
+                                                    TelegramCloudUploadScheduler.enqueue(context, job.jobId, replaceExisting = true)
                                                 }
                                                 uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
                                                 message = "Upload retry was queued. It will continue when Telegram and the network are ready."
@@ -498,7 +509,10 @@ internal fun TelegramCloudUploadScreen(
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             Text("Files", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
             Button(
-                onClick = { filePicker.launch(arrayOf("*/*")) },
+                onClick = {
+                                    (context as? MainActivity)?.beginExternalPicker()
+                                    filePicker.launch(arrayOf("*/*"))
+                                },
                 enabled = !uploading,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -786,7 +800,10 @@ internal fun TelegramCloudUploadScreen(
                             message = "Recovery code copied. Store it somewhere private."
                         }) { Text("Copy Recovery Code") }
                         OutlinedButton(
-                            onClick = { recoveryPackageExporter.launch("Habib_Storage_Cloud_Recovery.hcr") },
+                            onClick = {
+                                (context as? MainActivity)?.beginExternalPicker()
+                                recoveryPackageExporter.launch("Habib_Storage_Cloud_Recovery.hcr")
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(if (recoveryPackageSaved) "Save Again" else "Save Recovery Package")
@@ -861,7 +878,10 @@ internal fun TelegramCloudUploadScreen(
                     label = { Text("Recovery Code for Imported Package") }
                 )
                 OutlinedButton(
-                    onClick = { recoveryPackageImporter.launch(arrayOf("application/octet-stream", "*/*")) },
+                    onClick = {
+                            (context as? MainActivity)?.beginExternalPicker()
+                            recoveryPackageImporter.launch(arrayOf("application/octet-stream", "*/*"))
+                        },
                     enabled = !uploading && recoveryCodeInput.length == 64,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Import & Restore") }

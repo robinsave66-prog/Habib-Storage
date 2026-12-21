@@ -94,7 +94,10 @@ internal fun InstalledAppBackupScreen() {
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? ->
-        if (uri == null) {
+        val pickerExpired = (context as? MainActivity)?.finishExternalPicker() == true
+        if (pickerExpired) {
+            status = "App session timed out. Unlock Habib Storage and retry the export."
+        } else if (uri == null) {
             status = "Export cancelled. No app files were changed."
         } else {
             val selected = apps.filter { it.packageName in selectedPackages }
@@ -217,7 +220,10 @@ internal fun InstalledAppBackupScreen() {
                 }
             }
             Button(
-                onClick = { exportLauncher.launch("Habib_Storage_Apps_Backup.zip") },
+                onClick = {
+                    (context as? MainActivity)?.beginExternalPicker()
+                    exportLauncher.launch("Habib_Storage_Apps_Backup.zip")
+                },
                 enabled = selectedPackages.isNotEmpty() && !exporting,
                 modifier = Modifier.fillMaxWidth()
             ) {
