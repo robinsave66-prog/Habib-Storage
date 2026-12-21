@@ -173,10 +173,17 @@ internal fun TelegramCloudUploadScreen(
         while (true) {
             val recovered = withContext(Dispatchers.IO) { uploadQueue.recoverExpiredLeases() }
             recovered.forEach { job ->
-                // A failed enqueue leaves the recovered job in QUEUED state with its
-                // diagnostic reason intact, so the user can retry or delete it below.
-                runCatching {
+                // A failed restart must become a visible FAILED queue row, not silently
+                // remain queued with no WorkManager task to advance it.
+                try {
                     TelegramCloudUploadScheduler.enqueue(context, job.jobId, replaceExisting = true)
+                } catch (failure: Exception) {
+                    withContext(Dispatchers.IO) {
+                        uploadQueue.failAutomaticRekey(
+                            job.jobId,
+                            "Upload worker could not be restarted: ${failure.message ?: "WorkManager enqueue failed."}"
+                        )
+                    }
                 }
             }
             uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
@@ -421,12 +428,13 @@ internal fun TelegramCloudUploadScreen(
                     TelegramCloudUploadJobState.FAILED,
                     TelegramCloudUploadJobState.CANCELLED,
                     TelegramCloudUploadJobState.PAUSED,
-                    TelegramCloudUploadJobState.QUEUED
+                    TelegramCloudUploadJobState.QUEUED,
+                    TelegramCloudUploadJobState.UPLOADING
                 )
             }.sortedByDescending { it.updatedAtEpochMillis }
             if (recoverableJobs.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
-                Text("Failed, Paused & Queued Uploads", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                Text("Failed, Paused, Queued & Stalled Uploads", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 Text(
                     "These encrypted upload tasks remain saved until you retry or delete them.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -456,6 +464,8 @@ internal fun TelegramCloudUploadScreen(
                                     TelegramCloudUploadJobState.CANCELLED -> "Stopped"
                                     TelegramCloudUploadJobState.PAUSED -> "Paused"
                                     TelegramCloudUploadJobState.QUEUED -> "Queued"
+                                    TelegramCloudUploadJobState.UPLOADING ->
+                                        if (job.leaseOwner == null) "Interrupted — recovering" else "Uploading — worker still active"
                                     else -> job.state.name
                                 },
                                 color = if (job.state == TelegramCloudUploadJobState.FAILED)
@@ -465,6 +475,13 @@ internal fun TelegramCloudUploadScreen(
                             )
                             job.lastError?.takeIf { it.isNotBlank() }?.let {
                                 Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                            }
+                            if (job.state == TelegramCloudUploadJobState.UPLOADING && job.leaseOwner != null) {
+                                Text(
+                                    "This worker still owns the upload. Retry and Delete will be enabled after it stops or its lease expires.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 10.sp
+                                )
                             }
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -525,7 +542,7 @@ internal fun TelegramCloudUploadScreen(
                                             }
                                         }
                                     },
-                                    enabled = !uploading && job.jobId !in retryingUploadIds,
+                                    enabled = !uploading && job.jobId !in retryingUploadIds && job.leaseOwner == null,
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
@@ -534,7 +551,7 @@ internal fun TelegramCloudUploadScreen(
                                 }
                                 OutlinedButton(
                                     onClick = { jobPendingDelete = job },
-                                    enabled = !uploading,
+                                    enabled = !uploading && job.leaseOwner == null,
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(16.dp))
