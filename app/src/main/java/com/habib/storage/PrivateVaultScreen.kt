@@ -1384,6 +1384,7 @@ fun VaultScreen() {
         val now = android.os.SystemClock.elapsedRealtime()
         vaultPickerStartedAt = now
         vaultImportStartedAt = now
+        vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
         showVaultGalleryPicker = true
     }
 
