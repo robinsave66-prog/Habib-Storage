@@ -1,5 +1,21 @@
 package com.habib.storage
 
+internal enum class VaultPickerExpiryCause { SCREEN_OFF, TIMEOUT }
+
+internal fun vaultPickerExpiryMessage(cause: VaultPickerExpiryCause, selectedFileCount: Int): String {
+    val selection = if (selectedFileCount > 0) "The selected files were discarded." else "No files were selected."
+    return when (cause) {
+        VaultPickerExpiryCause.SCREEN_OFF -> "The phone screen was turned off while the picker was open. $selection Unlock Private Vault and choose files again."
+        VaultPickerExpiryCause.TIMEOUT -> "The ten-minute picker limit expired. $selection Unlock Private Vault and choose files again."
+    }
+}
+
+internal fun vaultGalleryCancelMessage(cause: VaultPickerExpiryCause): String = when (cause) {
+    VaultPickerExpiryCause.SCREEN_OFF -> "The Gallery selection was cancelled because the phone screen was turned off. Unlock Private Vault before choosing files again."
+    VaultPickerExpiryCause.TIMEOUT -> "The Gallery selection timed out after ten minutes. Unlock Private Vault before choosing files again."
+}
+
+
 import android.Manifest
 import android.net.Uri
 import android.content.Intent
@@ -435,6 +451,10 @@ fun VaultScreen() {
     }
 
     fun finishVaultExternalPicker(): Boolean {
+        val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
+            vaultPickerScreenOffAtStart,
+            currentVaultScreenOffSignal()
+        )
         val appExpired = (context as? MainActivity)?.finishExternalPicker() == true
         val vaultExpired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
             vaultPickerStartedAt,
@@ -445,17 +465,12 @@ fun VaultScreen() {
         vaultPickerStartedAt = 0L
         val expired = appExpired || vaultExpired
         if (expired) {
-            val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
-                vaultPickerScreenOffAtStart,
-                currentVaultScreenOffSignal()
-            )
             lockVault()
             showPasswordDialog = true
-            message = if (screenWasTurnedOff) {
-                "The phone screen was turned off while the picker was open. The selection was rejected. Unlock Private Vault and choose files again."
-            } else {
-                "The ten-minute picker limit expired. The selection was rejected. Unlock Private Vault and choose files again."
-            }
+            message = vaultPickerExpiryMessage(
+                if (screenWasTurnedOff) VaultPickerExpiryCause.SCREEN_OFF else VaultPickerExpiryCause.TIMEOUT,
+                0
+            )
         }
         return expired
     }
@@ -1432,17 +1447,21 @@ fun VaultScreen() {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val importStartedAt = vaultImportStartedAt
+        val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
+            vaultPickerScreenOffAtStart,
+            currentVaultScreenOffSignal()
+        )
         val expired = finishVaultExternalPicker()
         showVaultGalleryPicker = false
         if (!VaultSessionSecurityPolicy.shouldKeepSelectedPickerUris(expired) || uris.isEmpty()) {
-            // lockVault() inside finishVaultExternalPicker() clears pending state. Never
-            // repopulate it with a late callback: the next password entry is a fresh unlock,
-            // not permission to import files selected by an expired picker.
             pendingUris = emptyList()
             vaultImportStartedAt = 0L
             if (expired) {
                 showPasswordDialog = true
-                message = "The ten-minute picker permission expired. The selected files were discarded. Unlock Private Vault and select them again."
+                message = vaultPickerExpiryMessage(
+                    if (screenWasTurnedOff) VaultPickerExpiryCause.SCREEN_OFF else VaultPickerExpiryCause.TIMEOUT,
+                    uris.size
+                )
             }
         } else {
             pendingUris = uris
@@ -1823,6 +1842,9 @@ fun VaultScreen() {
                 TextButton(enabled = !busy, onClick = {
                     showPasswordDialog = false
                     pendingUris = emptyList()
+                    vaultImportStartedAt = 0L
+                    vaultPickerStartedAt = 0L
+                    vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
                     password = ""
                     passwordConfirmation = ""
                 }) { Text("Cancel") }
@@ -3225,19 +3247,24 @@ fun VaultScreen() {
                         }
                     },
                     onCancelVaultImport = {
-                        val expired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
-                            vaultImportStartedAt,
-                            android.os.SystemClock.elapsedRealtime(),
+                        val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
                             vaultPickerScreenOffAtStart,
                             currentVaultScreenOffSignal()
+                        )
+                        val timedOut = VaultSessionSecurityPolicy.hasPickerTimedOut(
+                            vaultImportStartedAt,
+                            android.os.SystemClock.elapsedRealtime()
                         )
                         vaultPickerStartedAt = 0L
                         vaultImportStartedAt = 0L
                         showVaultGalleryPicker = false
-                        if (expired) {
+                        if (screenWasTurnedOff || timedOut) {
                             pendingUris = emptyList()
                             lockVault()
                             showPasswordDialog = true
+                            message = vaultGalleryCancelMessage(
+                                if (screenWasTurnedOff) VaultPickerExpiryCause.SCREEN_OFF else VaultPickerExpiryCause.TIMEOUT
+                            )
                         }
                     }
                 )
