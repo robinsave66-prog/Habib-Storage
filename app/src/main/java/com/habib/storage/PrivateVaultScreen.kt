@@ -110,9 +110,10 @@ internal fun vaultPickerExpiryMessage(cause: VaultPickerExpiryCause, selectedFil
     }
 }
 
-internal fun vaultGalleryCancelMessage(cause: VaultPickerExpiryCause): String = when (cause) {
+internal fun vaultGalleryCancelMessage(cause: VaultPickerExpiryCause?): String = when (cause) {
     VaultPickerExpiryCause.SCREEN_OFF -> "The Gallery selection was cancelled because the phone screen was turned off. Unlock Private Vault before choosing files again."
     VaultPickerExpiryCause.TIMEOUT -> "The Gallery selection timed out after ten minutes. Unlock Private Vault before choosing files again."
+    null -> "The Gallery selection was cancelled. No files were imported."
 }
 
 @Composable
@@ -1461,6 +1462,8 @@ fun VaultScreen() {
                     if (screenWasTurnedOff) VaultPickerExpiryCause.SCREEN_OFF else VaultPickerExpiryCause.TIMEOUT,
                     uris.size
                 )
+            } else if (uris.isEmpty()) {
+                message = "No files were selected. Private Vault was not changed."
             }
         } else {
             pendingUris = uris
@@ -3268,10 +3271,14 @@ fun VaultScreen() {
                             pendingUris = emptyList()
                             lockVault()
                             showPasswordDialog = true
-                            message = vaultGalleryCancelMessage(
-                                if (screenWasTurnedOff) VaultPickerExpiryCause.SCREEN_OFF else VaultPickerExpiryCause.TIMEOUT
-                            )
                         }
+                        message = vaultGalleryCancelMessage(
+                            when {
+                                screenWasTurnedOff -> VaultPickerExpiryCause.SCREEN_OFF
+                                timedOut -> VaultPickerExpiryCause.TIMEOUT
+                                else -> null
+                            }
+                        )
                     }
                 )
             }

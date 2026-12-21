@@ -356,5 +356,6 @@ class VaultSessionSecurityPolicyTest {
         assertTrue(selectionAfterScreenOff.contains("screen was turned off"))
         assertTrue(selectionAfterScreenOff.contains("selected files were discarded"))
         assertTrue(galleryCancelAfterTimeout.contains("timed out after ten minutes"))
+        assertTrue(vaultGalleryCancelMessage(null).contains("No files were imported"))
     }
 }
