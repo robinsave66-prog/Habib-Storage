@@ -667,6 +667,16 @@ fun VaultScreen() {
                 if (opened.kind == VaultKind.ORIGINAL) {
                     refreshAutomaticCloudBackupAfterRestore(restored.vaultPassphrase.copyOf())
                 }
+                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                        operationStartedAt,
+                        android.os.SystemClock.elapsedRealtime()
+                    )
+                ) {
+                    lockVault()
+                    showPasswordDialog = true
+                    message = "Vault recovery finished safely, but the session timed out. Unlock again to view the restored files."
+                    return@launch
+                }
                 catalog = opened.catalog
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = restored.vaultPassphrase.copyOf()
@@ -818,6 +828,17 @@ fun VaultScreen() {
                 }
             }
             result.onSuccess { batch ->
+                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                        operationStartedAt,
+                        android.os.SystemClock.elapsedRealtime()
+                    )
+                ) {
+                    lockVault()
+                    showPasswordDialog = true
+                    pendingUris = emptyList()
+                    message = "Vault import finished safely, but the session timed out. Unlock again to view the imported files."
+                    return@onSuccess
+                }
                 val opened = batch.opened
                 val count = batch.importedCount
                 val failures = batch.failures
