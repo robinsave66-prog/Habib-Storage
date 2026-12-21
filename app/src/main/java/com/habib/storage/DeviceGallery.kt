@@ -120,6 +120,45 @@ private data class DeviceMediaItem(
 ) {
     val mediaKey: String get() = "${if (isVideo) "video" else if (isAudio) "audio" else "image"}-$id"
 }
+private fun GalleryPendingOperation.toDeviceMediaItem(): DeviceMediaItem = DeviceMediaItem(
+    id = mediaId,
+    uri = mediaUri,
+    name = mediaName,
+    album = album,
+    sizeBytes = sizeBytes,
+    dateAdded = dateAdded,
+    isVideo = isVideo,
+    isAudio = isAudio,
+    isTrashed = isTrashed,
+    durationMs = durationMs
+)
+
+private fun DeviceMediaItem.toPendingOperation(
+    operation: String,
+    token: String,
+    startedAt: Long,
+    screenOffGeneration: Int,
+    action: String? = null,
+    newName: String? = null
+): GalleryPendingOperation = GalleryPendingOperation(
+    operation = operation,
+    token = token,
+    startedAtElapsedRealtime = startedAt,
+    screenOffGeneration = screenOffGeneration,
+    mediaUri = uri,
+    mediaId = id,
+    mediaName = name,
+    album = album,
+    sizeBytes = sizeBytes,
+    dateAdded = dateAdded,
+    isVideo = isVideo,
+    isAudio = isAudio,
+    isTrashed = isTrashed,
+    durationMs = durationMs,
+    action = action,
+    newName = newName
+)
+
 
 internal data class GalleryConsentRequest(val uris: List<Uri>, val action: String)
 
@@ -363,6 +402,7 @@ internal fun DeviceGalleryScreen(
             .putInt(GALLERY_DIALOG_SCREEN_OFF, gallerySystemDialogScreenOffAtStart)
             .commit()
         galleryConsentPickerToken = (context as? MainActivity)?.beginExternalPicker("device-gallery-consent")
+            ?: java.util.UUID.randomUUID().toString()
     }
     fun finishGallerySystemDialog(): Boolean {
         val startedAt = gallerySystemDialogStartedAt.takeIf { it > 0L }
@@ -650,7 +690,14 @@ internal fun DeviceGalleryScreen(
             galleryConsentCallbackStale = false
             return@rememberLauncherForActivityResult
         }
-        val pending = pendingRenameAuthorization
+        val pendingOperation = GalleryPendingOperationStore(context).read(
+            "rename", galleryConsentPickerToken
+        )
+        val pending = pendingOperation?.let { it.toDeviceMediaItem() to it.newName.orEmpty() }
+            ?: pendingRenameAuthorization
+        if (pendingOperation != null && !galleryConsentPickerToken.isNullOrBlank()) {
+            GalleryPendingOperationStore(context).clear("rename", galleryConsentPickerToken!!)
+        }
         pendingRenameAuthorization = null
         if (expired) {
             galleryActionMessage = "The rename permission request expired. The original file name is unchanged."
@@ -699,16 +746,24 @@ internal fun DeviceGalleryScreen(
             galleryActionMessage = "A stale destination-folder result was ignored. Open the folder picker again."
             return@rememberLauncherForActivityResult
         }
+        val pendingOperation = GalleryPendingOperationStore(context).read(
+            "folder", folderPickerToken
+        )
+        if (pendingOperation == null) {
+            galleryActionMessage = "The destination-folder result had no matching saved operation. No copy or move was performed."
+            return@rememberLauncherForActivityResult
+        }
         val pickerExpired = activity?.finishExternalPicker("device-gallery-folder", folderPickerToken) == true ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(
-                folderPickerStartedAt,
+                pendingOperation.startedAtElapsedRealtime,
                 android.os.SystemClock.elapsedRealtime()
             )
-        val screenOff = activity?.vaultScreenOffSignal != folderPickerScreenOffAtStart
+        val screenOff = activity?.vaultScreenOffSignal != pendingOperation.screenOffGeneration
+        GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
         folderPickerStartedAt = 0L
         folderPickerToken = null
-        val item = pendingFolderItem
-        val action = pendingFolderAction
+        val item = pendingOperation.toDeviceMediaItem()
+        val action = pendingOperation.action
         pendingFolderItem = null
         pendingFolderAction = null
         if (pickerExpired) {
@@ -743,12 +798,35 @@ internal fun DeviceGalleryScreen(
         val failure = if (activity != null) {
             activity.launchExternalPickerSafelyWithToken("device-gallery-folder") { token ->
                 folderPickerToken = token
+                GalleryPendingOperationStore(context).save(
+                    item.toPendingOperation(
+                        operation = "folder",
+                        token = token,
+                        startedAt = folderPickerStartedAt,
+                        screenOffGeneration = folderPickerScreenOffAtStart,
+                        action = action
+                    )
+                )
                 folderPicker.launch(null)
             }
         } else {
-            runCatching { folderPicker.launch(null) }.exceptionOrNull()
+            runCatching {
+                val token = java.util.UUID.randomUUID().toString()
+                folderPickerToken = token
+                GalleryPendingOperationStore(context).save(
+                    item.toPendingOperation(
+                        operation = "folder",
+                        token = token,
+                        startedAt = folderPickerStartedAt,
+                        screenOffGeneration = folderPickerScreenOffAtStart,
+                        action = action
+                    )
+                )
+                folderPicker.launch(null)
+            }.exceptionOrNull()
         }
         if (failure != null) {
+            folderPickerToken?.let { GalleryPendingOperationStore(context).clear("folder", it) }
             folderPickerStartedAt = 0L
             folderPickerToken = null
             pendingFolderItem = null
@@ -1509,6 +1587,17 @@ internal fun DeviceGalleryScreen(
                                         listOf(item.uri)
                                     )
                                     beginGallerySystemDialog()
+                                    val operationToken = galleryConsentPickerToken
+                                        ?: error("The rename permission request has no operation token.")
+                                    GalleryPendingOperationStore(context).save(
+                                        item.toPendingOperation(
+                                            operation = "rename",
+                                            token = operationToken,
+                                            startedAt = gallerySystemDialogStartedAt,
+                                            screenOffGeneration = gallerySystemDialogScreenOffAtStart,
+                                            newName = newName
+                                        )
+                                    )
                                     renamePermissionLauncher.launch(
                                         IntentSenderRequest.Builder(request.intentSender).build()
                                     )
@@ -1516,6 +1605,9 @@ internal fun DeviceGalleryScreen(
                                     pendingRenameItem = null
                                 }.onFailure {
                                     finishGallerySystemDialog()
+                                    galleryConsentPickerToken?.let {
+                                        GalleryPendingOperationStore(context).clear("rename", it)
+                                    }
                                     pendingRenameAuthorization = null
                                     renameError = "Could not request rename permission: ${it.message ?: "Unknown error"}"
                                 }
