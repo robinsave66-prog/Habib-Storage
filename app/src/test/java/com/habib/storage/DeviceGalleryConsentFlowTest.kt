@@ -81,4 +81,71 @@ class DeviceGalleryConsentFlowTest {
         store.clear()
     }
 
+    @Test
+    fun galleryRenameAndFolderOperationsSurviveStoreRecreationWithExactToken() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = GalleryPendingOperationStore(context)
+        val uri = Uri.parse("content://media/external/images/media/777")
+        val folder = GalleryPendingOperation(
+            operation = "folder",
+            token = "folder-launch-1",
+            startedAtElapsedRealtime = 12_345L,
+            screenOffGeneration = 4,
+            mediaUri = uri,
+            mediaId = 777L,
+            mediaName = "photo.jpg",
+            album = "Camera",
+            sizeBytes = 4096L,
+            dateAdded = 123L,
+            isVideo = false,
+            isAudio = false,
+            isTrashed = false,
+            durationMs = null,
+            action = "Move"
+        )
+
+        store.save(folder)
+
+        val restored = GalleryPendingOperationStore(context).read("folder", "folder-launch-1")
+        assertEquals(folder, restored)
+        assertEquals(null, GalleryPendingOperationStore(context).read("folder", "stale-launch"))
+        assertFalse(GalleryPendingOperationStore(context).clear("folder", "stale-launch"))
+        assertEquals(folder, GalleryPendingOperationStore(context).read("folder", "folder-launch-1"))
+        assertTrue(GalleryPendingOperationStore(context).clear("folder", "folder-launch-1"))
+        assertEquals(null, GalleryPendingOperationStore(context).read("folder", "folder-launch-1"))
+    }
+
+    @Test
+    fun staleGalleryRenameCallbackCannotConsumeReplacementOperation() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = GalleryPendingOperationStore(context)
+        val uri = Uri.parse("content://media/external/images/media/888")
+        fun rename(token: String, newName: String) = GalleryPendingOperation(
+            operation = "rename",
+            token = token,
+            startedAtElapsedRealtime = 22_000L,
+            screenOffGeneration = 2,
+            mediaUri = uri,
+            mediaId = 888L,
+            mediaName = "before.jpg",
+            album = "Camera",
+            sizeBytes = 512L,
+            dateAdded = 456L,
+            isVideo = false,
+            isAudio = false,
+            isTrashed = false,
+            durationMs = null,
+            newName = newName
+        )
+
+        store.save(rename("rename-old", "old-name.jpg"))
+        store.save(rename("rename-current", "new-name.jpg"))
+
+        assertEquals(null, store.read("rename", "rename-old"))
+        assertEquals("new-name.jpg", store.read("rename", "rename-current")?.newName)
+        assertFalse(store.clear("rename", "rename-old"))
+        assertEquals("new-name.jpg", store.read("rename", "rename-current")?.newName)
+        assertTrue(store.clear("rename", "rename-current"))
+    }
+
 }
