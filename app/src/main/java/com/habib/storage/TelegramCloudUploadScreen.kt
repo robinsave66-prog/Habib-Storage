@@ -319,8 +319,9 @@ internal fun TelegramCloudUploadScreen(
                         scope.launch {
                             try {
                                 val latest = withContext(Dispatchers.IO) { uploadQueue.get(selectedJob.jobId) }
-                                check(latest?.state == TelegramCloudUploadJobState.CATALOG_PENDING) {
-                                    "This pending catalogue item is no longer available. Refresh the upload list before retrying."
+                                    ?: error("This pending catalogue item is no longer available. Refresh the upload list before retrying.")
+                                check(latest.state == TelegramCloudUploadJobState.CATALOG_PENDING) {
+                                    "This pending catalogue item is no longer in the catalogue-sync state. Refresh the upload list before retrying."
                                 }
                                 check(latest.leaseOwner == null ||
                                     (latest.leaseExpiresAtEpochMillis ?: 0L) <= System.currentTimeMillis()
@@ -378,9 +379,7 @@ internal fun TelegramCloudUploadScreen(
                     scope.launch {
                         try {
                             val latest = withContext(Dispatchers.IO) { uploadQueue.get(job.jobId) }
-                            check(latest != null) {
-                                "This saved upload task is no longer available. Refresh the upload list."
-                            }
+                                ?: error("This saved upload task is no longer available. Refresh the upload list.")
                             check(latest.leaseOwner == null ||
                                 (latest.leaseExpiresAtEpochMillis ?: 0L) <= System.currentTimeMillis()
                             ) {
