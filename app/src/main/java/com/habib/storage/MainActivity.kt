@@ -433,10 +433,10 @@ class MainActivity : FragmentActivity() {
     }
 
     fun launchExternalPickerSafely(pickerKind: String, launch: () -> Unit): Exception? =
-        launchExternalPickerSafely(pickerKind) { _ -> launch() }
+        launchExternalPickerSafelyWithToken(pickerKind) { _ -> launch() }
 
     /** Pass the exact launch identity to the caller for its eventual result callback. */
-    fun launchExternalPickerSafely(pickerKind: String, launch: (String) -> Unit): Exception? {
+    fun launchExternalPickerSafelyWithToken(pickerKind: String, launch: (String) -> Unit): Exception? {
         val token = beginExternalPicker(pickerKind)
         return try {
             launch(token)
@@ -1317,7 +1317,7 @@ private fun ManualFoldersScreen() {
                     val activity = context as? MainActivity
                     folderPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
                     val failure = if (activity != null) {
-                        activity.launchExternalPickerSafely("device-folder-browser") { token ->
+                        activity.launchExternalPickerSafelyWithToken("device-folder-browser") { token ->
                             folderPickerToken = token
                             folderPicker.launch(null)
                         }
