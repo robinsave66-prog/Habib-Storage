@@ -1,0 +1,82 @@
+package com.habib.storage.vault
+
+import android.content.Context
+import org.json.JSONObject
+
+internal data class VaultImportPendingOperation(
+    val operationToken: String,
+    val startedAtElapsedRealtime: Long,
+    val screenOffGeneration: Int,
+    val targetFolder: String,
+    val source: String,
+    val pickerToken: String? = null
+)
+
+internal class VaultImportPendingStore(context: Context) {
+    private val preferences = context.applicationContext.getSharedPreferences(
+        "vault_import_pending_operation_v1",
+        Context.MODE_PRIVATE
+    )
+
+    fun save(operation: VaultImportPendingOperation) {
+        require(operation.operationToken.isNotBlank())
+        require(operation.startedAtElapsedRealtime > 0L)
+        require(operation.screenOffGeneration >= 0)
+        require(operation.targetFolder.isNotBlank())
+        require(operation.source in SOURCES)
+        val encoded = JSONObject().apply {
+            put("operationToken", operation.operationToken)
+            put("startedAt", operation.startedAtElapsedRealtime)
+            put("screenOffGeneration", operation.screenOffGeneration)
+            put("targetFolder", operation.targetFolder)
+            put("source", operation.source)
+            put("pickerToken", operation.pickerToken ?: JSONObject.NULL)
+        }.toString()
+        check(preferences.edit().putString(KEY_PENDING, encoded).commit()) {
+            "Could not preserve the pending Vault import destination and deadline."
+        }
+    }
+
+    fun read(expectedOperationToken: String?): VaultImportPendingOperation? {
+        if (expectedOperationToken.isNullOrBlank()) return null
+        val encoded = preferences.getString(KEY_PENDING, null) ?: return null
+        return runCatching {
+            val payload = JSONObject(encoded)
+            if (payload.getString("operationToken") != expectedOperationToken) return null
+            VaultImportPendingOperation(
+                operationToken = expectedOperationToken,
+                startedAtElapsedRealtime = payload.getLong("startedAt"),
+                screenOffGeneration = payload.getInt("screenOffGeneration"),
+                targetFolder = payload.getString("targetFolder"),
+                source = payload.getString("source"),
+                pickerToken = payload.optString("pickerToken").takeIf { it.isNotBlank() && it != "null" }
+            ).takeIf {
+                it.startedAtElapsedRealtime > 0L &&
+                    it.screenOffGeneration >= 0 &&
+                    it.targetFolder.isNotBlank() &&
+                    it.source in SOURCES
+            }
+        }.getOrNull()
+    }
+
+    @Synchronized
+    fun updatePickerToken(expectedOperationToken: String, pickerToken: String?): Boolean {
+        val current = read(expectedOperationToken) ?: return false
+        save(current.copy(pickerToken = pickerToken))
+        return true
+    }
+
+    @Synchronized
+    fun clear(expectedOperationToken: String): Boolean {
+        if (read(expectedOperationToken) == null) return false
+        val encoded = preferences.getString(KEY_PENDING, null) ?: return false
+        val currentToken = runCatching { JSONObject(encoded).optString("operationToken") }.getOrNull()
+        if (currentToken != expectedOperationToken) return false
+        return preferences.edit().remove(KEY_PENDING).commit()
+    }
+
+    companion object {
+        private const val KEY_PENDING = "pending_import"
+        private val SOURCES = setOf("gallery", "documents")
+    }
+}
