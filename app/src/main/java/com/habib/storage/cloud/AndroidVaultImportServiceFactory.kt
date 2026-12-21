@@ -37,6 +37,7 @@ import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import java.io.FileInputStream
+import java.security.MessageDigest
 
 data class OpenedPrivateVault(val catalog: VaultCatalog, val kind: VaultKind)
 
@@ -1810,7 +1811,22 @@ internal object GallerySourceProofPolicy {
     fun hasProof(preferences: Map<String, String?>, sourceUri: String): Boolean {
         val parts = preferences[proofKey(sourceUri)]?.split('|', limit = 3).orEmpty()
         return parts.size == 3 && parts.all { it.isNotBlank() } &&
-            parts[2].matches(Regex("^[a-f0-9]{64}$"))
+            isValidFingerprint(parts[2])
+    }
+
+    fun isValidFingerprint(value: String): Boolean =
+        value.matches(Regex("^[a-f0-9]{64}$"))
+
+    fun matchesFingerprint(expected: String, actual: String): Boolean {
+        if (!isValidFingerprint(expected) || !isValidFingerprint(actual)) return false
+        val expectedBytes = expected.toByteArray(Charsets.US_ASCII)
+        val actualBytes = actual.toByteArray(Charsets.US_ASCII)
+        return try {
+            MessageDigest.isEqual(expectedBytes, actualBytes)
+        } finally {
+            expectedBytes.fill(0)
+            actualBytes.fill(0)
+        }
     }
 
     fun afterSourceRemoved(
