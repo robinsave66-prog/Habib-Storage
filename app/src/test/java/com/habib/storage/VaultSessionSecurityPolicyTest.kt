@@ -181,4 +181,21 @@ class VaultSessionSecurityPolicyTest {
     fun screenOffDoesNotRequestRelockWhenVaultIsAlreadyLocked() {
         assertFalse(VaultSessionSecurityPolicy.shouldLockOnScreenOff(isVaultUnlocked = false))
     }
+    @Test
+    fun lockedVaultRequestsItsPasswordAfterScreenOffWithAppLockEnabledOrDisabled() {
+        listOf(false, true).forEach { appLockEnabled ->
+            // App Lock only gates entry to the app; it must not suppress the Vault password prompt.
+            assertTrue(VaultSessionSecurityPolicy.shouldPromptForPasswordAfterScreenOff(
+                hasVault = true,
+                screenOffGeneration = if (appLockEnabled) 1 else 2
+            ))
+        }
+    }
+
+    @Test
+    fun noVaultDoesNotShowUnlockPromptAndFreshSessionHasNoStaleScreenOff() {
+        assertFalse(VaultSessionSecurityPolicy.shouldPromptForPasswordAfterScreenOff(false, 1))
+        assertFalse(VaultSessionSecurityPolicy.shouldPromptForPasswordAfterScreenOff(true, 0))
+    }
+
 }
