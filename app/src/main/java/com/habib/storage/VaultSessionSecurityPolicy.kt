@@ -1,0 +1,18 @@
+package com.habib.storage
+
+/**
+ * Security rules for an unlocked Vault session.
+ *
+ * Picker time is measured with elapsedRealtime so wall-clock changes cannot
+ * extend the grace period. The timeout is applied to both selection and cancel/back.
+ */
+internal object VaultSessionSecurityPolicy {
+    const val PICKER_TIMEOUT_MILLIS = 5L * 60L * 1000L
+
+    fun hasPickerTimedOut(startedAtElapsedRealtime: Long, nowElapsedRealtime: Long): Boolean =
+        startedAtElapsedRealtime > 0L &&
+            (nowElapsedRealtime < startedAtElapsedRealtime ||
+                nowElapsedRealtime - startedAtElapsedRealtime >= PICKER_TIMEOUT_MILLIS)
+
+    fun shouldLockOnScreenOff(isVaultUnlocked: Boolean): Boolean = isVaultUnlocked
+}

@@ -142,12 +142,21 @@ class MainActivity : FragmentActivity() {
     private var externalPickerStartedAtElapsedRealtime = 0L
     private var screenOffReceiverRegistered = false
     private var backgroundLockCheckJob: Job? = null
+    private var vaultScreenOffGeneration by mutableIntStateOf(0)
+
+    /** Observable screen-off signal for Private Vault, independent of App Lock settings. */
+    internal val vaultScreenOffSignal: Int
+        get() = vaultScreenOffGeneration
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF && AppLockRepository(this@MainActivity).isConfigured()) {
-                // A deliberate phone lock always overrides the background grace period and active work.
-                lockApp()
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                // Vault must lock on a deliberate screen-off even when App Lock is disabled.
+                vaultScreenOffGeneration += 1
+                if (AppLockRepository(this@MainActivity).isConfigured()) {
+                    // A deliberate phone lock always overrides the background grace period and active work.
+                    lockApp()
+                }
             }
         }
     }
