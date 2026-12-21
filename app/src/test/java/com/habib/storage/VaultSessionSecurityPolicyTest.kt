@@ -106,6 +106,18 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun GalleryImportRejectsSelectionWhenScreenTurnsOffBeforeImportBegins() {
+        assertTrue(
+            VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                startedAtElapsedRealtime = 20_000L,
+                nowElapsedRealtime = 20_001L,
+                screenOffGenerationAtStart = 7,
+                currentScreenOffGeneration = 8
+            )
+        )
+    }
+
+    @Test
     fun screenOffDuringAnyLongVaultOperationRequiresRelockBeforeResultCanBeShown() {
         listOf("restore", "import", "download", "upload").forEach { _ ->
             assertTrue(VaultSessionSecurityPolicy.shouldLockAfterOperation(12, 13))
