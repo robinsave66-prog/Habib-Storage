@@ -919,7 +919,7 @@ fun VaultScreen() {
             ?: vaultImportStartedAt.takeIf { it > 0L }
             ?: android.os.SystemClock.elapsedRealtime()
         if (VaultSessionSecurityPolicy.hasPickerTimedOut(operationStartedAt, android.os.SystemClock.elapsedRealtime())) {
-            passphrase.fill('\\u0000')
+            passphrase.fill('\u0000')
             pendingUris = emptyList()
             vaultImportStartedAt = 0L
             lockVault()
