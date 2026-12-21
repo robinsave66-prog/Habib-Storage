@@ -333,6 +333,7 @@ internal fun DeviceGalleryScreen(
     var folderPickerStartedAt by remember { mutableStateOf(0L) }
     var folderPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
     var galleryConsentPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var galleryConsentCallbackStale by remember { mutableStateOf(false) }
     var folderPickerScreenOffAtStart by remember {
         mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
     }
@@ -368,9 +369,16 @@ internal fun DeviceGalleryScreen(
             ?: galleryConsentPrefs.getLong(GALLERY_DIALOG_STARTED_AT, 0L)
         val screenOffAtStart = gallerySystemDialogScreenOffAtStart.takeIf { it > 0 }
             ?: galleryConsentPrefs.getInt(GALLERY_DIALOG_SCREEN_OFF, 0)
+        val activity = context as? MainActivity
+        if (activity != null &&
+            !activity.isExternalPickerTokenCurrent("device-gallery-consent", galleryConsentPickerToken)
+        ) {
+            galleryConsentCallbackStale = true
+            return true
+        }
         gallerySystemDialogStartedAt = 0L
         galleryConsentPrefs.edit().remove(GALLERY_DIALOG_STARTED_AT).remove(GALLERY_DIALOG_SCREEN_OFF).commit()
-        val activityExpired = (context as? MainActivity)?.finishExternalPicker("device-gallery-consent", galleryConsentPickerToken) == true
+        val activityExpired = activity?.finishExternalPicker("device-gallery-consent", galleryConsentPickerToken) == true
         galleryConsentPickerToken = null
         return activityExpired || VaultSessionSecurityPolicy.shouldRejectPickerResult(
             startedAt,
@@ -389,6 +397,10 @@ internal fun DeviceGalleryScreen(
         val screenOff = (context as? MainActivity)?.vaultScreenOffSignal !=
             gallerySystemDialogScreenOffAtStart
         val expired = finishGallerySystemDialog()
+        if (galleryConsentCallbackStale) {
+            galleryConsentCallbackStale = false
+            return@rememberLauncherForActivityResult
+        }
         // Android's actual permission state wins over a late ActivityResult.
         val hasAnyMediaAccess = hasGalleryAccess(context)
         val hasFullMediaAccess = hasFullGalleryAccess(context)
@@ -402,6 +414,10 @@ internal fun DeviceGalleryScreen(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         val expired = finishGallerySystemDialog()
+        if (galleryConsentCallbackStale) {
+            galleryConsentCallbackStale = false
+            return@rememberLauncherForActivityResult
+        }
         val restoredPending = GalleryPendingConsentStore(context).read()
         val targets = restoredPending?.uris?.map { uri ->
             DeviceMediaItem(-1L, uri, uri.lastPathSegment.orEmpty(), "", 0L, 0L, false)
@@ -630,6 +646,10 @@ internal fun DeviceGalleryScreen(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         val expired = finishGallerySystemDialog()
+        if (galleryConsentCallbackStale) {
+            galleryConsentCallbackStale = false
+            return@rememberLauncherForActivityResult
+        }
         val pending = pendingRenameAuthorization
         pendingRenameAuthorization = null
         if (expired) {
@@ -673,8 +693,13 @@ internal fun DeviceGalleryScreen(
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
         val activity = context as? MainActivity
+        if (activity != null &&
+            !activity.isExternalPickerTokenCurrent("device-gallery-folder", folderPickerToken)
+        ) {
+            galleryActionMessage = "A stale destination-folder result was ignored. Open the folder picker again."
+            return@rememberLauncherForActivityResult
+        }
         val pickerExpired = activity?.finishExternalPicker("device-gallery-folder", folderPickerToken) == true ||
-            (activity != null && folderPickerToken == null) ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(
                 folderPickerStartedAt,
                 android.os.SystemClock.elapsedRealtime()
