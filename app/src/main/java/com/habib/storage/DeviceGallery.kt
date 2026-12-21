@@ -367,7 +367,7 @@ internal fun DeviceGalleryScreen(
             ?: galleryConsentPrefs.getInt(GALLERY_DIALOG_SCREEN_OFF, 0)
         gallerySystemDialogStartedAt = 0L
         galleryConsentPrefs.edit().remove(GALLERY_DIALOG_STARTED_AT).remove(GALLERY_DIALOG_SCREEN_OFF).commit()
-        val activityExpired = (context as? MainActivity)?.finishExternalPicker("device-gallery-consent", activity?.currentExternalPickerToken("device-gallery-consent")) == true
+        val activityExpired = (context as? MainActivity)?.finishExternalPicker("device-gallery-consent", (context as? MainActivity)?.currentExternalPickerToken("device-gallery-consent")) == true
         return activityExpired || VaultSessionSecurityPolicy.shouldRejectPickerResult(
             startedAt,
             android.os.SystemClock.elapsedRealtime(),
@@ -669,7 +669,7 @@ internal fun DeviceGalleryScreen(
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker("device-gallery-folder", activity?.currentExternalPickerToken("device-gallery-folder")) == true ||
+        val pickerExpired = activity?.finishExternalPicker("device-gallery-folder", (context as? MainActivity)?.currentExternalPickerToken("device-gallery-folder")) == true ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(
                 folderPickerStartedAt,
                 android.os.SystemClock.elapsedRealtime()
