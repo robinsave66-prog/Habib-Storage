@@ -96,6 +96,10 @@ import kotlinx.coroutines.withContext
 // Avoid several large encrypted images being decrypted at once while the user scrolls.
 private val vaultThumbnailSemaphore = Semaphore(permits = 2)
 
+private class VaultImportDeadlineExceededException : IllegalStateException(
+    "The Vault import exceeded its five-minute time limit, including time spent in Gallery."
+)
+
 @Composable
 fun VaultScreen() {
     val context = LocalContext.current
@@ -158,6 +162,7 @@ fun VaultScreen() {
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showVaultGalleryPicker by remember { mutableStateOf(false) }
     var vaultPickerStartedAt by remember { mutableStateOf(0L) }
+    var vaultImportStartedAt by remember { mutableStateOf(0L) }
     var vaultPickerScreenOffAtStart by remember { mutableIntStateOf(vaultScreenOffSignal) }
     var pendingSourceDeleteUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pendingSourceDeleteImportedCount by remember { mutableIntStateOf(0) }
@@ -772,6 +777,7 @@ fun VaultScreen() {
                 activeTask.close()
                 lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 passphrase.fill('\u0000')
+                if (vaultImportStartedAt == operationStartedAt) vaultImportStartedAt = 0L
                 busy = false
             }
         }
@@ -903,8 +909,15 @@ fun VaultScreen() {
         }
     }
 
-    fun openVaultAndImport(passphrase: CharArray, imports: List<Uri>, targetFolder: String = "Files") {
-        val operationStartedAt = android.os.SystemClock.elapsedRealtime()
+    fun openVaultAndImport(
+        passphrase: CharArray,
+        imports: List<Uri>,
+        targetFolder: String = "Files",
+        importStartedAtElapsedRealtime: Long = 0L
+    ) {
+        val operationStartedAt = importStartedAtElapsedRealtime.takeIf { it > 0L }
+            ?: vaultImportStartedAt.takeIf { it > 0L }
+            ?: android.os.SystemClock.elapsedRealtime()
         val isFirstVaultCreation = !factory.hasVault()
         busy = true
         error = null
@@ -923,6 +936,11 @@ fun VaultScreen() {
                     if (imports.isNotEmpty()) {
                         val service = factory.create(opened.kind)
                         imports.forEach { uri ->
+                            if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                                    operationStartedAt,
+                                    android.os.SystemClock.elapsedRealtime()
+                                )
+                            ) throw VaultImportDeadlineExceededException()
                             try {
                                 val resolver = context.contentResolver
                                 val metadata = resolver.query(
@@ -948,6 +966,11 @@ fun VaultScreen() {
                                     )
                                 }
                                 importedCount++
+                                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                                        operationStartedAt,
+                                        android.os.SystemClock.elapsedRealtime()
+                                    )
+                                ) throw VaultImportDeadlineExceededException()
                                 if (mime?.startsWith("image/") == true || mime?.startsWith("video/") == true) {
                                     val mediaUri = mediaStoreUriForVaultImport(context, uri, mime)
                                     if (mediaUri != null && factory.recordGallerySourceProof(
@@ -965,10 +988,16 @@ fun VaultScreen() {
                                     }
                                 }
                             } catch (failure: Exception) {
+                                if (failure is VaultImportDeadlineExceededException) throw failure
                                 failures += failure.message ?: "Import failed"
                             }
                         }
                     }
+                    if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                            operationStartedAt,
+                            android.os.SystemClock.elapsedRealtime()
+                        )
+                    ) throw VaultImportDeadlineExceededException()
                     if (imports.isNotEmpty() && importedCount > 0) {
                         opened = factory.openByPassword(passphrase.copyOf())
                     }
@@ -1256,13 +1285,16 @@ fun VaultScreen() {
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val importStartedAt = vaultImportStartedAt
         val expired = finishVaultExternalPicker()
         showVaultGalleryPicker = false
         if (expired) showPasswordDialog = true
         if (uris.isNotEmpty()) {
             pendingUris = uris
             val activePassphrase = if (expired) null else sessionPassphrase
-            if (activePassphrase != null) openVaultAndImport(activePassphrase.copyOf(), uris, importTargetFolder)
+            if (activePassphrase != null) openVaultAndImport(
+                activePassphrase.copyOf(), uris, importTargetFolder, importStartedAt
+            )
             else showPasswordDialog = true
         } else {
             pendingUris = emptyList()
@@ -1272,7 +1304,9 @@ fun VaultScreen() {
 
     fun launchVaultGallery(folder: String) {
         importTargetFolder = folder
-        vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
+        val now = android.os.SystemClock.elapsedRealtime()
+        vaultPickerStartedAt = now
+        vaultImportStartedAt = now
         showVaultGalleryPicker = true
     }
 
@@ -1281,6 +1315,7 @@ fun VaultScreen() {
         if (vaultPickerStartedAt <= 0L) {
             vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
         }
+        if (vaultImportStartedAt <= 0L) vaultImportStartedAt = vaultPickerStartedAt
         showVaultGalleryPicker = false
         (context as? MainActivity)?.beginExternalPicker()
         val root = folder.substringBefore('/')
@@ -1608,7 +1643,7 @@ fun VaultScreen() {
                         password = ""
                         passwordConfirmation = ""
                         showPasswordDialog = false
-                        openVaultAndImport(entered, pendingUris, importTargetFolder)
+                        openVaultAndImport(entered, pendingUris, importTargetFolder, vaultImportStartedAt)
                     }
                 ) { Text(if (factory.hasVault()) "Unlock & Import" else "Create & Import") }
             },
@@ -2983,8 +3018,9 @@ fun VaultScreen() {
                     vaultImportTargetFolder = importTargetFolder,
                     onBrowseStorage = { launchVaultPicker(importTargetFolder) },
                     onVaultImportSelected = { uris, targetFolder ->
+                        val importStartedAt = vaultImportStartedAt.takeIf { it > 0L } ?: vaultPickerStartedAt
                         val expired = VaultSessionSecurityPolicy.hasPickerTimedOut(
-                            vaultPickerStartedAt,
+                            importStartedAt,
                             android.os.SystemClock.elapsedRealtime()
                         )
                         vaultPickerStartedAt = 0L
@@ -2992,7 +3028,9 @@ fun VaultScreen() {
                         showVaultGalleryPicker = false
                         if (expired) lockVault()
                         val activePassphrase = if (expired) null else sessionPassphrase
-                        if (activePassphrase != null) openVaultAndImport(activePassphrase.copyOf(), uris, targetFolder)
+                        if (activePassphrase != null) openVaultAndImport(
+                            activePassphrase.copyOf(), uris, targetFolder, importStartedAt
+                        )
                         else showPasswordDialog = true
                     },
                     onCancelVaultImport = {
