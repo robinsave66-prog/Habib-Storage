@@ -547,7 +547,7 @@ fun VaultScreen() {
         startVaultExternalPicker()
         val failure = runCatching(launch).exceptionOrNull()
         if (failure != null) {
-            (context as? MainActivity)?.finishExternalPicker("private-vault", activity?.currentExternalPickerToken("private-vault"))
+            (context as? MainActivity)?.finishExternalPicker("private-vault", (context as? MainActivity)?.currentExternalPickerToken("private-vault"))
             vaultPickerStartedAt = 0L
             vaultImportStartedAt = 0L
             pendingUris = emptyList()
@@ -560,7 +560,7 @@ fun VaultScreen() {
             vaultPickerScreenOffAtStart,
             currentVaultScreenOffSignal()
         )
-        val appExpired = (context as? MainActivity)?.finishExternalPicker("private-vault", activity?.currentExternalPickerToken("private-vault")) == true
+        val appExpired = (context as? MainActivity)?.finishExternalPicker("private-vault", (context as? MainActivity)?.currentExternalPickerToken("private-vault")) == true
         val vaultExpired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
             vaultPickerStartedAt,
             android.os.SystemClock.elapsedRealtime(),
@@ -1659,7 +1659,7 @@ fun VaultScreen() {
             arrayOf(mime)
         }
         runCatching { picker.launch(mimeTypes) }.onFailure { failure ->
-            activity?.finishExternalPicker("private-vault", activity?.currentExternalPickerToken("private-vault"))
+            activity?.finishExternalPicker("private-vault", (context as? MainActivity)?.currentExternalPickerToken("private-vault"))
             vaultPickerStartedAt = 0L
             vaultImportStartedAt = 0L
             pendingUris = emptyList()
