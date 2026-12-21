@@ -171,7 +171,13 @@ internal fun TelegramCloudUploadScreen(
     }
     LaunchedEffect(Unit) {
         while (true) {
-            val recovered = withContext(Dispatchers.IO) { uploadQueue.recoverExpiredLeases() }
+            val recovered = withContext(Dispatchers.IO) {
+                uploadQueue.failVerifiedJobsMissingCatalogMetadata()
+                uploadQueue.getAll()
+                    .filter { it.state == TelegramCloudUploadJobState.CATALOG_PENDING }
+                    .forEach { uploadQueue.verifyPendingCatalogMetadata(it.jobId) }
+                uploadQueue.recoverExpiredLeases()
+            }
             recovered.forEach { job ->
                 // A failed restart must become a visible FAILED queue row, not silently
                 // remain queued with no WorkManager task to advance it.
