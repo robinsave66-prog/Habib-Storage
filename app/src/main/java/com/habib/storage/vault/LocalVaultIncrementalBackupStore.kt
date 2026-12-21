@@ -436,9 +436,10 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             val previousCatalog = folder.findFile(latest.catalogName)
                 ?: throw IOException("The previous Vault catalogue is missing; backup ownership cannot be verified.")
             val plaintext = WipingByteArrayOutputStream()
+            val password = passphrase.copyOf()
             try {
                 context.contentResolver.openInputStream(previousCatalog.uri)?.use { input ->
-                    VaultFileCrypto().decrypt(input, plaintext, passphrase.copyOf())
+                    VaultFileCrypto().decrypt(input, plaintext, password)
                 } ?: throw IOException("Could not read the previous Vault catalogue to verify backup ownership.")
                 val bytes = plaintext.copyBytes()
                 try {
@@ -472,6 +473,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                     failure
                 )
             } finally {
+                password.fill(0.toChar())
                 plaintext.wipe()
             }
         }
