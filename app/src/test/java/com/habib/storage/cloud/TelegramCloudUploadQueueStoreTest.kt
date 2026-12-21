@@ -176,6 +176,51 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
     @Test
+    fun existingLegacyRecordWithoutMetadataDigestCannotGainANewBaselineOnSave() {
+        val file = stagedFile()
+        val jobId = "legacy-metadata-baseline-missing"
+        val metadata = File(file.parentFile, "catalog-meta-" +
+            java.util.UUID.nameUUIDFromBytes(jobId.toByteArray()).toString() + ".hsc")
+            .apply { writeBytes(byteArrayOf(9, 8, 7, 6)) }
+        val store = TelegramCloudUploadQueueStore(context)
+        val original = job(file).copy(jobId = jobId, catalogMetadataPath = metadata.absolutePath)
+        store.save(original)
+        assertTrue(store.get(jobId)?.catalogMetadataSha256?.isNotBlank() == true)
+
+        val preferences = context.getSharedPreferences("telegram_cloud_upload_queue_v1", Context.MODE_PRIVATE)
+        val saved = org.json.JSONArray(preferences.getString(TelegramCloudUploadQueueStore.KEY_JOBS, null))
+        saved.getJSONObject(0).remove("catalogMetadataSha256")
+        assertTrue(preferences.edit()
+            .putString(TelegramCloudUploadQueueStore.KEY_JOBS, saved.toString())
+            .commit())
+
+        val legacy = store.get(jobId)!!
+        assertNull(legacy.catalogMetadataSha256)
+        store.save(
+            legacy.copy(
+                state = TelegramCloudUploadJobState.CATALOG_PENDING,
+                messageId = 789L,
+                remoteFileId = "legacy-remote-file",
+                remoteSizeBytes = file.length(),
+                uploadedAtEpochMillis = 1_700_000_000_000L,
+                uploadedBytes = file.length(),
+                updatedAtEpochMillis = legacy.updatedAtEpochMillis + 1L
+            )
+        )
+
+        val stillUntrusted = store.get(jobId)!!
+        assertNull(stillUntrusted.catalogMetadataSha256)
+        assertFalse(store.verifyPendingCatalogMetadata(jobId))
+        val failed = store.get(jobId)!!
+        assertEquals(TelegramCloudUploadJobState.FAILED, failed.state)
+        assertTrue(failed.lastError!!.contains("trusted SHA-256 baseline"))
+        assertTrue(failed.lastError!!.contains("left untouched"))
+        assertEquals("legacy-remote-file", failed.remoteFileId)
+        assertTrue(file.isFile)
+        assertTrue(metadata.isFile)
+    }
+
+    @Test
     fun corruptCatalogPendingMetadataMarksJobFailedInsteadOfRemainingPending() {
         val file = stagedFile()
         val metadata = File(file.parentFile, "catalog-meta-" +

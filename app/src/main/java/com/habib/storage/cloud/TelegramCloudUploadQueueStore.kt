@@ -118,14 +118,17 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val stagingDigest = jobInput.stagingSha256 ?: previousRecord?.stagingSha256 ?:
             if (previousRecord == null) sha256(File(jobInput.stagingPath))
             else runCatching { sha256(File(jobInput.stagingPath)) }.getOrNull()
-        val metadataDigest = jobInput.catalogMetadataSha256 ?: previousRecord?.catalogMetadataSha256 ?:
+        val metadataDigest = if (previousRecord == null) {
             jobInput.catalogMetadataPath?.let { path -> sha256(File(path)) }
+        } else {
+            previousRecord.catalogMetadataSha256
+        }
         val job = jobInput.copy(stagingSha256 = stagingDigest, catalogMetadataSha256 = metadataDigest)
         validateStagingPath(job.stagingPath)
         validateCatalogMetadataPath(job.catalogMetadataPath, job.jobId)
-        if (job.catalogMetadataPath != null) {
+        if (previousRecord == null && job.catalogMetadataPath != null) {
             require(!job.catalogMetadataSha256.isNullOrBlank()) {
-                "Encrypted catalogue metadata integrity digest could not be recorded."
+                "Encrypted catalogue metadata integrity digest could not be recorded for the new upload."
             }
         }
         require(jobs.none {
@@ -171,7 +174,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     remoteSizeBytes = job.remoteSizeBytes ?: previous.remoteSizeBytes,
                     uploadedAtEpochMillis = job.uploadedAtEpochMillis ?: previous.uploadedAtEpochMillis,
                     requiresRekeyBeforeUpload = previous.requiresRekeyBeforeUpload || job.requiresRekeyBeforeUpload,
-                    catalogMetadataSha256 = job.catalogMetadataSha256 ?: previous.catalogMetadataSha256
+                    catalogMetadataSha256 = previous.catalogMetadataSha256
                 )
             }
             jobs[index] = merged
@@ -481,16 +484,13 @@ class TelegramCloudUploadQueueStore(context: Context) {
             check(metadataFile.isFile && metadataFile.length() > 0L) {
                 "Encrypted catalogue metadata is missing or empty."
             }
-            val actualDigest = sha256(metadataFile)
-            check(!current.catalogMetadataSha256.isNullOrBlank() && actualDigest == current.catalogMetadataSha256) {
-                "Encrypted catalogue metadata failed its SHA-256 integrity check."
+            val trustedBaseline = current.catalogMetadataSha256
+            check(!trustedBaseline.isNullOrBlank()) {
+                "Encrypted catalogue metadata has no trusted SHA-256 baseline. It cannot be published or retried; Telegram channel files were left untouched."
             }
-            if (current.catalogMetadataSha256 == null) {
-                jobs[index] = current.copy(
-                    catalogMetadataSha256 = actualDigest,
-                    updatedAtEpochMillis = System.currentTimeMillis()
-                )
-                persist(jobs)
+            val actualDigest = sha256(metadataFile)
+            check(actualDigest == trustedBaseline) {
+                "Encrypted catalogue metadata failed its SHA-256 integrity check. Telegram channel files were left untouched."
             }
             true
         } catch (failure: Exception) {
