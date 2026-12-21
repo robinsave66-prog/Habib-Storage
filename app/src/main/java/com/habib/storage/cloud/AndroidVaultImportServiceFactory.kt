@@ -1107,6 +1107,9 @@ class AndroidVaultImportServiceFactory(
         var restoreCommitted = false
         var resumePreviousBackup = false
         try {
+            // Both the phone-local generation worker and Telegram cloud uploader can
+            // read or mutate the Original Vault catalogue. Stop and await both before restore.
+            runBlocking(Dispatchers.IO) { VaultCloudBackupScheduler.cancelAndAwait(appContext) }
             val workManager = WorkManager.getInstance(appContext)
             workManager.cancelUniqueWork(LocalVaultIncrementalBackupWorker.UNIQUE_WORK_NAME).result.get()
             val stillRunning = workManager.getWorkInfosForUniqueWork(
