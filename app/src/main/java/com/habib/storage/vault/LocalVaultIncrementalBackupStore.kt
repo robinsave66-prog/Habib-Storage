@@ -134,7 +134,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
             val existingDataFiles = backupFolder.listFiles().count { it.isFile } +
                 (backupFolder.findFile("objects")?.takeIf { it.isDirectory }?.listFiles()?.count { it.isFile } ?: 0)
             val latest = validateExistingBackupSet(backupFolder, manifestDocuments, existingDataFiles)
-            val needsOwnerMarker = verifyBackupSetOwner(backupFolder, latest, catalog, pass, code)
+            val needsOwnerMarker = verifyBackupSetOwner(backupFolder, latest, catalog, pass)
             val objectFolder = backupFolder.findFile("objects")?.takeIf { it.isDirectory }
                 ?: backupFolder.createDirectory("objects")
                 ?: throw IOException("Could not create the encrypted object folder.")
@@ -150,7 +150,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                             sameObjectSet = sameObjectSet,
                             catalogDigestMatches = catalogDigestMatches
                         )) {
-                        if (needsOwnerMarker) publishOwnerMarker(backupFolder, catalog.vaultId, code)
+                        if (needsOwnerMarker) publishOwnerMarker(backupFolder, catalog.vaultId)
                         runCatching { cleanupCommittedGenerations(backupFolder, objectFolder) }
                         return Result(ids.size, 0, 0L, latest.generation)
                     }
@@ -413,17 +413,21 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
      * For pre-identity catalogues, adoption is allowed only when random file/object IDs
      * overlap; otherwise ownership is ambiguous and backup fails closed.
      */
+    /**
+     * A sidecar binds this backup folder to the stable ID encrypted inside its catalogue.
+     * The generation manifest and legacy archive formats remain byte-for-byte unchanged.
+     * For pre-identity catalogues, adoption is allowed only when random file/object IDs
+     * overlap; otherwise ownership is ambiguous and backup fails closed.
+     */
     private fun verifyBackupSetOwner(
         folder: DocumentFile,
         latest: BackupManifest?,
         current: VaultCatalog,
-        passphrase: CharArray,
-        recoveryCode: CharArray
+        passphrase: CharArray
     ): Boolean {
         val marker = folder.findFile(OWNER_MARKER_NAME)
         if (marker != null) {
-            val storedId = readOwnerMarker(marker, recoveryCode)
-            require(storedId == current.vaultId) {
+            require(readOwnerMarker(marker) == current.vaultId) {
                 "This Local Vault backup folder belongs to a different Vault. Backup was stopped; the previous recovery set was not changed. Restore that Vault from this folder or choose a new empty folder."
             }
             return false
@@ -475,104 +479,117 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
     }
 
     /** Called only after a successful restore from this exact selected backup folder. */
-    fun claimBackupSetOwner(treeUri: Uri, vaultId: String, recoveryCode: CharArray) {
-        try {
-            require(vaultId.isNotBlank())
-            val tree = DocumentFile.fromTreeUri(context, treeUri)
-                ?: throw IOException("The selected phone folder is unavailable.")
-            val folder = resolveBackupFolder(tree, create = false)
-            publishOwnerMarker(folder, vaultId, recoveryCode, allowReplaceAfterVerifiedRestore = true)
-        } finally {
-            recoveryCode.fill(0.toChar())
-        }
+    fun claimBackupSetOwner(treeUri: Uri, vaultId: String) {
+        require(vaultId.isNotBlank())
+        val tree = DocumentFile.fromTreeUri(context, treeUri)
+            ?: throw IOException("The selected phone folder is unavailable.")
+        val folder = resolveBackupFolder(tree, create = false)
+        publishOwnerMarker(folder, vaultId)
     }
 
-    private fun publishOwnerMarker(
-        folder: DocumentFile,
-        vaultId: String,
-        recoveryCode: CharArray,
-        allowReplaceAfterVerifiedRestore: Boolean = false
-    ) {
+    private fun publishOwnerMarker(folder: DocumentFile, vaultId: String) {
         val existing = folder.findFile(OWNER_MARKER_NAME)
-        if (existing != null && !allowReplaceAfterVerifiedRestore) {
-            require(readOwnerMarker(existing, recoveryCode) == vaultId) {
+        if (existing != null) {
+            require(readOwnerMarker(existing) == vaultId) {
                 "This Local Vault backup folder belongs to a different Vault. Existing recovery files were left untouched."
             }
             return
         }
-        val payload = ByteArrayOutputStream().also { bytes ->
+        val core = ByteArrayOutputStream().also { bytes ->
             DataOutputStream(bytes).use { output ->
                 output.write(OWNER_MARKER_MAGIC)
                 output.writeInt(1)
                 output.writeUTF(vaultId)
             }
         }.toByteArray()
+        val digest = MessageDigest.getInstance("SHA-256").digest(core)
+        val payload = ByteArrayOutputStream().also { bytes ->
+            bytes.write(core)
+            DataOutputStream(bytes).use { output ->
+                output.writeInt(digest.size)
+                output.write(digest)
+            }
+        }.toByteArray()
         val pendingName = OWNER_MARKER_NAME + ".pending-" + UUID.randomUUID().toString()
         val pending = folder.createFile("application/octet-stream", pendingName)
             ?: throw IOException("Could not create the Vault ownership marker.")
-        val credential = recoveryCode.copyOf()
         try {
             context.contentResolver.openOutputStream(pending.uri, "w")?.use { output ->
-                VaultFileCrypto().encrypt(ByteArrayInputStream(payload), output, credential)
+                output.write(payload)
                 output.flush()
             } ?: throw IOException("Could not write the Vault ownership marker.")
-            require(readOwnerMarker(pending, recoveryCode) == vaultId) {
+            require(pending.length() == payload.size.toLong() && readOwnerMarker(pending) == vaultId) {
                 "Vault ownership marker verification failed."
             }
-            if (existing != null) {
-                val previousName = OWNER_MARKER_NAME + ".previous-" + UUID.randomUUID().toString()
-                require(existing.renameTo(previousName)) {
-                    "Could not safely rotate the Vault ownership marker."
-                }
-                if (!pending.renameTo(OWNER_MARKER_NAME)) {
-                    existing.renameTo(OWNER_MARKER_NAME)
-                    throw IOException("Could not safely publish the restored Vault ownership marker.")
-                }
-                folder.findFile(previousName)?.delete()
-            } else {
-                require(pending.renameTo(OWNER_MARKER_NAME)) {
-                    "Could not safely publish the Vault ownership marker."
-                }
+            require(pending.renameTo(OWNER_MARKER_NAME)) {
+                "Could not safely publish the Vault ownership marker."
             }
         } catch (failure: Exception) {
             pending.delete()
             throw failure
         } finally {
+            core.fill(0)
+            digest.fill(0)
             payload.fill(0)
-            credential.fill(0.toChar())
         }
     }
 
-    private fun readOwnerMarker(marker: DocumentFile, recoveryCode: CharArray): String {
-        val plaintext = WipingByteArrayOutputStream()
-        val credential = recoveryCode.copyOf()
-        try {
-            context.contentResolver.openInputStream(marker.uri)?.use { input ->
-                VaultFileCrypto().decrypt(input, plaintext, credential)
-            } ?: throw IOException("Could not read the Vault ownership marker.")
-            val bytes = plaintext.copyBytes()
+    private fun readOwnerMarker(marker: DocumentFile): String {
+        val bytes = context.contentResolver.openInputStream(marker.uri)?.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(128)
             try {
-                DataInputStream(ByteArrayInputStream(bytes)).use { input ->
-                    val magic = ByteArray(OWNER_MARKER_MAGIC.size)
-                    input.readFully(magic)
-                    require(magic.contentEquals(OWNER_MARKER_MAGIC) && input.readInt() == 1) {
-                        "The Vault ownership marker is invalid."
-                    }
-                    val id = input.readUTF()
-                    require(runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false) && input.read() == -1) {
-                        "The Vault ownership marker is invalid."
-                    }
-                    return id
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    require(output.size() + count <= 256) { "The Vault ownership marker is too large." }
+                    output.write(buffer, 0, count)
                 }
-            } finally { bytes.fill(0) }
+                output.toByteArray()
+            } finally { buffer.fill(0) }
+        } ?: throw IOException("Could not read the Vault ownership marker.")
+        try {
+            DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+                val magic = ByteArray(OWNER_MARKER_MAGIC.size)
+                input.readFully(magic)
+                require(magic.contentEquals(OWNER_MARKER_MAGIC) && input.readInt() == 1) {
+                    "The Vault ownership marker is invalid."
+                }
+                val id = input.readUTF()
+                require(runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)) {
+                    "The Vault ownership marker is invalid."
+                }
+                val digestSize = input.readInt()
+                require(digestSize == 32) { "The Vault ownership marker is invalid." }
+                val storedDigest = ByteArray(digestSize).also(input::readFully)
+                try {
+                    require(input.read() == -1) { "The Vault ownership marker contains unexpected data." }
+                    val core = ByteArrayOutputStream().also { coreBytes ->
+                        DataOutputStream(coreBytes).use { output ->
+                            output.write(OWNER_MARKER_MAGIC)
+                            output.writeInt(1)
+                            output.writeUTF(id)
+                        }
+                    }.toByteArray()
+                    val actualDigest = MessageDigest.getInstance("SHA-256").digest(core)
+                    try {
+                        require(storedDigest.contentEquals(actualDigest)) {
+                            "The Vault ownership marker failed integrity verification."
+                        }
+                    } finally {
+                        core.fill(0)
+                        actualDigest.fill(0)
+                    }
+                } finally { storedDigest.fill(0) }
+                return id
+            }
         } catch (failure: Exception) {
             throw IOException(
                 "Could not verify this backup folder's Vault identity. Backup was stopped to protect the previous recovery set.",
                 failure
             )
         } finally {
-            credential.fill(0.toChar())
-            plaintext.wipe()
+            bytes.fill(0)
         }
     }
 
