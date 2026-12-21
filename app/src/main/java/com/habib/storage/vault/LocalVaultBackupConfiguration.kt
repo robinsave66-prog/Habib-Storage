@@ -161,7 +161,6 @@ internal class LocalVaultBackupConfiguration(context: Context) {
                 ).load(vaultPassphrase.copyOf()).vaultId
                 LocalVaultIncrementalBackupStore(app).claimBackupSetOwner(treeUri, vaultId)
             } catch (failure: Exception) {
-                recoveryCode.fill(0.toChar())
                 vaultPassphrase.fill(0.toChar())
                 throw failure
             }
