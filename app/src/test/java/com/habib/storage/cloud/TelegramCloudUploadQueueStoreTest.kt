@@ -884,3 +884,91 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
 }
+
+    @Test
+    fun claimedWorkerRejectsChangedCatalogueMetadataBeforeRemoteUploadAndKeepsStaging() {
+        val file = stagedFile()
+        val metadata = File(file.parentFile, "catalog-meta-" +
+            java.util.UUID.nameUUIDFromBytes("worker-metadata-baseline".toByteArray()).toString() + ".hsc")
+            .apply { writeBytes(byteArrayOf(4, 3, 2, 1)) }
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file).copy(
+            jobId = "worker-metadata-baseline",
+            catalogMetadataPath = metadata.absolutePath
+        )
+        store.save(queued)
+        val claimed = store.claim(queued.jobId, "worker-owner")!!
+        assertEquals("worker-owner", claimed.leaseOwner)
+
+        metadata.writeBytes(byteArrayOf(1, 2, 3, 4))
+        val failure = store.verifyClaimedUploadInputs(queued.jobId, "worker-owner")
+
+        assertTrue(failure!!.contains("SHA-256"))
+        assertTrue(failure.contains("left untouched"))
+        val failed = store.get(queued.jobId)!!
+        assertEquals(TelegramCloudUploadJobState.FAILED, failed.state)
+        assertNull(failed.leaseOwner)
+        assertTrue(file.isFile)
+        assertTrue(metadata.isFile)
+        assertNull(failed.remoteFileId)
+    }
+
+    @Test
+    fun claimedWorkerRejectsMissingMetadataBaselineAndRetainsEncryptedStaging() {
+        val file = stagedFile()
+        val metadata = File(file.parentFile, "catalog-meta-" +
+            java.util.UUID.nameUUIDFromBytes("worker-missing-baseline".toByteArray()).toString() + ".hsc")
+            .apply { writeBytes(byteArrayOf(5, 6, 7, 8)) }
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file).copy(
+            jobId = "worker-missing-baseline",
+            catalogMetadataPath = metadata.absolutePath
+        )
+        store.save(queued)
+        val preferences = context.getSharedPreferences("telegram_cloud_upload_queue_v1", Context.MODE_PRIVATE)
+        val records = org.json.JSONArray(preferences.getString(TelegramCloudUploadQueueStore.KEY_JOBS, null))
+        val index = (0 until records.length()).first { records.getJSONObject(it).optString("jobId") == queued.jobId }
+        records.getJSONObject(index).remove("catalogMetadataSha256")
+        assertTrue(preferences.edit().putString(TelegramCloudUploadQueueStore.KEY_JOBS, records.toString()).commit())
+        val claimed = store.claim(queued.jobId, "worker-owner")!!
+        assertEquals("worker-owner", claimed.leaseOwner)
+
+        val failure = store.verifyClaimedUploadInputs(queued.jobId, "worker-owner")
+
+        assertTrue(failure!!.contains("trusted SHA-256 baseline"))
+        assertEquals(TelegramCloudUploadJobState.FAILED, store.get(queued.jobId)?.state)
+        assertTrue(file.isFile)
+        assertTrue(metadata.isFile)
+    }
+
+    @Test
+    fun expiredCatalogPendingLeaseIsReleasedForRetryAndDelete() {
+        val file = stagedFile()
+        val metadata = File(file.parentFile, "catalog-meta-" +
+            java.util.UUID.nameUUIDFromBytes("stuck-catalog-lease".toByteArray()).toString() + ".hsc")
+            .apply { writeBytes(byteArrayOf(8, 7, 6, 5)) }
+        val store = TelegramCloudUploadQueueStore(context)
+        val pending = job(file).copy(
+            jobId = "stuck-catalog-lease",
+            state = TelegramCloudUploadJobState.CATALOG_PENDING,
+            messageId = 789L,
+            remoteFileId = "pending-remote-file",
+            remoteSizeBytes = file.length(),
+            uploadedAtEpochMillis = 1_700_000_000_000L,
+            uploadedBytes = file.length(),
+            catalogMetadataPath = metadata.absolutePath,
+            leaseOwner = "stuck-catalog-worker",
+            leaseExpiresAtEpochMillis = 10_000L
+        )
+        store.save(pending)
+
+        val recovered = store.recoverExpiredLeases(nowEpochMillis = 10_001L)
+
+        assertEquals(1, recovered.size)
+        assertEquals(TelegramCloudUploadJobState.CATALOG_PENDING, recovered.single().state)
+        assertNull(recovered.single().leaseOwner)
+        assertTrue(recovered.single().lastError!!.contains("Retry Sync and Delete"))
+        assertTrue(store.removeAndDelete(pending.jobId))
+        assertFalse(file.exists())
+        assertFalse(metadata.exists())
+    }

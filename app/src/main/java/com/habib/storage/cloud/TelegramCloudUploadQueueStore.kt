@@ -110,6 +110,58 @@ class TelegramCloudUploadQueueStore(context: Context) {
         readAll().firstOrNull { it.jobId == jobId }
     }
 
+    /**
+     * Verify encrypted staging and catalogue metadata after claim and before TDLib sends
+     * the file. Any integrity failure becomes a visible terminal failure, with the
+     * encrypted staging copy retained and no Telegram message created.
+     */
+    fun verifyClaimedUploadInputs(jobId: String, owner: String): String? = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized "The saved upload disappeared before integrity verification."
+        val current = jobs[index]
+        check(current.leaseOwner == owner) { "The upload recovery lease was lost before integrity verification." }
+        val failure = runCatching {
+            val metadataPath = current.catalogMetadataPath
+                ?: error("Encrypted catalogue metadata path is missing.")
+            validateCatalogMetadataPath(metadataPath, current.jobId)
+            val metadataFile = File(metadataPath).canonicalFile
+            check(metadataFile.isFile && metadataFile.length() > 0L) {
+                "Encrypted catalogue metadata file is missing or empty."
+            }
+            val trustedMetadataDigest = current.catalogMetadataSha256
+            check(!trustedMetadataDigest.isNullOrBlank()) {
+                "Encrypted catalogue metadata has no trusted SHA-256 baseline."
+            }
+            check(sha256(metadataFile) == trustedMetadataDigest) {
+                "Encrypted catalogue metadata failed its SHA-256 integrity check."
+            }
+
+            validateStagingPath(current.stagingPath)
+            val stagedFile = File(current.stagingPath).canonicalFile
+            check(stagedFile.isFile && stagedFile.length() == current.expectedSizeBytes) {
+                "The encrypted staging file is missing or incomplete."
+            }
+            if (!current.stagingSha256.isNullOrBlank()) {
+                check(sha256(stagedFile) == current.stagingSha256) {
+                    "The encrypted staging file failed its SHA-256 integrity check."
+                }
+            }
+        }.exceptionOrNull() ?: return@synchronized null
+
+        val reason = (failure.message ?: "Encrypted upload inputs failed integrity verification.") +
+            " Telegram channel files were left untouched; the local encrypted staging copy was retained."
+        jobs[index] = current.copy(
+            state = TelegramCloudUploadJobState.FAILED,
+            lastError = reason.take(240),
+            leaseOwner = null,
+            leaseExpiresAtEpochMillis = null,
+            updatedAtEpochMillis = System.currentTimeMillis()
+        )
+        persist(jobs)
+        reason.take(240)
+    }
+
     fun save(jobInput: TelegramCloudUploadJob) = synchronized(processLock) {
         val jobs = getAll().toMutableList()
         validateStagingPath(jobInput.stagingPath)
@@ -641,16 +693,24 @@ class TelegramCloudUploadQueueStore(context: Context) {
             val recovered = mutableListOf<TelegramCloudUploadJob>()
             jobs.indices.forEach { index ->
                 val current = jobs[index]
-                val expired = current.state == TelegramCloudUploadJobState.UPLOADING &&
+                val expiredUploadLease = current.state == TelegramCloudUploadJobState.UPLOADING &&
                     (current.leaseOwner == null ||
                         (current.leaseExpiresAtEpochMillis ?: Long.MAX_VALUE) <= nowEpochMillis)
-                if (expired) {
+                val expiredCatalogLease = current.state == TelegramCloudUploadJobState.CATALOG_PENDING &&
+                    current.leaseOwner != null &&
+                    (current.leaseExpiresAtEpochMillis ?: Long.MAX_VALUE) <= nowEpochMillis
+                if (expiredUploadLease || expiredCatalogLease) {
                     val updated = current.copy(
-                        state = TelegramCloudUploadJobState.QUEUED,
+                        state = if (expiredUploadLease) TelegramCloudUploadJobState.QUEUED
+                            else TelegramCloudUploadJobState.CATALOG_PENDING,
                         leaseOwner = null,
                         leaseExpiresAtEpochMillis = null,
-                        requiresRekeyBeforeUpload = true,
-                        lastError = "Previous upload worker stopped responding. The encrypted copy was retained and safely re-queued.",
+                        requiresRekeyBeforeUpload = if (expiredUploadLease) true else current.requiresRekeyBeforeUpload,
+                        lastError = if (expiredUploadLease) {
+                            "Previous upload worker stopped responding. The encrypted copy was retained and safely re-queued."
+                        } else {
+                            "Previous catalogue sync worker stopped responding. The encrypted upload and Telegram copy were retained; Retry Sync and Delete are available again."
+                        },
                         updatedAtEpochMillis = nowEpochMillis
                     )
                     jobs[index] = updated

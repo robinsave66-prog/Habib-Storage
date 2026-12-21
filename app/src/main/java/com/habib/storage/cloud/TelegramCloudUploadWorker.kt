@@ -147,16 +147,16 @@ internal class TelegramCloudUploadWorker(
         val job = store.claim(jobId, owner)
             ?: return@withContext Result.success()
 
-        if (job.catalogMetadataPath.isNullOrBlank()) {
-            val reason = "Encrypted catalogue metadata is missing for this saved upload. It was not sent to Telegram, so it cannot become an invisible Gallery item. Select the original file and upload it again."
-            finishOwnedJob(store, jobId, owner, TelegramCloudUploadJobState.FAILED, reason)
-            TelegramCloudUploadNotifications.showResult(
-                applicationContext, "Telegram upload stopped", reason.take(240)
-            )
-            return@withContext Result.failure(workDataOf(KEY_ERROR to reason.take(240)))
-        }
-
         try {
+            val inputVerificationFailure = store.verifyClaimedUploadInputs(jobId, owner)
+            if (inputVerificationFailure != null) {
+                TelegramCloudUploadNotifications.showResult(
+                    applicationContext, "Telegram upload stopped", inputVerificationFailure.take(240)
+                )
+                return@withContext Result.failure(
+                    workDataOf(KEY_ERROR to inputVerificationFailure.take(240))
+                )
+            }
             if (TelegramAccountDeletionGate.isDeleting(applicationContext, job.accountId)) {
                 store.release(jobId, owner)
                 return@withContext Result.success()
