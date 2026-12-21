@@ -316,6 +316,15 @@ fun VaultScreen() {
         pendingSourceDeleteImportedCount = 0
         pendingSourceDeleteUnsupportedCount = 0
         pendingUris = emptyList()
+        // A later correct-password unlock is a new session. Never carry the previous
+        // screen-off generation or an expired picker/import deadline into it.
+        vaultPickerStartedAt = 0L
+        vaultImportStartedAt = 0L
+        vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
+        permissionDialogStartedAt = 0L
+        permissionDialogScreenOffAtStart = currentVaultScreenOffSignal()
+        deleteConfirmationStartedAt = 0L
+        deleteConfirmationScreenOffAtStart = currentVaultScreenOffSignal()
         showVaultGalleryPicker = false
         pendingGalleryCopyFile = null
         pendingGalleryMoveFile = null
@@ -979,7 +988,7 @@ fun VaultScreen() {
             vaultImportStartedAt = 0L
             lockVault()
             showPasswordDialog = true
-            message = "The five-minute Vault import limit expired while Gallery was open. Unlock again and select files again."
+            message = "The ten-minute Vault import limit expired while Gallery was open. Unlock again and select files again."
             return
         }
         val isFirstVaultCreation = !factory.hasVault()
@@ -1086,7 +1095,7 @@ fun VaultScreen() {
                     lockVault()
                     showPasswordDialog = true
                     pendingUris = emptyList()
-                    message = "Vault import finished safely, but the session timed out. Unlock again to view the imported files."
+                    message = "Vault import finished safely, but the ten-minute session limit expired. Unlock again to view the imported files."
                     return@onSuccess
                 }
                 val opened = batch.opened
@@ -1197,8 +1206,8 @@ fun VaultScreen() {
                     showPasswordDialog = true
                     pendingUris = emptyList()
                     message = previousError?.let {
-                        "Vault import did not finish before the session timed out: $it Unlock again to continue."
-                    } ?: "Vault import finished, but the session timed out. Unlock again to view the imported files."
+                        "Vault import did not finish before the ten-minute session limit expired: $it Unlock again to continue."
+                    } ?: "Vault import finished, but the ten-minute session limit expired. Unlock again to view the imported files."
                 }
                 // Clear the UI-owned password buffer even if the coroutine is cancelled.
                 activeTask.close()
@@ -3136,9 +3145,11 @@ fun VaultScreen() {
                         else showPasswordDialog = true
                     },
                     onCancelVaultImport = {
-                        val expired = VaultSessionSecurityPolicy.hasPickerTimedOut(
-                            vaultPickerStartedAt,
-                            android.os.SystemClock.elapsedRealtime()
+                        val expired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                            vaultImportStartedAt,
+                            android.os.SystemClock.elapsedRealtime(),
+                            vaultPickerScreenOffAtStart,
+                            currentVaultScreenOffSignal()
                         )
                         vaultPickerStartedAt = 0L
                         vaultImportStartedAt = 0L
