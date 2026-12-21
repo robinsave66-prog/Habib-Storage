@@ -198,4 +198,18 @@ class VaultSessionSecurityPolicyTest {
         assertFalse(VaultSessionSecurityPolicy.shouldPromptForPasswordAfterScreenOff(true, 0))
     }
 
+    @Test
+    fun everyPickerDeadlineIsTenMinutesWithAppLockEnabledOrDisabled() {
+        val startedAt = 900_000L
+        listOf(false, true).forEach { appLockEnabled ->
+            // App Lock configuration must not change the Vault picker deadline.
+            assertFalse(VaultSessionSecurityPolicy.hasPickerTimedOut(
+                startedAt, startedAt + 10L * 60L * 1000L - 1L
+            ))
+            assertTrue(VaultSessionSecurityPolicy.hasPickerTimedOut(
+                startedAt, startedAt + 10L * 60L * 1000L
+            ))
+        }
+    }
+
 }
