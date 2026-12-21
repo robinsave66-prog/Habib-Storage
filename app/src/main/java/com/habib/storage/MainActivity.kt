@@ -331,6 +331,7 @@ class MainActivity : FragmentActivity() {
     /** Called after the user selects files or cancels the system picker. */
     fun finishExternalPicker(): Boolean {
         val pickerStartedAt = externalPickerStartedAtElapsedRealtime
+        val expiredByWatchdog = externalPickerExpired
         externalPickerWatchdogJob?.cancel()
         externalPickerWatchdogJob = null
         externalPickerStartedAtElapsedRealtime = 0L
@@ -338,7 +339,7 @@ class MainActivity : FragmentActivity() {
         externalPickerInProgress = false
         AppLockBackgroundState(this).clear()
 
-        val timedOut = pickerStartedAt > 0L && (externalPickerExpired ||
+        val timedOut = pickerStartedAt > 0L && (expiredByWatchdog ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(pickerStartedAt, SystemClock.elapsedRealtime()) ||
                 VaultSessionSecurityPolicy.shouldLockAfterOperation(
                     externalPickerScreenOffGeneration,
