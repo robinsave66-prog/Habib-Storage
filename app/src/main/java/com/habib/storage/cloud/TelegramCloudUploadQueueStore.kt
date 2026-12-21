@@ -661,6 +661,37 @@ class TelegramCloudUploadQueueStore(context: Context) {
             recovered
         }
 
+    /**
+     * Older workers could persist VERIFIED before catalogue metadata was mandatory.
+     * Keep those records visible as FAILED instead of silently removing an upload that
+     * can never be listed in the encrypted Gallery catalogue.
+     */
+    fun failVerifiedJobsMissingCatalogMetadata(
+        nowEpochMillis: Long = System.currentTimeMillis()
+    ): List<TelegramCloudUploadJob> = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val failed = mutableListOf<TelegramCloudUploadJob>()
+        jobs.indices.forEach { index ->
+            val current = jobs[index]
+            if (current.state == TelegramCloudUploadJobState.VERIFIED &&
+                current.catalogMetadataPath.isNullOrBlank()
+            ) {
+                val updated = current.copy(
+                    state = TelegramCloudUploadJobState.FAILED,
+                    requiresRekeyBeforeUpload = false,
+                    lastError = "An older app version marked this Telegram upload complete, but encrypted catalogue metadata is missing. The Telegram file was retained and cannot appear in Gallery. Select the original file and upload it again.",
+                    leaseOwner = null,
+                    leaseExpiresAtEpochMillis = null,
+                    updatedAtEpochMillis = nowEpochMillis
+                )
+                jobs[index] = updated
+                failed += updated
+            }
+        }
+        if (failed.isNotEmpty()) persist(jobs)
+        failed
+    }
+
     /** Prevents a foreground upload and recovery worker from sending one job concurrently. */
     fun claim(jobId: String, owner: String, leaseDurationMillis: Long = DEFAULT_LEASE_MILLIS,
               nowEpochMillis: Long = System.currentTimeMillis()): TelegramCloudUploadJob? =
