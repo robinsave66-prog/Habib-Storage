@@ -621,12 +621,12 @@ fun VaultScreen() {
             context, Manifest.permission.WRITE_EXTERNAL_STORAGE
         ) == PackageManager.PERMISSION_GRANTED
         val permissionMessage = vaultStoragePermissionResultMessage(
-            "copy", actuallyGranted || granted, permissionExpired, screenOff
+            "copy", actuallyGranted, permissionExpired, screenOff
         )
         if (permissionExpired) {
             pendingGalleryCopyFile = null
             error = permissionMessage
-        } else if ((actuallyGranted || granted) && selected != null) {
+        } else if (actuallyGranted && selected != null) {
             runGalleryCopy(selected)
         } else {
             pendingGalleryCopyFile = null
@@ -725,13 +725,13 @@ fun VaultScreen() {
             context, Manifest.permission.WRITE_EXTERNAL_STORAGE
         ) == PackageManager.PERMISSION_GRANTED
         val permissionMessage = vaultStoragePermissionResultMessage(
-            "move", actuallyGranted || granted, permissionExpired, screenOff
+            "move", actuallyGranted, permissionExpired, screenOff
         )
         if (permissionExpired) {
             pendingGalleryMoveFile = null
             fileToMoveToGallery = null
             error = permissionMessage
-        } else if ((actuallyGranted || granted) && selected != null) {
+        } else if (actuallyGranted && selected != null) {
             runGalleryMove(selected)
         } else {
             pendingGalleryMoveFile = null
