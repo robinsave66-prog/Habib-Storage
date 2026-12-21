@@ -122,18 +122,36 @@ class AndroidVaultImportServiceFactoryTest {
         val password = "correct horse battery"
         factory.openByPassword(password.toCharArray())
 
-        // Simulate Activity.ACTION_SCREEN_OFF followed by the already-locked Vault screen
-        // returning after App Lock (if configured). The UI passes this fresh context to
-        // the same openByPassword path used by the first password-button press.
+        // Simulate a locked Vault that still has a stale Gallery selection when
+        // Activity.ACTION_SCREEN_OFF is observed. The same invalidation decision used
+        // by PrivateVaultScreen must clear the selection before the first password press.
+        var pendingUris = listOf(Uri.parse("content://media/external/images/media/123"))
+        var pendingImportStartedAt = 1_000L
+        var pendingImportScreenOffGeneration = 0
+        val currentScreenOffGeneration = 1
+        assertTrue(
+            VaultSessionSecurityPolicy.shouldInvalidatePendingImportAfterScreenOff(
+                hasPendingImports = pendingUris.isNotEmpty(),
+                pendingScreenOffGeneration = pendingImportScreenOffGeneration,
+                currentScreenOffGeneration = currentScreenOffGeneration
+            )
+        )
+        pendingUris = emptyList()
+        pendingImportStartedAt = 0L
+        pendingImportScreenOffGeneration = currentScreenOffGeneration
+
+        // The first correct password now follows the real factory open path with a
+        // fresh context; it must not inherit the old Gallery deadline or generation.
         val unlockContext = VaultSessionSecurityPolicy.createUnlockAttemptContext(
             nowElapsedRealtime = 5_000_000L,
-            currentScreenOffGeneration = 1,
-            hasPendingImports = false,
-            pendingImportStartedAt = 1_000L,
-            pendingImportScreenOffGeneration = 0
+            currentScreenOffGeneration = currentScreenOffGeneration,
+            hasPendingImports = pendingUris.isNotEmpty(),
+            pendingImportStartedAt = pendingImportStartedAt,
+            pendingImportScreenOffGeneration = pendingImportScreenOffGeneration
         )
+        assertTrue(pendingUris.isEmpty())
         assertEquals(5_000_000L, unlockContext.startedAtElapsedRealtime)
-        assertEquals(1, unlockContext.screenOffGeneration)
+        assertEquals(currentScreenOffGeneration, unlockContext.screenOffGeneration)
 
         val opened = factory.openByPassword(password.toCharArray())
         assertTrue(opened.kind == VaultKind.ORIGINAL)
