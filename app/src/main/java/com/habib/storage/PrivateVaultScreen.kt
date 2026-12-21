@@ -438,7 +438,6 @@ fun VaultScreen() {
         if (timedOut) {
             lockVault()
             showPasswordDialog = true
-            message = "The permission request expired. Unlock Private Vault again before continuing."
         }
         return timedOut
     }
@@ -631,7 +630,11 @@ fun VaultScreen() {
             runGalleryCopy(selected)
         } else {
             pendingGalleryCopyFile = null
-            error = permissionMessage ?: "Android did not grant Gallery write permission. The Vault original remains unchanged."
+            error = permissionMessage ?: if (actuallyGranted || granted) {
+                "Android granted Gallery write permission, but no pending copy operation remained. The Vault original is unchanged."
+            } else {
+                "Android did not grant Gallery write permission. The Vault original remains unchanged."
+            }
         }
     }
 
@@ -3256,16 +3259,30 @@ fun VaultScreen() {
     if (showVaultGalleryPicker) {
         Dialog(
             onDismissRequest = {
+                val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
+                    vaultPickerScreenOffAtStart,
+                    currentVaultScreenOffSignal()
+                )
                 val expired = VaultSessionSecurityPolicy.hasPickerTimedOut(
                     vaultPickerStartedAt,
                     android.os.SystemClock.elapsedRealtime()
                 )
                 vaultPickerStartedAt = 0L
+                vaultImportStartedAt = 0L
+                vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
                 showVaultGalleryPicker = false
-                if (expired) {
+                if (screenWasTurnedOff || expired) {
                     pendingUris = emptyList()
+                    if (screenWasTurnedOff) {
+                        lastVaultPickerScreenOffMessageGeneration = currentVaultScreenOffSignal()
+                    }
                     lockVault()
                     showPasswordDialog = true
+                    message = vaultGalleryCancelMessage(
+                        if (screenWasTurnedOff) VaultPickerExpiryCause.SCREEN_OFF else VaultPickerExpiryCause.TIMEOUT
+                    )
+                } else {
+                    message = vaultGalleryCancelMessage(null)
                 }
             },
             properties = DialogProperties(usePlatformDefaultWidth = false)

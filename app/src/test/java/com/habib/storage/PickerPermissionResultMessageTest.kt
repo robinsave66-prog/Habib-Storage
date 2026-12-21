@@ -61,4 +61,14 @@ class PickerPermissionResultMessageTest {
         assertTrue(externalPickerExpiryMessage("export location", true, true)
             .contains("Android returned a selection for the export location"))
     }
+
+    @Test
+    fun galleryCancelMessageDoesNotClaimThatASelectionWasEmptyOrDiscarded() {
+        val screenOff = vaultGalleryCancelMessage(VaultPickerExpiryCause.SCREEN_OFF)
+        val normal = vaultGalleryCancelMessage(null)
+        assertTrue(screenOff.contains("selection was cancelled"))
+        assertFalse(screenOff.contains("No files were selected"))
+        assertFalse(screenOff.contains("files were discarded"))
+        assertTrue(normal.contains("No files were imported"))
+    }
 }

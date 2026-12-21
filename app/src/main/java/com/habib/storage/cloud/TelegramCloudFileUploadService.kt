@@ -184,6 +184,7 @@ class TelegramCloudFileUploadService(context: Context) {
                 var queuedJob: TelegramCloudUploadJob? = null
                 val leaseOwner = "foreground-" + UUID.randomUUID().toString()
                 var destinationCopy: File? = null
+                var uploadLeaseHeartbeat: kotlinx.coroutines.Job? = null
                 try {
                     reportProgress("Preparing " + account.displayName + "…")
                     val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
@@ -323,6 +324,16 @@ class TelegramCloudFileUploadService(context: Context) {
                     queuedJob = uploadQueue.claim(
                         initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
                     ) ?: error("This upload is already being processed by another task.")
+                    uploadLeaseHeartbeat = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).launch {
+                        while (true) {
+                            delay(60_000L)
+                            check(uploadQueue.renewLease(
+                                initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
+                            ) != null) {
+                                "The foreground upload lost its processing lease; encrypted staging was retained."
+                            }
+                        }
+                    }
                     // The worker is durable recovery; the foreground upload keeps the lease.
                     // If the process dies, the worker resumes after the lease expires.
                     runCatching { TelegramCloudUploadScheduler.enqueue(appContext, initialJob.jobId) }
@@ -417,6 +428,12 @@ class TelegramCloudFileUploadService(context: Context) {
                     check(destinationCopy!!.parentFile?.delete() != false) {
                         "The isolated encrypted staging directory could not be cleaned up."
                     }
+                    uploadLeaseHeartbeat?.cancel()
+                    check(uploadQueue.renewLease(
+                        initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
+                    ) != null) {
+                        "The upload processing lease was lost before queue finalization."
+                    }
                     queuedJob?.let { job ->
                         check(uploadQueue.removeOwned(
                             job.jobId, leaseOwner, TelegramCloudUploadJobState.VERIFIED
@@ -433,6 +450,7 @@ class TelegramCloudFileUploadService(context: Context) {
                             (catalogueWarning?.let { " Cloud list warning: $it" } ?: "")
                     )
                 } catch (cancelled: CancellationException) {
+                    uploadLeaseHeartbeat?.cancel()
                     queuedJob?.let { job ->
                         uploadQueue.save(job.copy(
                             state = TelegramCloudUploadJobState.QUEUED,
@@ -443,6 +461,7 @@ class TelegramCloudFileUploadService(context: Context) {
                     }
                     throw cancelled
                 } catch (error: Exception) {
+                    uploadLeaseHeartbeat?.cancel()
                     if (queuedJob == null) {
                         destinationCopy?.delete()
                         destinationCopy?.parentFile?.delete()
@@ -465,6 +484,8 @@ class TelegramCloudFileUploadService(context: Context) {
                         success = false,
                         message = error.message ?: "Upload failed."
                     )
+                } finally {
+                    uploadLeaseHeartbeat?.cancel()
                 }
             }.also { uploadResults ->
                 val succeeded = uploadResults.isNotEmpty() && uploadResults.all { it.success }

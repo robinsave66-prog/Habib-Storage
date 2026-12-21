@@ -354,7 +354,7 @@ class VaultSessionSecurityPolicyTest {
         assertTrue(noSelectionAfterTimeout.contains("No files were selected"))
         assertFalse(noSelectionAfterTimeout.contains("discarded"))
         assertTrue(selectionAfterScreenOff.contains("screen was turned off"))
-        assertTrue(selectionAfterScreenOff.contains("selected files were discarded"))
+        assertTrue(selectionAfterScreenOff.contains("2 selected files were rejected"))
         assertTrue(galleryCancelAfterTimeout.contains("timed out after ten minutes"))
         assertTrue(vaultGalleryCancelMessage(null).contains("No files were imported"))
     }

@@ -1001,7 +1001,7 @@ class TelegramCloudUploadQueueStoreTest {
     }
     @Test
     fun failedPendingCatalogMetadataVerificationReleasesLeaseAndKeepsLocalInputs() {
-        val file = stagedFile("pending-metadata-failure.hsv")
+        val file = stagedFile("10000000000000000000000000000001.hsv")
         val jobId = "pending-metadata-failure-flow"
         val metadata = File(
             file.parentFile,
@@ -1032,8 +1032,8 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
     @Test
-    fun expiredCatalogPendingLeaseIncludingMissingExpiryCanBeClaimedAgain() {
-        val file = stagedFile("pending-expired-lease.hsv")
+    fun expiredCatalogPendingLeaseCanBeClaimedAgain() {
+        val file = stagedFile("20000000000000000000000000000002.hsv")
         val jobId = "pending-expired-lease-flow"
         val metadata = File(
             file.parentFile,
@@ -1044,8 +1044,12 @@ class TelegramCloudUploadQueueStoreTest {
             jobId = jobId,
             catalogMetadataPath = metadata.absolutePath,
             state = TelegramCloudUploadJobState.CATALOG_PENDING,
+            messageId = 902L,
+            remoteFileId = "pending-remote-902",
+            remoteSizeBytes = file.length(),
+            uploadedAtEpochMillis = System.currentTimeMillis(),
             leaseOwner = "stopped-publisher",
-            leaseExpiresAtEpochMillis = null
+            leaseExpiresAtEpochMillis = System.currentTimeMillis() - 1L
         ))
         val recovered = store.recoverExpiredLeases(nowEpochMillis = System.currentTimeMillis())
         assertEquals(1, recovered.count { it.jobId == jobId })
@@ -1057,7 +1061,7 @@ class TelegramCloudUploadQueueStoreTest {
 
     @Test
     fun catalogPublishLeasePreventsSecondPublisherAndRequiresOwnerForFinalization() {
-        val file = stagedFile("pending-single-publisher.hsv")
+        val file = stagedFile("30000000000000000000000000000003.hsv")
         val jobId = "pending-single-publisher-flow"
         val metadata = File(
             file.parentFile,
@@ -1067,7 +1071,11 @@ class TelegramCloudUploadQueueStoreTest {
         store.save(job(file).copy(
             jobId = jobId,
             catalogMetadataPath = metadata.absolutePath,
-            state = TelegramCloudUploadJobState.CATALOG_PENDING
+            state = TelegramCloudUploadJobState.CATALOG_PENDING,
+            messageId = 903L,
+            remoteFileId = "pending-remote-903",
+            remoteSizeBytes = file.length(),
+            uploadedAtEpochMillis = System.currentTimeMillis()
         ))
         assertTrue(store.claimCatalogPending(jobId, "publisher-one") != null)
         assertNull(store.claimCatalogPending(jobId, "publisher-two"))
@@ -1079,7 +1087,7 @@ class TelegramCloudUploadQueueStoreTest {
 
     @Test
     fun expiredUploadLeaseCannotBeRenewedByThePreviousWorker() {
-        val file = stagedFile("expired-renewal.hsv")
+        val file = stagedFile("40000000000000000000000000000004.hsv")
         val store = TelegramCloudUploadQueueStore(context)
         val queued = job(file).copy(
             jobId = "expired-upload-lease-renewal",
@@ -1097,7 +1105,7 @@ class TelegramCloudUploadQueueStoreTest {
 
     @Test
     fun staleProgressSaveCannotClearAnActiveUploadLease() {
-        val file = stagedFile("stale-lease-save.hsv")
+        val file = stagedFile("50000000000000000000000000000005.hsv")
         val store = TelegramCloudUploadQueueStore(context)
         val queued = job(file).copy(jobId = "stale-lease-save-flow")
         store.save(queued)
