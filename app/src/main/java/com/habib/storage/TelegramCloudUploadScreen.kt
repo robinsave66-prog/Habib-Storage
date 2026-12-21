@@ -364,7 +364,6 @@ internal fun TelegramCloudUploadScreen(
                             withContext(Dispatchers.IO) {
                                 TelegramCloudUploadScheduler.cancelAndAwait(context, job.jobId)
                                 uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(job.jobId)
-                                uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(job.jobId)
                                 uploadQueue.removeAndDelete(job.jobId)
                             }
                             uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
