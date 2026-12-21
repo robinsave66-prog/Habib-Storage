@@ -431,10 +431,14 @@ class MainActivity : FragmentActivity() {
         return token
     }
 
-    fun launchExternalPickerSafely(pickerKind: String, launch: () -> Unit): Exception? {
+    fun launchExternalPickerSafely(pickerKind: String, launch: () -> Unit): Exception? =
+        launchExternalPickerSafely(pickerKind) { _ -> launch() }
+
+    /** Pass the exact launch identity to the caller for its eventual result callback. */
+    fun launchExternalPickerSafely(pickerKind: String, launch: (String) -> Unit): Exception? {
         val token = beginExternalPicker(pickerKind)
         return try {
-            launch()
+            launch(token)
             null
         } catch (failure: Exception) {
             runCatching { finishExternalPicker(pickerKind, token) }
