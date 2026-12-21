@@ -25,14 +25,14 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
-    fun longPickerFollowUpWorkMustRecheckTheSameFiveMinuteDeadlineBeforeUnlocking() {
+    fun longPickerFollowUpWorkMustRecheckTheSameTenMinuteDeadlineBeforeUnlocking() {
         val pickerStartedAt = 50_000L
         val workCompletedAt = pickerStartedAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS + 1L
         assertTrue(VaultSessionSecurityPolicy.hasPickerTimedOut(pickerStartedAt, workCompletedAt))
     }
 
     @Test
-    fun delayedDeleteConfirmationAndPermissionResultExpireAfterFiveMinutes() {
+    fun delayedDeleteConfirmationAndPermissionResultExpireAfterTenMinutes() {
         val shownAt = 80_000L
         val returnedAt = shownAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS
         assertTrue(VaultSessionSecurityPolicy.hasPickerTimedOut(shownAt, returnedAt))
