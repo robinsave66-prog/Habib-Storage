@@ -97,7 +97,7 @@ import kotlinx.coroutines.withContext
 private val vaultThumbnailSemaphore = Semaphore(permits = 2)
 
 private class VaultImportDeadlineExceededException : IllegalStateException(
-    "The Vault import exceeded its five-minute time limit, including time spent in Gallery."
+    "The Vault import exceeded its ten-minute time limit, including time spent in Gallery."
 )
 
 @Composable
