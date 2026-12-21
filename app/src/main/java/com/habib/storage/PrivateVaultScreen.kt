@@ -89,6 +89,8 @@ import com.habib.storage.vault.LocalVaultBackupLocationPolicy
 import com.habib.storage.vault.LocalVaultBackupScheduler
 import com.habib.storage.vault.LocalVaultBackupStatus
 import com.habib.storage.vault.LocalVaultIncrementalBackupStore
+import com.habib.storage.vault.VaultImportPendingStore
+import com.habib.storage.vault.VaultImportPendingOperation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -244,6 +246,8 @@ fun VaultScreen() {
     // Declare busy before BackHandlers so their lambdas can reference it.
     var busy by remember { mutableStateOf(false) }
     var importTargetFolder by remember { mutableStateOf("Files") }
+    val vaultImportPendingStore = remember(context) { VaultImportPendingStore(context) }
+    var vaultImportOperationToken by rememberSaveable { mutableStateOf<String?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var selectedFileForAction by remember { mutableStateOf<VaultCatalogFile?>(null) }
@@ -268,7 +272,7 @@ fun VaultScreen() {
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
-    var showVaultGalleryPicker by remember { mutableStateOf(false) }
+    var showVaultGalleryPicker by rememberSaveable { mutableStateOf(false) }
     var vaultPickerStartedAt by remember { mutableStateOf(0L) }
     var vaultFilesPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
     var phoneExportFolderPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1640,10 +1644,19 @@ fun VaultScreen() {
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val importStartedAt = vaultImportStartedAt
+        val savedImport = vaultImportPendingStore.read(vaultImportOperationToken)
+        val importStartedAt = savedImport?.startedAtElapsedRealtime ?: 0L
+        val targetFolder = savedImport?.targetFolder
+        val screenOffAtStart = savedImport?.screenOffGeneration ?: currentVaultScreenOffSignal()
         val expired = finishVaultExternalPicker(uris.size, "file", "private-vault-files", vaultFilesPickerToken)
         showVaultGalleryPicker = false
-        if (!VaultSessionSecurityPolicy.shouldKeepSelectedPickerUris(expired) || uris.isEmpty()) {
+        vaultFilesPickerToken = null
+        vaultImportOperationToken = null
+        if (savedImport == null) {
+            pendingUris = emptyList()
+            vaultImportStartedAt = 0L
+            message = "The file-picker result had no matching saved Vault import operation. No files were imported."
+        } else if (!VaultSessionSecurityPolicy.shouldKeepSelectedPickerUris(expired) || uris.isEmpty()) {
             pendingUris = emptyList()
             vaultImportStartedAt = 0L
             if (expired) {
@@ -1651,12 +1664,16 @@ fun VaultScreen() {
             } else if (uris.isEmpty()) {
                 message = "No files were selected. Private Vault was not changed."
             }
+        } else if (targetFolder.isNullOrBlank()) {
+            pendingUris = emptyList()
+            vaultImportStartedAt = 0L
+            error = "The saved Vault import destination is missing. No files were imported."
         } else {
             pendingUris = uris
             val activePassphrase = sessionPassphrase
             if (activePassphrase != null) openVaultAndImport(
-                activePassphrase.copyOf(), uris, importTargetFolder, importStartedAt,
-                vaultPickerScreenOffAtStart
+                activePassphrase.copyOf(), uris, targetFolder, importStartedAt,
+                screenOffAtStart
             ) else showPasswordDialog = true
         }
     }
@@ -1664,23 +1681,44 @@ fun VaultScreen() {
     fun launchVaultGallery(folder: String) {
         importTargetFolder = folder
         val now = android.os.SystemClock.elapsedRealtime()
+        val screenOffGeneration = currentVaultScreenOffSignal()
+        val operationToken = java.util.UUID.randomUUID().toString()
+        vaultImportPendingStore.save(VaultImportPendingOperation(
+            operationToken = operationToken,
+            startedAtElapsedRealtime = now,
+            screenOffGeneration = screenOffGeneration,
+            targetFolder = folder,
+            source = "gallery"
+        ))
+        vaultImportOperationToken = operationToken
         vaultPickerStartedAt = now
         vaultImportStartedAt = now
-        vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
+        vaultPickerScreenOffAtStart = screenOffGeneration
         lastVaultPickerScreenOffMessageGeneration = -1
         showVaultGalleryPicker = true
     }
 
     fun launchVaultPicker(folder: String) {
         importTargetFolder = folder
-        if (vaultPickerStartedAt <= 0L) {
-            vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
-        }
-        if (vaultImportStartedAt <= 0L) vaultImportStartedAt = vaultPickerStartedAt
+        val existing = vaultImportPendingStore.read(vaultImportOperationToken)
+        val operationToken = existing?.operationToken ?: java.util.UUID.randomUUID().toString()
+        val now = android.os.SystemClock.elapsedRealtime()
+        val screenOffGeneration = currentVaultScreenOffSignal()
+        val pending = existing?.copy(targetFolder = folder, source = "documents", pickerToken = null)
+            ?: VaultImportPendingOperation(
+                operationToken = operationToken,
+                startedAtElapsedRealtime = now,
+                screenOffGeneration = screenOffGeneration,
+                targetFolder = folder,
+                source = "documents"
+            )
+        vaultImportPendingStore.save(pending)
+        vaultImportOperationToken = operationToken
+        vaultPickerStartedAt = pending.startedAtElapsedRealtime
+        vaultImportStartedAt = pending.startedAtElapsedRealtime
+        vaultPickerScreenOffAtStart = pending.screenOffGeneration
         lastVaultPickerScreenOffMessageGeneration = -1
         showVaultGalleryPicker = false
-        val activity = context as? MainActivity
-        vaultFilesPickerToken = activity?.beginExternalPicker("private-vault-files")
         val root = folder.substringBefore('/')
         val mime = when (root) {
             "Pictures" -> "image/*"
@@ -1695,13 +1733,26 @@ fun VaultScreen() {
         } else {
             arrayOf(mime)
         }
-        runCatching { picker.launch(mimeTypes) }.onFailure { failure ->
-            activity?.finishExternalPicker("private-vault-files", vaultFilesPickerToken)
+        val activity = context as? MainActivity
+        val failure = if (activity != null) {
+            activity.launchExternalPickerSafelyWithToken("private-vault-files") { token ->
+                check(vaultImportPendingStore.updatePickerToken(operationToken, token)) {
+                    "The Vault import operation changed before the file picker opened."
+                }
+                vaultFilesPickerToken = token
+                picker.launch(mimeTypes)
+            }
+        } else {
+            runCatching { picker.launch(mimeTypes) }.exceptionOrNull()
+        }
+        if (failure != null) {
+            vaultImportPendingStore.clear(operationToken)
+            vaultImportOperationToken = null
             vaultFilesPickerToken = null
             vaultPickerStartedAt = 0L
             vaultImportStartedAt = 0L
             pendingUris = emptyList()
-            error = failure.message ?: "Could not open the file picker."
+            error = "Could not open the file picker: ${failure.message ?: "Unknown error"}"
         }
     }
 
