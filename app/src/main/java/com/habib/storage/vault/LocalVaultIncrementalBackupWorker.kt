@@ -9,6 +9,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlinx.coroutines.CancellationException
 
 /** Cross-entry-point barrier that prevents a backup worker from racing any Vault restore. */
@@ -17,36 +18,61 @@ internal object LocalVaultRestoreGate {
     private const val KEY_ACTIVE = "restore_in_progress"
     private const val KEY_STARTED_AT = "restore_started_at"
     private const val MAX_RESTORE_AGE_MILLIS = 24L * 60L * 60L * 1000L
+    private val stateLock = Any()
+    private val backupLock = ReentrantLock(true)
 
-    @Synchronized
-    fun begin(context: Context): Boolean = context.applicationContext
-        .getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).let { prefs ->
-            if (isActive(context)) return false
+    /** Sets the durable gate first, then waits for any already-running backup to finish. */
+    fun begin(context: Context): Boolean {
+        synchronized(stateLock) {
+            if (isActiveLocked(context)) return false
+            val prefs = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             check(prefs.edit()
                 .putBoolean(KEY_ACTIVE, true)
                 .putLong(KEY_STARTED_AT, System.currentTimeMillis())
                 .commit()) {
                 "Could not safely pause automatic Vault backup for restore."
             }
-            true
         }
+        backupLock.lock()
+        return true
+    }
 
-    @Synchronized
     fun end(context: Context) {
-        check(context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_ACTIVE, false).remove(KEY_STARTED_AT).commit()) {
-            "Could not release the Vault restore safety lock."
+        try {
+            synchronized(stateLock) {
+                check(context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+                    .edit().putBoolean(KEY_ACTIVE, false).remove(KEY_STARTED_AT).commit()) {
+                    "Could not release the Vault restore safety lock."
+                }
+            }
+        } finally {
+            backupLock.unlock()
         }
     }
 
-    @Synchronized
-    fun isActive(context: Context): Boolean {
+    /** The worker holds this lock across credential loading and the complete backup. */
+    fun tryAcquireBackup(context: Context): Boolean {
+        backupLock.lock()
+        if (isActive(context)) {
+            backupLock.unlock()
+            return false
+        }
+        return true
+    }
+
+    fun releaseBackup() = backupLock.unlock()
+
+    fun isActive(context: Context): Boolean = synchronized(stateLock) {
+        isActiveLocked(context)
+    }
+
+    private fun isActiveLocked(context: Context): Boolean {
         val prefs = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_ACTIVE, false)) return false
         val startedAt = prefs.getLong(KEY_STARTED_AT, 0L)
         val age = System.currentTimeMillis() - startedAt
-        // A backwards wall-clock jump fails closed. A stale positive lease is released
-        // after process death so an abandoned restore cannot block backups forever.
+        // A backwards wall-clock jump fails closed. A stale lease is released after
+        // process death so an abandoned restore cannot block backups forever.
         if (startedAt <= 0L || age < 0L || age <= MAX_RESTORE_AGE_MILLIS) return true
         check(prefs.edit().putBoolean(KEY_ACTIVE, false).remove(KEY_STARTED_AT).commit()) {
             "Could not recover an abandoned Vault restore lock."
@@ -61,7 +87,15 @@ internal class LocalVaultIncrementalBackupWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
-        if (LocalVaultRestoreGate.isActive(applicationContext)) return Result.retry()
+        if (!LocalVaultRestoreGate.tryAcquireBackup(applicationContext)) return Result.retry()
+        return try {
+            runBackup()
+        } finally {
+            LocalVaultRestoreGate.releaseBackup()
+        }
+    }
+
+    private suspend fun runBackup(): Result {
         val configuration = LocalVaultBackupConfiguration(applicationContext)
         val setup = try {
             configuration.setup()
