@@ -8,7 +8,6 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.security.KeyStore
-import java.security.MessageDigest
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
@@ -85,19 +84,10 @@ internal class GallerySourceFingerprintStore(context: Context) {
         }
     }
 
-    fun matches(expected: String, actual: String): Boolean {
-        if (!isValid(expected) || !isValid(actual)) return false
-        val expectedBytes = expected.hexToBytes()
-        val actualBytes = actual.hexToBytes()
-        return try {
-            MessageDigest.isEqual(expectedBytes, actualBytes)
-        } finally {
-            expectedBytes.fill(0)
-            actualBytes.fill(0)
-        }
-    }
+    fun matches(expected: String, actual: String): Boolean =
+        GallerySourceProofPolicy.matchesFingerprint(expected, actual)
 
-    fun isValid(value: String): Boolean = value.matches(Regex("^[a-f0-9]{64}$"))
+    fun isValid(value: String): Boolean = GallerySourceProofPolicy.isValidFingerprint(value)
 
     private fun newMac(): Mac = Mac.getInstance("HmacSHA256").apply {
         init(getOrCreateKey())
@@ -117,9 +107,6 @@ internal class GallerySourceFingerprintStore(context: Context) {
     }
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
-
-    private fun String.hexToBytes(): ByteArray =
-        chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
