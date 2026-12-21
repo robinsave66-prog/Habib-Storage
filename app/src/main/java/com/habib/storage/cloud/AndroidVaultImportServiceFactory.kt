@@ -1096,7 +1096,6 @@ class AndroidVaultImportServiceFactory(
      * as current after a committed external restore.
      */
     private inline fun <T> withBackupRestoreLifecycle(
-        disconnectBackupOnSuccess: Boolean,
         successReason: String,
         action: () -> T
     ): T {
@@ -1127,23 +1126,15 @@ class AndroidVaultImportServiceFactory(
             }
             val result = action()
             restoreCommitted = true
-            if (disconnectBackupOnSuccess) {
-                try {
-                    configuration.clear()
-                } catch (failure: Exception) {
-                    LocalVaultBackupStatus(appContext).markFailure(
-                        "Vault restore completed, but the previous backup connection could not be safely cleared. Automatic backup remains paused: ${failure.message ?: "settings error"}"
-                    )
-                    throw failure
-                }
-                LocalVaultBackupStatus(appContext).markAfterExternalRestore(wasConfigured, successReason)
-            } else if (wasConfigured) {
+            try {
+                configuration.clear()
+            } catch (failure: Exception) {
                 LocalVaultBackupStatus(appContext).markFailure(
-                    "Restore completed from the selected local backup. Its Vault identity is being verified before automatic backup resumes."
+                    "Vault restore completed, but the previous backup connection could not be safely cleared. Automatic backup remains paused: ${failure.message ?: "settings error"}"
                 )
-            } else {
-                LocalVaultBackupStatus(appContext).markAfterExternalRestore(false, successReason)
+                throw failure
             }
+            LocalVaultBackupStatus(appContext).markAfterExternalRestore(wasConfigured, successReason)
             return result
         } catch (failure: Exception) {
             if (!restoreCommitted && wasConfigured && configuration.isConfigured()) {
@@ -1196,7 +1187,6 @@ class AndroidVaultImportServiceFactory(
         kind: VaultKind = VaultKind.ORIGINAL,
         existingVaultPassphrase: CharArray? = null
     ): LocalVaultRecoveryArchive.RestoreResult = withBackupRestoreLifecycle(
-        disconnectBackupOnSuccess = kind == VaultKind.ORIGINAL,
         successReason = "Vault was restored from a Recovery ZIP. The previous phone-local backup was disconnected and preserved."
     ) {
         withRestoreLockout {
@@ -1205,7 +1195,6 @@ class AndroidVaultImportServiceFactory(
                 beforePublish = if (kind == VaultKind.ORIGINAL) ::validateRestoredOriginalPassword else null
             )
         }
-    }
 
     /** Restores a phone-local incremental set with the same password throttling and pre-publish guard. */
     fun restoreLocalIncrementalBackup(
@@ -1213,7 +1202,6 @@ class AndroidVaultImportServiceFactory(
         passphrase: CharArray,
         existingVaultPassphrase: CharArray? = null
     ): LocalVaultRecoveryArchive.RestoreResult = withBackupRestoreLifecycle(
-        disconnectBackupOnSuccess = true,
         successReason = "Local Vault restore completed. The previous backup connection was cleared; the selected folder will be reconnected only after its Vault identity is verified."
     ) {
         withRestoreLockout {
@@ -1232,7 +1220,6 @@ class AndroidVaultImportServiceFactory(
         candidate: TelegramVaultChannelCandidate,
         vaultPassphrase: CharArray
     ): VaultCatalog = withBackupRestoreLifecycle(
-        disconnectBackupOnSuccess = true,
         successReason = "Vault was restored from Telegram. The previous phone-local backup was disconnected and preserved."
     ) {
         withRestoreLockout {
