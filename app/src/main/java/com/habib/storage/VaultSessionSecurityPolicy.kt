@@ -6,6 +6,11 @@ package com.habib.storage
  * Picker time is measured with elapsedRealtime so wall-clock changes cannot
  * extend the grace period. The timeout is applied to both selection and cancel/back.
  */
+internal data class VaultUnlockAttemptContext(
+    val startedAtElapsedRealtime: Long,
+    val screenOffGeneration: Int
+)
+
 internal object VaultSessionSecurityPolicy {
     const val PICKER_TIMEOUT_MILLIS = 10L * 60L * 1000L
 
@@ -15,6 +20,23 @@ internal object VaultSessionSecurityPolicy {
                 nowElapsedRealtime - startedAtElapsedRealtime >= PICKER_TIMEOUT_MILLIS)
 
     fun shouldLockOnScreenOff(isVaultUnlocked: Boolean): Boolean = isVaultUnlocked
+
+    /**
+     * Build the exact context passed to the real password-open flow. Reuse a picker
+     * deadline only while selected imports are still pending; a plain unlock after
+     * screen-off must start with a fresh monotonic timestamp and live generation.
+     */
+    fun createUnlockAttemptContext(
+        nowElapsedRealtime: Long,
+        currentScreenOffGeneration: Int,
+        hasPendingImports: Boolean,
+        pendingImportStartedAt: Long,
+        pendingImportScreenOffGeneration: Int
+    ): VaultUnlockAttemptContext = if (hasPendingImports && pendingImportStartedAt > 0L) {
+        VaultUnlockAttemptContext(pendingImportStartedAt, pendingImportScreenOffGeneration)
+    } else {
+        VaultUnlockAttemptContext(nowElapsedRealtime, currentScreenOffGeneration)
+    }
 
     /** A configured Vault must request its own password after any observed screen-off,
      * including when the Activity/App Lock gate recreated the already-locked screen. */
