@@ -77,7 +77,7 @@ class AndroidVaultImportServiceFactory(
                 if (kind == VaultKind.ORIGINAL && !catalogFile.isFile) {
                     if (hasRecoverableVaultDataWithoutOriginalCatalog()) {
                         throw VaultRestoreRequiredException(
-                            "Your previous Vault data or backup configuration was found, but its encrypted catalogue is missing. Restore your previous Vault backup before importing new files. Existing encrypted files have been left untouched."
+                            "Your previous Vault data or a Telegram Vault backup was found, but its local encrypted catalogue is missing. Restore the previous Vault before importing new files. Existing encrypted files and cloud backups have been left untouched."
                         )
                     }
                     firstInitializationAllowed = true
@@ -242,6 +242,10 @@ class AndroidVaultImportServiceFactory(
             vaultPassphrase.fill('\u0000')
             return false
         }
+        if (kind != VaultKind.ORIGINAL) {
+            vaultPassphrase.fill('\u0000')
+            return false
+        }
         try {
             val sourceFingerprint = gallerySourceFingerprints.fingerprint(uri)
             val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
@@ -271,7 +275,7 @@ class AndroidVaultImportServiceFactory(
         val retainedIds = (catalog.files.map { it.fileId } + catalog.recycleBin.map { it.file.fileId }).toSet()
         val editor = prefs.edit()
         prefs.all.keys.filter { it.startsWith(VERIFIED_SOURCE_FILE_PREFIX) }.forEach { key ->
-            val proofParts = prefs.getString(key, null)?.split('|', limit = 2).orEmpty()
+            val proofParts = prefs.getString(key, null)?.split('|', limit = 3).orEmpty()
             if (proofParts.size != 3 || proofParts[0].isBlank() || proofParts[1].isBlank() ||
                 !gallerySourceFingerprints.isValid(proofParts[2]) ||
                 proofParts[0] !in retainedIds ||
@@ -300,6 +304,7 @@ class AndroidVaultImportServiceFactory(
                 // The actual deletion proof is stored under this per-URI key. Removing only
                 // the legacy StringSet left stale proof behind when MediaStore reused an ID.
                 .remove(GallerySourceProofPolicy.proofKey(uri.toString()))
+                .remove(PENDING_SOURCE_FINGERPRINT_PREFIX + uri.toString())
                 .putStringSet(VERIFIED_GALLERY_SOURCES, verified)
             prefs.all.entries
                 .filter { (key, value) -> key.startsWith(PENDING_SOURCE_PREFIX) && value == uri.toString() }
@@ -332,7 +337,7 @@ class AndroidVaultImportServiceFactory(
             val opened = if (file.isFile) store.load(vaultPassphrase.copyOf()) else {
                 if (kind == VaultKind.ORIGINAL && hasRecoverableVaultDataWithoutOriginalCatalog()) {
                     throw VaultRestoreRequiredException(
-                        "Your previous Vault data or backup configuration was found, but its encrypted catalogue is missing. Restore your previous Vault backup before opening or creating a new Vault. Existing encrypted files have been left untouched."
+                        "Your previous Vault data or a Telegram Vault backup was found, but its local encrypted catalogue is missing. Restore the previous Vault before opening or creating a new one. Existing encrypted files and cloud backups have been left untouched."
                     )
                 }
                 val emptyCatalog = VaultCatalog(uploadsAllowed = kind == VaultKind.ORIGINAL)
@@ -401,7 +406,7 @@ class AndroidVaultImportServiceFactory(
                 LocalVaultRecoveryArchive(privateRoot(), VaultKind.ORIGINAL).recoverInterruptedRestore()
                 if (hasRecoverableVaultDataWithoutOriginalCatalog()) {
                     throw VaultRestoreRequiredException(
-                        "Your previous Vault data was found, but its encrypted catalogue is missing. Restore your previous Vault backup before opening or creating a new Vault. Existing encrypted files have been left untouched."
+                        "Your previous Vault data or a Telegram Vault backup was found, but its local encrypted catalogue is missing. Restore the previous Vault before opening or creating a new one. Existing encrypted files and cloud backups have been left untouched."
                     )
                 }
                 val firstVault = openCatalogForKind(VaultKind.ORIGINAL, vaultPassphrase.copyOf(), processPendingImports = true)
