@@ -1476,6 +1476,12 @@ class AndroidVaultImportServiceFactory(
         val staged = File(root, STAGED_DIRECTORY)
         if (staged.isDirectory && staged.listFiles().orEmpty().any { it.isFile || it.isDirectory }) return true
         if (LocalVaultBackupConfiguration(appContext).isConfigured()) return true
+        // An encrypted Gallery import may still be waiting for the Original Vault
+        // password. Never initialize a new empty catalogue while that recoverable
+        // user data exists; if the queue cannot be inspected, fail closed as well.
+        if (runCatching { pendingImports.pendingCount() }.getOrElse { return true } > 0) return true
+        // Saved Telegram Vault manifest candidates are encrypted in the per-account
+        // recovery state. Their presence must offer recovery before empty initialization.
         if (hasPendingTelegramVaultRecovery()) return true
         return root.listFiles().orEmpty().any { entry ->
             entry.name == "catalog.enc.old" ||
