@@ -274,9 +274,14 @@ internal fun DeviceGalleryScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         if (finishGallerySystemDialog()) {
-            galleryActionMessage = "The media permission request expired. Return to Gallery and request access again."
+            // Re-query MediaStore even when the permission callback itself is stale.
+            // This drops rows whose originals disappeared while Android's dialog was open.
+            refreshKey++
+            selectedMediaKeys = emptySet()
+            galleryActionMessage = "The media permission request expired. Gallery was refreshed; request access again before continuing."
         } else {
             refreshKey++
+            selectedMediaKeys = emptySet()
         }
     }
     val trashActionLauncher = rememberLauncherForActivityResult(
