@@ -686,7 +686,9 @@ fun VaultScreen() {
         val screenOff = (pendingResult?.screenOffGeneration ?: permissionDialogScreenOffAtStart) != currentVaultScreenOffSignal()
         val permissionExpired = finishVaultPermissionDialog(pendingResult)
         VaultPendingPermissionStore(context).clear()
-        val selected = pendingGalleryCopyFile
+        val selected = pendingGalleryCopyFile ?: pendingResult?.fileId?.let { fileId ->
+            catalog?.files?.firstOrNull { it.fileId == fileId }
+        }
         val actuallyGranted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.WRITE_EXTERNAL_STORAGE
         ) == PackageManager.PERMISSION_GRANTED
@@ -799,7 +801,9 @@ fun VaultScreen() {
         val screenOff = (pendingResult?.screenOffGeneration ?: permissionDialogScreenOffAtStart) != currentVaultScreenOffSignal()
         val permissionExpired = finishVaultPermissionDialog(pendingResult)
         VaultPendingPermissionStore(context).clear()
-        val selected = pendingGalleryMoveFile
+        val selected = pendingGalleryMoveFile ?: pendingResult?.fileId?.let { fileId ->
+            catalog?.files?.firstOrNull { it.fileId == fileId }
+        }
         val actuallyGranted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.WRITE_EXTERNAL_STORAGE
         ) == PackageManager.PERMISSION_GRANTED
