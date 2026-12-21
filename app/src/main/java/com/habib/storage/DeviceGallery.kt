@@ -171,6 +171,29 @@ internal fun DeviceGalleryScreen(
     var hideInProgressUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     val scope = rememberCoroutineScope()
     val vaultImportFactory = remember(context) { com.habib.storage.cloud.AndroidVaultImportServiceFactory(context) }
+
+    // Gallery browsing time is part of the same Vault import deadline; do not wait
+    // for the user to tap Add/Cancel before enforcing expiry.
+    LaunchedEffect(vaultImportMode, vaultImportStartedAtElapsedRealtime, vaultImportScreenOffGenerationAtStart) {
+        val startedAt = vaultImportStartedAtElapsedRealtime ?: 0L
+        if (!vaultImportMode || startedAt <= 0L) return@LaunchedEffect
+        val remaining = (
+            startedAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS -
+                android.os.SystemClock.elapsedRealtime()
+            ).coerceAtLeast(0L)
+        kotlinx.coroutines.delay(remaining)
+        val startGeneration = vaultImportScreenOffGenerationAtStart ?: 0
+        val currentGeneration = (context as? MainActivity)?.vaultScreenOffSignal ?: startGeneration
+        if (VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                startedAt,
+                android.os.SystemClock.elapsedRealtime(),
+                startGeneration,
+                currentGeneration
+            )
+        ) {
+            onCancelVaultImport?.invoke()
+        }
+    }
     var sortOrder by remember { mutableStateOf("Newest") }
     var searchQuery by remember { mutableStateOf("") }
 
