@@ -426,11 +426,13 @@ class EncryptedVaultCatalogStore(
                         val catalog = VaultCatalogCodec.decode(decodedBytes)
                         if (needsIdentityMigration) {
                             val upgraded = VaultCatalogCodec.encode(catalog)
+                            val encryptPassword = migrationPassword.copyOf()
                             try {
                                 storage.writeAtomically { output ->
-                                    crypto.encrypt(ByteArrayInputStream(upgraded), output, migrationPassword.copyOf())
+                                    crypto.encrypt(ByteArrayInputStream(upgraded), output, encryptPassword)
                                 }
                             } finally {
+                                encryptPassword.fill(0.toChar())
                                 upgraded.fill(0)
                             }
                         }
