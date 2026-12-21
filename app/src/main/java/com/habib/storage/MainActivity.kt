@@ -1200,7 +1200,8 @@ private fun ManualFoldersScreen() {
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker() == true
+        val pickerToken = activity?.currentExternalPickerToken("device-folder-browser")
+        val pickerExpired = activity?.finishExternalPicker("device-folder-browser", pickerToken) == true
         val screenOff = activity?.vaultScreenOffSignal != folderPickerScreenOffAtStart
         if (pickerExpired) {
             errorMessage = externalPickerExpiryMessage(
@@ -1296,7 +1297,7 @@ private fun ManualFoldersScreen() {
                     val activity = context as? MainActivity
                     folderPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
                     val failure = if (activity != null) {
-                        activity.launchExternalPickerSafely { folderPicker.launch(null) }
+                        activity.launchExternalPickerSafely("device-folder-browser") { folderPicker.launch(null) }
                     } else {
                         runCatching { folderPicker.launch(null) }.exceptionOrNull()
                     }
