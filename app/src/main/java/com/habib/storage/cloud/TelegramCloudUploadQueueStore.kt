@@ -377,6 +377,10 @@ class TelegramCloudUploadQueueStore(context: Context) {
         check(stagedFile.isFile && stagedFile.length() == current.expectedSizeBytes) {
             "The encrypted upload copy is missing or incomplete. Select the original file and upload it again."
         }
+        val sourceDigest = sha256(stagedFile)
+        check(current.stagingSha256 == null || sourceDigest == current.stagingSha256) {
+            "The encrypted upload copy failed its SHA-256 integrity check."
+        }
         val freshOpaqueName = newTelegramCloudOpaqueFileName()
         val freshStagedFile = File(stagedFile.parentFile ?: error("Upload staging directory is missing."), freshOpaqueName)
         check(!freshStagedFile.exists()) { "A fresh encrypted upload staging name is already in use." }
