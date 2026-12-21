@@ -52,15 +52,15 @@ internal object LocalVaultRestoreGate {
 
     /** The worker holds this lock across credential loading and the complete backup. */
     fun tryAcquireBackup(context: Context): Boolean {
-        backupLock.lock()
+        if (!backupLock.tryAcquire()) return false
         if (isActive(context)) {
-            backupLock.unlock()
+            backupLock.release()
             return false
         }
         return true
     }
 
-    fun releaseBackup() = backupLock.unlock()
+    fun releaseBackup() = backupLock.release()
 
     fun isActive(context: Context): Boolean = synchronized(stateLock) {
         isActiveLocked(context)
