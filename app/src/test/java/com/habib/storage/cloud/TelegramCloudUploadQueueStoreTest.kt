@@ -318,6 +318,41 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
     @Test
+    fun pausedAndQueuedRetriesBothReceiveFreshOpaqueNamesAndResetProgress() {
+        listOf(
+            TelegramCloudUploadJobState.PAUSED,
+            TelegramCloudUploadJobState.QUEUED
+        ).forEachIndexed { index, oldState ->
+            val oldName = if (index == 0) "00000000000000000000000000000001.hsv"
+                else "00000000000000000000000000000002.hsv"
+            val oldFile = stagedFile(oldName)
+            val originalBytes = oldFile.readBytes()
+            val store = TelegramCloudUploadQueueStore(context)
+            val old = job(oldFile).copy(
+                state = oldState,
+                messageId = 700L + index,
+                uploadedBytes = 2L,
+                remoteFileId = "old-remote-$index",
+                remoteSizeBytes = oldFile.length(),
+                uploadedAtEpochMillis = 900L
+            )
+            store.save(old)
+
+            val retried = store.retry(old.jobId)!!
+            assertEquals(TelegramCloudUploadJobState.QUEUED, retried.state)
+            assertNotEquals(old.opaqueFileName, retried.opaqueFileName)
+            assertEquals(retried.opaqueFileName, File(retried.stagingPath).name)
+            assertArrayEquals(originalBytes, File(retried.stagingPath).readBytes())
+            assertFalse(oldFile.exists())
+            assertNull(retried.messageId)
+            assertNull(retried.remoteFileId)
+            assertNull(retried.remoteSizeBytes)
+            assertNull(retried.uploadedAtEpochMillis)
+            assertEquals(0L, retried.uploadedBytes)
+        }
+    }
+
+    @Test
     fun retryKeepsSharedStagingFileForAnotherAccount() {
         val sharedFile = stagedFile()
         val store = TelegramCloudUploadQueueStore(context)

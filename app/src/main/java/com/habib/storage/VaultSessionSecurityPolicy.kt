@@ -15,4 +15,10 @@ internal object VaultSessionSecurityPolicy {
                 nowElapsedRealtime - startedAtElapsedRealtime >= PICKER_TIMEOUT_MILLIS)
 
     fun shouldLockOnScreenOff(isVaultUnlocked: Boolean): Boolean = isVaultUnlocked
+
+    /** A long operation must not reopen a Vault after the phone screen was turned off. */
+    fun shouldLockAfterOperation(
+        screenOffGenerationAtStart: Int,
+        currentScreenOffGeneration: Int
+    ): Boolean = currentScreenOffGeneration != screenOffGenerationAtStart
 }

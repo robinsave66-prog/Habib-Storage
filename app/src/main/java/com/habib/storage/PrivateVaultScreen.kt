@@ -103,6 +103,7 @@ fun VaultScreen() {
     val scope = rememberCoroutineScope()
     // Long-running Vault operations outlive screen disposal when App Lock is engaged.
     val activityTaskScope = (context as? MainActivity)?.lifecycleScope ?: scope
+    val vaultScreenOffSignal = (context as? MainActivity)?.vaultScreenOffSignal ?: 0
     var catalog by remember { mutableStateOf<VaultCatalog?>(null) }
     var connectedCloudAccounts by remember { mutableStateOf<List<CloudAccount>>(emptyList()) }
     var pendingTelegramRecoveries by remember { mutableStateOf<List<Pair<String, TelegramVaultChannelCandidate>>>(emptyList()) }
@@ -177,6 +178,10 @@ fun VaultScreen() {
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
     var showLockConfirmation by remember { mutableStateOf(false) }
+    var permissionDialogStartedAt by remember { mutableStateOf(0L) }
+    var permissionDialogScreenOffAtStart by remember { mutableIntStateOf(0) }
+    var deleteConfirmationStartedAt by remember { mutableStateOf(0L) }
+    var deleteConfirmationScreenOffAtStart by remember { mutableIntStateOf(0) }
 
     // One Back reducer keeps every nested Vault destination from escaping
     // while a protected operation is running.
@@ -272,6 +277,68 @@ fun VaultScreen() {
         message = null
         error = null
         showLockConfirmation = false
+        fileToDelete = null
+        folderToDelete = null
+        pendingSourceDeleteUris = emptyList()
+    }
+
+    fun lockVaultIfScreenOffDuringOperation(screenOffAtStart: Int): Boolean {
+        if (!VaultSessionSecurityPolicy.shouldLockAfterOperation(screenOffAtStart, vaultScreenOffSignal)) {
+            return false
+        }
+        lockVault()
+        showPasswordDialog = true
+        message = "The phone screen was turned off during this operation. Unlock Private Vault again before viewing its contents."
+        return true
+    }
+
+    fun beginVaultPermissionDialog() {
+        permissionDialogStartedAt = android.os.SystemClock.elapsedRealtime()
+        permissionDialogScreenOffAtStart = vaultScreenOffSignal
+    }
+
+    fun finishVaultPermissionDialog(): Boolean {
+        val timedOut = VaultSessionSecurityPolicy.hasPickerTimedOut(
+            permissionDialogStartedAt,
+            android.os.SystemClock.elapsedRealtime()
+        ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
+            permissionDialogScreenOffAtStart,
+            vaultScreenOffSignal
+        )
+        permissionDialogStartedAt = 0L
+        if (timedOut) {
+            lockVault()
+            showPasswordDialog = true
+            message = "The permission request expired. Unlock Private Vault again before continuing."
+        }
+        return timedOut
+    }
+
+    fun deleteConfirmationExpired(): Boolean {
+        val timedOut = VaultSessionSecurityPolicy.hasPickerTimedOut(
+            deleteConfirmationStartedAt,
+            android.os.SystemClock.elapsedRealtime()
+        ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
+            deleteConfirmationScreenOffAtStart,
+            vaultScreenOffSignal
+        )
+        if (timedOut) {
+            lockVault()
+            showPasswordDialog = true
+            message = "The delete confirmation expired. Unlock Private Vault again before deleting anything."
+        }
+        return timedOut
+    }
+
+    LaunchedEffect(fileToDelete, fileToPurge, folderToDelete, showEmptyRecycleBinConfirmation) {
+        val confirmationVisible = fileToDelete != null || fileToPurge != null ||
+            folderToDelete != null || showEmptyRecycleBinConfirmation
+        if (confirmationVisible) {
+            deleteConfirmationStartedAt = android.os.SystemClock.elapsedRealtime()
+            deleteConfirmationScreenOffAtStart = vaultScreenOffSignal
+        } else {
+            deleteConfirmationStartedAt = 0L
+        }
     }
 
     fun startVaultExternalPicker() {
@@ -314,7 +381,6 @@ fun VaultScreen() {
         }
     }
 
-    val vaultScreenOffSignal = (context as? MainActivity)?.vaultScreenOffSignal ?: 0
     LaunchedEffect(vaultScreenOffSignal) {
         if (vaultScreenOffSignal > 0 && catalog != null &&
             VaultSessionSecurityPolicy.shouldLockOnScreenOff(isVaultUnlocked = true)
@@ -337,6 +403,7 @@ fun VaultScreen() {
         }
         busy = true
         error = null
+        val screenOffAtStart = vaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -350,6 +417,7 @@ fun VaultScreen() {
                 pendingGalleryCopyFile = null
             } finally {
                 activeTask.close()
+                lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 busy = false
             }
         }
@@ -358,8 +426,11 @@ fun VaultScreen() {
     val galleryWritePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val permissionExpired = finishVaultPermissionDialog()
         val selected = pendingGalleryCopyFile
-        if (granted && selected != null) {
+        if (permissionExpired) {
+            pendingGalleryCopyFile = null
+        } else if (granted && selected != null) {
             runGalleryCopy(selected)
         } else {
             pendingGalleryCopyFile = null
@@ -373,6 +444,7 @@ fun VaultScreen() {
             PackageManager.PERMISSION_GRANTED
         ) {
             pendingGalleryCopyFile = file
+            beginVaultPermissionDialog()
             galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else {
             runGalleryCopy(file)
@@ -393,6 +465,7 @@ fun VaultScreen() {
         }
         busy = true
         error = null
+        val screenOffAtStart = vaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -429,6 +502,7 @@ fun VaultScreen() {
                 fileToMoveToGallery = null
             } finally {
                 activeTask.close()
+                lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 busy = false
             }
         }
@@ -437,8 +511,12 @@ fun VaultScreen() {
     val galleryMovePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val permissionExpired = finishVaultPermissionDialog()
         val selected = pendingGalleryMoveFile
-        if (granted && selected != null) {
+        if (permissionExpired) {
+            pendingGalleryMoveFile = null
+            fileToMoveToGallery = null
+        } else if (granted && selected != null) {
             runGalleryMove(selected)
         } else {
             pendingGalleryMoveFile = null
@@ -453,6 +531,7 @@ fun VaultScreen() {
             PackageManager.PERMISSION_GRANTED
         ) {
             pendingGalleryMoveFile = file
+            beginVaultPermissionDialog()
             galleryMovePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else {
             runGalleryMove(file)
@@ -462,14 +541,19 @@ fun VaultScreen() {
     val sourceDeleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
+        val permissionExpired = finishVaultPermissionDialog()
         val targets = pendingSourceDeleteUris
         val importedCount = pendingSourceDeleteImportedCount
         val unsupportedCount = pendingSourceDeleteUnsupportedCount
         pendingSourceDeleteUris = emptyList()
         pendingSourceDeleteImportedCount = 0
         pendingSourceDeleteUnsupportedCount = 0
-        if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty()) {
+        if (permissionExpired) {
+            Unit
+        } else if (result.resultCode == Activity.RESULT_OK && targets.isNotEmpty()) {
+            val screenOffAtStart = vaultScreenOffSignal
             scope.launch {
+                try {
                 val remaining = withContext(Dispatchers.IO) {
                     targets.filter { uri ->
                         runCatching {
@@ -495,6 +579,9 @@ fun VaultScreen() {
                     warnings += "$unsupportedCount source file(s) could not be safely verified as the same imported file or do not support MediaStore removal. Their originals remain unchanged; import the current file before trying again."
                 }
                 if (warnings.isNotEmpty()) error = warnings.joinToString("\n")
+                } finally {
+                    lockVaultIfScreenOffDuringOperation(screenOffAtStart)
+                }
             }
         } else if (importedCount > 0) {
             message = "$importedCount file(s) encrypted in Vault. Original media files remain in Gallery because deletion permission was not approved."
@@ -509,6 +596,7 @@ fun VaultScreen() {
         if (credential == null) { error = "Unlock the Vault before creating a recovery backup."; return }
         busy = true
         error = null
+        val screenOffAtStart = vaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -524,6 +612,7 @@ fun VaultScreen() {
                 error = failure.message ?: "Could not create the Vault recovery backup."
             } finally {
                 activeTask.close()
+                lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 credential.fill('\u0000')
                 busy = false
             }
@@ -539,6 +628,7 @@ fun VaultScreen() {
         busy = true
         error = null
         message = null
+        val screenOffAtStart = vaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -573,6 +663,7 @@ fun VaultScreen() {
                 error = failure.message ?: "Could not search Telegram for an encrypted Vault backup."
             } finally {
                 activeTask.close()
+                lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 busy = false
             }
         }
@@ -598,6 +689,7 @@ fun VaultScreen() {
     fun restoreTelegramVault(candidate: Pair<String, TelegramVaultChannelCandidate>, passphrase: CharArray) {
         busy = true
         error = null
+        val screenOffAtStart = vaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -609,6 +701,10 @@ fun VaultScreen() {
                 }
                 if (restored.kind == VaultKind.ORIGINAL) {
                     refreshAutomaticCloudBackupAfterRestore(passphrase.copyOf())
+                }
+                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) {
+                    message = "Telegram Vault recovery finished, but the phone screen was turned off. Unlock again to view the restored Vault."
+                    return@launch
                 }
                 catalog = restored.catalog
                 sessionPassphrase?.fill('\u0000')
@@ -632,6 +728,7 @@ fun VaultScreen() {
                 error = failure.message ?: "Telegram Vault recovery failed. Existing local Vault data was not overwritten."
             } finally {
                 activeTask.close()
+                lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 passphrase.fill('\u0000')
                 busy = false
             }
@@ -646,6 +743,7 @@ fun VaultScreen() {
         // Keep the currently unlocked (possibly empty) Vault credential separate from
         // the old backup credential entered in the recovery dialog.
         val existingVaultCredential = sessionPassphrase?.copyOf()
+        val screenOffAtStart = vaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             var restoredPassphrase: CharArray? = null
@@ -670,6 +768,9 @@ fun VaultScreen() {
                 if (VaultSessionSecurityPolicy.hasPickerTimedOut(
                         operationStartedAt,
                         android.os.SystemClock.elapsedRealtime()
+                    ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
+                        screenOffAtStart,
+                        vaultScreenOffSignal
                     )
                 ) {
                     lockVault()
@@ -737,6 +838,9 @@ fun VaultScreen() {
                 if (VaultSessionSecurityPolicy.hasPickerTimedOut(
                         operationStartedAt,
                         android.os.SystemClock.elapsedRealtime()
+                    ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
+                        screenOffAtStart,
+                        vaultScreenOffSignal
                     )
                 ) {
                     val previousError = error
@@ -749,6 +853,7 @@ fun VaultScreen() {
                 restoredPassphrase?.fill('\u0000')
                 enteredCredential.fill('\u0000')
                 activeTask.close()
+                lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 existingVaultCredential?.fill('\u0000')
                 passphrase.fill('\u0000')
                 busy = false
@@ -762,6 +867,7 @@ fun VaultScreen() {
         busy = true
         error = null
         message = null
+        val screenOffAtStart = vaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             try {
@@ -831,6 +937,9 @@ fun VaultScreen() {
                 if (VaultSessionSecurityPolicy.hasPickerTimedOut(
                         operationStartedAt,
                         android.os.SystemClock.elapsedRealtime()
+                    ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
+                        screenOffAtStart,
+                        vaultScreenOffSignal
                     )
                 ) {
                     lockVault()
@@ -907,6 +1016,7 @@ fun VaultScreen() {
                                     context.contentResolver,
                                     verifiedAgain
                                 )
+                                beginVaultPermissionDialog()
                                 sourceDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
                             }.onFailure {
                                 pendingSourceDeleteUris = emptyList()
@@ -933,6 +1043,9 @@ fun VaultScreen() {
                 if (VaultSessionSecurityPolicy.hasPickerTimedOut(
                         operationStartedAt,
                         android.os.SystemClock.elapsedRealtime()
+                    ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
+                        screenOffAtStart,
+                        vaultScreenOffSignal
                     )
                 ) {
                     val previousError = error
@@ -945,6 +1058,7 @@ fun VaultScreen() {
                 }
                 // Clear the UI-owned password buffer even if the coroutine is cancelled.
                 activeTask.close()
+                lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 passphrase.fill('\u0000')
                 busy = false
             }
@@ -997,6 +1111,7 @@ fun VaultScreen() {
     }
 
     suspend fun configureLocalBackupFolder(treeUri: Uri) {
+        val screenOffAtStart = vaultScreenOffSignal
         val credential = sessionPassphrase?.copyOf()
         try {
             require(sessionVaultKind == VaultKind.ORIGINAL) {
@@ -1025,6 +1140,7 @@ fun VaultScreen() {
             error = failure.message ?: "Could not configure automatic phone-local backup."
         } finally {
             credential?.fill('\u0000')
+            lockVaultIfScreenOffDuringOperation(screenOffAtStart)
         }
     }
 
@@ -1152,7 +1268,9 @@ fun VaultScreen() {
         val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
         busy = true
         error = null
-        scope.launch {
+        val screenOffAtStart = vaultScreenOffSignal
+        activityTaskScope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
             try {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
@@ -1165,6 +1283,7 @@ fun VaultScreen() {
                     }
                 }
                 result.onSuccess { latest ->
+                    if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) return@onSuccess
                     catalog = latest
                     if (activeKind == VaultKind.ORIGINAL) factory.reconcileVerifiedGallerySources(latest)
                     message = successMessage
@@ -1172,6 +1291,8 @@ fun VaultScreen() {
                 }
                     .onFailure { error = it.message ?: "Unable to save Vault changes." }
             } finally {
+                activeTask.close()
+                lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 credential.fill('\u0000')
                 busy = false
             }
@@ -1259,6 +1380,7 @@ fun VaultScreen() {
                 } else null
                 val entered = activePassphrase.copyOf()
                 val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
+                val screenOffAtStart = vaultScreenOffSignal
                 val activeTask = AppLockActiveTaskTracker.begin()
                 try {
                     val result = withContext(Dispatchers.IO) {
@@ -1310,6 +1432,7 @@ fun VaultScreen() {
                     }
                 } finally {
                     activeTask.close()
+                    lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                     entered.fill('\u0000')
                     previewing = false
                 }
@@ -1522,6 +1645,7 @@ fun VaultScreen() {
             return
         }
         fileToDownload = null
+        val screenOffAtStart = vaultScreenOffSignal
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             busy = true
@@ -1543,6 +1667,10 @@ fun VaultScreen() {
                     val refreshed = withContext(Dispatchers.IO) {
                         factory.verifyOriginalVaultPassword(refreshCredential!!)
                     }
+                    if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) {
+                        message = "Telegram download finished, but the phone screen was turned off. Unlock again to view the Vault."
+                        return@launch
+                    }
                     catalog = refreshed
                     if (sessionVaultKind == VaultKind.ORIGINAL &&
                         LocalVaultBackupConfiguration(context).isConfigured()
@@ -1559,6 +1687,7 @@ fun VaultScreen() {
                 error = failure.message ?: "Could not download this Telegram file."
             } finally {
                 activeTask.close()
+                lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                 downloadCredential.fill('\u0000')
                 refreshCredential?.fill('\u0000')
                 busy = false
@@ -1686,6 +1815,7 @@ fun VaultScreen() {
                         selectedTelegramBackupAccountIds = emptySet()
                         busy = true
                         error = null
+                        val screenOffAtStart = vaultScreenOffSignal
                         activityTaskScope.launch {
                             val activeTask = AppLockActiveTaskTracker.begin()
                             try {
@@ -1697,8 +1827,9 @@ fun VaultScreen() {
                                 val refreshedCatalog = withContext(Dispatchers.IO) {
                                     runCatching { factory.openCatalog(refreshPassword) }
                                 }
-                                refreshedCatalog.onSuccess { catalog = it }
-                                    .onFailure { error = it.message ?: "Backup completed, but the Vault list could not refresh." }
+                                refreshedCatalog.onSuccess {
+                                    if (!lockVaultIfScreenOffDuringOperation(screenOffAtStart)) catalog = it
+                                }.onFailure { error = it.message ?: "Backup completed, but the Vault list could not refresh." }
                                 // Telegram upload updates destination receipts in the encrypted
                                 // Vault catalogue; include that metadata change in local backup.
                                 if (sessionVaultKind == VaultKind.ORIGINAL &&
@@ -1720,6 +1851,7 @@ fun VaultScreen() {
                                 }
                             } finally {
                                 activeTask.close()
+                                lockVaultIfScreenOffDuringOperation(screenOffAtStart)
                                 busy = false
                             }
                         }
@@ -2580,7 +2712,7 @@ fun VaultScreen() {
 
         fileToDelete?.let { selected ->
             AlertDialog(
-                onDismissRequest = { fileToDelete = null },
+                onDismissRequest = { if (!deleteConfirmationExpired()) fileToDelete = null },
                 title = { Text("Move to Recycle Bin?") },
                 text = { Column {
                     Text(if (selected.destinations.isNotEmpty())
@@ -2589,6 +2721,7 @@ fun VaultScreen() {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                 } },
                 confirmButton = { TextButton(enabled = !busy, onClick = {
+                    if (deleteConfirmationExpired()) return@TextButton
                     try {
                         persistCatalog(
                             "File moved to Recycle Bin.",
@@ -2603,13 +2736,13 @@ fun VaultScreen() {
                         fileToDelete = null
                     } catch (failure: Exception) { error = failure.message ?: "Could not move file to Recycle Bin." }
                 }) { Text("Move to Recycle Bin") } },
-                dismissButton = { TextButton(onClick = { fileToDelete = null }) { Text("Cancel") } }
+                dismissButton = { TextButton(onClick = { if (!deleteConfirmationExpired()) fileToDelete = null }) { Text("Cancel") } }
             )
         }
 
         fileToPurge?.let { selected ->
             AlertDialog(
-                onDismissRequest = { if (!busy) fileToPurge = null },
+                onDismissRequest = { if (!busy && !deleteConfirmationExpired()) fileToPurge = null },
                 title = { Text("Permanently delete this Vault item?") },
                 text = {
                     Column {
@@ -2621,6 +2754,7 @@ fun VaultScreen() {
                     TextButton(
                         enabled = !busy,
                         onClick = {
+                            if (deleteConfirmationExpired()) return@TextButton
                             val current = catalog
                             if (current == null) {
                                 error = "Unlock the Vault before deleting items."
@@ -2633,14 +2767,14 @@ fun VaultScreen() {
                     ) { Text("Delete permanently", color = MaterialTheme.colorScheme.error) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { fileToPurge = null }, enabled = !busy) { Text("Cancel") }
+                    TextButton(onClick = { if (!deleteConfirmationExpired()) fileToPurge = null }, enabled = !busy) { Text("Cancel") }
                 }
             )
         }
 
         if (showEmptyRecycleBinConfirmation && catalog != null) {
             AlertDialog(
-                onDismissRequest = { if (!busy) showEmptyRecycleBinConfirmation = false },
+                onDismissRequest = { if (!busy && !deleteConfirmationExpired()) showEmptyRecycleBinConfirmation = false },
                 title = { Text("Empty Local Vault Recycle Bin?") },
                 text = {
                     Column {
@@ -2652,6 +2786,7 @@ fun VaultScreen() {
                     TextButton(
                         enabled = !busy && catalog!!.recycleBin.isNotEmpty(),
                         onClick = {
+                            if (deleteConfirmationExpired()) return@TextButton
                             val ids = catalog!!.recycleBin.map { it.file.fileId }.toSet()
                             if (ids.isNotEmpty()) {
                                 purgeRecycleBinEntries(ids, "Local Vault Recycle Bin emptied.")
@@ -2661,7 +2796,7 @@ fun VaultScreen() {
                     ) { Text("Empty Bin", color = MaterialTheme.colorScheme.error) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showEmptyRecycleBinConfirmation = false }, enabled = !busy) { Text("Cancel") }
+                    TextButton(onClick = { if (!deleteConfirmationExpired()) showEmptyRecycleBinConfirmation = false }, enabled = !busy) { Text("Cancel") }
                 }
             )
         }
@@ -2737,13 +2872,14 @@ fun VaultScreen() {
 
         folderToDelete?.let { selected ->
             AlertDialog(
-                onDismissRequest = { folderToDelete = null },
+                onDismissRequest = { if (!deleteConfirmationExpired()) folderToDelete = null },
                 title = { Text("Delete folder tree?") },
                 text = { Column {
                     Text("This removes the selected folder and its empty subfolders only. If any file or Recycle Bin item exists anywhere inside, deletion is blocked and your data stays safe.")
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                 } },
                 confirmButton = { TextButton(enabled = !busy, onClick = {
+                    if (deleteConfirmationExpired()) return@TextButton
                     try {
                         persistCatalog(
                             "Empty folder tree deleted.",
@@ -2754,7 +2890,7 @@ fun VaultScreen() {
                     }
                     folderToDelete = null
                 }) { Text("Delete") } },
-                dismissButton = { TextButton(enabled = !busy, onClick = { folderToDelete = null }) { Text("Cancel") } }
+                dismissButton = { TextButton(enabled = !busy, onClick = { if (!deleteConfirmationExpired()) folderToDelete = null }) { Text("Cancel") } }
             )
         }
 

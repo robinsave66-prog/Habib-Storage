@@ -157,6 +157,7 @@ internal fun TelegramCloudUploadScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf(emptyList<TelegramCloudUploadResult>()) }
     var uploadJobs by remember { mutableStateOf(emptyList<TelegramCloudUploadJob>()) }
+    var retryingUploadIds by remember { mutableStateOf(emptySet<String>()) }
     var jobPendingDelete by remember { mutableStateOf<TelegramCloudUploadJob?>(null) }
     var verifierCandidates by remember { mutableStateOf(emptyList<TelegramCloudVerifierCandidateSelection>()) }
     var verifierBusy by remember { mutableStateOf(false) }
@@ -411,12 +412,13 @@ internal fun TelegramCloudUploadScreen(
                 it.state in setOf(
                     TelegramCloudUploadJobState.FAILED,
                     TelegramCloudUploadJobState.CANCELLED,
-                    TelegramCloudUploadJobState.PAUSED
+                    TelegramCloudUploadJobState.PAUSED,
+                    TelegramCloudUploadJobState.QUEUED
                 )
             }.sortedByDescending { it.updatedAtEpochMillis }
             if (recoverableJobs.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
-                Text("Failed & Stopped Uploads", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                Text("Failed, Paused & Queued Uploads", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 Text(
                     "These encrypted upload tasks remain saved until you retry or delete them.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -445,6 +447,7 @@ internal fun TelegramCloudUploadScreen(
                                     TelegramCloudUploadJobState.FAILED -> "Failed after ${job.retryCount} attempts"
                                     TelegramCloudUploadJobState.CANCELLED -> "Stopped"
                                     TelegramCloudUploadJobState.PAUSED -> "Paused"
+                                    TelegramCloudUploadJobState.QUEUED -> "Queued"
                                     else -> job.state.name
                                 },
                                 color = if (job.state == TelegramCloudUploadJobState.FAILED)
@@ -462,34 +465,59 @@ internal fun TelegramCloudUploadScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = {
-                                        scope.launch {
-                                            try {
-                                                if (job.state == TelegramCloudUploadJobState.PAUSED) {
-                                                    withContext(Dispatchers.IO) {
-                                                        uploadQueue.resumePausedForAccounts(setOf(job.accountId))
-                                                    }.forEach { resumed ->
-                                                        TelegramCloudUploadScheduler.enqueue(context, resumed.jobId)
-                                                    }
-                                                } else {
-                                                    val retried = withContext(Dispatchers.IO) {
-                                                        uploadQueue.retry(job.jobId)
-                                                    }
-                                                    check(retried != null) { "This upload is no longer available to retry." }
-                                                    TelegramCloudUploadScheduler.enqueue(context, job.jobId, replaceExisting = true)
+                                        if (job.jobId !in retryingUploadIds) {
+                                            retryingUploadIds = retryingUploadIds + job.jobId
+                                            scope.launch {
+                                                try {
+                                                // Stop any queued/paused worker and wait for its lease to be released
+                                                // before removing the old Telegram message or changing queue identity.
+                                                TelegramCloudUploadScheduler.cancelAndAwait(context, job.jobId)
+                                                val current = withContext(Dispatchers.IO) { uploadQueue.get(job.jobId) }
+                                                    ?: error("This upload is no longer available to retry.")
+                                                check(current.leaseOwner == null) {
+                                                    "The previous upload is still stopping. Wait a moment, then retry again."
                                                 }
+                                                val account = withContext(Dispatchers.IO) {
+                                                    accountRepository.getAccounts().firstOrNull { it.id == current.accountId }
+                                                } ?: error("The selected Telegram account is unavailable.")
+                                                check(account.provider == CloudProvider.TELEGRAM && account.enabled &&
+                                                    account.connectionState == CloudConnectionState.CONNECTED) {
+                                                    "Reconnect the selected Telegram account before retrying."
+                                                }
+                                                val client = TelegramTdLibSessionRegistry.getOrCreate(context, account.id)
+                                                client.start(
+                                                    TelegramApiCredentials.fromBuildConfig(),
+                                                    TelegramSessionLocation.forAccount(account.id)
+                                                )
+                                                client.awaitReady()
+                                                client.deletePendingEncryptedUpload(
+                                                    channelId = current.channelId,
+                                                    messageId = current.messageId,
+                                                    expectedOpaqueFileName = current.opaqueFileName,
+                                                    expectedEncryptedSizeBytes = current.expectedSizeBytes,
+                                                    expectedRemoteFileId = current.remoteFileId
+                                                )
+                                                val retried = withContext(Dispatchers.IO) {
+                                                    uploadQueue.retry(current.jobId)
+                                                }
+                                                check(retried != null) { "This upload is no longer available to retry." }
+                                                TelegramCloudUploadScheduler.enqueue(context, current.jobId, replaceExisting = true)
                                                 uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
-                                                message = "Upload retry was queued. It will continue when Telegram and the network are ready."
-                                            } catch (error: Exception) {
-                                                message = error.message ?: "Could not retry this upload."
+                                                message = "Old Telegram upload removed and a fresh encrypted filename queued for retry."
+                                                } catch (error: Exception) {
+                                                    message = error.message ?: "Could not safely re-key and retry this upload."
+                                                } finally {
+                                                    retryingUploadIds = retryingUploadIds - job.jobId
+                                                }
                                             }
                                         }
                                     },
-                                    enabled = !uploading,
+                                    enabled = !uploading && job.jobId !in retryingUploadIds,
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.size(5.dp))
-                                    Text(if (job.state == TelegramCloudUploadJobState.PAUSED) "Resume" else "Retry")
+                                    Text(if (job.jobId in retryingUploadIds) "Cleaning…" else "Re-key & Retry")
                                 }
                                 OutlinedButton(
                                     onClick = { jobPendingDelete = job },

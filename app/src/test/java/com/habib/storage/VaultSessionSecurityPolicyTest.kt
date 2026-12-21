@@ -31,6 +31,14 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun delayedDeleteConfirmationAndPermissionResultExpireAfterFiveMinutes() {
+        val shownAt = 80_000L
+        val returnedAt = shownAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS
+        assertTrue(VaultSessionSecurityPolicy.hasPickerTimedOut(shownAt, returnedAt))
+        assertFalse(VaultSessionSecurityPolicy.hasPickerTimedOut(shownAt, returnedAt - 1L))
+    }
+
+    @Test
     fun pickerTimeoutUsesMonotonicClockAndFailsClosedAfterClockReset() {
         assertFalse(VaultSessionSecurityPolicy.hasPickerTimedOut(0L, 20_000L))
         assertTrue(VaultSessionSecurityPolicy.hasPickerTimedOut(20_000L, 1_000L))

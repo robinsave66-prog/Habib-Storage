@@ -239,13 +239,18 @@ class TelegramCloudUploadQueueStore(context: Context) {
         removed
     }
 
-    /** Restarts a terminal upload with a fresh opaque name and no stale remote message reference. */
+    /** Re-keys an inactive upload retry with a fresh opaque name and no stale remote message reference. */
     fun retry(jobId: String): TelegramCloudUploadJob? = synchronized(processLock) {
         val jobs = readAll().toMutableList()
         val index = jobs.indexOfFirst { it.jobId == jobId }
         if (index < 0) return@synchronized null
         val current = jobs[index]
-        if (current.state !in setOf(TelegramCloudUploadJobState.FAILED, TelegramCloudUploadJobState.CANCELLED)) {
+        if (current.state !in setOf(
+                TelegramCloudUploadJobState.FAILED,
+                TelegramCloudUploadJobState.CANCELLED,
+                TelegramCloudUploadJobState.PAUSED,
+                TelegramCloudUploadJobState.QUEUED
+            )) {
             return@synchronized null
         }
         check(current.leaseOwner == null) { "This upload is still being processed and cannot be retried yet." }

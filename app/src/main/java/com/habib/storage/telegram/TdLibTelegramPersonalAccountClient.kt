@@ -80,6 +80,19 @@ internal fun shouldContinueCloudCatalogHistoryScan(
     foundCatalogSnapshot: Boolean
 ): Boolean = includeOlderSnapshots || !foundCatalogSnapshot
 
+internal fun isMatchingPendingEncryptedUploadCleanup(
+    actualFileName: String,
+    actualSizeBytes: Long,
+    actualRemoteFileId: String,
+    expectedFileName: String,
+    expectedSizeBytes: Long,
+    expectedRemoteFileId: String?
+): Boolean =
+    actualFileName == expectedFileName &&
+        actualSizeBytes == expectedSizeBytes &&
+        (expectedRemoteFileId.isNullOrBlank() || actualRemoteFileId.isBlank() ||
+            actualRemoteFileId == expectedRemoteFileId)
+
 class TdLibTelegramPersonalAccountClient(
     context: Context,
     private val databaseKeys: TelegramDatabaseKeyProvider
@@ -1210,6 +1223,89 @@ class TdLibTelegramPersonalAccountClient(
             check(result is TdApi.Ok) { "Telegram did not confirm old catalogue snapshot cleanup." }
         } catch (failure: Exception) {
             if (!isMissingTelegramMessage(failure)) throw failure
+        }
+    }
+
+    /**
+     * Removes a stale upload message before a re-keyed retry. The message is deleted
+     * only after its private-channel location, opaque filename and expected encrypted
+     * size match the durable queue record. A missing message is already clean.
+     */
+    suspend fun deletePendingEncryptedUpload(
+        channelId: Long,
+        messageId: Long?,
+        expectedOpaqueFileName: String,
+        expectedEncryptedSizeBytes: Long,
+        expectedRemoteFileId: String? = null
+    ) {
+        awaitReady()
+        require(channelId != 0L && expectedEncryptedSizeBytes > 0L)
+        require(expectedOpaqueFileName.matches(Regex("^[a-f0-9-]{16,80}\\.hsv$")))
+        requirePrivateChannel(channelId)
+
+        val matches = linkedMapOf<Long, TdApi.Message>()
+        messageId?.takeIf { it > 0L }?.let { id ->
+            val byId = try {
+                sendRequest(TdApi.GetMessage(channelId, id)) as? TdApi.Message
+            } catch (failure: Exception) {
+                if (isMissingTelegramMessage(failure)) null else throw failure
+            }
+            if (byId != null) {
+                val document = (byId.content as? TdApi.MessageDocument)?.document
+                    ?: error("The stale Telegram upload message is not an encrypted document.")
+                check(isMatchingPendingEncryptedUploadCleanup(
+                    document.fileName,
+                    document.document.size,
+                    document.document.remote.id,
+                    expectedOpaqueFileName,
+                    expectedEncryptedSizeBytes,
+                    expectedRemoteFileId
+                )) { "The Telegram upload message identity or size changed; cleanup was stopped." }
+                matches[byId.id] = byId
+            }
+        }
+
+        // Remove every duplicate carrying the old opaque name, not just the last
+        // message ID saved by the worker. Do not mutate the channel until the full
+        // history scan and every candidate validation have completed.
+        var fromMessageId = 0L
+        var pageCount = 0
+        while (true) {
+            val history = sendRequest(
+                TdApi.GetChatHistory(channelId, fromMessageId, 0, 100, false)
+            ) as? TdApi.Messages ?: error("Telegram did not return channel history for stale upload cleanup.")
+            if (history.messages.isEmpty()) break
+            history.messages.forEach { candidate ->
+                val document = (candidate.content as? TdApi.MessageDocument)?.document
+                if (document?.fileName == expectedOpaqueFileName) {
+                    check(isMatchingPendingEncryptedUploadCleanup(
+                        document.fileName,
+                        document.document.size,
+                        document.document.remote.id,
+                        expectedOpaqueFileName,
+                        expectedEncryptedSizeBytes,
+                        null
+                    )) { "A Telegram message with the old upload name has a different identity or size; cleanup was stopped." }
+                    matches[candidate.id] = candidate
+                }
+            }
+            val oldestMessageId = history.messages.minOfOrNull { it.id } ?: break
+            if (oldestMessageId <= 0L ||
+                (fromMessageId != 0L && oldestMessageId >= fromMessageId)) break
+            fromMessageId = oldestMessageId
+            pageCount += 1
+            check(pageCount <= 10_000) {
+                "Telegram channel history exceeded the safety limit during stale upload cleanup."
+            }
+        }
+
+        matches.keys.toList().chunked(100).forEach { messageIds ->
+            try {
+                val result = sendRequest(TdApi.DeleteMessages(channelId, messageIds.toLongArray(), true))
+                check(result is TdApi.Ok) { "Telegram did not confirm stale upload cleanup." }
+            } catch (failure: Exception) {
+                if (!isMissingTelegramMessage(failure)) throw failure
+            }
         }
     }
 
