@@ -18,9 +18,12 @@ class LocalVaultRestoreGateTest {
         assertTrue(LocalVaultRestoreGate.begin(app))
         assertTrue(LocalVaultRestoreGate.isActive(app))
         assertFalse(LocalVaultRestoreGate.begin(app))
+        assertFalse(LocalVaultRestoreGate.tryAcquireBackup(app))
 
         LocalVaultRestoreGate.end(app)
         assertFalse(LocalVaultRestoreGate.isActive(app))
+        assertTrue(LocalVaultRestoreGate.tryAcquireBackup(app))
+        LocalVaultRestoreGate.releaseBackup()
         assertTrue(LocalVaultRestoreGate.begin(app))
         LocalVaultRestoreGate.end(app)
     }
