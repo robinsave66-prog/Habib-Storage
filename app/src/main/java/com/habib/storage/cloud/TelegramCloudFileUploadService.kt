@@ -364,8 +364,10 @@ class TelegramCloudFileUploadService(context: Context) {
                     // is confirmed by Telegram. If this fails, keep the durable upload job and
                     // encrypted staging copy so a retry can reconcile the same remote message.
                     val catalogEntry = TelegramCloudCatalogEntry(
+                        // Stable for this durable job (including catalogue recovery), but
+                        // different for a later user-initiated upload of the same content.
                         entryId = UUID.nameUUIDFromBytes(
-                            (account.id + ":" + sourceSha256).toByteArray(Charsets.UTF_8)
+                            (account.id + ":" + initialJob.jobId).toByteArray(Charsets.UTF_8)
                         ).toString(),
                         displayName = catalogDisplayName,
                         mimeType = catalogMimeType,
@@ -626,8 +628,12 @@ class TelegramCloudFileUploadService(context: Context) {
             val remoteSize = job.remoteSizeBytes ?: error("Pending Telegram upload has no verified size.")
             val uploadedAt = job.uploadedAtEpochMillis ?: error("Pending Telegram upload timestamp is missing.")
             val entry = TelegramCloudCatalogEntry(
-                entryId = UUID.nameUUIDFromBytes((account.id + ":" + metadata.contentFingerprint
-                    .orEmpty().ifBlank { job.jobId }).toByteArray(Charsets.UTF_8)).toString(),
+                // Use the same per-job identity as the foreground path. A new upload
+                // of previously deleted content gets a new ID; this recovery path keeps
+                // the ID of the original durable job.
+                entryId = UUID.nameUUIDFromBytes(
+                    (account.id + ":" + job.jobId).toByteArray(Charsets.UTF_8)
+                ).toString(),
                 displayName = metadata.displayName,
                 mimeType = metadata.mimeType,
                 folderPath = metadata.folderPath,
