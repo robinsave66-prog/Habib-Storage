@@ -142,6 +142,37 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun correctPasswordUnlockAfterScreenOffDoesNotInheritOldPickerDeadlineOrGeneration() {
+        val freshUnlockStartedAt = 0L
+        val generationAtFreshUnlock = 9
+        assertFalse(
+            VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                startedAtElapsedRealtime = freshUnlockStartedAt,
+                nowElapsedRealtime = 900_000L,
+                screenOffGenerationAtStart = generationAtFreshUnlock,
+                currentScreenOffGeneration = generationAtFreshUnlock
+            )
+        )
+    }
+
+    @Test
+    fun pickerResultIsRejectedAtTenMinuteDeadline() {
+        val startedAt = 400_000L
+        assertFalse(
+            VaultSessionSecurityPolicy.hasPickerTimedOut(
+                startedAt,
+                startedAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS - 1L
+            )
+        )
+        assertTrue(
+            VaultSessionSecurityPolicy.hasPickerTimedOut(
+                startedAt,
+                startedAt + 10L * 60L * 1000L
+            )
+        )
+    }
+
+    @Test
     fun screenOffLocksAnUnlockedVaultEvenWhenAppLockIsDisabled() {
         assertTrue(VaultSessionSecurityPolicy.shouldLockOnScreenOff(isVaultUnlocked = true))
     }
