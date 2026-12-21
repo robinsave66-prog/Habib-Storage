@@ -335,7 +335,7 @@ class TelegramCloudFileUploadService(context: Context) {
                     // encrypted staging copy so a retry can reconcile the same remote message.
                     val catalogEntry = TelegramCloudCatalogEntry(
                         entryId = UUID.nameUUIDFromBytes(
-                            (account.id + ":" + opaqueName).toByteArray(Charsets.UTF_8)
+                            (account.id + ":" + sourceSha256).toByteArray(Charsets.UTF_8)
                         ).toString(),
                         displayName = catalogDisplayName,
                         mimeType = catalogMimeType,
@@ -595,7 +595,8 @@ class TelegramCloudFileUploadService(context: Context) {
             val remoteSize = job.remoteSizeBytes ?: error("Pending Telegram upload has no verified size.")
             val uploadedAt = job.uploadedAtEpochMillis ?: error("Pending Telegram upload timestamp is missing.")
             val entry = TelegramCloudCatalogEntry(
-                entryId = UUID.nameUUIDFromBytes((account.id + ":" + job.opaqueFileName).toByteArray(Charsets.UTF_8)).toString(),
+                entryId = UUID.nameUUIDFromBytes((account.id + ":" + metadata.contentFingerprint
+                    .orEmpty().ifBlank { job.jobId }).toByteArray(Charsets.UTF_8)).toString(),
                 displayName = metadata.displayName,
                 mimeType = metadata.mimeType,
                 folderPath = metadata.folderPath,

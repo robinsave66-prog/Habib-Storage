@@ -402,25 +402,55 @@ class TelegramCloudUploadQueueStore(context: Context) {
         if (current.state !in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) ||
             !current.requiresRekeyBeforeUpload || current.leaseOwner != null
         ) return@synchronized false
-        validateStagingPath(current.stagingPath)
-        validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
-        val stagedFile = File(current.stagingPath).canonicalFile
-        check(stagedFile.isFile && stagedFile.length() == current.expectedSizeBytes) {
-            "The encrypted upload copy is missing or incomplete; Telegram channel files were left untouched."
-        }
-        val actualDigest = sha256(stagedFile)
-        check(current.stagingSha256 == null || actualDigest == current.stagingSha256) {
-            "The encrypted upload copy failed its SHA-256 integrity check; Telegram channel files were left untouched."
-        }
-        if (current.stagingSha256 == null) {
+        try {
+            validateStagingPath(current.stagingPath)
+            validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
+            val stagedFile = File(current.stagingPath).canonicalFile
+            check(stagedFile.isFile && stagedFile.length() == current.expectedSizeBytes) {
+                "The encrypted upload copy is missing or incomplete; Telegram channel files were left untouched."
+            }
+            val actualDigest = sha256(stagedFile)
+            check(current.stagingSha256 == null || actualDigest == current.stagingSha256) {
+                "The encrypted upload copy failed its SHA-256 integrity check; Telegram channel files were left untouched."
+            }
+            var metadataDigest = current.catalogMetadataSha256
+            current.catalogMetadataPath?.let { path ->
+                val metadataFile = File(path).canonicalFile
+                check(metadataFile.isFile && metadataFile.length() > 0L) {
+                    "Encrypted catalogue metadata is missing or empty; Telegram channel files were left untouched."
+                }
+                val actualMetadataDigest = sha256(metadataFile)
+                check(metadataDigest == null || actualMetadataDigest == metadataDigest) {
+                    "Encrypted catalogue metadata failed its SHA-256 integrity check; Telegram channel files were left untouched."
+                }
+                metadataDigest = actualMetadataDigest
+            }
+            if (current.stagingSha256 == null || current.catalogMetadataSha256 != metadataDigest) {
+                val jobs = readAll().toMutableList()
+                val index = jobs.indexOfFirst { it.jobId == jobId }
+                if (index >= 0) {
+                    jobs[index] = jobs[index].copy(
+                        stagingSha256 = jobs[index].stagingSha256 ?: actualDigest,
+                        catalogMetadataSha256 = metadataDigest
+                    )
+                    persist(jobs)
+                }
+            }
+            true
+        } catch (failure: Exception) {
+            val reason = failure.message ?: "Encrypted upload retry data could not be verified."
             val jobs = readAll().toMutableList()
             val index = jobs.indexOfFirst { it.jobId == jobId }
-            if (index >= 0 && jobs[index].stagingSha256 == null) {
-                jobs[index] = jobs[index].copy(stagingSha256 = actualDigest)
+            if (index >= 0 && jobs[index].leaseOwner == null) {
+                jobs[index] = jobs[index].copy(
+                    state = TelegramCloudUploadJobState.FAILED,
+                    lastError = "Automatic re-key stopped: $reason".take(240),
+                    updatedAtEpochMillis = System.currentTimeMillis()
+                )
                 persist(jobs)
             }
+            throw IllegalStateException("$reason Telegram channel files were left untouched.", failure)
         }
-        true
     }
 
     /**

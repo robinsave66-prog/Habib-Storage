@@ -145,6 +145,56 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
     @Test
+    fun automaticRetryRejectsChangedMetadataBeforeRemoteCleanupAndMarksJobFailed() {
+        val file = stagedFile()
+        val metadata = File(file.parentFile, "catalog-meta-" +
+            java.util.UUID.nameUUIDFromBytes("automatic-meta-job".toByteArray()).toString() + ".hsc")
+            .apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file).copy(
+            jobId = "automatic-meta-job",
+            catalogMetadataPath = metadata.absolutePath,
+            requiresRekeyBeforeUpload = true
+        )
+        store.save(queued)
+        metadata.writeBytes(byteArrayOf(4, 3, 2, 1))
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            store.verifyStagingCopyForAutomaticRetry(queued.jobId)
+        }
+        assertTrue(failure.message!!.contains("metadata", ignoreCase = true))
+        assertTrue(failure.message!!.contains("left untouched"))
+        assertTrue(file.exists())
+        assertTrue(metadata.exists())
+        assertEquals(TelegramCloudUploadJobState.FAILED, store.get(queued.jobId)?.state)
+        assertTrue(store.get(queued.jobId)?.lastError!!.contains("SHA-256"))
+    }
+
+    @Test
+    fun automaticRetryRejectsMissingMetadataAndKeepsOldUploadSafe() {
+        val file = stagedFile()
+        val metadata = File(file.parentFile, "catalog-meta-" +
+            java.util.UUID.nameUUIDFromBytes("automatic-missing-meta-job".toByteArray()).toString() + ".hsc")
+            .apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val store = TelegramCloudUploadQueueStore(context)
+        val queued = job(file).copy(
+            jobId = "automatic-missing-meta-job",
+            catalogMetadataPath = metadata.absolutePath,
+            requiresRekeyBeforeUpload = true
+        )
+        store.save(queued)
+        metadata.delete()
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            store.verifyStagingCopyForAutomaticRetry(queued.jobId)
+        }
+        assertTrue(failure.message!!.contains("metadata", ignoreCase = true))
+        assertTrue(failure.message!!.contains("left untouched"))
+        assertTrue(file.exists())
+        assertEquals(TelegramCloudUploadJobState.FAILED, store.get(queued.jobId)?.state)
+    }
+
+    @Test
     fun sameEncryptedFileCanBeQueuedForDifferentTelegramAccounts() {
         val file = stagedFile()
         val store = TelegramCloudUploadQueueStore(context)

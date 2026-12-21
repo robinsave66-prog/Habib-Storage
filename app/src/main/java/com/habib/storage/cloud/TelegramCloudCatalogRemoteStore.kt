@@ -204,10 +204,14 @@ class TelegramCloudCatalogRemoteStore(
                     it.messageId == entry.messageId || it.opaqueFileName == entry.opaqueFileName
                 }
                 if (duplicate != null) {
-                    check(duplicate.copy(uploadedAtEpochMillis = entry.uploadedAtEpochMillis) == entry) {
+                    check(duplicate.contentFingerprint == entry.contentFingerprint ||
+                        duplicate.entryId == entry.entryId) {
                         "The Telegram Cloud catalogue already contains a conflicting reference for this uploaded file."
                     }
-                    return@withLock current ?: error("The Telegram Cloud catalogue state is unavailable.")
+                    if (duplicate.messageId == entry.messageId &&
+                        duplicate.opaqueFileName == entry.opaqueFileName &&
+                        duplicate.remoteFileId == entry.remoteFileId
+                    ) return@withLock current ?: error("The Telegram Cloud catalogue state is unavailable.")
                 }
 
                 check((current?.revision ?: 0L) < Long.MAX_VALUE) {
@@ -216,15 +220,10 @@ class TelegramCloudCatalogRemoteStore(
                 check((current?.updatedAtEpochMillis ?: 0L) < Long.MAX_VALUE) {
                     "Telegram Cloud catalogue timestamp is exhausted."
                 }
-                val updated = TelegramCloudCatalogSnapshot(
-                    revision = (current?.revision ?: 0L) + 1L,
-                    updatedAtEpochMillis = maxOf(
-                        System.currentTimeMillis(),
-                        entry.uploadedAtEpochMillis,
-                        (current?.updatedAtEpochMillis ?: 0L) + 1L
-                    ),
-                    entries = current?.entries.orEmpty() + entry,
-                    deletedEntries = current?.deletedEntries.orEmpty()
+                val updated = TelegramCloudCatalogMutations.upsertUploadedEntry(
+                    snapshot = current,
+                    incoming = entry,
+                    updatedAtEpochMillis = maxOf(System.currentTimeMillis(), entry.uploadedAtEpochMillis)
                 )
                 publishSnapshot(client, channelId, updated, password.copyOf())
                 updated

@@ -101,6 +101,7 @@ internal class TelegramCloudUploadWorker(
                     reason.contains("identity or size", ignoreCase = true) ||
                     reason.contains("not a private channel", ignoreCase = true) ||
                     reason.contains("encrypted upload copy is missing", ignoreCase = true) ||
+                    reason.contains("catalogue metadata", ignoreCase = true) ||
                     reason.contains("SHA-256", ignoreCase = true) ||
                     reason.contains("staging directory is missing", ignoreCase = true)
                 if (identityFailure) {
