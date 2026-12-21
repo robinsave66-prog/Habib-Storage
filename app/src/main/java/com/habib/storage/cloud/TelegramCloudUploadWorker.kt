@@ -65,6 +65,11 @@ internal class TelegramCloudUploadWorker(
                 )
             }
             try {
+                // Verify the durable local encrypted copy and its SHA-256 before touching
+                // Telegram. If local data is missing/corrupt, preserve every old channel item.
+                check(store.verifyStagingCopyForAutomaticRetry(jobId)) {
+                    "The encrypted upload copy could not be verified; Telegram channel files were left untouched."
+                }
                 val cleanupClient = TelegramTdLibSessionRegistry.getOrCreate(applicationContext, account.id)
                 cleanupClient.start(
                     TelegramApiCredentials.fromBuildConfig(),
@@ -96,6 +101,7 @@ internal class TelegramCloudUploadWorker(
                     reason.contains("identity or size", ignoreCase = true) ||
                     reason.contains("not a private channel", ignoreCase = true) ||
                     reason.contains("encrypted upload copy is missing", ignoreCase = true) ||
+                    reason.contains("SHA-256", ignoreCase = true) ||
                     reason.contains("staging directory is missing", ignoreCase = true)
                 if (identityFailure) {
                     store.failAutomaticRekey(jobId, reason)
