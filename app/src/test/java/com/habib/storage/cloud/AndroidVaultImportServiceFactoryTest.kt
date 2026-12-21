@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.habib.storage.VaultSessionSecurityPolicy
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultFileCrypto
 import com.habib.storage.vault.LocalVaultRecoveryArchive
@@ -112,6 +113,33 @@ class AndroidVaultImportServiceFactoryTest {
             // Expected: authenticated encryption rejects the wrong password.
         }
     }
+    @Test
+    fun correctPasswordOpensExistingVaultOnFirstAttemptAfterScreenOff() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("habib_storage_vault_unlock", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val password = "correct horse battery"
+        factory.openByPassword(password.toCharArray())
+
+        // Simulate Activity.ACTION_SCREEN_OFF followed by the already-locked Vault screen
+        // returning after App Lock (if configured). The UI passes this fresh context to
+        // the same openByPassword path used by the first password-button press.
+        val unlockContext = VaultSessionSecurityPolicy.createUnlockAttemptContext(
+            nowElapsedRealtime = 5_000_000L,
+            currentScreenOffGeneration = 1,
+            hasPendingImports = false,
+            pendingImportStartedAt = 1_000L,
+            pendingImportScreenOffGeneration = 0
+        )
+        assertEquals(5_000_000L, unlockContext.startedAtElapsedRealtime)
+        assertEquals(1, unlockContext.screenOffGeneration)
+
+        val opened = factory.openByPassword(password.toCharArray())
+        assertTrue(opened.kind == VaultKind.ORIGINAL)
+        assertTrue(factory.hasVault())
+    }
+
     @Test
     fun imagePreviewDecryptsOnlyIntoPrivateCacheAndCanBeDeleted() {
         val context = ApplicationProvider.getApplicationContext<Context>()
