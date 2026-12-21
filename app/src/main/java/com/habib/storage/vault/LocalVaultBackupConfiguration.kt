@@ -97,7 +97,7 @@ internal class LocalVaultBackupConfiguration(context: Context) {
             vaultId = EncryptedVaultCatalogStore(
                 java.io.File(app.noBackupFilesDir, "private_vault/catalog.enc"), VaultFileCrypto(), true
             ).load(vaultPassphrase.copyOf()).vaultId
-            LocalVaultIncrementalBackupStore(app).claimBackupSetOwner(treeUri, vaultId, recoveryCode.copyOf())
+            LocalVaultIncrementalBackupStore(app).claimBackupSetOwner(treeUri, vaultId)
         } catch (failure: Exception) {
             vaultPassphrase.fill('\u0000')
             recoveryCode.fill('\u0000')
@@ -159,7 +159,7 @@ internal class LocalVaultBackupConfiguration(context: Context) {
                 val vaultId = EncryptedVaultCatalogStore(
                     java.io.File(app.noBackupFilesDir, "private_vault/catalog.enc"), VaultFileCrypto(), true
                 ).load(vaultPassphrase.copyOf()).vaultId
-                LocalVaultIncrementalBackupStore(app).claimBackupSetOwner(treeUri, vaultId, recoveryCode.toCharArray())
+                LocalVaultIncrementalBackupStore(app).claimBackupSetOwner(treeUri, vaultId)
             } catch (failure: Exception) {
                 recoveryCode.fill(0.toChar())
                 vaultPassphrase.fill(0.toChar())
