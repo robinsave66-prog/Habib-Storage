@@ -15,12 +15,17 @@ import kotlinx.coroutines.CancellationException
 internal object LocalVaultRestoreGate {
     private const val PREFERENCES = "local_vault_restore_gate"
     private const val KEY_ACTIVE = "restore_in_progress"
+    private const val KEY_STARTED_AT = "restore_started_at"
+    private const val MAX_RESTORE_AGE_MILLIS = 24L * 60L * 60L * 1000L
 
     @Synchronized
     fun begin(context: Context): Boolean = context.applicationContext
         .getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).let { prefs ->
-            if (prefs.getBoolean(KEY_ACTIVE, false)) return false
-            check(prefs.edit().putBoolean(KEY_ACTIVE, true).commit()) {
+            if (isActive(context)) return false
+            check(prefs.edit()
+                .putBoolean(KEY_ACTIVE, true)
+                .putLong(KEY_STARTED_AT, System.currentTimeMillis())
+                .commit()) {
                 "Could not safely pause automatic Vault backup for restore."
             }
             true
@@ -29,13 +34,25 @@ internal object LocalVaultRestoreGate {
     @Synchronized
     fun end(context: Context) {
         check(context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_ACTIVE, false).commit()) {
+            .edit().putBoolean(KEY_ACTIVE, false).remove(KEY_STARTED_AT).commit()) {
             "Could not release the Vault restore safety lock."
         }
     }
 
-    fun isActive(context: Context): Boolean = context.applicationContext
-        .getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(KEY_ACTIVE, false)
+    @Synchronized
+    fun isActive(context: Context): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_ACTIVE, false)) return false
+        val startedAt = prefs.getLong(KEY_STARTED_AT, 0L)
+        val age = System.currentTimeMillis() - startedAt
+        // A backwards wall-clock jump fails closed. A stale positive lease is released
+        // after process death so an abandoned restore cannot block backups forever.
+        if (startedAt <= 0L || age < 0L || age <= MAX_RESTORE_AGE_MILLIS) return true
+        check(prefs.edit().putBoolean(KEY_ACTIVE, false).remove(KEY_STARTED_AT).commit()) {
+            "Could not recover an abandoned Vault restore lock."
+        }
+        return false
+    }
 }
 
 /** Runs phone-local Vault backup without requiring the Vault screen to remain open. */
