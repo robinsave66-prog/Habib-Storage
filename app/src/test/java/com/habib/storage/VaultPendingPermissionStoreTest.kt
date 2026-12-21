@@ -21,24 +21,26 @@ class VaultPendingPermissionStoreTest {
         val store = VaultPendingPermissionStore(context)
         val copy = VaultPendingPermissionResult(
             operation = "copy",
+            token = "copy-token",
             startedAtElapsedRealtime = 12_345L,
             screenOffGeneration = 7,
             fileId = "vault-file-copy"
         )
         store.save(copy)
-        assertEquals(copy, VaultPendingPermissionStore(context).read())
+        assertEquals(copy, VaultPendingPermissionStore(context).read("copy", "copy-token"))
 
         val move = copy.copy(operation = "move", fileId = "vault-file-move")
         store.save(move)
-        assertEquals(move, VaultPendingPermissionStore(context).read())
-        store.clear()
-        assertEquals(null, VaultPendingPermissionStore(context).read())
+        assertEquals(move, VaultPendingPermissionStore(context).read("move", "move-token"))
+        assertTrue(store.clear("move", "move-token"))
+        assertEquals(null, VaultPendingPermissionStore(context).read("move", "move-token"))
     }
 
     @Test
     fun sourceDeleteConsentRetainsEveryUriAndConfirmedImportCounts() {
         val pending = VaultPendingPermissionResult(
             operation = "source_delete",
+            token = "source-delete-token",
             startedAtElapsedRealtime = 55_000L,
             screenOffGeneration = 9,
             sourceUris = listOf(
@@ -50,9 +52,29 @@ class VaultPendingPermissionStoreTest {
         )
         VaultPendingPermissionStore(context).save(pending)
 
-        val restoredAfterLockAndCompositionRecreation = VaultPendingPermissionStore(context).read()
+        val restoredAfterLockAndCompositionRecreation = VaultPendingPermissionStore(context).read("source_delete", "source-delete-token")
         assertNotNull(restoredAfterLockAndCompositionRecreation)
         assertEquals(pending, restoredAfterLockAndCompositionRecreation)
-        VaultPendingPermissionStore(context).clear()
+        VaultPendingPermissionStore(context).clear("source_delete", "source-delete-token")
+    }    
+    @Test
+    fun permissionCallbacksRequireExactOperationAndTokenAndCannotClearReplacement() {
+        val store = VaultPendingPermissionStore(context)
+        val current = VaultPendingPermissionResult(
+            operation = "move",
+            token = "move-current",
+            startedAtElapsedRealtime = 66_000L,
+            screenOffGeneration = 10,
+            fileId = "vault-file-current"
+        )
+        store.save(current)
+
+        assertEquals(null, store.read("copy", "move-current"))
+        assertEquals(null, store.read("move", null))
+        assertEquals(null, store.read("move", "move-stale"))
+        assertFalse(store.clear("move", "move-stale"))
+        assertEquals(current, store.read("move", "move-current"))
+        assertTrue(store.clear("move", "move-current"))
     }
+
 }
