@@ -109,12 +109,14 @@ class TelegramCloudUploadQueueStore(context: Context) {
     }
 
     fun save(jobInput: TelegramCloudUploadJob) = synchronized(processLock) {
-        val job = jobInput.copy(
-            stagingSha256 = jobInput.stagingSha256 ?: sha256(File(jobInput.stagingPath))
-        )
+        val jobs = getAll().toMutableList()
+        val previousRecord = jobs.firstOrNull { it.jobId == jobInput.jobId }
+        val stagingDigest = jobInput.stagingSha256 ?: previousRecord?.stagingSha256 ?:
+            if (previousRecord == null) sha256(File(jobInput.stagingPath))
+            else runCatching { sha256(File(jobInput.stagingPath)) }.getOrNull()
+        val job = jobInput.copy(stagingSha256 = stagingDigest)
         validateStagingPath(job.stagingPath)
         validateCatalogMetadataPath(job.catalogMetadataPath, job.jobId)
-        val jobs = getAll().toMutableList()
         require(jobs.none {
             it.jobId != job.jobId &&
                 it.accountId == job.accountId &&
