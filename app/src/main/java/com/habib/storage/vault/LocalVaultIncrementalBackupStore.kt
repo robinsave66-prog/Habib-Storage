@@ -112,6 +112,9 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         val code = recoveryCode
         try {
             val snapshotCatalog = File(snapshotDir, "catalog.enc")
+            // Migrate the live catalogue once so a legacy Vault receives one stable ID;
+            // then snapshot the committed ciphertext and read that exact snapshot.
+            EncryptedVaultCatalogStore(liveCatalog, VaultFileCrypto(), true).load(pass.copyOf())
             copyFile(liveCatalog, snapshotCatalog)
             val catalog = EncryptedVaultCatalogStore(snapshotCatalog, VaultFileCrypto(), true)
                 .load(pass.copyOf())
