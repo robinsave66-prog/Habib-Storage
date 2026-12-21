@@ -92,12 +92,23 @@ class TelegramCloudUploadQueueStoreTest {
     @Test
     fun automaticRetryVerifiesPersistedEncryptedCopyHashBeforeRemoteCleanup() {
         val file = stagedFile()
+        val jobId = "automatic-retry-hash-job"
+        val metadata = File(
+            file.parentFile,
+            "catalog-meta-" +
+                java.util.UUID.nameUUIDFromBytes(jobId.toByteArray()).toString() + ".hsc"
+        ).apply { writeBytes(byteArrayOf(9, 8, 7, 6)) }
         val store = TelegramCloudUploadQueueStore(context)
-        val queued = job(file).copy(requiresRekeyBeforeUpload = true)
+        val queued = job(file).copy(
+            jobId = jobId,
+            catalogMetadataPath = metadata.absolutePath,
+            requiresRekeyBeforeUpload = true
+        )
         store.save(queued)
 
         val restored = TelegramCloudUploadQueueStore(context).get(queued.jobId)!!
         assertTrue(restored.stagingSha256?.matches(Regex("^[a-f0-9]{64}$")) == true)
+        assertTrue(restored.catalogMetadataSha256?.matches(Regex("^[a-f0-9]{64}$")) == true)
         assertTrue(store.verifyStagingCopyForAutomaticRetry(queued.jobId))
 
         // Keep the exact byte count while corrupting the encrypted staging data.
@@ -107,6 +118,7 @@ class TelegramCloudUploadQueueStoreTest {
         }
         assertTrue(failure.message!!.contains("SHA-256"))
         assertTrue(file.exists())
+        assertTrue(metadata.exists())
     }
 
     @Test
