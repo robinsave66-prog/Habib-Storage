@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -269,6 +270,11 @@ fun VaultScreen() {
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showVaultGalleryPicker by remember { mutableStateOf(false) }
     var vaultPickerStartedAt by remember { mutableStateOf(0L) }
+    var vaultFilesPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var phoneExportFolderPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var recoveryBackupPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var recoveryRestorePickerToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var localRecoveryFolderPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
     var vaultImportStartedAt by remember { mutableStateOf(0L) }
     var vaultPickerScreenOffAtStart by remember { mutableIntStateOf(currentVaultScreenOffSignal()) }
     var lastVaultPickerScreenOffMessageGeneration by remember { mutableIntStateOf(-1) }
@@ -540,14 +546,25 @@ fun VaultScreen() {
         vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
         vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
         lastVaultPickerScreenOffMessageGeneration = -1
-        (context as? MainActivity)?.beginExternalPicker("private-vault")
+        vaultFilesPickerToken = (context as? MainActivity)?.beginExternalPicker("private-vault-files")
     }
 
-    fun launchVaultExternalPicker(failureMessage: String, launch: () -> Unit) {
-        startVaultExternalPicker()
+    fun launchVaultExternalPicker(
+        pickerKind: String,
+        failureMessage: String,
+        saveToken: (String?) -> Unit,
+        launch: () -> Unit
+    ) {
+        vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
+        vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
+        lastVaultPickerScreenOffMessageGeneration = -1
+        val activity = context as? MainActivity
+        val token = activity?.beginExternalPicker(pickerKind)
+        saveToken(token)
         val failure = runCatching(launch).exceptionOrNull()
         if (failure != null) {
-            (context as? MainActivity)?.finishExternalPicker("private-vault", (context as? MainActivity)?.currentExternalPickerToken("private-vault"))
+            activity?.finishExternalPicker(pickerKind, token)
+            saveToken(null)
             vaultPickerStartedAt = 0L
             vaultImportStartedAt = 0L
             pendingUris = emptyList()
@@ -555,12 +572,24 @@ fun VaultScreen() {
         }
     }
 
-    fun finishVaultExternalPicker(selectedItemCount: Int, selectedItemLabel: String): Boolean {
+    fun finishVaultExternalPicker(
+        selectedItemCount: Int,
+        selectedItemLabel: String,
+        pickerKind: String,
+        pickerToken: String?
+    ): Boolean {
         val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
             vaultPickerScreenOffAtStart,
             currentVaultScreenOffSignal()
         )
-        val appExpired = (context as? MainActivity)?.finishExternalPicker("private-vault", (context as? MainActivity)?.currentExternalPickerToken("private-vault")) == true
+        val appExpired = (context as? MainActivity)?.finishExternalPicker(pickerKind, pickerToken) != false
+        when (pickerKind) {
+            "private-vault-files" -> vaultFilesPickerToken = null
+            "private-vault-phone-folder" -> phoneExportFolderPickerToken = null
+            "private-vault-recovery-backup" -> recoveryBackupPickerToken = null
+            "private-vault-recovery-restore" -> recoveryRestorePickerToken = null
+            "private-vault-local-recovery-folder" -> localRecoveryFolderPickerToken = null
+        }
         val vaultExpired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
             vaultPickerStartedAt,
             android.os.SystemClock.elapsedRealtime(),
@@ -587,7 +616,7 @@ fun VaultScreen() {
     val phoneExportFolderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        val pickerExpired = finishVaultExternalPicker(if (uri != null) 1 else 0, "folder")
+        val pickerExpired = finishVaultExternalPicker(if (uri != null) 1 else 0, "folder", "private-vault-phone-folder", phoneExportFolderPickerToken)
         if (!pickerExpired && uri != null) {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             val permission = runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
@@ -1540,7 +1569,7 @@ fun VaultScreen() {
     val recoveryBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
-        val pickerExpired = finishVaultExternalPicker(if (treeUri != null) 1 else 0, "folder")
+        val pickerExpired = finishVaultExternalPicker(if (treeUri != null) 1 else 0, "folder", "private-vault-recovery-backup", recoveryBackupPickerToken)
         if (!pickerExpired && treeUri != null) {
             val screenOffAtStart = currentVaultScreenOffSignal()
             scope.launch {
@@ -1575,7 +1604,7 @@ fun VaultScreen() {
     val recoveryRestoreLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        val expired = finishVaultExternalPicker(if (uri != null) 1 else 0, "backup file")
+        val expired = finishVaultExternalPicker(if (uri != null) 1 else 0, "backup file", "private-vault-recovery-restore", recoveryRestorePickerToken)
         if (!expired && uri != null) {
             pendingRecoveryUri = uri
             pendingRecoveryIsLocalFolder = false
@@ -1586,7 +1615,7 @@ fun VaultScreen() {
     val localRecoveryFolderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        val expired = finishVaultExternalPicker(if (uri != null) 1 else 0, "folder")
+        val expired = finishVaultExternalPicker(if (uri != null) 1 else 0, "folder", "private-vault-local-recovery-folder", localRecoveryFolderPickerToken)
         if (!expired && uri != null) {
             try {
                 require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(uri)) {
@@ -1608,7 +1637,7 @@ fun VaultScreen() {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val importStartedAt = vaultImportStartedAt
-        val expired = finishVaultExternalPicker(uris.size, "file")
+        val expired = finishVaultExternalPicker(uris.size, "file", "private-vault-files", vaultFilesPickerToken)
         showVaultGalleryPicker = false
         if (!VaultSessionSecurityPolicy.shouldKeepSelectedPickerUris(expired) || uris.isEmpty()) {
             pendingUris = emptyList()
@@ -1647,7 +1676,7 @@ fun VaultScreen() {
         lastVaultPickerScreenOffMessageGeneration = -1
         showVaultGalleryPicker = false
         val activity = context as? MainActivity
-        activity?.beginExternalPicker("private-vault")
+        vaultFilesPickerToken = activity?.beginExternalPicker("private-vault-files")
         val root = folder.substringBefore('/')
         val mime = when (root) {
             "Pictures" -> "image/*"
@@ -1663,7 +1692,8 @@ fun VaultScreen() {
             arrayOf(mime)
         }
         runCatching { picker.launch(mimeTypes) }.onFailure { failure ->
-            activity?.finishExternalPicker("private-vault", (context as? MainActivity)?.currentExternalPickerToken("private-vault"))
+            activity?.finishExternalPicker("private-vault-files", vaultFilesPickerToken)
+            vaultFilesPickerToken = null
             vaultPickerStartedAt = 0L
             vaultImportStartedAt = 0L
             pendingUris = emptyList()
@@ -2063,7 +2093,7 @@ fun VaultScreen() {
                     enabled = !busy,
                     onClick = {
                         showLocalBackupSetupPrompt = false
-                        launchVaultExternalPicker("Could not open the backup-folder picker") { recoveryBackupLauncher.launch(null) }
+                        launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) }
                     }
                 ) { Text("Allow") }
             },
@@ -2173,7 +2203,7 @@ fun VaultScreen() {
                         enabled = !busy,
                         onClick = {
                             if (savedDownloadLocation == null) {
-                                launchVaultExternalPicker("Could not open the phone download-folder picker") { phoneExportFolderPicker.launch(null) }
+                                launchVaultExternalPicker("private-vault-phone-folder", "Could not open the phone download-folder picker", { phoneExportFolderPickerToken = it }) { phoneExportFolderPicker.launch(null) }
                             } else {
                                 performTelegramDownload(downloadFile, saveOutsideVault = true)
                             }
@@ -2662,7 +2692,7 @@ fun VaultScreen() {
                     Spacer(Modifier.height(16.dp))
                     if (catalog == null) {
                         Button(
-                            onClick = { launchVaultExternalPicker("Could not open the Vault backup-folder picker") { localRecoveryFolderLauncher.launch(null) } },
+                            onClick = { launchVaultExternalPicker("private-vault-local-recovery-folder", "Could not open the Vault backup-folder picker", { localRecoveryFolderPickerToken = it }) { localRecoveryFolderLauncher.launch(null) } },
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Restore Previous Vault") }
@@ -2673,7 +2703,7 @@ fun VaultScreen() {
                         )
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
-                            onClick = { launchVaultExternalPicker("Could not open the recovery ZIP picker") { recoveryRestoreLauncher.launch(arrayOf("*/*")) } },
+                            onClick = { launchVaultExternalPicker("private-vault-recovery-restore", "Could not open the recovery ZIP picker", { recoveryRestorePickerToken = it }) { recoveryRestoreLauncher.launch(arrayOf("*/*")) } },
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Restore from older recovery ZIP") }
@@ -2756,12 +2786,12 @@ fun VaultScreen() {
                     ) {
                         TextButton(
                             modifier = Modifier.weight(1f),
-                            onClick = { launchVaultExternalPicker("Could not open the Vault backup-folder picker") { localRecoveryFolderLauncher.launch(null) } },
+                            onClick = { launchVaultExternalPicker("private-vault-local-recovery-folder", "Could not open the Vault backup-folder picker", { localRecoveryFolderPickerToken = it }) { localRecoveryFolderLauncher.launch(null) } },
                             enabled = !busy
                         ) { Text("Restore Previous Backup", color = Color.White) }
                         TextButton(
                             modifier = Modifier.weight(1f),
-                            onClick = { launchVaultExternalPicker("Could not open the recovery ZIP picker") { recoveryRestoreLauncher.launch(arrayOf("*/*")) } },
+                            onClick = { launchVaultExternalPicker("private-vault-recovery-restore", "Could not open the recovery ZIP picker", { recoveryRestorePickerToken = it }) { recoveryRestoreLauncher.launch(arrayOf("*/*")) } },
                             enabled = !busy
                         ) { Text("Restore Recovery ZIP", color = Color.White) }
                     }
@@ -2770,7 +2800,7 @@ fun VaultScreen() {
                     LocalVaultBackupConfiguration(context).isConfigured()
                 ) {
                     TextButton(
-                        onClick = { launchVaultExternalPicker("Could not open the backup-folder picker") { recoveryBackupLauncher.launch(null) } },
+                        onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
                         enabled = !busy
                     ) {
                         Text("Change Auto Backup Folder", color = Color.White)
@@ -2780,7 +2810,7 @@ fun VaultScreen() {
                     localBackupReconnectUri != null
                 ) {
                     TextButton(
-                        onClick = { launchVaultExternalPicker("Could not open the backup-folder picker") { recoveryBackupLauncher.launch(null) } },
+                        onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
                         enabled = !busy
                     ) {
                         Text("Retry Backup Connection", color = Color.White)
@@ -2806,7 +2836,7 @@ fun VaultScreen() {
                         fontSize = 11.sp
                     )
                     TextButton(
-                        onClick = { launchVaultExternalPicker("Could not open the backup-folder picker") { recoveryBackupLauncher.launch(null) } },
+                        onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
                         enabled = !busy
                     ) { Text("Enable Backup", color = Color.White) }
                 } else if (localBackupState != LocalVaultBackupStatus.STATE_UP_TO_DATE) {
