@@ -1027,7 +1027,8 @@ class TelegramCloudUploadQueueStoreTest {
         assertEquals("live-publisher", unchanged.leaseOwner)
         assertTrue((unchanged.leaseExpiresAtEpochMillis ?: 0L) > System.currentTimeMillis())
         assertEquals(TelegramCloudUploadJobState.CATALOG_PENDING, unchanged.state)
-        assertFalse(store.removeAndDelete(pending.jobId))
+        assertThrows(IllegalStateException::class.java) { store.removeAndDelete(pending.jobId) }
+        assertEquals("live-publisher", store.get(pending.jobId)?.leaseOwner)
     }
 
     @Test
