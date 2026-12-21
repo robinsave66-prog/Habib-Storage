@@ -440,6 +440,8 @@ class TelegramCloudUploadQueueStoreTest {
             current = store.recordFailure(queued.jobId, "worker", "network unavailable")!!
             assertEquals(attempt + 1, current.retryCount)
             if (attempt < TelegramCloudUploadQueueStore.MAX_RETRIES - 1) {
+                val rekeyed = store.rekeyForAutomaticRetry(queued.jobId)!!
+                assertEquals(attempt + 1, rekeyed.retryCount)
                 current = store.claim(queued.jobId, "worker", 500L, 2_000L + attempt * 1_000L)!!
             }
         }
