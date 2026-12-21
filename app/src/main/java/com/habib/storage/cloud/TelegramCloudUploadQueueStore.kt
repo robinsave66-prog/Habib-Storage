@@ -642,6 +642,27 @@ class TelegramCloudUploadQueueStore(context: Context) {
         true
     }
 
+    /**
+     * Called only after the UI has cancelled and awaited the catalogue worker. A
+     * CATALOG_PENDING lease can then be released even if its recorded expiry is stale.
+     */
+    fun releaseCatalogPendingLeaseAfterWorkerStopped(jobId: String): Boolean = synchronized(processLock) {
+        val jobs = readAll().toMutableList()
+        val index = jobs.indexOfFirst { it.jobId == jobId }
+        if (index < 0) return@synchronized false
+        val current = jobs[index]
+        if (current.state != TelegramCloudUploadJobState.CATALOG_PENDING) return@synchronized false
+        if (current.leaseOwner == null) return@synchronized true
+        jobs[index] = current.copy(
+            leaseOwner = null,
+            leaseExpiresAtEpochMillis = null,
+            lastError = "The previous catalogue sync worker was stopped. Retry Sync and Delete are available.",
+            updatedAtEpochMillis = System.currentTimeMillis()
+        )
+        persist(jobs)
+        true
+    }
+
     /** Removes one inactive queue item and only its validated app-private encrypted staging data. */
     fun removeAndDelete(jobId: String): Boolean = synchronized(processLock) {
         val jobs = readAll().toMutableList()

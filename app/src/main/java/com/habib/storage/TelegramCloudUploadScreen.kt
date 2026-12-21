@@ -314,6 +314,10 @@ internal fun TelegramCloudUploadScreen(
                         catalogRetryBusy = true
                         scope.launch {
                             try {
+                                TelegramCloudUploadScheduler.cancelAndAwait(context, selectedJob.jobId)
+                                withContext(Dispatchers.IO) {
+                                    uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(selectedJob.jobId)
+                                }
                                 uploadService.resumePendingUploads(selectedJob.accountId, enteredPassword)
                                 val current = withContext(Dispatchers.IO) { uploadQueue.get(selectedJob.jobId) }
                                 uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
@@ -359,6 +363,7 @@ internal fun TelegramCloudUploadScreen(
                         try {
                             withContext(Dispatchers.IO) {
                                 TelegramCloudUploadScheduler.cancelAndAwait(context, job.jobId)
+                                uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(job.jobId)
                                 uploadQueue.removeAndDelete(job.jobId)
                             }
                             uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }

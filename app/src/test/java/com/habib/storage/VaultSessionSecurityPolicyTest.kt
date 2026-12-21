@@ -344,3 +344,17 @@ class VaultSessionSecurityPolicyTest {
     }
 
 }
+
+    @Test
+    fun vaultPickerResultAndGalleryCancelMessagesAreUsedForActualSelectionOutcomes() {
+        val noSelectionAfterTimeout = vaultPickerExpiryMessage(VaultPickerExpiryCause.TIMEOUT, 0)
+        val selectionAfterScreenOff = vaultPickerExpiryMessage(VaultPickerExpiryCause.SCREEN_OFF, 2)
+        val galleryCancelAfterTimeout = vaultGalleryCancelMessage(VaultPickerExpiryCause.TIMEOUT)
+
+        assertTrue(noSelectionAfterTimeout.contains("ten-minute"))
+        assertTrue(noSelectionAfterTimeout.contains("No files were selected"))
+        assertFalse(noSelectionAfterTimeout.contains("discarded"))
+        assertTrue(selectionAfterScreenOff.contains("screen was turned off"))
+        assertTrue(selectionAfterScreenOff.contains("selected files were discarded"))
+        assertTrue(galleryCancelAfterTimeout.contains("timed out after ten minutes"))
+    }

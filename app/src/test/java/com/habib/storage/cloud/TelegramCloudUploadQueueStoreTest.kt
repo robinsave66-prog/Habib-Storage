@@ -972,3 +972,31 @@ class TelegramCloudUploadQueueStoreTest {
         assertFalse(file.exists())
         assertFalse(metadata.exists())
     }
+
+    @Test
+    fun catalogPendingLeaseCanBeReleasedAfterWorkerCancellationEvenBeforeRecordedExpiry() {
+        val file = stagedFile()
+        val metadata = File(file.parentFile, "catalog-meta-" +
+            java.util.UUID.nameUUIDFromBytes("catalog-worker-cancelled".toByteArray()).toString() + ".hsc")
+            .apply { writeBytes(byteArrayOf(2, 4, 6, 8)) }
+        val store = TelegramCloudUploadQueueStore(context)
+        val pending = job(file).copy(
+            jobId = "catalog-worker-cancelled",
+            state = TelegramCloudUploadJobState.CATALOG_PENDING,
+            messageId = 987L,
+            remoteFileId = "remote-catalog-worker-cancelled",
+            remoteSizeBytes = file.length(),
+            uploadedAtEpochMillis = 1_700_000_000_000L,
+            uploadedBytes = file.length(),
+            catalogMetadataPath = metadata.absolutePath,
+            leaseOwner = "stopped-catalog-worker",
+            leaseExpiresAtEpochMillis = System.currentTimeMillis() + 60_000L
+        )
+        store.save(pending)
+
+        assertTrue(store.releaseCatalogPendingLeaseAfterWorkerStopped(pending.jobId))
+        val available = store.get(pending.jobId)!!
+        assertNull(available.leaseOwner)
+        assertEquals(TelegramCloudUploadJobState.CATALOG_PENDING, available.state)
+        assertTrue(store.removeAndDelete(pending.jobId))
+    }
