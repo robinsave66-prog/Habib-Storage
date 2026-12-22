@@ -137,7 +137,8 @@ internal data class VaultPendingPermissionResult(
     val sourceUris: List<Uri> = emptyList(),
     val importedCount: Int = 0,
     val unsupportedCount: Int = 0,
-    val unlockGenerationAtStart: Int = 0
+    val unlockGenerationAtStart: Int = 0,
+    val vaultKind: VaultKind = VaultKind.ORIGINAL
 )
 
 internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
@@ -145,16 +146,27 @@ internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
         "vault_pending_unlock_notice_v1", android.content.Context.MODE_PRIVATE
     )
 
-    fun save(notice: String) {
+    private fun key(vaultKind: VaultKind): String = "notice_${vaultKind.name.lowercase()}"
+
+    fun save(notice: String, vaultKind: VaultKind) {
         require(notice.isNotBlank())
-        check(preferences.edit().putString("notice", notice).commit()) {
+        check(preferences.edit().putString(key(vaultKind), notice).commit()) {
             "Could not preserve the expired Vault permission message."
         }
     }
 
-    fun read(): String? = preferences.getString("notice", null)?.takeIf { it.isNotBlank() }
+    fun read(vaultKind: VaultKind): String? {
+        val scoped = preferences.getString(key(vaultKind), null)?.takeIf { it.isNotBlank() }
+        if (scoped != null || vaultKind != VaultKind.ORIGINAL) return scoped
+        // Migrate notices saved by earlier app versions to the Original Vault only.
+        return preferences.getString("notice", null)?.takeIf { it.isNotBlank() }
+    }
 
-    fun clear(): Boolean = preferences.edit().remove("notice").commit()
+    fun clear(vaultKind: VaultKind): Boolean {
+        val editor = preferences.edit().remove(key(vaultKind))
+        if (vaultKind == VaultKind.ORIGINAL) editor.remove("notice")
+        return editor.commit()
+    }
 }
 internal class VaultPendingPermissionStore(context: android.content.Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
@@ -177,6 +189,7 @@ internal class VaultPendingPermissionStore(context: android.content.Context) {
             put("importedCount", result.importedCount)
             put("unsupportedCount", result.unsupportedCount)
             put("unlockGenerationAtStart", result.unlockGenerationAtStart)
+            put("vaultKind", result.vaultKind.name)
         }
         check(preferences.edit().putString("pending", payload.toString()).commit()) {
             "Could not preserve the pending Vault permission result."
@@ -203,7 +216,10 @@ internal class VaultPendingPermissionStore(context: android.content.Context) {
                 },
                 importedCount = payload.optInt("importedCount", 0),
                 unsupportedCount = payload.optInt("unsupportedCount", 0),
-                unlockGenerationAtStart = payload.optInt("unlockGenerationAtStart", 0)
+                unlockGenerationAtStart = payload.optInt("unlockGenerationAtStart", 0),
+                vaultKind = runCatching {
+                    VaultKind.valueOf(payload.optString("vaultKind", VaultKind.ORIGINAL.name))
+                }.getOrDefault(VaultKind.ORIGINAL)
             ).takeIf { it.startedAtElapsedRealtime > 0L }
         }.getOrNull()
     }
@@ -341,6 +357,7 @@ fun VaultScreen() {
     var localRecoveryFolderPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
     var vaultImportStartedAt by remember { mutableStateOf(0L) }
     var vaultPickerScreenOffAtStart by remember { mutableIntStateOf(currentVaultScreenOffSignal()) }
+    var vaultPickerVaultKindAtStart by rememberSaveable { mutableStateOf(VaultKind.ORIGINAL.name) }
     var lastVaultPickerScreenOffMessageGeneration by remember { mutableIntStateOf(-1) }
     var pendingSourceDeleteUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pendingSourceDeleteImportedCount by remember { mutableIntStateOf(0) }
@@ -613,7 +630,8 @@ fun VaultScreen() {
                     "The phone screen was turned off while the permission request was open. The pending operation was not applied. Unlock Private Vault and try again."
                 } else {
                     "The ten-minute permission request limit expired. The pending operation was not applied. Unlock Private Vault and try again."
-                }
+                },
+                pendingResult.vaultKind
             )
             // A late Android permission callback belongs to the old Vault session.
             // If the user has since unlocked successfully, never let that stale
@@ -657,6 +675,7 @@ fun VaultScreen() {
     }
 
     fun startVaultExternalPicker() {
+        vaultPickerVaultKindAtStart = (sessionVaultKind ?: VaultKind.ORIGINAL).name
         vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
         vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
         lastVaultPickerScreenOffMessageGeneration = -1
@@ -669,6 +688,7 @@ fun VaultScreen() {
         saveToken: (String?) -> Unit,
         launch: () -> Unit
     ) {
+        vaultPickerVaultKindAtStart = (sessionVaultKind ?: VaultKind.ORIGINAL).name
         vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
         vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
         lastVaultPickerScreenOffMessageGeneration = -1
@@ -711,6 +731,9 @@ fun VaultScreen() {
             !pickerActivity.isExternalPickerTokenCurrent(pickerKind, pickerToken)
         ) return true
         val screenOffGenerationAtStart = savedImport?.screenOffGeneration ?: vaultPickerScreenOffAtStart
+        val noticeVaultKind = savedImport?.vaultKind ?: runCatching {
+            VaultKind.valueOf(vaultPickerVaultKindAtStart)
+        }.getOrDefault(VaultKind.ORIGINAL)
         val startedAt = savedImport?.startedAtElapsedRealtime ?: vaultPickerStartedAt
         val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
             screenOffGenerationAtStart,
@@ -748,7 +771,7 @@ fun VaultScreen() {
                 selectedItemCount,
                 selectedItemLabel
             )
-            pendingUnlockNoticeStore.save(expiryMessage)
+            pendingUnlockNoticeStore.save(expiryMessage, noticeVaultKind)
             message = expiryMessage
         }
         return expired
@@ -900,7 +923,8 @@ fun VaultScreen() {
                 startedAtElapsedRealtime = permissionDialogStartedAt,
                 screenOffGeneration = permissionDialogScreenOffAtStart,
                 fileId = file.fileId,
-                unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart
+                unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart,
+                vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL
             ))
             runCatching {
                 galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -1248,8 +1272,8 @@ fun VaultScreen() {
                 showTelegramRecoveryPassword = false
                 telegramRecoveryPassword = ""
                 val restoreMessage = "Telegram Vault recovery completed. The encrypted catalogue was restored. Files remain encrypted in the private Telegram channel until opened in Habib Storage. The previous phone-local backup was disconnected and its files were preserved; choose a new empty folder or restore that backup before enabling automatic backup."
-                message = pendingUnlockNoticeStore.read() ?: restoreMessage
-                pendingUnlockNoticeStore.clear()
+                message = pendingUnlockNoticeStore.read(VaultKind.ORIGINAL) ?: restoreMessage
+                pendingUnlockNoticeStore.clear(VaultKind.ORIGINAL)
             } catch (failure: Exception) {
                 error = failure.message ?: "Telegram Vault recovery failed. Existing local Vault data was not overwritten."
             } finally {
@@ -1355,8 +1379,8 @@ fun VaultScreen() {
                 } else {
                     "Vault recovery completed. All local files passed authentication checks. The previous local backup remains untouched; choose a new empty folder or restore that backup before enabling automatic backup."
                 }
-                message = pendingUnlockNoticeStore.read() ?: restoreMessage
-                pendingUnlockNoticeStore.clear()
+                message = pendingUnlockNoticeStore.read(restored.kind) ?: restoreMessage
+                pendingUnlockNoticeStore.clear(restored.kind)
                 pendingRecoveryUri = null
                 pendingRecoveryIsLocalFolder = false
                 recoveryPassword = ""
@@ -1574,8 +1598,8 @@ fun VaultScreen() {
                 val unlockMessage = if (count > 0) "$count file(s) encrypted and added to Private Vault."
                     else if (opened.catalog.files.isEmpty()) "Private Vault is ready. Choose files to add."
                     else "Vault unlocked."
-                message = pendingUnlockNoticeStore.read() ?: unlockMessage
-                pendingUnlockNoticeStore.clear()
+                message = pendingUnlockNoticeStore.read(opened.kind) ?: unlockMessage
+                pendingUnlockNoticeStore.clear(opened.kind)
                 if (count > 0 && batch.importedMediaUris.isNotEmpty()) {
                     val stillVerified = withContext(Dispatchers.IO) {
                         batch.importedMediaUris.filter(factory::isGallerySourceVerified)
