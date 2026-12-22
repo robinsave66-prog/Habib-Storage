@@ -806,7 +806,6 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     if (batchDeleteDialog) {
-        val sessionAuthenticated = false
         AlertDialog(
             onDismissRequest = { if (!batchDeleteBusy) { batchDeleteDialog = false; batchDeletePassword = ""; batchDeleteError = null } },
             title = { Text("Delete selected Cloud files?") },
@@ -821,7 +820,6 @@ internal fun TelegramCloudGalleryScreen(
                     if (selectedEntries.size > 8) {
                         Text("and ${selectedEntries.size - 8} more file(s)", color = CloudGalleryMuted, fontSize = 11.sp)
                     }
-                    if (!sessionAuthenticated) {
                         OutlinedTextField(
                             value = batchDeletePassword,
                             onValueChange = { batchDeletePassword = it; batchDeleteError = null },
@@ -830,15 +828,12 @@ internal fun TelegramCloudGalleryScreen(
                             visualTransformation = PasswordVisualTransformation(),
                             enabled = !batchDeleteBusy
                         )
-                    } else {
-                        Text("Enter your Cloud password to authorize this operation.", fontSize = 12.sp)
-                    }
                     batchDeleteError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !batchDeleteBusy && (sessionAuthenticated || batchDeletePassword.isNotBlank()) && selectedEntries.isNotEmpty(),
+                    enabled = !batchDeleteBusy && batchDeletePassword.isNotBlank() && selectedEntries.isNotEmpty(),
                     onClick = {
                         val activeCatalog = catalog
                         val screenOffAtStart = screenOffSignal()
@@ -979,6 +974,9 @@ internal fun TelegramCloudGalleryScreen(
                             } catch (cancelled: CancellationException) {
                                 if (!refreshCancelRequested) throw cancelled
                                 error = "Cloud Gallery refresh was cancelled. The previous catalogue remains available."
+                            } catch (failure: OutOfMemoryError) {
+                                CloudGalleryCrashLog.record(context, "Cloud Gallery refresh ran out of memory", failure)
+                                error = "Cloud Gallery ran out of available memory while refreshing. Close other apps and try again. Diagnostic log saved inside Habib Storage."
                             } catch (failure: Exception) {
                                 error = failure.message ?: "Could not refresh this Telegram Cloud catalogue."
                             } finally {
@@ -1008,7 +1006,6 @@ internal fun TelegramCloudGalleryScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(selected.displayName, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    if (!sessionAuthenticated) {
                         Text("Enter your Telegram Cloud password to securely download and decrypt this file for preview. The plaintext copy stays in the app-private Gallery session cache and is cleared when you leave the Gallery or the app locks.", fontSize = 12.sp)
                         OutlinedTextField(
                             value = previewPassword,
@@ -1085,7 +1082,6 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     renameEntry?.let { selected ->
-        val sessionAuthenticated = false
         AlertDialog(
             onDismissRequest = {
                 renameCancelRequested = true
@@ -1106,7 +1102,6 @@ internal fun TelegramCloudGalleryScreen(
                         singleLine = true,
                         enabled = !renameBusy
                     )
-                    if (!sessionAuthenticated) {
                         OutlinedTextField(
                             value = renamePassword,
                             onValueChange = { renamePassword = it; renameError = null },
@@ -1115,15 +1110,12 @@ internal fun TelegramCloudGalleryScreen(
                             visualTransformation = PasswordVisualTransformation(),
                             enabled = !renameBusy
                         )
-                    } else {
-                        Text("This Cloud Gallery session is unlocked. The current session authentication will be used; no password is needed again.", fontSize = 12.sp)
-                    }
                     renameError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !renameBusy && renameName.isNotBlank() && (sessionAuthenticated || renamePassword.isNotBlank()),
+                    enabled = !renameBusy && renameName.isNotBlank() && renamePassword.isNotBlank(),
                     onClick = {
                         renameBusy = true
                         val screenOffAtStart = screenOffSignal()
@@ -1188,7 +1180,6 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     deleteEntry?.let { selected ->
-        val sessionAuthenticated = false
         AlertDialog(
             onDismissRequest = {
                 if (!deleteBusy) {
@@ -1202,7 +1193,6 @@ internal fun TelegramCloudGalleryScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("This permanently deletes the selected encrypted file message from this Telegram account and removes its catalogue entry. Copies in other Telegram accounts are not affected.", fontSize = 12.sp)
                     Text(selected.displayName, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    if (!sessionAuthenticated) {
                         OutlinedTextField(
                             value = deletePassword,
                             onValueChange = { deletePassword = it; deleteError = null },
@@ -1211,15 +1201,12 @@ internal fun TelegramCloudGalleryScreen(
                             visualTransformation = PasswordVisualTransformation(),
                             enabled = !deleteBusy
                         )
-                    } else {
-                        Text("This Cloud Gallery session is unlocked. The current session authentication will be used; no password is needed again.", fontSize = 12.sp)
-                    }
                     deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !deleteBusy && (sessionAuthenticated || deletePassword.isNotBlank()),
+                    enabled = !deleteBusy && deletePassword.isNotBlank(),
                     onClick = {
                         deleteBusy = true
                         val screenOffAtStart = screenOffSignal()
