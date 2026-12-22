@@ -1119,7 +1119,10 @@ internal fun TelegramCloudUploadScreen(
             if (passwordConfigured) {
                 OutlinedButton(
                     onClick = {
-                        launchUploadExternalPicker("Could not open the Cloud recovery export picker") {
+                        launchUploadExternalPicker(
+                            "Could not open the Cloud recovery export picker",
+                            "telegram-recovery-export"
+                        ) {
                             recoveryPackageExporter.launch("Habib_Storage_Cloud_Recovery.hcr")
                         }
                     },
