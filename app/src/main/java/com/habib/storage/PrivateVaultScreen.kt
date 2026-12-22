@@ -743,11 +743,13 @@ fun VaultScreen() {
             }
             lockVault()
             showPasswordDialog = true
-            message = vaultPickerExpiryMessage(
+            val expiryMessage = vaultPickerExpiryMessage(
                 if (screenWasTurnedOff) VaultPickerExpiryCause.SCREEN_OFF else VaultPickerExpiryCause.TIMEOUT,
                 selectedItemCount,
                 selectedItemLabel
             )
+            pendingUnlockNoticeStore.save(expiryMessage)
+            message = expiryMessage
         }
         return expired
     }
@@ -1245,7 +1247,9 @@ fun VaultScreen() {
                 selectedTelegramRecoveryCandidate = null
                 showTelegramRecoveryPassword = false
                 telegramRecoveryPassword = ""
-                message = "Telegram Vault recovery completed. The encrypted catalogue was restored. Files remain encrypted in the private Telegram channel until opened in Habib Storage. The previous phone-local backup was disconnected and its files were preserved; choose a new empty folder or restore that backup before enabling automatic backup."
+                val restoreMessage = "Telegram Vault recovery completed. The encrypted catalogue was restored. Files remain encrypted in the private Telegram channel until opened in Habib Storage. The previous phone-local backup was disconnected and its files were preserved; choose a new empty folder or restore that backup before enabling automatic backup."
+                message = pendingUnlockNoticeStore.read() ?: restoreMessage
+                pendingUnlockNoticeStore.clear()
             } catch (failure: Exception) {
                 error = failure.message ?: "Telegram Vault recovery failed. Existing local Vault data was not overwritten."
             } finally {
@@ -1344,13 +1348,15 @@ fun VaultScreen() {
                 connectedCloudAccounts = runCatching {
                     SharedPreferencesCloudAccountRepository(context).getAccounts()
                 }.getOrDefault(emptyList())
-                message = if (restoreFromLocalFolder && localBackupReconnectUri == null) {
+                val restoreMessage = if (restoreFromLocalFolder && localBackupReconnectUri == null) {
                     "Local Vault recovery completed. Automatic incremental backup has been reconnected to this phone folder."
                 } else if (restoreFromLocalFolder) {
                     "Vault recovery completed. Reconnect the local backup folder before relying on automatic backup."
                 } else {
                     "Vault recovery completed. All local files passed authentication checks. The previous local backup remains untouched; choose a new empty folder or restore that backup before enabling automatic backup."
                 }
+                message = pendingUnlockNoticeStore.read() ?: restoreMessage
+                pendingUnlockNoticeStore.clear()
                 pendingRecoveryUri = null
                 pendingRecoveryIsLocalFolder = false
                 recoveryPassword = ""
