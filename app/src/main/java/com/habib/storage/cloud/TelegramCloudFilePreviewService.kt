@@ -77,10 +77,12 @@ class TelegramCloudFilePreviewService(context: Context) {
     fun establishAuthenticatedSession(catalog: TelegramCloudAccountCatalog, generation: Int) {
         val snapshot = catalog.snapshot ?: run {
             authenticatedSessions.remove(catalog.accountId)
+            sessionCache.clear()
             return
         }
         val channelId = catalog.channelId ?: run {
             authenticatedSessions.remove(catalog.accountId)
+            sessionCache.clear()
             return
         }
         val previous = authenticatedSessions[catalog.accountId]
@@ -165,6 +167,11 @@ class TelegramCloudFilePreviewService(context: Context) {
                 }
                 TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS -> Unit
                 TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION -> {
+                    if (authenticated != null &&
+                        (authenticated.accountId != account.id || authenticated.generation != sessionGeneration)
+                    ) {
+                        sessionCache.clear()
+                    }
                     authenticatedSessions.remove(account.id)
                     authenticated = null
                 }
