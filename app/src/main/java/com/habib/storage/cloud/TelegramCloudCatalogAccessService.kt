@@ -15,7 +15,8 @@ data class TelegramCloudAccountCatalog(
     val accountId: String,
     val accountName: String,
     val snapshot: TelegramCloudCatalogSnapshot?,
-    val warning: String? = null
+    val warning: String? = null,
+    val channelId: Long? = null
 )
 
 /** Result of a best-effort batch delete within exactly one Telegram account. */
@@ -199,7 +200,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
                 accountId = account.id,
                 accountName = account.displayName,
                 snapshot = loadResult.snapshot,
-                warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" ")
+                warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" "),
+                channelId = selected.chatId
             )
         } finally {
             password.fill('\u0000')
@@ -291,7 +293,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
             TelegramCloudAccountCatalog(
                 accountId = account.id,
                 accountName = account.displayName,
-                snapshot = updated
+                snapshot = updated,
+                channelId = selected.chatId
             )
         } finally {
             password.fill('\u0000')
