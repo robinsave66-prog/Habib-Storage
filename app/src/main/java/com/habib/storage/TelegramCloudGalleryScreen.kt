@@ -206,7 +206,7 @@ internal fun TelegramCloudGalleryScreen(
     LaunchedEffect(accountId) {
         if (observedAccountParameter != accountId) {
             previewService.clearPreviewCache()
-            previewSessionPassword?.fill('\\u0000')
+            previewSessionPassword?.fill('\u0000')
             previewSessionPassword = null
             previewFile = null
             previewEntry = null
