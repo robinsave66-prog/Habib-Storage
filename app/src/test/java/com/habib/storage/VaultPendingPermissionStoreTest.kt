@@ -133,7 +133,7 @@ class VaultPendingPermissionStoreTest {
         val store = VaultPendingUnlockNoticeStore(context)
         store.clear(kind)
         val notice = "A long Vault outcome that must remain available until explicitly dismissed."
-        assertTrue(store.save(notice, kind).let { true })
+        store.save(notice, kind)
         assertEquals(notice, store.consumeNoticeForDisplay(kind))
         assertTrue(store.acknowledgeShownOrWarn(kind))
         assertEquals(null, VaultPendingUnlockNoticeStore(context).read(kind))
