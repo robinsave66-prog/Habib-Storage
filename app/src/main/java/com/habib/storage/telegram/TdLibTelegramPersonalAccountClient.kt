@@ -2,6 +2,7 @@ package com.habib.storage.telegram
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -1374,9 +1375,18 @@ class TdLibTelegramPersonalAccountClient(
         check(document.fileName == expectedOpaqueFileName) {
             "Telegram Cloud file name does not match its authenticated catalogue entry."
         }
-        check(document.document.remote.isUploadingCompleted &&
-            document.document.remote.id == expectedRemoteFileId &&
-            document.document.size == expectedEncryptedSizeBytes) {
+        val remote = document.document.remote
+        val uploadCompleted = remote.isUploadingCompleted
+        val remoteIdMatches = remote.id == expectedRemoteFileId
+        val remoteIdBlank = remote.id.isBlank()
+        val encryptedSizeMatches = document.document.size == expectedEncryptedSizeBytes
+        Log.w(
+            "TelegramCloudPreview",
+            "Verified preview metadata: uploadCompleted=$uploadCompleted, " +
+                "remoteIdBlank=$remoteIdBlank, remoteIdMatches=$remoteIdMatches, " +
+                "encryptedSizeMatches=$encryptedSizeMatches, opaqueNameMatches=true"
+        )
+        check(uploadCompleted && remoteIdMatches && encryptedSizeMatches) {
             "Telegram Cloud file reference or size changed after the gallery was loaded."
         }
 
