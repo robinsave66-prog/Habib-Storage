@@ -113,13 +113,15 @@ class VaultPendingPermissionStoreTest {
     @Test
     fun expiredPermissionNoticeSurvivesProcessRecreationUntilSuccessfulUnlockConsumesIt() {
         val firstStore = VaultPendingUnlockNoticeStore(context)
+        firstStore.clear(com.habib.storage.vault.VaultKind.ORIGINAL)
         val notice = "The ten-minute permission request limit expired. The pending operation was not applied. Unlock Private Vault and try again."
-        firstStore.save(notice)
+        firstStore.save(notice, com.habib.storage.vault.VaultKind.ORIGINAL)
 
         val recreatedAfterProcessDeath = VaultPendingUnlockNoticeStore(context)
-        assertEquals(notice, recreatedAfterProcessDeath.read())
-        assertTrue(recreatedAfterProcessDeath.clear())
-        assertEquals(null, VaultPendingUnlockNoticeStore(context).read())
+        assertEquals(notice, recreatedAfterProcessDeath.read(com.habib.storage.vault.VaultKind.ORIGINAL))
+        assertEquals(null, recreatedAfterProcessDeath.read(com.habib.storage.vault.VaultKind.FAKE))
+        assertTrue(recreatedAfterProcessDeath.clear(com.habib.storage.vault.VaultKind.ORIGINAL))
+        assertEquals(null, VaultPendingUnlockNoticeStore(context).read(com.habib.storage.vault.VaultKind.ORIGINAL))
     }
 
 }
