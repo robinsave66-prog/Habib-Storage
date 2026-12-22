@@ -273,8 +273,10 @@ class MainActivity : FragmentActivity() {
         // Preview cleanup is best-effort: a cache filesystem failure must never block startup.
         // Keep the process guard set after the attempt; a new process retries on its next startup.
         if (!vaultPreviewCacheCleanedForProcess) {
-            runCatching { AndroidVaultImportServiceFactory(this).clearPreviewCache() }
-                .onFailure { CloudGalleryCrashLog.record(this, "Startup Vault preview cache cleanup", it) }
+            StartupFailureBoundary.runCleanup(
+                cleanup = { AndroidVaultImportServiceFactory(this).clearPreviewCache() },
+                onFailure = { CloudGalleryCrashLog.record(this, "Startup Vault preview cache cleanup", it) }
+            )
             vaultPreviewCacheCleanedForProcess = true
         }
         // Recover any encrypted Telegram uploads left queued by a previous process.
@@ -1237,8 +1239,8 @@ private fun HomeScreen(navigate: (String) -> Unit) {
     var vaultStatus by remember { mutableStateOf("Checking Vault…") }
 
     LaunchedEffect(context) {
-        try {
-            val snapshot = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val loadResult = StartupFailureBoundary.runHomeLoad {
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val currentAccounts = accountRepository.getAccounts()
                 val settings = backupSettingsRepository.getSettings()
                 val selectedIds = backupDestinationRepository.getSelectedAccountIds()
@@ -1259,12 +1261,13 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                 val deviceStorage = queryPhoneStorageOverview(context)
                 Triple(currentAccounts, status to vaultReady, deviceStorage)
             }
+        }
+        loadResult.onSuccess { snapshot ->
             accounts = snapshot.first
             backupStatus = snapshot.second.first
             vaultStatus = if (snapshot.second.second) "Vault ready" else "Create Vault"
             phoneStorage = snapshot.third
-        } catch (failure: Throwable) {
-            if (failure is kotlinx.coroutines.CancellationException) throw failure
+        }.onFailure { failure ->
             CloudGalleryCrashLog.record(context, "Home screen initial data load", failure)
             val detail = failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName
             backupStatus = "Unable to load Home data: $detail"
