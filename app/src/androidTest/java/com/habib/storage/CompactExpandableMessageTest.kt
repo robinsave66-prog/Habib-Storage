@@ -3,6 +3,8 @@ package com.habib.storage
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -30,7 +32,7 @@ class CompactExpandableMessageTest {
 
         composeRule.onNodeWithText("Expand").performClick()
         composeRule.onNodeWithText("Full message").assertIsDisplayed()
-        composeRule.onNodeWithText(fullMessage).assertIsDisplayed()
+        composeRule.onAllNodesWithText(fullMessage).assertCountEquals(2)
         assertEquals(0, dismissCount)
 
         composeRule.onNodeWithText("Close").performClick()
