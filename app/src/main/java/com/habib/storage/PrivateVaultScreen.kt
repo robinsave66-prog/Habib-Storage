@@ -105,6 +105,11 @@ private class VaultImportDeadlineExceededException : IllegalStateException(
 
 internal enum class VaultPickerExpiryCause { SCREEN_OFF, TIMEOUT }
 
+internal fun shouldLockVaultForExpiredPermissionCallback(
+    unlockGenerationAtStart: Int,
+    currentUnlockGeneration: Int
+): Boolean = currentUnlockGeneration <= unlockGenerationAtStart
+
 internal data class VaultPendingPermissionResult(
     val operation: String,
     val token: String,
@@ -113,7 +118,8 @@ internal data class VaultPendingPermissionResult(
     val fileId: String? = null,
     val sourceUris: List<Uri> = emptyList(),
     val importedCount: Int = 0,
-    val unsupportedCount: Int = 0
+    val unsupportedCount: Int = 0,
+    val unlockGenerationAtStart: Int = 0
 )
 
 internal class VaultPendingPermissionStore(context: android.content.Context) {
@@ -136,6 +142,7 @@ internal class VaultPendingPermissionStore(context: android.content.Context) {
             })
             put("importedCount", result.importedCount)
             put("unsupportedCount", result.unsupportedCount)
+            put("unlockGenerationAtStart", result.unlockGenerationAtStart)
         }
         check(preferences.edit().putString("pending", payload.toString()).commit()) {
             "Could not preserve the pending Vault permission result."
@@ -161,7 +168,8 @@ internal class VaultPendingPermissionStore(context: android.content.Context) {
                     for (index in 0 until uris.length()) add(Uri.parse(uris.getString(index)))
                 },
                 importedCount = payload.optInt("importedCount", 0),
-                unsupportedCount = payload.optInt("unsupportedCount", 0)
+                unsupportedCount = payload.optInt("unsupportedCount", 0),
+                unlockGenerationAtStart = payload.optInt("unlockGenerationAtStart", 0)
             ).takeIf { it.startedAtElapsedRealtime > 0L }
         }.getOrNull()
     }
@@ -317,6 +325,7 @@ fun VaultScreen() {
     var fileToMoveToGallery by remember { mutableStateOf<VaultCatalogFile?>(null) }
     // The Vault credential exists only in memory for the current unlocked session.
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
+    var vaultUnlockGeneration by remember { mutableIntStateOf(0) }
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
     var showLockConfirmation by remember { mutableStateOf(false) }
     var permissionDialogStartedAt by remember { mutableStateOf(0L) }
@@ -324,6 +333,7 @@ fun VaultScreen() {
     var galleryMovePermissionToken by rememberSaveable { mutableStateOf<String?>(null) }
     var sourceDeletePermissionToken by rememberSaveable { mutableStateOf<String?>(null) }
     var permissionDialogScreenOffAtStart by remember { mutableIntStateOf(0) }
+    var permissionDialogUnlockGenerationAtStart by remember { mutableIntStateOf(0) }
     var deleteConfirmationStartedAt by remember { mutableStateOf(0L) }
     var deleteConfirmationScreenOffAtStart by remember { mutableIntStateOf(0) }
 
@@ -546,6 +556,7 @@ fun VaultScreen() {
             ?: android.os.SystemClock.elapsedRealtime()
         permissionDialogScreenOffAtStart = screenOffGenerationAtStart
             ?: currentVaultScreenOffSignal()
+        permissionDialogUnlockGenerationAtStart = vaultUnlockGeneration
         return java.util.UUID.randomUUID().toString()
     }
 
@@ -560,8 +571,17 @@ fun VaultScreen() {
         )
         permissionDialogStartedAt = 0L
         if (timedOut) {
-            lockVault()
-            showPasswordDialog = true
+            // A late Android permission callback belongs to the old Vault session.
+            // If the user has since unlocked successfully, never let that stale
+            // callback erase the newer session.
+            if (shouldLockVaultForExpiredPermissionCallback(
+                    pendingResult.unlockGenerationAtStart,
+                    vaultUnlockGeneration
+                )
+            ) {
+                lockVault()
+                showPasswordDialog = true
+            }
         }
         return timedOut
     }
@@ -829,7 +849,8 @@ fun VaultScreen() {
                 token = permissionToken,
                 startedAtElapsedRealtime = permissionDialogStartedAt,
                 screenOffGeneration = permissionDialogScreenOffAtStart,
-                fileId = file.fileId
+                fileId = file.fileId,
+                unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart
             ))
             runCatching {
                 galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -1160,6 +1181,7 @@ fun VaultScreen() {
                 catalog = restored.catalog
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
+                vaultUnlockGeneration++
                 sessionVaultKind = restored.kind
                 TelegramVaultRecoveryStateStore(context).save(
                     candidate.first,
@@ -1232,6 +1254,7 @@ fun VaultScreen() {
                 catalog = opened.catalog
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = restored.vaultPassphrase.copyOf()
+                vaultUnlockGeneration++
                 if (restored.usedRecoveryCode) {
                     recoveredVaultPassword = restored.vaultPassphrase.concatToString()
                 }
@@ -1463,6 +1486,7 @@ fun VaultScreen() {
                 }.getOrDefault(emptyList())
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
+                vaultUnlockGeneration++
                 sessionVaultKind = opened.kind
                 if (isFirstVaultCreation && opened.kind == VaultKind.ORIGINAL &&
                     !LocalVaultBackupConfiguration(context).isConfigured()
@@ -1529,6 +1553,7 @@ fun VaultScreen() {
                                     token = permissionToken,
                                     startedAtElapsedRealtime = permissionDialogStartedAt,
                                     screenOffGeneration = permissionDialogScreenOffAtStart,
+                                    unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart,
                                     sourceUris = verifiedAgain,
                                     importedCount = count,
                                     unsupportedCount = batch.unsupportedMediaSourceCount
