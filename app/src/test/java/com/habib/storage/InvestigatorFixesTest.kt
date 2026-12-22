@@ -59,13 +59,25 @@ class InvestigatorFixesTest {
         val store = PendingExpiredNoticeStore(context)
         val key = PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD
         store.clear(key)
-        repeat(40) { i ->
+        val total = PendingExpiredNoticeStore.MAX_REPORTED_TOKENS + 44
+        repeat(total) { i ->
             assertTrue(store.appendNoticeOnce(key, "tok-$i", "Report $i."))
         }
         // Oldest tombstones fall off the bounded list; recent ones stay.
         assertFalse(store.hasReportedToken(key, "tok-0"))
-        assertTrue(store.hasReportedToken(key, "tok-39"))
-        assertTrue(store.hasReportedToken(key, "tok-8"))
+        assertFalse(
+            store.hasReportedToken(
+                key,
+                "tok-${total - PendingExpiredNoticeStore.MAX_REPORTED_TOKENS - 1}"
+            )
+        )
+        assertTrue(store.hasReportedToken(key, "tok-${total - 1}"))
+        assertTrue(
+            store.hasReportedToken(
+                key,
+                "tok-${total - PendingExpiredNoticeStore.MAX_REPORTED_TOKENS}"
+            )
+        )
     }
 
     @Test
