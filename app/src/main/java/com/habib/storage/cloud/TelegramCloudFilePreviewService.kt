@@ -88,7 +88,6 @@ class TelegramCloudFilePreviewService(context: Context) {
             accountId = catalog.accountId,
             channelId = channelId,
             generation = generation,
-            snapshot = snapshot,
             snapshot = snapshot
         )
     }
@@ -219,11 +218,10 @@ class TelegramCloudFilePreviewService(context: Context) {
                 check(authenticatedEntry == entry) {
                     "This Cloud file changed after the gallery was loaded. Refresh before previewing it."
                 }
-                authenticated = AuthenticatedPreviewSession(
+                authenticated = TelegramCloudAuthenticatedPreviewSession(
                     accountId = account.id,
                     channelId = channelId,
                     generation = sessionGeneration,
-                    snapshot = latest,
                     snapshot = latest
                 )
                 authenticatedSessions[account.id] = authenticated
