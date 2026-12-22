@@ -60,6 +60,15 @@ class VaultPendingPermissionStoreTest {
         VaultPendingPermissionStore(context).clear("source_delete", "source-delete-token")
     }    
     @Test
+    fun unlockGenerationSurvivesStoreRecreation() {
+        val firstStore = VaultUnlockGenerationStore(context)
+        val firstGeneration = firstStore.advance()
+        val recreatedStore = VaultUnlockGenerationStore(context)
+        assertEquals(firstGeneration, recreatedStore.current())
+        assertTrue(recreatedStore.advance() > firstGeneration)
+    }
+
+    @Test
     fun expiredPermissionCallbackCannotRelockVaultAfterANewerSuccessfulUnlock() {
         val store = VaultPendingPermissionStore(context)
         val pending = VaultPendingPermissionResult(
