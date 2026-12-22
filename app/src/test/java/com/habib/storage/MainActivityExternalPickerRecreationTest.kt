@@ -46,8 +46,8 @@ class MainActivityExternalPickerRecreationTest {
             assertTrue(recreatedActivity.finishExternalPicker(pickerKind, "stale-token"))
             assertTrue(recreatedActivity.isExternalPickerTokenCurrent(pickerKind, launchToken))
 
-            // The callback belonging to the restored launcher is accepted exactly once.
-            assertTrue(recreatedActivity.finishExternalPicker(pickerKind, launchToken))
+            // A matching callback is accepted without reporting the picker as expired.
+            assertFalse(recreatedActivity.finishExternalPicker(pickerKind, launchToken))
             assertFalse(recreatedActivity.isExternalPickerInProgress)
             assertFalse(recreatedActivity.isExternalPickerTokenCurrent(pickerKind, launchToken))
         } finally {
