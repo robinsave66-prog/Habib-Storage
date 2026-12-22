@@ -106,17 +106,33 @@ internal fun InstalledAppBackupScreen() {
     // Reconcile an export interrupted by process death. A record whose
     // picker slot is still current is left to its callback.
     LaunchedEffect(Unit) {
+        if (pendingStore.hasCorruptRecord()) {
+            if (pendingStore.clearCorruptRecord()) {
+                status = "A previous app export could not be verified and was discarded. The selected destination may contain an incomplete ZIP; check it before relying on it."
+            }
+            return@LaunchedEffect
+        }
         val orphan = pendingStore.readAnyPending() ?: return@LaunchedEffect
         val activity = context as? MainActivity
         if (InstalledExportActiveTokens.isActive(orphan.token)) {
             return@LaunchedEffect
         }
-        if (activity != null &&
-            activity.isExternalPickerTokenCurrent("installed-app-export", orphan.token) &&
+        val slotCurrent = activity != null &&
+            activity.isExternalPickerTokenCurrent("installed-app-export", orphan.token)
+        val expired = activity?.externalPickerRestoredAfterProcessDeath(
+            "installed-app-export", orphan.token
+        ) == true || VaultSessionSecurityPolicy.shouldRejectPickerResult(
+            orphan.startedAtElapsedRealtime,
+            android.os.SystemClock.elapsedRealtime(),
+            orphan.screenOffGeneration,
+            activity?.vaultScreenOffSignal ?: orphan.screenOffGeneration
+        )
+        if (slotCurrent && !expired &&
             orphan.phase == InstalledAppExportPendingOperation.PHASE_AWAITING_CALLBACK
         ) {
             return@LaunchedEffect
         }
+        if (slotCurrent) activity?.finishExternalPicker("installed-app-export", orphan.token)
         pendingStore.clearPending(orphan.token)
         status = if (orphan.phase == InstalledAppExportPendingOperation.PHASE_EXECUTING) {
             "A previous app export was interrupted while writing. The selected destination may contain an incomplete ZIP; check it before relying on it. No success was confirmed."
@@ -139,6 +155,7 @@ internal fun InstalledAppBackupScreen() {
             return@rememberLauncherForActivityResult
         }
         if (pending == null) {
+            pendingStore.clearCorruptRecord()
             activity?.finishExternalPicker("installed-app-export", callbackToken)
             exportPickerToken = null
             status = "The app-export result had no matching saved operation. No archive was created."
@@ -275,7 +292,7 @@ internal fun InstalledAppBackupScreen() {
                                     ) cursor.getLong(sizeIndex) else null
                                 }
                             }.getOrNull()
-                            check(destinationSize == null || destinationSize == tempZip.length()) {
+                            check(destinationSize != null && destinationSize == tempZip.length()) {
                                 "The exported archive could not be verified at the destination."
                             }
                         }
@@ -339,6 +356,18 @@ internal fun InstalledAppBackupScreen() {
             }
             Button(
                 onClick = {
+                    if (pendingStore.hasCorruptRecord()) {
+                        status = if (pendingStore.clearCorruptRecord()) {
+                            "A previous app export could not be verified and was discarded. The selected destination may contain an incomplete ZIP; check it before relying on it. Export again when ready."
+                        } else {
+                            "A previous app export could not be verified or discarded. Restart the app, then export again."
+                        }
+                        return@Button
+                    }
+                    if (pendingStore.readAnyPending() != null) {
+                        status = "A previous app export is still pending. Wait for its result before starting another export."
+                        return@Button
+                    }
                     val activity = context as? MainActivity
                     val startedAt = android.os.SystemClock.elapsedRealtime()
                     val screenOffGeneration = activity?.vaultScreenOffSignal ?: 0

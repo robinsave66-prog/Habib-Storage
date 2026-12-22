@@ -54,7 +54,7 @@ internal class VaultImportPendingStore(context: Context) {
                 pickerToken = payload.optString("pickerToken").takeIf { it.isNotBlank() && it != "null" },
                 // Unknown/corrupt kind fails closed instead of silently
                 // attributing the import (and its notice) to Original.
-                vaultKind = if (payload.has("vaultKind")) VaultKind.valueOf(payload.getString("vaultKind")) else VaultKind.ORIGINAL
+                vaultKind = VaultKind.valueOf(payload.getString("vaultKind"))
             ).takeIf {
                 it.startedAtElapsedRealtime > 0L &&
                     it.screenOffGeneration >= 0 &&
@@ -84,6 +84,15 @@ internal class VaultImportPendingStore(context: Context) {
         val encoded = preferences.getString(KEY_PENDING, null) ?: return false
         val currentToken = runCatching { JSONObject(encoded).optString("operationToken") }.getOrNull()
         if (currentToken != expectedOperationToken) return false
+        return preferences.edit().remove(KEY_PENDING).commit()
+    }
+
+    fun hasCorruptRecord(): Boolean =
+        preferences.getString(KEY_PENDING, null) != null && readAny() == null
+
+    @Synchronized
+    fun clearCorruptRecord(): Boolean {
+        if (!hasCorruptRecord()) return false
         return preferences.edit().remove(KEY_PENDING).commit()
     }
 

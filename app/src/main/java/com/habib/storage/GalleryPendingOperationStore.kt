@@ -123,13 +123,15 @@ internal class GalleryPendingOperationStore(context: Context) {
                 durationMs = if (payload.isNull("durationMs")) null else payload.optLong("durationMs"),
                 action = action,
                 newName = newName,
+                // Unknown phase is corrupt, not "not started": fail closed
+                // so reconciliation reports it instead of misreporting.
                 phase = payload.optString("phase").takeIf {
                     it in setOf(
                         GalleryPendingOperation.PHASE_AWAITING_CALLBACK,
                         GalleryPendingOperation.PHASE_EXECUTING,
                         GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL
                     )
-                } ?: GalleryPendingOperation.PHASE_AWAITING_CALLBACK,
+                } ?: return null,
                 treeUri = payload.optString("treeUri").takeIf { it.isNotBlank() && it != "null" },
                 targetUri = payload.optString("targetUri").takeIf { it.isNotBlank() && it != "null" }
             )
@@ -163,6 +165,17 @@ internal class GalleryPendingOperationStore(context: Context) {
         if (payload.optString("operation") != expectedOperation ||
             payload.optString("token") != expectedToken
         ) return false
+        return preferences.edit().remove(KEY_PENDING).commit()
+    }
+
+    /** Raw record present but unreadable/invalid — distinct from absent. */
+    fun hasCorruptRecord(): Boolean =
+        preferences.getString(KEY_PENDING, null) != null && readAny() == null
+
+    /** Remove a corrupt record so it cannot wedge later operations. */
+    @Synchronized
+    fun clearCorruptRecord(): Boolean {
+        if (!hasCorruptRecord()) return false
         return preferences.edit().remove(KEY_PENDING).commit()
     }
 

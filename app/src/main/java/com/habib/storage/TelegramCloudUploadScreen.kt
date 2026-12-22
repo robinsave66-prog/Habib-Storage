@@ -471,7 +471,7 @@ internal fun TelegramCloudUploadScreen(
                 screenOff ->
                     "The phone screen was turned off while the file picker was open. The late selection was discarded."
                 else ->
-                    "The file picker exceeded its ten-minute limit. The late selection was discarded."
+                    "The file picker expired or was interrupted before its result could be accepted. The late selection was discarded."
             }
         } else if (uris.isEmpty()) {
             message = "File selection was cancelled. No files were added."

@@ -169,4 +169,92 @@ class PendingOperationRecoveryTest {
         assertTrue(store.clear("import-op"))
         assertNull(store.readAny())
     }
+
+    @Test
+    fun corruptRecordsAreDetectedAndClearedInEveryStore() {
+        // Unparseable JSON: readAny is null but the record is present, so
+        // reconciliation must be able to report and clear it.
+        context.getSharedPreferences("device_gallery_pending_operation_v1", Context.MODE_PRIVATE)
+            .edit().putString("pending_operation", "{not json").commit()
+        val gallery = GalleryPendingOperationStore(context)
+        assertNull(gallery.readAny())
+        assertTrue(gallery.hasCorruptRecord())
+        assertTrue(gallery.clearCorruptRecord())
+        assertFalse(gallery.hasCorruptRecord())
+
+        context.getSharedPreferences("installed_app_export_pending_v1", Context.MODE_PRIVATE)
+            .edit().putString("pending_export", "{not json").commit()
+        val installed = InstalledAppExportPendingStore(context)
+        assertNull(installed.readAnyPending())
+        assertTrue(installed.hasCorruptRecord())
+        assertTrue(installed.clearCorruptRecord())
+        assertFalse(installed.hasCorruptRecord())
+
+        context.getSharedPreferences("vault_import_pending_operation_v1", Context.MODE_PRIVATE)
+            .edit().putString("pending_import", "{not json").commit()
+        val vaultImport = VaultImportPendingStore(context)
+        assertNull(vaultImport.readAny())
+        assertTrue(vaultImport.hasCorruptRecord())
+        assertTrue(vaultImport.clearCorruptRecord())
+        assertFalse(vaultImport.hasCorruptRecord())
+
+        context.getSharedPreferences("device_gallery_pending_consent_v1", Context.MODE_PRIVATE)
+            .edit().putString("pending_consent", "{not json").commit()
+        val consent = GalleryPendingConsentStore(context)
+        assertNull(consent.read())
+        assertTrue(consent.hasCorruptRecord())
+        assertTrue(consent.clearCorruptRecord())
+        assertFalse(consent.hasCorruptRecord())
+    }
+
+    @Test
+    fun unknownPhaseIsCorruptNotAwaitingCallback() {
+        context.getSharedPreferences("device_gallery_pending_operation_v1", Context.MODE_PRIVATE)
+            .edit()
+            .putString(
+                "pending_operation",
+                """{"operation":"folder","token":"phase-token","startedAt":50000,""" +
+                    """"screenOffGeneration":3,"mediaUri":"content://media/1","mediaId":1,""" +
+                    """"mediaName":"a.jpg","album":"","sizeBytes":1,"dateAdded":1,""" +
+                    """"isVideo":false,"isAudio":false,"isTrashed":false,"durationMs":null,""" +
+                    """"action":"Move","newName":null,"phase":"mystery"}"""
+            )
+            .commit()
+        val store = GalleryPendingOperationStore(context)
+        assertNull(store.readAny())
+        assertTrue(store.hasCorruptRecord())
+        assertTrue(store.clearCorruptRecord())
+    }
+
+    @Test
+    fun corruptPermissionVaultKindFailsClosed() {
+        // A Fake record with a corrupt kind must never be read as Original.
+        context.getSharedPreferences("vault_pending_android_permission_v1", Context.MODE_PRIVATE)
+            .edit()
+            .putString(
+                "pending",
+                """{"operation":"copy","token":"perm-token","startedAt":50000,""" +
+                    """"screenOffGeneration":3,"fileId":"f1","sourceUris":[],""" +
+                    """"importedCount":0,"unsupportedCount":0,""" +
+                    """"unlockGenerationAtStart":1,"vaultKind":"FAK"}"""
+            )
+            .commit()
+        val store = VaultPendingPermissionStore(context)
+        assertNull(store.read("copy", "perm-token"))
+        assertNull(store.readAny())
+        assertTrue(store.hasCorruptRecord())
+        assertTrue(store.clearCorruptRecord())
+        assertFalse(store.hasCorruptRecord())
+
+        // A valid Fake record still reads back as Fake.
+        store.save(VaultPendingPermissionResult(
+            operation = "copy",
+            token = "fake-token",
+            startedAtElapsedRealtime = 50_000L,
+            screenOffGeneration = 3,
+            vaultKind = VaultKind.FAKE
+        ))
+        assertEquals(VaultKind.FAKE, store.readAny()?.vaultKind)
+        assertTrue(store.clear("copy", "fake-token"))
+    }
 }

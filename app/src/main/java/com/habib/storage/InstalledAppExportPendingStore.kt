@@ -84,7 +84,7 @@ internal class InstalledAppExportPendingStore(context: Context) {
                         InstalledAppExportPendingOperation.PHASE_AWAITING_CALLBACK,
                         InstalledAppExportPendingOperation.PHASE_EXECUTING
                     )
-                } ?: InstalledAppExportPendingOperation.PHASE_AWAITING_CALLBACK,
+                } ?: return null,
                 destinationUri = payload.optString("destinationUri")
                     .takeIf { it.isNotBlank() && it != "null" }
             ).takeIf { it.startedAtElapsedRealtime > 0L && it.selectedPackages.isNotEmpty() }
@@ -116,6 +116,15 @@ internal class InstalledAppExportPendingStore(context: Context) {
         val current = preferences.getString(KEY_PENDING, null) ?: return false
         val currentToken = runCatching { JSONObject(current).optString("token") }.getOrNull()
         if (currentToken != expectedToken) return false
+        return preferences.edit().remove(KEY_PENDING).commit()
+    }
+
+    fun hasCorruptRecord(): Boolean =
+        preferences.getString(KEY_PENDING, null) != null && readAnyPending() == null
+
+    @Synchronized
+    fun clearCorruptRecord(): Boolean {
+        if (!hasCorruptRecord()) return false
         return preferences.edit().remove(KEY_PENDING).commit()
     }
 

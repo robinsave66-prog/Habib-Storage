@@ -168,7 +168,7 @@ internal fun externalPickerExpiryMessage(
     return if (screenOff) {
         "The phone screen was turned off while choosing the $itemDescription. $selection"
     } else {
-        "The $itemDescription picker exceeded its ten-minute limit. $selection"
+        "The $itemDescription picker expired or was interrupted before its result could be accepted. $selection"
     }
 }
 
