@@ -126,7 +126,8 @@ internal suspend fun deleteTelegramCloudUploadJob(
     val latest = loadJob(jobId)
         ?: error("This saved upload task is no longer available. Refresh the upload list.")
     check(!latest.hasLiveLease()) {
-        "A catalogue publisher still owns this item. Delete is blocked until its lease expires; the active publisher has not been interrupted."
+        uploadLeaseBlockedReason(latest)
+            ?: "An upload worker is still running for this item. Delete is blocked until it stops or its lease expires."
     }
 
     cancelAndAwait(jobId)
@@ -138,7 +139,8 @@ internal suspend fun deleteTelegramCloudUploadJob(
         ?: error("This saved upload task is no longer available. Refresh the upload list.")
     if (stopped.state == TelegramCloudUploadJobState.CATALOG_PENDING) {
         check(releaseCatalogPendingLease(jobId)) {
-            "The catalogue publisher lease is still active. Delete was stopped; wait until the lease expires."
+            uploadLeaseBlockedReason(stopped)
+                ?: "The catalogue publisher lease is still active. Delete was stopped; wait until the lease expires."
         }
     }
     check(removeAndDelete(jobId)) {
@@ -209,11 +211,16 @@ internal fun TelegramCloudUploadScreen(
             val saved = PendingExpiredNoticeStore(context).appendNotice(
                 PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, generic
             )
-            notificationPermissionStatus = generic
-            if (saved) {
-                PendingExpiredNoticeStore(context).removeNotice(
-                    PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, generic
+            if ((context as? MainActivity)?.isAppUnlockedLive == true || !saved) {
+                notificationPermissionStatus = joinGalleryMessages(
+                    notificationPermissionStatus, generic,
+                    if (!saved) "This outcome could not be saved to show again later." else null
                 )
+                if (saved) {
+                    PendingExpiredNoticeStore(context).removeNotice(
+                        PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, generic
+                    )
+                }
             }
             return@rememberLauncherForActivityResult
         }
@@ -228,12 +235,11 @@ internal fun TelegramCloudUploadScreen(
                 android.os.SystemClock.elapsedRealtime()
             )
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
-            .screenOffGeneration("telegram-notification-permission")
+            .screenOffGeneration("telegram-notification-permission", callbackToken)
             ?: externalPickerScreenOffAtStart
         PendingPickerLaunchEvidenceStore(context)
             .clear("telegram-notification-permission")
-        val screenOff = processDeath ||
-            activity.vaultScreenOffSignal != screenOffAtStart
+        val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
         notificationPermissionStartedAt = 0L
         val permissionGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -241,20 +247,28 @@ internal fun TelegramCloudUploadScreen(
             actualStatus = TelegramCloudUploadNotifications.permissionStatus(context),
             permissionGranted = permissionGranted,
             expired = expired,
-            screenOff = screenOff
+            screenOff = screenOff,
+            processDeath = processDeath
         )
-        notificationPermissionStatus = permissionReport
         if (expired) {
-            // Persist (shown once on next entry if this screen goes
-            // away first), then consume because it is shown now.
+            // Persist first; show+remove only while live-unlocked, so
+            // completion during App Lock keeps the notice for entry.
             val saved = PendingExpiredNoticeStore(context).appendNotice(
                 PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, permissionReport
             )
-            if (saved) {
-                PendingExpiredNoticeStore(context).removeNotice(
-                    PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, permissionReport
+            if ((context as? MainActivity)?.isAppUnlockedLive == true || !saved) {
+                notificationPermissionStatus = joinGalleryMessages(
+                    permissionReport,
+                    if (!saved) "This outcome could not be saved to show again later." else null
                 )
+                if (saved) {
+                    PendingExpiredNoticeStore(context).removeNotice(
+                        PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, permissionReport
+                    )
+                }
             }
+        } else {
+            notificationPermissionStatus = permissionReport
         }
     }
     LaunchedEffect(Unit) {
@@ -272,7 +286,8 @@ internal fun TelegramCloudUploadScreen(
                     PendingPickerLaunchEvidenceStore(context).save(
                         "telegram-notification-permission",
                         activity.vaultScreenOffSignal,
-                        notificationPermissionStartedAt
+                        notificationPermissionStartedAt,
+                        token = token
                     )
                     notificationPermissionPickerToken = token
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -292,6 +307,7 @@ internal fun TelegramCloudUploadScreen(
         val saved = PendingExpiredNoticeStore(context).appendNotice(
             PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, report
         )
+        if ((context as? MainActivity)?.isAppUnlockedLive != true && saved) return
         message = joinGalleryMessages(
             message, report,
             if (!saved) "This outcome could not be saved to show again later." else null
@@ -329,7 +345,8 @@ internal fun TelegramCloudUploadScreen(
                 PendingPickerLaunchEvidenceStore(context).save(
                     pickerKind,
                     activity.vaultScreenOffSignal,
-                    android.os.SystemClock.elapsedRealtime()
+                    android.os.SystemClock.elapsedRealtime(),
+                    token = token
                 )
                 when (pickerKind) {
                     "telegram-upload-files" -> uploadFilesPickerToken = token
@@ -546,7 +563,7 @@ internal fun TelegramCloudUploadScreen(
     jobPendingDelete?.let { job ->
         AlertDialog(
             onDismissRequest = { jobPendingDelete = null },
-            title = { Text("Delete failed upload?") },
+            title = { Text("Delete saved upload?") },
             text = { Text("This removes the saved upload task and its encrypted temporary copy from this phone. It does not delete the original phone file or anything already stored in Telegram.") },
             confirmButton = {
                 TextButton(
@@ -611,10 +628,9 @@ internal fun TelegramCloudUploadScreen(
         val pickerExpired = activity.finishExternalPicker("telegram-upload-files", callbackToken)
             .also { uploadFilesPickerToken = null }
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
-            .screenOffGeneration("telegram-upload-files") ?: externalPickerScreenOffAtStart
+            .screenOffGeneration("telegram-upload-files", callbackToken) ?: externalPickerScreenOffAtStart
         PendingPickerLaunchEvidenceStore(context).clear("telegram-upload-files")
-        val screenOff = processDeath ||
-            activity.vaultScreenOffSignal != screenOffAtStart
+        val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
             reportTelegramExpiredNotice(when {
                 processDeath ->
@@ -682,10 +698,9 @@ internal fun TelegramCloudUploadScreen(
         val pickerExpired = activity.finishExternalPicker("telegram-recovery-export", callbackToken)
             .also { recoveryExportPickerToken = null }
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
-            .screenOffGeneration("telegram-recovery-export") ?: externalPickerScreenOffAtStart
+            .screenOffGeneration("telegram-recovery-export", callbackToken) ?: externalPickerScreenOffAtStart
         PendingPickerLaunchEvidenceStore(context).clear("telegram-recovery-export")
-        val screenOff = processDeath ||
-            activity.vaultScreenOffSignal != screenOffAtStart
+        val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
             reportTelegramExpiredNotice(if (processDeath) {
                 "The app was restarted while choosing the recovery export location. The late selection was rejected; no package was saved."
@@ -737,10 +752,9 @@ internal fun TelegramCloudUploadScreen(
         val pickerExpired = activity.finishExternalPicker("telegram-recovery-import", callbackToken)
             .also { recoveryImportPickerToken = null }
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
-            .screenOffGeneration("telegram-recovery-import") ?: externalPickerScreenOffAtStart
+            .screenOffGeneration("telegram-recovery-import", callbackToken) ?: externalPickerScreenOffAtStart
         PendingPickerLaunchEvidenceStore(context).clear("telegram-recovery-import")
-        val screenOff = processDeath ||
-            activity.vaultScreenOffSignal != screenOffAtStart
+        val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
             reportTelegramExpiredNotice(if (processDeath) {
                 "The app was restarted while choosing the recovery package. The late selection was rejected; no package was selected."

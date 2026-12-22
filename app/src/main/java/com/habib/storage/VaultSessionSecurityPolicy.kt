@@ -171,6 +171,39 @@ internal object VaultSessionSecurityPolicy {
         currentScreenOffGeneration
     )
 
+    /**
+     * The picker watchdog always marks its picker expired, but it may
+     * lock the app only when no fresh unlock happened since it was
+     * scheduled; a user who already unlocked again must not be locked
+     * by the stale watchdog.
+     */
+    fun shouldWatchdogLockApp(
+        unlockGenerationAtSchedule: Int,
+        currentUnlockGeneration: Int
+    ): Boolean = unlockGenerationAtSchedule == currentUnlockGeneration
+
+    /**
+     * Unlock generation the watchdog compares against at expiry.
+     *
+     * A picker restored in a recreated Activity is scheduled before
+     * that Activity's initial unlock, while the generation is still
+     * its starting value. That initial unlock is the session the
+     * picker belongs to, not a fresh unlock, so the baseline is the
+     * generation the initial unlock will produce (current + 1):
+     * expiry then locks that session, while a later lock + fresh
+     * unlock (generation beyond the baseline) still survives, exactly
+     * as for a picker launched while already unlocked.
+     */
+    fun watchdogUnlockGenerationBaseline(
+        currentUnlockGeneration: Int,
+        appUnlockedAtSchedule: Boolean,
+        restoredPicker: Boolean
+    ): Int = if (restoredPicker && !appUnlockedAtSchedule) {
+        currentUnlockGeneration + 1
+    } else {
+        currentUnlockGeneration
+    }
+
     /** A long operation must not reopen a Vault after the phone screen was turned off. */
     fun shouldLockAfterOperation(
         screenOffGenerationAtStart: Int,

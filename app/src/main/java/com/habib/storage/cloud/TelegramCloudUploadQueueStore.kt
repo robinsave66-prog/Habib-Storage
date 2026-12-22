@@ -83,12 +83,59 @@ internal fun TelegramCloudUploadJob.hasExpiredLease(
 /** Append a note without overwriting the real saved reason (240 cap). */
 internal fun appendUploadLastErrorNote(existing: String?, note: String): String {
     val current = existing?.takeIf { it.isNotBlank() } ?: return note.take(240)
-    if (current.contains(note)) return current.take(240)
     // Cause first and never squeezed out by a long note: the note is
     // shortened to at most 100 chars, the real cause keeps the rest.
+    // De-duplicate on that same truncated note: checking the full note
+    // never matches what was actually saved, so every repeat appended
+    // another copy and gradually squeezed the real cause out.
     val shortNote = note.take(100)
+    if (current.contains(shortNote)) return current.take(240)
     val room = (240 - shortNote.length - 1).coerceAtLeast(0)
     return (current.take(room) + " " + shortNote).take(240)
+}
+
+/**
+ * Truthful enqueue-failure note. Automatic retry happens only for a
+ * QUEUED job under the retry limit whose account is not being deleted
+ * (the reconcile poll re-enqueues exactly those); every other case
+ * says so and names the manual way back instead of promising a retry
+ * that will never happen.
+ */
+internal fun enqueueFailureNote(
+    state: TelegramCloudUploadJobState,
+    retryCount: Int,
+    accountDeleting: Boolean,
+    reason: String
+): String {
+    val cleanReason = reason.trim().let { trimmed ->
+        when {
+            trimmed.isEmpty() -> "WorkManager enqueue failed."
+            trimmed.last() in ".!?" -> trimmed
+            else -> "$trimmed."
+        }
+    }
+    return when {
+        state == TelegramCloudUploadJobState.QUEUED &&
+            retryCount < TelegramCloudUploadQueueStore.MAX_RETRIES &&
+            !accountDeleting ->
+            "Upload worker could not be restarted: $cleanReason " +
+                "It will be retried automatically."
+        accountDeleting ->
+            "Upload worker was not restarted: $cleanReason " +
+                "It will not be retried automatically while the Telegram " +
+                "account deletion is in progress."
+        state == TelegramCloudUploadJobState.QUEUED ->
+            "Upload worker was not restarted: $cleanReason " +
+                "It will not be retried automatically; use Retry to try again."
+        state == TelegramCloudUploadJobState.UPLOADING ->
+            "Upload worker was not restarted: $cleanReason " +
+                "It will not be retried automatically while this upload " +
+                "is uploading."
+        else ->
+            "Upload worker was not restarted: $cleanReason " +
+                "It will not be retried automatically while this upload " +
+                "is ${state.name.lowercase()}; use Retry to try again."
+    }
 }
 
 internal fun catalogPendingFallbackError(job: TelegramCloudUploadJob): String =
@@ -299,28 +346,14 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     uploadedAtEpochMillis = job.uploadedAtEpochMillis ?: previous.uploadedAtEpochMillis,
                     requiresRekeyBeforeUpload = previous.requiresRekeyBeforeUpload || job.requiresRekeyBeforeUpload,
                     catalogMetadataSha256 = previous.catalogMetadataSha256,
-                    // A live lease is never cleared or replaced by a
-                    // snapshot save, whatever its timestamp; only the
-                    // explicit release/recovery APIs free it. An expired
-                    // lease may be cleared by a newer snapshot.
-                    leaseOwner = if (previous.hasLiveLease() &&
-                        job.leaseOwner != previous.leaseOwner
-                    ) {
-                        previous.leaseOwner
-                    } else if (job.updatedAtEpochMillis > previous.updatedAtEpochMillis) {
-                        job.leaseOwner
-                    } else {
-                        previous.leaseOwner ?: job.leaseOwner
-                    },
-                    leaseExpiresAtEpochMillis = if (previous.hasLiveLease() &&
-                        job.leaseOwner != previous.leaseOwner
-                    ) {
-                        previous.leaseExpiresAtEpochMillis
-                    } else if (job.updatedAtEpochMillis > previous.updatedAtEpochMillis) {
-                        job.leaseExpiresAtEpochMillis
-                    } else {
-                        previous.leaseExpiresAtEpochMillis ?: job.leaseExpiresAtEpochMillis
-                    }
+                    // A snapshot save NEVER changes the lease, live or
+                    // expired, whatever its timestamp or owner: a stale
+                    // snapshot must not clear, replace, extend or
+                    // resurrect it. Lease changes happen only through
+                    // the explicit claim/renew/release/recordFailure/
+                    // recover/clearExpired APIs.
+                    leaseOwner = previous.leaseOwner,
+                    leaseExpiresAtEpochMillis = previous.leaseExpiresAtEpochMillis
                 )
             }
             jobs[index] = merged
@@ -420,6 +453,15 @@ class TelegramCloudUploadQueueStore(context: Context) {
         require(accountId.isNotBlank())
         val jobs = readAll()
         val removed = jobs.filter { it.accountId == accountId }
+        // Atomic: a live lease anywhere in this account blocks the
+        // whole removal and nothing is deleted; the lease is never
+        // forcibly released here.
+        removed.firstOrNull { it.hasLiveLease() }?.let { live ->
+            throw IllegalStateException(
+                uploadLeaseBlockedReason(live)
+                    ?: "An upload worker is still running for this account."
+            )
+        }
         if (removed.isNotEmpty()) persist(
             jobs.filterNot { it.accountId == accountId },
             readDeletedJobIds() + removed.map { it.jobId }
@@ -437,7 +479,10 @@ class TelegramCloudUploadQueueStore(context: Context) {
                 TelegramCloudUploadJobState.FAILED,
                 TelegramCloudUploadJobState.CANCELLED,
                 TelegramCloudUploadJobState.PAUSED,
-                TelegramCloudUploadJobState.QUEUED
+                TelegramCloudUploadJobState.QUEUED,
+                // UPLOADING with an expired lease is recoverable;
+                // clearExpiredLeaseForUserAction still blocks a live one.
+                TelegramCloudUploadJobState.UPLOADING
             )) {
             return@synchronized null
         }
@@ -515,7 +560,8 @@ class TelegramCloudUploadQueueStore(context: Context) {
             TelegramCloudUploadJobState.FAILED,
             TelegramCloudUploadJobState.CANCELLED,
             TelegramCloudUploadJobState.PAUSED,
-            TelegramCloudUploadJobState.QUEUED
+            TelegramCloudUploadJobState.QUEUED,
+            TelegramCloudUploadJobState.UPLOADING
         )) { "This upload is not in a retryable state." }
         // Expiry-aware: a live lease blocks, an expired lease is
         // cleared (persisted) and verification proceeds.
@@ -1003,6 +1049,9 @@ class TelegramCloudUploadQueueStore(context: Context) {
         if (index < 0) return@synchronized null
         val current = jobs[index]
         if (current.state != TelegramCloudUploadJobState.CATALOG_PENDING) return@synchronized null
+        if (TelegramAccountDeletionGate.isDeleting(appContext, current.accountId)) {
+            return@synchronized null
+        }
         if (current.leaseOwner != null &&
             (current.leaseExpiresAtEpochMillis ?: 0L) > nowEpochMillis
         ) return@synchronized null
@@ -1072,6 +1121,9 @@ class TelegramCloudUploadQueueStore(context: Context) {
             val index = jobs.indexOfFirst { it.jobId == jobId }
             if (index < 0) return@synchronized null
             val current = jobs[index]
+            if (TelegramAccountDeletionGate.isDeleting(appContext, current.accountId)) {
+                return@synchronized null
+            }
             if (current.requiresRekeyBeforeUpload) return@synchronized null
             if (current.state in setOf(
                     TelegramCloudUploadJobState.PAUSED,
@@ -1140,9 +1192,18 @@ class TelegramCloudUploadQueueStore(context: Context) {
             ) {
                 return@synchronized false
             }
-            val note = "Upload worker could not be restarted: $reason " +
-                "It will be retried automatically."
-            if (current.lastError?.contains(note) == true) {
+            val note = enqueueFailureNote(
+                state = current.state,
+                retryCount = current.retryCount,
+                accountDeleting = TelegramAccountDeletionGate.isDeleting(
+                    appContext, current.accountId
+                ),
+                reason = reason
+            )
+            // De-duplicate on the truncated note that is actually
+            // saved (see appendUploadLastErrorNote), never the full
+            // note, so repeats cannot append copies over the cause.
+            if (current.lastError?.contains(note.take(100)) == true) {
                 return@synchronized true
             }
             jobs[index] = current.copy(

@@ -26,23 +26,27 @@ internal class PendingExpiredNoticeStore(context: Context) {
     /** Append without overwriting; false when it could not be saved. */
     fun appendNotice(screenKey: String, notice: String): Boolean =
         synchronized(LOCK) {
-            if (notice.isBlank()) {
-                false
-            } else {
-                val existing = read(screenKey)
-                if (existing != null &&
-                    VaultPendingUnlockNoticeStore.containsNoticeSegment(existing, notice)
-                ) {
-                    true
+            runCatching {
+                if (notice.isBlank()) {
+                    false
                 } else {
-                    val combined = listOfNotNull(existing, notice).joinToString(" ")
-                    preferences.edit().putString(key(screenKey), combined).commit()
+                    val existing = read(screenKey)
+                    if (existing != null &&
+                        VaultPendingUnlockNoticeStore.containsNoticeSegment(existing, notice)
+                    ) {
+                        true
+                    } else {
+                        val combined = listOfNotNull(existing, notice).joinToString(" ")
+                        preferences.edit().putString(key(screenKey), combined).commit()
+                    }
                 }
-            }
+            }.getOrDefault(false)
         }
 
-    fun read(screenKey: String): String? =
+    /** Corrupt-typed preference values must never crash a report path. */
+    fun read(screenKey: String): String? = runCatching {
         preferences.getString(key(screenKey), null)?.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
     /**
      * Atomically read and clear inside the process-wide lock, so two
@@ -51,32 +55,47 @@ internal class PendingExpiredNoticeStore(context: Context) {
      * can then warn it may be shown again); it is never silently lost.
      */
     fun consumeNotice(screenKey: String): String? = synchronized(LOCK) {
-        val existing = read(screenKey) ?: return@synchronized null
-        preferences.edit().remove(key(screenKey)).commit()
-        existing
+        runCatching {
+            val existing = read(screenKey) ?: return@runCatching null
+            preferences.edit().remove(key(screenKey)).commit()
+            existing
+        }.getOrNull()
     }
 
     /** Remove one already-shown segment; false when absent or unsaved. */
     fun removeNotice(screenKey: String, notice: String): Boolean =
         synchronized(LOCK) {
-            val existing = read(screenKey) ?: return@synchronized false
-            val remaining = when {
-                existing == notice -> null
-                existing.startsWith("$notice ") -> existing.removePrefix("$notice ")
-                existing.endsWith(". $notice") -> existing.removeSuffix(" $notice")
-                existing.contains(". $notice ") ->
-                    existing.replaceFirst(". $notice ", ". ")
-                else -> return@synchronized false
-            }
-            if (remaining.isNullOrBlank()) {
-                preferences.edit().remove(key(screenKey)).commit()
-            } else {
-                preferences.edit().putString(key(screenKey), remaining).commit()
-            }
+            runCatching {
+                val existing = read(screenKey) ?: return@runCatching false
+                val remaining = removeNoticeSegmentText(existing, notice)
+                    ?: return@runCatching false
+                if (remaining.isBlank()) {
+                    preferences.edit().remove(key(screenKey)).commit()
+                } else {
+                    preferences.edit().putString(key(screenKey), remaining).commit()
+                }
+            }.getOrDefault(false)
+        }
+
+    /**
+     * Atomically replace one saved segment with its final report (or
+     * append the final report when the base segment is absent), so a
+     * corrupt-record base and its final report can never both survive
+     * and duplicate. False when it could not be saved.
+     */
+    fun replaceNoticeSegment(screenKey: String, oldNotice: String, newNotice: String): Boolean =
+        synchronized(LOCK) {
+            runCatching {
+                if (newNotice.isBlank()) return@runCatching false
+                val existing = read(screenKey)
+                val combined = replaceNoticeSegmentText(existing, oldNotice, newNotice)
+                preferences.edit().putString(key(screenKey), combined).commit()
+            }.getOrDefault(false)
         }
 
     fun clear(screenKey: String): Boolean = synchronized(LOCK) {
-        preferences.edit().remove(key(screenKey)).commit()
+        runCatching { preferences.edit().remove(key(screenKey)).commit() }
+            .getOrDefault(false)
     }
 
     companion object {
@@ -89,6 +108,81 @@ internal class PendingExpiredNoticeStore(context: Context) {
         const val KEY_INSTALLED_EXPORT = "installed-export"
         const val KEY_DEVICE_FOLDER = "device-folder"
         const val KEY_PRIVATE_VAULT = "private-vault"
+    }
+}
+
+
+/** Remaining text after removing [notice] as a whole segment; null if absent. */
+internal fun removeNoticeSegmentText(existing: String, notice: String): String? = when {
+    existing == notice -> ""
+    existing.startsWith("$notice ") -> existing.removePrefix("$notice ")
+    existing.endsWith(". $notice") -> existing.removeSuffix(" $notice")
+    existing.contains(". $notice ") -> existing.replaceFirst(". $notice ", ". ")
+    else -> null
+}
+
+/**
+ * Tails the corrupt-record reporters append to their base sentence to
+ * form the final report (PrivateVaultScreen.reportCorruptVaultRecord,
+ * DeviceGallery.reportCorruptGalleryRecord). A same-label second
+ * corrupt report must replace base+tail as one segment.
+ */
+private val CORRUPT_FINAL_REPORT_TAILS = listOf(
+    "It could not be discarded. Restart the app, then try again.",
+    "It was discarded. Gallery was refreshed.",
+    "It was discarded."
+)
+
+/** [existing] with segment [oldNotice] replaced by [newNotice], de-duplicated. */
+internal fun replaceNoticeSegmentText(
+    existing: String?,
+    oldNotice: String,
+    newNotice: String
+): String {
+    if (existing.isNullOrBlank()) return newNotice
+    if (oldNotice == newNotice) return existing
+    // Second corrupt record with the same label/outcome: its base was
+    // de-duplicated against the previous final report (which extends
+    // the base), so that identical final report is already saved as a
+    // whole segment. Removing only the base would leave its tail
+    // ("It was discarded.") behind and appending the new final report
+    // would duplicate those sentences; keep the one saved copy.
+    if (newNotice.startsWith("$oldNotice ") &&
+        VaultPendingUnlockNoticeStore.containsNoticeSegment(existing, newNotice)
+    ) {
+        return existing
+    }
+    // Same label, different outcome: the previous final report is the
+    // base plus one of the corrupt-report tails below. Remove that
+    // whole previous final, not just the base, so its stale tail
+    // ("It was discarded.") cannot survive beside the new outcome.
+    if (newNotice.startsWith("$oldNotice ")) {
+        for (tail in CORRUPT_FINAL_REPORT_TAILS) {
+            val withoutPreviousFinal =
+                removeNoticeSegmentText(existing, "$oldNotice $tail")
+            if (withoutPreviousFinal != null) {
+                return when {
+                    withoutPreviousFinal.isBlank() -> newNotice
+                    VaultPendingUnlockNoticeStore.containsNoticeSegment(
+                        withoutPreviousFinal, newNotice
+                    ) -> withoutPreviousFinal
+                    else -> "$withoutPreviousFinal $newNotice"
+                }
+            }
+        }
+    }
+    val withoutOld = removeNoticeSegmentText(existing, oldNotice)
+    return when {
+        withoutOld == null ->
+            if (VaultPendingUnlockNoticeStore.containsNoticeSegment(existing, newNotice)) {
+                existing
+            } else {
+                "$existing $newNotice"
+            }
+        withoutOld.isBlank() -> newNotice
+        VaultPendingUnlockNoticeStore.containsNoticeSegment(withoutOld, newNotice) ->
+            withoutOld
+        else -> "$withoutOld $newNotice"
     }
 }
 
@@ -124,43 +218,56 @@ internal class PendingPickerLaunchEvidenceStore(context: Context) {
         if (unlockGeneration != null) {
             editor.putInt("${key(pickerKind)}_unlock_generation", unlockGeneration)
         } else editor.remove("${key(pickerKind)}_unlock_generation")
-        editor.commit()
+        runCatching { editor.commit() }
     }
 
-    fun token(pickerKind: String): String? =
+    fun token(pickerKind: String): String? = runCatching {
         preferences.getString("${key(pickerKind)}_token", null)?.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
     /** Kind captured at launch, only when [expectedToken] owns the evidence. */
-    fun vaultKind(pickerKind: String, expectedToken: String?): String? =
+    fun vaultKind(pickerKind: String, expectedToken: String?): String? = runCatching {
         if (expectedToken != null && token(pickerKind) == expectedToken) {
             preferences.getString("${key(pickerKind)}_vault_kind", null)
         } else null
+    }.getOrNull()
 
-    fun unlockGeneration(pickerKind: String, expectedToken: String?): Int? =
+    fun unlockGeneration(pickerKind: String, expectedToken: String?): Int? = runCatching {
         if (expectedToken != null && token(pickerKind) == expectedToken &&
             preferences.contains("${key(pickerKind)}_unlock_generation")
         ) {
             preferences.getInt("${key(pickerKind)}_unlock_generation", 0)
         } else null
+    }.getOrNull()
 
-    fun screenOffGeneration(pickerKind: String): Int? =
+    fun screenOffGeneration(pickerKind: String): Int? = runCatching {
         if (preferences.contains("${key(pickerKind)}_screen_off")) {
             preferences.getInt("${key(pickerKind)}_screen_off", 0)
         } else {
             null
         }
+    }.getOrNull()
 
-    fun startedAtElapsedRealtime(pickerKind: String): Long =
+    /** Screen-off generation only when [expectedToken] owns the evidence. */
+    fun screenOffGeneration(pickerKind: String, expectedToken: String?): Int? =
+        if (expectedToken != null && token(pickerKind) == expectedToken) {
+            screenOffGeneration(pickerKind)
+        } else null
+
+    fun startedAtElapsedRealtime(pickerKind: String): Long = runCatching {
         preferences.getLong("${key(pickerKind)}_started_at", 0L)
+    }.getOrDefault(0L)
 
     fun clear(pickerKind: String) {
-        preferences.edit()
+        runCatching {
+            preferences.edit()
             .remove("${key(pickerKind)}_screen_off")
             .remove("${key(pickerKind)}_started_at")
             .remove("${key(pickerKind)}_token")
             .remove("${key(pickerKind)}_vault_kind")
-            .remove("${key(pickerKind)}_unlock_generation")
-            .commit()
+                .remove("${key(pickerKind)}_unlock_generation")
+                .commit()
+        }
     }
 }
 

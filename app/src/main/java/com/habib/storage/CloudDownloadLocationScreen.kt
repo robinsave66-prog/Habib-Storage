@@ -40,6 +40,7 @@ internal fun CloudDownloadLocationScreen() {
         val saved = PendingExpiredNoticeStore(context).appendNotice(
             PendingExpiredNoticeStore.KEY_DOWNLOAD_LOCATION, report
         )
+        if ((context as? MainActivity)?.isAppUnlockedLive != true && saved) return
         error = joinGalleryMessages(
             error, report,
             if (!saved) "This outcome could not be saved to show again later." else null
@@ -89,12 +90,11 @@ internal fun CloudDownloadLocationScreen() {
             "download-location-folder", callbackToken
         ).also { folderPickerToken = null }
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
-            .screenOffGeneration("download-location-folder")
+            .screenOffGeneration("download-location-folder", callbackToken)
             ?: pickerScreenOffAtStart
         PendingPickerLaunchEvidenceStore(context)
             .clear("download-location-folder")
-        val screenOff = processDeath ||
-            activity.vaultScreenOffSignal != screenOffAtStart
+        val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
             reportDownloadExpiredNotice(
                 if (processDeath) {
@@ -168,7 +168,8 @@ internal fun CloudDownloadLocationScreen() {
                                     PendingPickerLaunchEvidenceStore(context).save(
                                         "download-location-folder",
                                         activity.vaultScreenOffSignal,
-                                        android.os.SystemClock.elapsedRealtime()
+                                        android.os.SystemClock.elapsedRealtime(),
+                                        token = token
                                     )
                                     folderPickerToken = token
                                     folderPicker.launch(location?.treeUri)

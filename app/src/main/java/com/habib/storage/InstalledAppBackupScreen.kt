@@ -96,20 +96,31 @@ internal fun InstalledAppBackupScreen() {
     var exportPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     val activityTaskScope = (context as? MainActivity)?.lifecycleScope ?: scope
-    fun reportInstalledNotice(report: String) {
-        val saved = PendingExpiredNoticeStore(context).appendNotice(
-            PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, report
-        )
+    /**
+     * Persist [segments] first, then show [display] and remove exactly
+     * those segments — but only while live-unlocked. Completion during
+     * App Lock keeps the saved segments for entry after unlock.
+     */
+    fun persistAndShowInstalledNotice(segments: List<String>, display: String) {
+        val store = PendingExpiredNoticeStore(context)
+        val savedSegments = segments.filter {
+            store.appendNotice(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, it)
+        }
+        val allSaved = savedSegments.size == segments.size
+        if ((context as? MainActivity)?.isAppUnlockedLive != true && allSaved) return
         status = joinGalleryMessages(
-            status, report,
-            if (!saved) "This outcome could not be saved to show again later." else null
+            status, display,
+            if (!allSaved) "This outcome could not be saved to show again later." else null
         )
-        if (saved) {
-            PendingExpiredNoticeStore(context).removeNotice(
-                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, report
-            )
+        if ((context as? MainActivity)?.isAppUnlockedLive == true) {
+            savedSegments.forEach {
+                store.removeNotice(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, it)
+            }
         }
     }
+
+    fun reportInstalledNotice(report: String) =
+        persistAndShowInstalledNotice(listOf(report), report)
 
     /** Corrupt record: report saved before clear; save failure keeps it. */
     fun reportCorruptInstalledRecord() {
@@ -129,14 +140,20 @@ internal fun InstalledAppBackupScreen() {
             if (cleared) "It was discarded. Export again when ready."
             else "It could not be discarded. Restart the app, then export again."
         )
-        val finalSaved = store.appendNotice(
-            PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, report
+        // Atomic replace: base and final report never both survive.
+        val finalSaved = store.replaceNoticeSegment(
+            PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, base, report
         )
-        if (finalSaved) {
-            store.removeNotice(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, base)
-        }
-        status = joinGalleryMessages(status, report)
-        if (finalSaved) {
+        if ((context as? MainActivity)?.isAppUnlockedLive != true && finalSaved) return
+        status = joinGalleryMessages(
+            status, report,
+            if (!finalSaved) {
+                "This outcome could not be saved to show again later."
+            } else null
+        )
+        if (finalSaved &&
+            (context as? MainActivity)?.isAppUnlockedLive == true
+        ) {
             store.removeNotice(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, report)
         }
     }
@@ -158,8 +175,10 @@ internal fun InstalledAppBackupScreen() {
     LaunchedEffect(Unit) {
         // Saved expired/orphan reports show once on entry, then clear.
         val noticeStore = PendingExpiredNoticeStore(context)
+        var consumedEntryNotice: String? = null
         noticeStore.consumeNotice(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT)
             ?.let {
+                consumedEntryNotice = it
                 status = joinGalleryMessages(
                     status, it,
                     if (noticeStore.read(
@@ -245,12 +264,24 @@ internal fun InstalledAppBackupScreen() {
             } else {
                 "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
             }
-            status = joinGalleryMessages(status, report, clearNote)
-            if (noticeSaved) {
-                PendingExpiredNoticeStore(context).removeNotice(
-                    PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, report
+            // Entry duplicate guard: a segment already consumed+shown
+            // at this entry is not shown a second time.
+            val alreadyShown = consumedEntryNotice != null &&
+                VaultPendingUnlockNoticeStore.containsNoticeSegment(
+                    consumedEntryNotice!!, report
                 )
-            }
+            val segments = listOfNotNull(
+                report.takeIf { noticeSaved }, clearNote
+            )
+            persistAndShowInstalledNotice(
+                segments,
+                joinGalleryMessages(
+                    if (alreadyShown) null else report, clearNote,
+                    if (!noticeSaved) {
+                        "This outcome could not be saved to show again later."
+                    } else null
+                )
+            )
         } finally {
             pendingStore.releaseReconcileClaim(orphan.token)
         }
@@ -266,7 +297,11 @@ internal fun InstalledAppBackupScreen() {
         val tokenIsCurrent = callbackToken != null && activity != null &&
             activity.isExternalPickerTokenCurrent("installed-app-export", callbackToken)
         if (!tokenIsCurrent) {
-            // Stale callback: complete no-op, never overwrite a newer status.
+            // Stale callback: joined message + persisted notice, never
+            // silent, and newer state is not touched.
+            reportInstalledNotice(
+                "An expired app-export result was discarded because it no longer matched the current request. No archive was created by this callback; export again."
+            )
             return@rememberLauncherForActivityResult
         }
         if (pending == null) {
@@ -283,7 +318,14 @@ internal fun InstalledAppBackupScreen() {
             } else {
                 galleryCorruptRecordNote(
                     "app export", true, pendingStore.clearCorruptRecord()
-                )
+                )?.also { note ->
+                    // Replace the base segment atomically so base+note
+                    // never duplicate in the saved notice.
+                    PendingExpiredNoticeStore(context).replaceNoticeSegment(
+                        PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                        corruptBase, note
+                    )
+                }
             }
             val mismatchNote = if (!hasCorrupt &&
                 pendingStore.readAnyPending() != null
@@ -292,11 +334,11 @@ internal fun InstalledAppBackupScreen() {
             } else null
             activity?.finishExternalPicker("installed-app-export", callbackToken)
             exportPickerToken = null
-            reportInstalledNotice(
-                joinGalleryMessages(
-                    "The app-export result had no matching saved operation. No archive was created.",
-                    corruptNote, mismatchNote
-                )
+            val noMatchReport =
+                "The app-export result had no matching saved operation. No archive was created."
+            persistAndShowInstalledNotice(
+                listOfNotNull(noMatchReport, corruptNote, mismatchNote),
+                joinGalleryMessages(noMatchReport, corruptNote, mismatchNote)
             )
             return@rememberLauncherForActivityResult
         }
@@ -327,12 +369,10 @@ internal fun InstalledAppBackupScreen() {
             )
             val clearNote = if (noticeSaved) clearPendingNote(callbackToken) else
                 "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
-            status = joinGalleryMessages(status, report, clearNote)
-            if (noticeSaved) {
-                PendingExpiredNoticeStore(context).removeNotice(
-                    PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, report
-                )
-            }
+            persistAndShowInstalledNotice(
+                listOfNotNull(report.takeIf { noticeSaved }, clearNote),
+                joinGalleryMessages(report, clearNote)
+            )
         } else if (uri == null) {
             status = joinGalleryMessages(
                 "Export cancelled. No app files were changed.",
@@ -480,8 +520,23 @@ internal fun InstalledAppBackupScreen() {
                 // report or clear the record under this writer.
                 if (pendingStore.tryClaimReconcile(callbackToken)) {
                     try {
-                        reportInstalledNotice(
-                            joinGalleryMessages(outcome, clearPendingNote(callbackToken))
+                        // Notice saved BEFORE the record clears; a
+                        // failed save keeps the record for reconcile.
+                        val noticeSaved = PendingExpiredNoticeStore(context)
+                            .appendNotice(
+                                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                                outcome
+                            )
+                        val clearNote = if (noticeSaved) {
+                            clearPendingNote(callbackToken)
+                        } else {
+                            "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
+                        }
+                        persistAndShowInstalledNotice(
+                            listOfNotNull(
+                                outcome.takeIf { noticeSaved }, clearNote
+                            ),
+                            joinGalleryMessages(outcome, clearNote)
                         )
                     } finally {
                         pendingStore.releaseReconcileClaim(callbackToken)

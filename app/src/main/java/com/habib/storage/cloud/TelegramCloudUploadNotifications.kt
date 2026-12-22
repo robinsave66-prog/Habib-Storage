@@ -34,13 +34,19 @@ internal object TelegramCloudUploadNotifications {
         actualStatus: String,
         permissionGranted: Boolean,
         expired: Boolean,
-        screenOff: Boolean
+        screenOff: Boolean,
+        processDeath: Boolean = false
     ): String {
         if (!expired) return actualStatus
-        val cause = if (screenOff) {
-            "The phone screen was turned off while the permission dialog was open."
-        } else {
-            "The permission dialog remained open for more than ten minutes."
+        // True cause, in priority order: process death is never
+        // misreported as screen-off or timeout.
+        val cause = when {
+            processDeath ->
+                "The app was restarted while the permission dialog was open."
+            screenOff ->
+                "The phone screen was turned off while the permission dialog was open."
+            else ->
+                "The permission dialog remained open for more than ten minutes."
         }
         val outcome = if (permissionGranted) {
             "Android granted notification permission. The grant remains active; if you do not want notifications, turn them off in Android Settings."
