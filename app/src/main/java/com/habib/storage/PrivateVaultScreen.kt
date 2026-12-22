@@ -1047,7 +1047,8 @@ fun VaultScreen() {
                 startedAtElapsedRealtime = permissionDialogStartedAt,
                 screenOffGeneration = permissionDialogScreenOffAtStart,
                 fileId = file.fileId,
-                unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart
+                unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart,
+                vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL
             ))
             runCatching {
                 galleryMovePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -1637,7 +1638,8 @@ fun VaultScreen() {
                                     unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart,
                                     sourceUris = verifiedAgain,
                                     importedCount = count,
-                                    unsupportedCount = batch.unsupportedMediaSourceCount
+                                    unsupportedCount = batch.unsupportedMediaSourceCount,
+                                    vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL
                                 ))
                                 sourceDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
                             }.onFailure {
@@ -1884,7 +1886,8 @@ fun VaultScreen() {
             startedAtElapsedRealtime = now,
             screenOffGeneration = screenOffGeneration,
             targetFolder = folder,
-            source = "gallery"
+            source = "gallery",
+            vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL
         ))
         vaultImportOperationToken = operationToken
         vaultPickerStartedAt = now
@@ -1906,7 +1909,8 @@ fun VaultScreen() {
                 startedAtElapsedRealtime = now,
                 screenOffGeneration = screenOffGeneration,
                 targetFolder = folder,
-                source = "documents"
+                source = "documents",
+                vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL
             )
         vaultImportPendingStore.save(pending)
         vaultImportOperationToken = operationToken
