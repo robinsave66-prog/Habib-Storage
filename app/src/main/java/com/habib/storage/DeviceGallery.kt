@@ -291,7 +291,6 @@ internal fun DeviceGalleryScreen(
     var renameInput by remember { mutableStateOf("") }
     var renameError by remember { mutableStateOf<String?>(null) }
     var showRenameDialog by remember { mutableStateOf(false) }
-    var pendingRenameAuthorization by remember { mutableStateOf<Pair<DeviceMediaItem, String>?>(null) }
     var pendingFolderItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
     var pendingFolderAction by remember { mutableStateOf<String?>(null) }
     var galleryActionMessage by remember { mutableStateOf<String?>(null) }
@@ -703,16 +702,14 @@ internal fun DeviceGalleryScreen(
         val pendingOperation = GalleryPendingOperationStore(context).read(
             "rename", callbackToken
         )
-        val pending = pendingOperation?.let { it.toDeviceMediaItem() to it.newName.orEmpty() }
-            ?: pendingRenameAuthorization
         if (pendingOperation != null) {
             GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
         }
-        pendingRenameAuthorization = null
         if (expired) {
             galleryActionMessage = "The rename permission request expired. The original file name is unchanged."
-        } else if (pending != null && result.resultCode == Activity.RESULT_OK) {
-            val (item, newName) = pending
+        } else if (pendingOperation != null && result.resultCode == Activity.RESULT_OK) {
+            val item = pendingOperation.toDeviceMediaItem()
+            val newName = pendingOperation.newName.orEmpty()
             scope.launch {
                 val renamed = withContext(Dispatchers.IO) {
                     runCatching { renameGalleryMediaItem(context, item, newName) }
@@ -731,8 +728,10 @@ internal fun DeviceGalleryScreen(
                     galleryActionMessage = "Could not verify or complete the rename: ${it.message ?: "Unknown error"}. The Gallery has been refreshed."
                 }
             }
-        } else if (pending != null) {
+        } else if (pendingOperation != null) {
             galleryActionMessage = "Rename was not approved. The original file name is unchanged."
+        } else {
+            galleryActionMessage = "The rename result had no matching saved operation. The original file name is unchanged."
         }
     }
     val requestRename: (DeviceMediaItem) -> Unit = { item ->
@@ -1591,7 +1590,6 @@ internal fun DeviceGalleryScreen(
                                 renameError = "Renaming media requires Android 11 or newer."
                             } else {
                                 runCatching {
-                                    pendingRenameAuthorization = item to newName
                                     val request = MediaStore.createWriteRequest(
                                         context.contentResolver,
                                         listOf(item.uri)
@@ -1619,7 +1617,6 @@ internal fun DeviceGalleryScreen(
                                     failedToken?.let {
                                         GalleryPendingOperationStore(context).clear("rename", it)
                                     }
-                                    pendingRenameAuthorization = null
                                     renameError = "Could not request rename permission: ${it.message ?: "Unknown error"}"
                                 }
                             }
