@@ -1506,7 +1506,7 @@ fun VaultScreen() {
                 }.getOrDefault(emptyList())
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
-                vaultUnlockGeneration++
+                vaultUnlockGeneration = vaultUnlockGenerationStore.advance()
                 sessionVaultKind = opened.kind
                 if (isFirstVaultCreation && opened.kind == VaultKind.ORIGINAL &&
                     !LocalVaultBackupConfiguration(context).isConfigured()
