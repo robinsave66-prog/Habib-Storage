@@ -179,6 +179,7 @@ internal fun TelegramCloudGalleryScreen(
     val cloudGalleryBusy = busy || previewBusy || renameBusy || deleteBusy || batchDeleteBusy
     var batchDeleteError by remember { mutableStateOf<String?>(null) }
     var observedScreenOffGeneration by remember { mutableStateOf(screenOffSignal()) }
+    var observedAccountParameter by remember { mutableStateOf(accountId) }
     val currentScreenOffGeneration = screenOffSignal()
 
     val clearGallerySessionForScreenOff: (Int) -> Unit = { previousGeneration ->
@@ -199,6 +200,17 @@ internal fun TelegramCloudGalleryScreen(
             previewFile = null
             previewEntry = null
             observedScreenOffGeneration = currentScreenOffGeneration
+        }
+    }
+
+    LaunchedEffect(accountId) {
+        if (observedAccountParameter != accountId) {
+            previewService.clearPreviewCache()
+            previewSessionPassword?.fill('\\u0000')
+            previewSessionPassword = null
+            previewFile = null
+            previewEntry = null
+            observedAccountParameter = accountId
         }
     }
 
@@ -977,7 +989,7 @@ internal fun TelegramCloudGalleryScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(selected.displayName, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     if (sessionSecret == null) {
-                        Text("Enter your Telegram Cloud password to securely download and decrypt this file for preview. The temporary plaintext copy stays inside app-private storage and is deleted when the preview closes.", fontSize = 12.sp)
+                        Text("Enter your Telegram Cloud password to securely download and decrypt this file for preview. The plaintext copy stays in the app-private Gallery session cache and is cleared when you leave the Gallery or the app locks.", fontSize = 12.sp)
                         OutlinedTextField(
                             value = previewPassword,
                             onValueChange = { previewPassword = it; previewError = null },
