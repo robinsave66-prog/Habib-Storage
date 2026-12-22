@@ -127,4 +127,33 @@ class VaultPendingPermissionStoreTest {
         assertEquals(null, VaultPendingUnlockNoticeStore(context).read(com.habib.storage.vault.VaultKind.ORIGINAL))
     }
 
+    @Test
+    fun explicitlyDismissedShownNoticeIsAcknowledgedAndDoesNotReturn() {
+        val kind = com.habib.storage.vault.VaultKind.ORIGINAL
+        val store = VaultPendingUnlockNoticeStore(context)
+        store.clear(kind)
+        val notice = "A long Vault outcome that must remain available until explicitly dismissed."
+        assertTrue(store.save(notice, kind).let { true })
+        assertEquals(notice, store.consumeNoticeForDisplay(kind))
+        assertTrue(store.acknowledgeShownOrWarn(kind))
+        assertEquals(null, VaultPendingUnlockNoticeStore(context).read(kind))
+        assertTrue(VaultPendingUnlockNoticeStore(context).reappendShownOrWarn(kind))
+        assertEquals(null, VaultPendingUnlockNoticeStore(context).read(kind))
+    }
+
+    @Test
+    fun shownNoticeIsReappendedAfterLockWhenItWasNotDismissed() {
+        val kind = com.habib.storage.vault.VaultKind.ORIGINAL
+        val store = VaultPendingUnlockNoticeStore(context)
+        store.clear(kind)
+        val notice = "This notice must return after lock unless the user dismisses it."
+        store.save(notice, kind)
+        assertEquals(notice, store.consumeNoticeForDisplay(kind))
+        assertTrue(VaultPendingUnlockNoticeStore(context).reappendShownOrWarn(kind))
+        assertEquals(notice, VaultPendingUnlockNoticeStore(context).read(kind))
+        assertEquals(notice, VaultPendingUnlockNoticeStore(context).consumeNoticeForDisplay(kind))
+        assertTrue(VaultPendingUnlockNoticeStore(context).acknowledgeShownOrWarn(kind))
+        assertEquals(null, VaultPendingUnlockNoticeStore(context).read(kind))
+    }
+
 }
