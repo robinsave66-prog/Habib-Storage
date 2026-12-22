@@ -92,13 +92,13 @@ internal fun InstalledAppBackupScreen() {
     val pendingStore = remember(context) { InstalledAppExportPendingStore(context) }
     var selectedPackages by remember { mutableStateOf(pendingStore.readSelection()) }
     var exportPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
     fun updateSelection(next: Set<String>) {
         selectedPackages = next
         runCatching { pendingStore.saveSelection(next) }.onFailure {
             status = "The app selection could not be preserved on this device."
         }
     }
-    var status by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var pickerScreenOffAtStart by remember {
         mutableStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)

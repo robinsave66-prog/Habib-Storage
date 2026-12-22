@@ -288,6 +288,7 @@ internal fun vaultStoragePermissionResultMessage(
 internal fun vaultGalleryCancelMessage(cause: VaultPickerExpiryCause?): String = when (cause) {
     VaultPickerExpiryCause.SCREEN_OFF -> "The Gallery selection was cancelled because the phone screen was turned off. Unlock Private Vault before choosing files again."
     VaultPickerExpiryCause.TIMEOUT -> "The Gallery selection timed out after ten minutes. Unlock Private Vault before choosing files again."
+    VaultPickerExpiryCause.PROCESS_DEATH -> "The Gallery selection was cancelled because the app was restarted. Unlock Private Vault before choosing files again."
     null -> "The Gallery selection was cancelled. No files were imported."
 }
 
@@ -438,10 +439,10 @@ fun VaultScreen() {
         val activity = context as? MainActivity
         val stillOwned = when (saved.source) {
             "gallery" -> showVaultGalleryPicker
-            "documents" -> activity?.isExternalPickerTokenCurrent(
+            "documents" -> activity != null && activity.isExternalPickerTokenCurrent(
                 "private-vault-files",
                 saved.pickerToken
-            ) == true && !activity.externalPickerRestoredAfterProcessDeath(
+            ) && !activity.externalPickerRestoredAfterProcessDeath(
                 "private-vault-files", saved.pickerToken
             )
             else -> false
@@ -1022,11 +1023,6 @@ fun VaultScreen() {
             // Stale callback while a newer dialog owns the slot: no-op.
             return@rememberLauncherForActivityResult
         }
-        val slotOwner = (context as? MainActivity)?.currentExternalPickerToken("private-vault-move-permission")
-        if (slotOwner != null && slotOwner != pendingResult.token) {
-            // Stale callback while a newer dialog owns the slot: no-op.
-            return@rememberLauncherForActivityResult
-        }
         val screenOff = pendingResult.screenOffGeneration != currentVaultScreenOffSignal()
         val permissionExpired = finishVaultPermissionDialog(pendingResult)
         VaultPendingPermissionStore(context).clear("copy", pendingResult.token)
@@ -1166,6 +1162,11 @@ fun VaultScreen() {
             activity.finishExternalPicker("private-vault-move-permission", callbackToken)
             if (galleryMovePermissionToken == callbackToken) galleryMovePermissionToken = null
             error = "The Gallery move permission result had no matching saved operation. The Vault original was not changed."
+            return@rememberLauncherForActivityResult
+        }
+        val slotOwner = (context as? MainActivity)?.currentExternalPickerToken("private-vault-move-permission")
+        if (slotOwner != null && slotOwner != pendingResult.token) {
+            // Stale callback while a newer dialog owns the slot: no-op.
             return@rememberLauncherForActivityResult
         }
         val screenOff = pendingResult.screenOffGeneration != currentVaultScreenOffSignal()

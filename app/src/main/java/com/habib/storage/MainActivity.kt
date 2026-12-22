@@ -197,7 +197,7 @@ class MainActivity : FragmentActivity() {
     private var externalPickerToken = ""
     private var externalPickerKind = ""
     private var externalPickerLauncherId = ""
-    private var externalPickerRestoredAfterProcessDeath = false
+    private var externalPickerRestoredAfterProcessDeathFlag = false
     private var externalPickerWatchdogJob: Job? = null
     private val externalPickerPreferences by lazy {
         getSharedPreferences("external_picker_session_v2", Context.MODE_PRIVATE)
@@ -377,7 +377,7 @@ class MainActivity : FragmentActivity() {
             .putString("launcher_id", externalPickerLauncherId)
             .putLong("started_at", externalPickerStartedAtElapsedRealtime)
             .putBoolean("expired", externalPickerExpired)
-            .putBoolean("restored_after_process_death", externalPickerRestoredAfterProcessDeath)
+            .putBoolean("restored_after_process_death", externalPickerRestoredAfterProcessDeathFlag)
             .putInt("screen_off_generation", externalPickerScreenOffGeneration)
             .commit()
     }
@@ -387,7 +387,7 @@ class MainActivity : FragmentActivity() {
         externalPickerToken = ""
         externalPickerKind = ""
         externalPickerLauncherId = ""
-        externalPickerRestoredAfterProcessDeath = false
+        externalPickerRestoredAfterProcessDeathFlag = false
         externalPickerStartedAtElapsedRealtime = 0L
         externalPickerExpired = false
         externalPickerInProgress = false
@@ -439,10 +439,10 @@ class MainActivity : FragmentActivity() {
         // Persisted so a later Activity recreation in this process (rotation)
         // cannot turn a reclaimable expired session into a permanently
         // stuck slot when its callback was lost with the old process.
-        externalPickerRestoredAfterProcessDeath = !externalPickerKnownToProcess ||
+        externalPickerRestoredAfterProcessDeathFlag = !externalPickerKnownToProcess ||
             externalPickerPreferences.getBoolean("restored_after_process_death", false)
         externalPickerKnownToProcess = true
-        if (externalPickerRestoredAfterProcessDeath ||
+        if (externalPickerRestoredAfterProcessDeathFlag ||
             screenOffWhilePickerWasOutstanding ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(externalPickerStartedAtElapsedRealtime, now)
         ) {
@@ -470,7 +470,7 @@ class MainActivity : FragmentActivity() {
             check(!VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(
                 hasOutstandingPicker = true,
                 previousSessionExpired = previousSessionExpired,
-                previousSessionRestoredAfterProcessDeath = externalPickerRestoredAfterProcessDeath
+                previousSessionRestoredAfterProcessDeath = externalPickerRestoredAfterProcessDeathFlag
             )) {
                 "The previous Android picker is still active. Its result must finish before another picker can open."
             }
@@ -486,7 +486,7 @@ class MainActivity : FragmentActivity() {
         externalPickerKind = pickerKind
         externalPickerLauncherId = launcherId
         externalPickerToken = java.util.UUID.randomUUID().toString()
-        externalPickerRestoredAfterProcessDeath = false
+        externalPickerRestoredAfterProcessDeathFlag = false
         externalPickerKnownToProcess = true
         val token = externalPickerToken
         persistExternalPickerSession()
@@ -539,7 +539,7 @@ class MainActivity : FragmentActivity() {
     fun externalPickerRestoredAfterProcessDeath(
         expectedPickerKind: String,
         expectedPickerToken: String?
-    ): Boolean = externalPickerRestoredAfterProcessDeath &&
+    ): Boolean = externalPickerRestoredAfterProcessDeathFlag &&
         isExternalPickerTokenCurrent(expectedPickerKind, expectedPickerToken)
 
     fun finishExternalPicker(expectedPickerKind: String, expectedPickerToken: String?): Boolean {
