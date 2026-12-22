@@ -130,4 +130,31 @@ class MainActivityExternalPickerRecreationTest {
             controller.pause().stop().destroy()
         }
     }
+
+    @Test
+    fun wrongSharedPreferenceTypeCancelsOnlyPickerSessionAndActivityStillStarts() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("external_picker_session_v2", Context.MODE_PRIVATE)
+            .edit()
+            .putString("started_at", "wrong-type")
+            .putString("token", "stale-token")
+            .putString("kind", "private-vault-files")
+            .putString("launcher_id", "private-vault-files")
+            .commit()
+
+        runCatching {
+            WorkManager.initialize(
+                context,
+                Configuration.Builder().build()
+            )
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            assertFalse(activity.isExternalPickerInProgress)
+            assertFalse(activity.isExternalPickerTokenCurrent("private-vault-files", "stale-token"))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
 }

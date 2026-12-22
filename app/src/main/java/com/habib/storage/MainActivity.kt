@@ -270,9 +270,13 @@ class MainActivity : FragmentActivity() {
         CloudGalleryCrashLog.install(this)
         super.onCreate(savedInstanceState)
         restoreExternalPickerSession()
-        // Remove decrypted Vault previews once per process, not on configuration-driven Activity recreation.
+        // Preview cleanup is best-effort: a cache filesystem failure must never block startup.
+        // Keep the process guard set after the attempt; a new process retries on its next startup.
         if (!vaultPreviewCacheCleanedForProcess) {
-            AndroidVaultImportServiceFactory(this).clearPreviewCache()
+            StartupFailureBoundary.runCleanup(
+                cleanup = { AndroidVaultImportServiceFactory(this).clearPreviewCache() },
+                onFailure = { CloudGalleryCrashLog.record(this, "Startup Vault preview cache cleanup", it) }
+            )
             vaultPreviewCacheCleanedForProcess = true
         }
         // Recover any encrypted Telegram uploads left queued by a previous process.
@@ -481,6 +485,30 @@ class MainActivity : FragmentActivity() {
 
     /** Restore the exact outstanding picker identity after Activity/process recreation. */
     private fun restoreExternalPickerSession() {
+        try {
+            restoreExternalPickerSessionValues()
+        } catch (failure: Throwable) {
+            CloudGalleryCrashLog.record(this, "Restore external picker session; invalid persisted preferences", failure)
+            // A malformed picker session is disposable coordination state, not user content.
+            externalPickerToken = ""
+            externalPickerKind = ""
+            externalPickerLauncherId = ""
+            externalPickerStartedAtElapsedRealtime = 0L
+            externalPickerExpired = false
+            externalPickerInProgress = false
+            externalPickerRestoredAfterProcessDeathFlag = false
+            externalPickerScreenOffGeneration = 0
+            externalPickerAppUnlockGenerationAtStart = VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
+            externalPickerVaultUnlockGenerationAtStart = VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
+            externalPickerExpiryCause = null
+            externalPickerWatchdogJob?.cancel()
+            externalPickerWatchdogJob = null
+            runCatching { externalPickerPreferences.edit().clear().commit() }
+                .onFailure { CloudGalleryCrashLog.record(this, "Clear malformed external picker session", it) }
+        }
+    }
+
+    private fun restoreExternalPickerSessionValues() {
         vaultScreenOffGeneration = VaultScreenOffGenerationStore(this).read()
         externalPickerToken = externalPickerPreferences.getString("token", "").orEmpty()
         externalPickerKind = externalPickerPreferences.getString("kind", "").orEmpty()
@@ -1211,31 +1239,40 @@ private fun HomeScreen(navigate: (String) -> Unit) {
     var vaultStatus by remember { mutableStateOf("Checking Vault…") }
 
     LaunchedEffect(context) {
-        val snapshot = withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val currentAccounts = accountRepository.getAccounts()
-            val settings = backupSettingsRepository.getSettings()
-            val selectedIds = backupDestinationRepository.getSelectedAccountIds()
-            val supportedSelectedIds = selectedIds.intersect(
-                supportedAutomaticBackupAccounts(currentAccounts).map { it.id }.toSet()
-            )
-            val selectedConnected = supportedAutomaticBackupAccounts(currentAccounts).filter {
-                it.id in supportedSelectedIds && it.enabled && it.connectionState == CloudConnectionState.CONNECTED
+        val loadResult = StartupFailureBoundary.runHomeLoad {
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val currentAccounts = accountRepository.getAccounts()
+                val settings = backupSettingsRepository.getSettings()
+                val selectedIds = backupDestinationRepository.getSelectedAccountIds()
+                val supportedSelectedIds = selectedIds.intersect(
+                    supportedAutomaticBackupAccounts(currentAccounts).map { it.id }.toSet()
+                )
+                val selectedConnected = supportedAutomaticBackupAccounts(currentAccounts).filter {
+                    it.id in supportedSelectedIds && it.enabled && it.connectionState == CloudConnectionState.CONNECTED
+                }
+                val status = when {
+                    !settings.automaticBackupEnabled -> "Manual backup only"
+                    supportedSelectedIds.isEmpty() -> "Select Telegram backup destination"
+                    selectedConnected.isEmpty() -> "Connect Telegram backup destination"
+                    !VaultCloudBackupCredentialStore(context).hasCredential() -> "Unlock Vault to enable"
+                    else -> "Automatic backup enabled"
+                }
+                val vaultReady = AndroidVaultImportServiceFactory(context).hasVault()
+                val deviceStorage = queryPhoneStorageOverview(context)
+                Triple(currentAccounts, status to vaultReady, deviceStorage)
             }
-            val status = when {
-                !settings.automaticBackupEnabled -> "Manual backup only"
-                supportedSelectedIds.isEmpty() -> "Select Telegram backup destination"
-                selectedConnected.isEmpty() -> "Connect Telegram backup destination"
-                !VaultCloudBackupCredentialStore(context).hasCredential() -> "Unlock Vault to enable"
-                else -> "Automatic backup enabled"
-            }
-            val vaultReady = AndroidVaultImportServiceFactory(context).hasVault()
-            val deviceStorage = queryPhoneStorageOverview(context)
-            Triple(currentAccounts, status to vaultReady, deviceStorage)
         }
-        accounts = snapshot.first
-        backupStatus = snapshot.second.first
-        vaultStatus = if (snapshot.second.second) "Vault ready" else "Create Vault"
-        phoneStorage = snapshot.third
+        loadResult.onSuccess { snapshot ->
+            accounts = snapshot.first
+            backupStatus = snapshot.second.first
+            vaultStatus = if (snapshot.second.second) "Vault ready" else "Create Vault"
+            phoneStorage = snapshot.third
+        }.onFailure { failure ->
+            CloudGalleryCrashLog.record(context, "Home screen initial data load", failure)
+            val detail = failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName
+            backupStatus = "Unable to load Home data: $detail"
+            vaultStatus = "Vault status unavailable"
+        }
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
