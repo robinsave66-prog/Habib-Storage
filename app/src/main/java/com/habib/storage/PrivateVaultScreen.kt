@@ -6028,7 +6028,8 @@ fun VaultScreen() {
             Spacer(Modifier.height(18.dp))
         }
 
-        if (busy || message != null || error != null) {
+        val visibleVaultMessage = joinGalleryMessages(message, error)
+        if (busy || visibleVaultMessage != null) {
             val cloudGalleryOpen = selectedCloudGalleryAccountId != null
             Card(
                 modifier = Modifier.fillMaxWidth().padding(bottom = if (cloudGalleryOpen) 4.dp else 12.dp),
@@ -6060,19 +6061,10 @@ fun VaultScreen() {
                             )
                         }
                     }
-                    message?.let {
+                    visibleVaultMessage?.let {
                         CompactExpandableMessage(
                             text = it,
-                            color = Color(0xFFB7F7D0),
-                            maxLines = 2,
-                            fontSize = 12.sp,
-                            onDismiss = ::dismissVisibleVaultNotices
-                        )
-                    }
-                    error?.let {
-                        CompactExpandableMessage(
-                            text = it,
-                            color = Color(0xFFFFB4AB),
+                            color = if (error != null) Color(0xFFFFB4AB) else Color(0xFFB7F7D0),
                             maxLines = 2,
                             fontSize = 12.sp,
                             onDismiss = ::dismissVisibleVaultNotices
