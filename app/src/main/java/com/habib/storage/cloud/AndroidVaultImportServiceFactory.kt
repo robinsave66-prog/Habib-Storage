@@ -1122,31 +1122,46 @@ class AndroidVaultImportServiceFactory(
                 val uri = appContext.contentResolver.insert(collection, values)
                     ?: throw IllegalStateException("Android could not create the Gallery copy.")
                 try {
-                    val output = appContext.contentResolver.openOutputStream(uri, "w")
-                        ?: throw IllegalStateException("Android could not open the Gallery copy for writing.")
-                    output.use { destination ->
-                        staged.openEncrypted(objectId).use { encrypted ->
-                            VaultFileCrypto().decrypt(encrypted, destination, vaultPassphrase.copyOf())
+                    VaultGalleryCopyVerification.copyAndPublish(
+                        expectedSizeBytes = file.originalSizeBytes,
+                        openDestination = {
+                            appContext.contentResolver.openOutputStream(uri, "w")
+                                ?: throw IllegalStateException("Android could not open the Gallery copy for writing.")
+                        },
+                        decrypt = { countedDestination ->
+                            staged.openEncrypted(objectId).use { encrypted ->
+                                VaultFileCrypto().decrypt(
+                                    encrypted,
+                                    countedDestination,
+                                    vaultPassphrase.copyOf()
+                                )
+                            }
+                        },
+                        publish = {
+                            val published = ContentValues().apply {
+                                put(MediaStore.MediaColumns.IS_PENDING, 0)
+                            }
+                            if (appContext.contentResolver.update(uri, published, null, null) <= 0) {
+                                throw IllegalStateException("The Gallery copy could not be published.")
+                            }
+                        },
+                        publishedSizeBytes = {
+                            runCatching {
+                                appContext.contentResolver.query(
+                                    uri,
+                                    arrayOf(MediaStore.MediaColumns.SIZE),
+                                    null,
+                                    null,
+                                    null
+                                )?.use { cursor ->
+                                    if (cursor.moveToFirst()) cursor.getLong(0) else null
+                                }
+                            }.getOrNull()
+                        },
+                        deleteGalleryCopy = {
+                            appContext.contentResolver.delete(uri, null, null)
                         }
-                    }
-                    val actualSize = appContext.contentResolver.query(
-                        uri,
-                        arrayOf(MediaStore.MediaColumns.SIZE),
-                        null,
-                        null,
-                        null
-                    )?.use { cursor ->
-                        if (cursor.moveToFirst()) cursor.getLong(0) else -1L
-                    } ?: -1L
-                    if (actualSize != file.originalSizeBytes) {
-                        throw IllegalStateException("The Gallery copy size could not be verified; the Vault original was kept.")
-                    }
-                    val published = ContentValues().apply {
-                        put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    }
-                    if (appContext.contentResolver.update(uri, published, null, null) <= 0) {
-                        throw IllegalStateException("The Gallery copy could not be published.")
-                    }
+                    )
                     return uri
                 } catch (failure: Exception) {
                     runCatching { appContext.contentResolver.delete(uri, null, null) }
