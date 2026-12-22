@@ -1292,9 +1292,22 @@ class TelegramCloudUploadQueueStoreTest {
         states.forEachIndexed { index, state ->
             val name = "%032x.hsv".format(index + 100)
             val file = stagedFile(name)
+            val jobId = "delete-inactive-$state"
+            val metadata = if (state == TelegramCloudUploadJobState.CATALOG_PENDING) {
+                File(
+                    file.parentFile,
+                    "catalog-meta-" +
+                        java.util.UUID.nameUUIDFromBytes(jobId.toByteArray()).toString() + ".hsc"
+                ).apply { writeBytes(byteArrayOf(9, 8, 7, 6)) }
+            } else null
             val queued = job(file).copy(
-                jobId = "delete-inactive-$state",
+                jobId = jobId,
                 state = state,
+                messageId = if (metadata != null) 1_000L + index else null,
+                remoteFileId = if (metadata != null) "remote-$index" else null,
+                remoteSizeBytes = if (metadata != null) file.length() else null,
+                uploadedAtEpochMillis = if (metadata != null) 1_700_000_000_000L else null,
+                catalogMetadataPath = metadata?.absolutePath,
                 leaseOwner = null,
                 leaseExpiresAtEpochMillis = null
             )
@@ -1319,9 +1332,22 @@ class TelegramCloudUploadQueueStoreTest {
         states.forEachIndexed { index, state ->
             val name = "%032x.hsv".format(index + 200)
             val file = stagedFile(name)
+            val jobId = "delete-live-$state"
+            val metadata = if (state == TelegramCloudUploadJobState.CATALOG_PENDING) {
+                File(
+                    file.parentFile,
+                    "catalog-meta-" +
+                        java.util.UUID.nameUUIDFromBytes(jobId.toByteArray()).toString() + ".hsc"
+                ).apply { writeBytes(byteArrayOf(6, 5, 4, 3)) }
+            } else null
             val queued = job(file).copy(
-                jobId = "delete-live-$state",
+                jobId = jobId,
                 state = state,
+                messageId = if (metadata != null) 2_000L + index else null,
+                remoteFileId = if (metadata != null) "remote-live-$index" else null,
+                remoteSizeBytes = if (metadata != null) file.length() else null,
+                uploadedAtEpochMillis = if (metadata != null) 1_700_000_000_000L else null,
+                catalogMetadataPath = metadata?.absolutePath,
                 leaseOwner = "publisher-$state",
                 leaseExpiresAtEpochMillis = System.currentTimeMillis() + 60_000L
             )
