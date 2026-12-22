@@ -79,7 +79,6 @@ sealed interface PreviewMediaSource {
 fun SharedMediaPreviewDialog(
     source: PreviewMediaSource,
     displayName: String,
-    imageCacheKey: String? = null,
     previousSource: PreviewMediaSource? = null,
     nextSource: PreviewMediaSource? = null,
     onDismiss: () -> Unit,
@@ -101,7 +100,8 @@ fun SharedMediaPreviewDialog(
     onWallpaper: (() -> Unit)? = null,
     onRecycleBin: (() -> Unit)? = null,
     isHideInProgress: Boolean = false,
-    sourceMimeType: String? = null
+    sourceMimeType: String? = null,
+    imageCacheKey: String? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
