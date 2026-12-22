@@ -164,11 +164,12 @@ class TelegramCloudFilePreviewService(context: Context) {
                 TelegramSessionLocation.forAccount(account.id)
             )
             client.awaitReady()
+            // The encrypted media staging directory is also needed for authenticated cache misses.
+            ensureTelegramCloudPreviewDirectory(stagingDirectory)
 
             val channelId: Long
             val authenticatedEntry: TelegramCloudCatalogEntry
             if (authenticated == null) {
-                ensureTelegramCloudPreviewDirectory(stagingDirectory)
                 val cachedChannelId = channelCache.load(account.id, password.copyOf())
                 val candidates = client.discoverPrivateCloudPasswordVerifierChannels(
                     preferredChatId = cachedChannelId
