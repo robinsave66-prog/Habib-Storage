@@ -9,7 +9,8 @@ internal data class VaultImportPendingOperation(
     val screenOffGeneration: Int,
     val targetFolder: String,
     val source: String,
-    val pickerToken: String? = null
+    val pickerToken: String? = null,
+    val vaultKind: VaultKind = VaultKind.ORIGINAL
 )
 
 internal class VaultImportPendingStore(context: Context) {
@@ -31,6 +32,7 @@ internal class VaultImportPendingStore(context: Context) {
             put("targetFolder", operation.targetFolder)
             put("source", operation.source)
             put("pickerToken", operation.pickerToken ?: JSONObject.NULL)
+            put("vaultKind", operation.vaultKind.name)
         }.toString()
         check(preferences.edit().putString(KEY_PENDING, encoded).commit()) {
             "Could not preserve the pending Vault import destination and deadline."
@@ -49,7 +51,10 @@ internal class VaultImportPendingStore(context: Context) {
                 screenOffGeneration = payload.getInt("screenOffGeneration"),
                 targetFolder = payload.getString("targetFolder"),
                 source = payload.getString("source"),
-                pickerToken = payload.optString("pickerToken").takeIf { it.isNotBlank() && it != "null" }
+                pickerToken = payload.optString("pickerToken").takeIf { it.isNotBlank() && it != "null" },
+                vaultKind = runCatching {
+                    VaultKind.valueOf(payload.optString("vaultKind", VaultKind.ORIGINAL.name))
+                }.getOrDefault(VaultKind.ORIGINAL)
             ).takeIf {
                 it.startedAtElapsedRealtime > 0L &&
                     it.screenOffGeneration >= 0 &&
