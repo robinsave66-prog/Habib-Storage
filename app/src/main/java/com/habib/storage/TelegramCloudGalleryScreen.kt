@@ -153,6 +153,7 @@ internal fun TelegramCloudGalleryScreen(
     var previewSuccess by remember { mutableStateOf<String?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
+    var previewCacheEntryId by remember { mutableStateOf<String?>(null) }
     var previewDisplayName by remember { mutableStateOf("") }
     var previewDisplayMimeType by remember { mutableStateOf<String?>(null) }
     var previewSessionAuthenticated by remember { mutableStateOf(false) }
@@ -189,6 +190,7 @@ internal fun TelegramCloudGalleryScreen(
         previewService.clearPreviewCache()
         previewSessionAuthenticated = false
         previewFile = null
+        previewCacheEntryId = null
         previewEntry = null
         observedScreenOffGeneration = screenOffSignal()
         onScreenOffDuringOperation(previousGeneration)
@@ -199,6 +201,7 @@ internal fun TelegramCloudGalleryScreen(
             previewService.clearPreviewCache()
             previewSessionAuthenticated = false
             previewFile = null
+            previewCacheEntryId = null
             previewEntry = null
             observedScreenOffGeneration = currentScreenOffGeneration
         }
@@ -229,6 +232,7 @@ internal fun TelegramCloudGalleryScreen(
     val startPreview: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
         previewDisplayName = entry.displayName
         previewDisplayMimeType = entry.mimeType
+        previewCacheEntryId = entry.entryId
         val unsupportedReason = telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType)
         if (unsupportedReason != null) {
             previewError = null
@@ -1292,10 +1296,11 @@ internal fun TelegramCloudGalleryScreen(
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.FileSource(file),
             displayName = previewDisplayName,
-            imageCacheKey = previewEntry?.let { "cloud-gallery:${selectedAccountId}:${it.entryId}" },
+            imageCacheKey = previewCacheEntryId?.let { "cloud-gallery:${selectedAccountId}:$it" },
             sourceMimeType = previewDisplayMimeType,
             onDismiss = {
                 previewFile = null
+                previewCacheEntryId = null
                 previewEntry = null
             }
         )
