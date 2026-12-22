@@ -382,6 +382,8 @@ internal fun InstalledAppBackupScreen() {
             )
             return@rememberLauncherForActivityResult
         }
+        val token: String = callbackToken
+            ?: return@rememberLauncherForActivityResult
         if (pending == null) {
             val hasCorrupt = pendingStore.hasCorruptRecord()
             val corruptBase = "A previous app export could not be verified. " +
@@ -484,7 +486,7 @@ internal fun InstalledAppBackupScreen() {
             val noticeSaved = PendingExpiredNoticeStore(context).appendNoticeOnce(
                 PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, callbackToken, report
             )
-            val clearNote = if (noticeSaved) clearPendingNote(callbackToken) else
+            val clearNote = if (noticeSaved) clearPendingNote(token) else
                 "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
             val segmentsSaved = persistAndShowInstalledNotice(
                 listOfNotNull(
@@ -511,7 +513,7 @@ internal fun InstalledAppBackupScreen() {
             val noticeSaved = PendingExpiredNoticeStore(context).appendNoticeOnce(
                 PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, callbackToken, report
             )
-            val clearNote = if (noticeSaved) clearPendingNote(callbackToken) else
+            val clearNote = if (noticeSaved) clearPendingNote(token) else
                 "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
             val segmentsSaved = persistAndShowInstalledNotice(
                 listOfNotNull(
@@ -544,7 +546,7 @@ internal fun InstalledAppBackupScreen() {
                         PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
                         callbackToken, report
                     )
-                val clearNote = if (noticeSaved) clearPendingNote(callbackToken) else
+                val clearNote = if (noticeSaved) clearPendingNote(token) else
                     "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
                 val segmentsSaved = persistAndShowInstalledNotice(
                     listOfNotNull(
@@ -565,7 +567,7 @@ internal fun InstalledAppBackupScreen() {
             }
             // Keep the record through execution so process death mid-write
             // is reported instead of leaving a silent partial archive.
-            if (!pendingStore.markExecuting(callbackToken, uri.toString())) {
+            if (!pendingStore.markExecuting(token, uri.toString())) {
                 val report = "The export could not be preserved safely, so writing was not started. " +
                     "No archive was confirmed saved; if a destination file was created, it may be empty."
                 val already = PendingExpiredNoticeStore(context).hasReportedNotice(
@@ -577,7 +579,7 @@ internal fun InstalledAppBackupScreen() {
                         PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
                         callbackToken, report
                     )
-                val clearNote = if (noticeSaved) clearPendingNote(callbackToken) else
+                val clearNote = if (noticeSaved) clearPendingNote(token) else
                     "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
                 val segmentsSaved = persistAndShowInstalledNotice(
                     listOfNotNull(
@@ -602,7 +604,7 @@ internal fun InstalledAppBackupScreen() {
                 "installed-app-export", callbackToken
             )
             exportPickerToken = null
-            InstalledExportActiveTokens.mark(callbackToken)
+            InstalledExportActiveTokens.mark(token)
             exporting = true
             activityTaskScope.launch {
                 val result = runCatching {
@@ -707,7 +709,7 @@ internal fun InstalledAppBackupScreen() {
                 }
                 exporting = false
                 if (result.exceptionOrNull() is kotlinx.coroutines.CancellationException) {
-                    InstalledExportActiveTokens.unmark(callbackToken)
+                    InstalledExportActiveTokens.unmark(token)
                     // Keep the executing record for orphan reconciliation.
                     throw result.exceptionOrNull() as kotlinx.coroutines.CancellationException
                 }
@@ -724,7 +726,7 @@ internal fun InstalledAppBackupScreen() {
                 // Claim before clear/report and stay "active" until
                 // done: entry reconciliation must not duplicate the
                 // report or clear the record under this writer.
-                if (pendingStore.tryClaimReconcile(callbackToken)) {
+                if (pendingStore.tryClaimReconcile(token)) {
                     try {
                         // Notice saved BEFORE the record clears; a
                         // failed save keeps the record for reconcile.
@@ -739,7 +741,7 @@ internal fun InstalledAppBackupScreen() {
                                 callbackToken, outcome
                             )
                         val clearNote = if (noticeSaved) {
-                            clearPendingNote(callbackToken)
+                            clearPendingNote(token)
                         } else {
                             "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
                         }
@@ -754,11 +756,11 @@ internal fun InstalledAppBackupScreen() {
                             callbackToken?.let { it + ":clear" }
                         )
                     } finally {
-                        pendingStore.releaseReconcileClaim(callbackToken)
-                        InstalledExportActiveTokens.unmark(callbackToken)
+                        pendingStore.releaseReconcileClaim(token)
+                        InstalledExportActiveTokens.unmark(token)
                     }
                 } else {
-                    InstalledExportActiveTokens.unmark(callbackToken)
+                    InstalledExportActiveTokens.unmark(token)
                 }
             }
         }

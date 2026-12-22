@@ -2076,7 +2076,7 @@ fun VaultScreen() {
         return token
     }
 
-    private fun vaultPermissionPickerKind(operation: String): String = when (operation) {
+    fun vaultPermissionPickerKind(operation: String): String = when (operation) {
         "copy" -> "private-vault-copy-permission"
         "move" -> "private-vault-move-permission"
         else -> "private-vault-source-delete"

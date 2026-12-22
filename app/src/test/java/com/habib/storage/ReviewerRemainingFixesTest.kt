@@ -351,7 +351,15 @@ class ReviewerRemainingFixesTest {
         // Shown slot no longer carries the old outcome (no re-append
         // resurrection), other label's segment survives untouched.
         assertEquals(null, store.shownUnacknowledged(key))
-        assertEquals("$otherFinal $newFinal", store.read(key))
+        // Sentence-level dedup: the shared "Check Vault before
+        // retrying." / "It was discarded." sentences are stored once,
+        // so the saved text is the other label's segment plus only
+        // the new label's not-yet-present sentences.
+        assertEquals(
+            "$otherFinal A previous Vault import could not be verified. " +
+                "It could not be discarded. Restart the app, then try again.",
+            store.read(key)
+        )
     }
 
     @Test
@@ -364,8 +372,11 @@ class ReviewerRemainingFixesTest {
         val newFinal = "$base It was discarded."
         // Even with a wrong/shared base argument, the label scopes
         // removal: the other label's segment is preserved.
+        // Other label's segment survives; shared sentences are not
+        // duplicated (sentence-level dedup), so only the new label's
+        // first sentence is appended.
         assertEquals(
-            "$otherFinal $newFinal",
+            "$otherFinal A previous Vault import could not be verified.",
             replaceCorruptSegmentText(otherFinal, "Vault import", otherBase, newFinal)
         )
     }
