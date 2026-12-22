@@ -36,10 +36,9 @@ internal data class TelegramCloudAuthenticatedPreviewSession(
     val accountId: String,
     val channelId: Long,
     val generation: Int,
-    val snapshot: TelegramCloudCatalogSnapshot
+    val snapshot: TelegramCloudCatalogSnapshot,
+    val entries: Map<String, TelegramCloudCatalogEntry> = snapshot.entries.associateBy { it.entryId }
 ) {
-    val entries: Map<String, TelegramCloudCatalogEntry>
-        get() = snapshot.entries.associateBy { it.entryId }
 
     fun decide(
         requestedAccountId: String,
