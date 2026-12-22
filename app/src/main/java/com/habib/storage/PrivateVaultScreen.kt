@@ -138,7 +138,10 @@ internal data class VaultPendingPermissionResult(
     val importedCount: Int = 0,
     val unsupportedCount: Int = 0,
     val unlockGenerationAtStart: Int = 0,
-    val vaultKind: VaultKind = VaultKind.ORIGINAL
+    val vaultKind: VaultKind = VaultKind.ORIGINAL,
+    // Outcome already reported to the user but the record could not be
+    // cleared; orphan reconciliation must not report it a second time.
+    val reported: Boolean = false
 )
 
 internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
@@ -148,7 +151,7 @@ internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
 
     private fun key(vaultKind: VaultKind): String = "notice_${vaultKind.name.lowercase()}"
 
-    fun save(notice: String, vaultKind: VaultKind) {
+    fun save(notice: String, vaultKind: VaultKind): Unit = synchronized(LOCK) {
         require(notice.isNotBlank())
         check(preferences.edit().putString(key(vaultKind), notice).commit()) {
             "Could not preserve the expired Vault permission message."
@@ -162,18 +165,128 @@ internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
         return preferences.getString("notice", null)?.takeIf { it.isNotBlank() }
     }
 
-    fun clear(vaultKind: VaultKind): Boolean {
+    fun clear(vaultKind: VaultKind): Boolean = synchronized(LOCK) {
         val editor = preferences.edit().remove(key(vaultKind))
         if (vaultKind == VaultKind.ORIGINAL) editor.remove("notice")
-        return editor.commit()
+        editor.commit()
+    }
+
+    /**
+     * Append a notice without overwriting an earlier one; duplicates are
+     * dropped only on an exact or space-boundary match, never because the
+     * notice happens to be a substring of a longer sentence. Returns false
+     * when it could not be saved, so callers keep the pending record
+     * instead of losing the outcome.
+     */
+    fun appendNotice(notice: String, vaultKind: VaultKind): Boolean =
+        synchronized(LOCK) {
+            if (notice.isBlank()) {
+                false
+            } else {
+                val existing = read(vaultKind)
+                if (existing != null && containsNoticeSegment(existing, notice)) {
+                    true
+                } else {
+                    val combined = listOfNotNull(existing, notice).joinToString(" ")
+                    runCatching { save(combined, vaultKind) }.isSuccess
+                }
+            }
+        }
+
+    /**
+     * Remove one already-shown notice segment (exact/boundary match) so it
+     * is not shown again at the next unlock. False when it was absent or
+     * could not be rewritten.
+     */
+    fun removeNotice(notice: String, vaultKind: VaultKind): Boolean =
+        synchronized(LOCK) {
+            val existing = read(vaultKind) ?: return@synchronized false
+            val remaining = when {
+                existing == notice -> null
+                existing.startsWith("$notice ") ->
+                    existing.removePrefix("$notice ")
+                existing.endsWith(" $notice") ->
+                    existing.removeSuffix(" $notice")
+                existing.contains(" $notice ") ->
+                    existing.replaceFirst(" $notice ", " ")
+                else -> return@synchronized false
+            }
+            if (remaining.isNullOrBlank()) {
+                clear(vaultKind)
+            } else {
+                runCatching { save(remaining, vaultKind) }.isSuccess
+            }
+        }
+
+    companion object {
+        // Process-wide: instances are created per call site.
+        private val LOCK = Any()
+
+        internal fun containsNoticeSegment(existing: String, notice: String): Boolean =
+            existing == notice ||
+                existing.startsWith("$notice ") ||
+                existing.endsWith(" $notice") ||
+                existing.contains(" $notice ")
     }
 }
+
+internal enum class VaultPermissionLaunchDecision {
+    PROCEED, BLOCK_CORRUPT, BLOCK_PENDING, RECONCILE_ORPHAN_THEN_PROCEED
+}
+
+/** Corrupt/live records block; an orphan is reconciled, then launch may proceed. */
+internal fun vaultPermissionLaunchDecision(
+    hasCorruptRecord: Boolean,
+    hasValidRecord: Boolean,
+    slotAlive: Boolean
+): VaultPermissionLaunchDecision = when {
+    hasCorruptRecord -> VaultPermissionLaunchDecision.BLOCK_CORRUPT
+    hasValidRecord && slotAlive -> VaultPermissionLaunchDecision.BLOCK_PENDING
+    hasValidRecord -> VaultPermissionLaunchDecision.RECONCILE_ORPHAN_THEN_PROCEED
+    else -> VaultPermissionLaunchDecision.PROCEED
+}
+
+/**
+ * Truthful source-delete counts split by provider state. Only MISSING
+ * originals are confirmed removed (and only those clear Gallery proof);
+ * TRASHED originals are in Recycle Bin, UNKNOWN could not be checked.
+ */
+internal fun vaultSourceDeleteOutcomeMessage(
+    importedCount: Int,
+    states: Collection<GalleryConsentFileState>,
+    unsupportedCount: Int = 0,
+    proofClearFailed: Int = 0
+): String {
+    val active = states.count { it == GalleryConsentFileState.ACTIVE }
+    val trashed = states.count { it == GalleryConsentFileState.TRASHED }
+    val missing = states.count { it == GalleryConsentFileState.MISSING }
+    val unknown = states.count { it == GalleryConsentFileState.UNKNOWN }
+    return buildString {
+        append("$importedCount file(s) were encrypted in Vault. ")
+        append("$missing original media file(s) confirmed removed by Android; ")
+        append("$active remain in Gallery, $trashed are in Recycle Bin, ")
+        append("and $unknown could not be checked. ")
+        if (unsupportedCount > 0) {
+            append("$unsupportedCount source file(s) could not be safely matched for removal; their originals were not changed by this request. ")
+        }
+        if (proofClearFailed > 0) {
+            append("Gallery proof for $proofClearFailed removed file(s) could not be cleared; re-import before deleting anything at those locations. ")
+        }
+        append("Encrypted Vault copies are retained.")
+    }
+}
+
+/** An unlock notice never swallows the restore/unlock message, or vice versa. */
+internal fun joinVaultUnlockMessage(notice: String?, baseMessage: String): String =
+    listOfNotNull(notice?.takeIf { it.isNotBlank() }, baseMessage)
+        .distinct().joinToString(" ")
+
 internal class VaultPendingPermissionStore(context: android.content.Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
         "vault_pending_android_permission_v1", android.content.Context.MODE_PRIVATE
     )
 
-    fun save(result: VaultPendingPermissionResult) {
+    fun save(result: VaultPendingPermissionResult): Unit = synchronized(LOCK) {
         require(result.operation in OPERATIONS)
         require(result.token.isNotBlank())
         require(result.startedAtElapsedRealtime > 0L)
@@ -190,6 +303,18 @@ internal class VaultPendingPermissionStore(context: android.content.Context) {
             put("unsupportedCount", result.unsupportedCount)
             put("unlockGenerationAtStart", result.unlockGenerationAtStart)
             put("vaultKind", result.vaultKind.name)
+            put("reported", result.reported)
+        }
+        // Backstop: only an empty slot or the same operation+token (e.g.
+        // marking reported) may be written; a different or corrupt record
+        // is never silently overwritten.
+        val existing = readAny()
+        check(
+            (existing == null && !hasCorruptRecord()) ||
+                (existing?.operation == result.operation &&
+                    existing.token == result.token)
+        ) {
+            "A previous Vault permission request is still pending and was not overwritten."
         }
         check(preferences.edit().putString("pending", payload.toString()).commit()) {
             "Could not preserve the pending Vault permission result."
@@ -219,7 +344,8 @@ internal class VaultPendingPermissionStore(context: android.content.Context) {
                 unlockGenerationAtStart = payload.optInt("unlockGenerationAtStart", 0),
                 // Corrupt/missing kind fails closed: the whole record is
                 // rejected instead of attributing a Fake notice to Original.
-                vaultKind = VaultKind.valueOf(payload.getString("vaultKind"))
+                vaultKind = VaultKind.valueOf(payload.getString("vaultKind")),
+                reported = payload.optBoolean("reported", false)
             ).takeIf { it.startedAtElapsedRealtime > 0L }
         }.getOrNull()
     }
@@ -231,28 +357,53 @@ internal class VaultPendingPermissionStore(context: android.content.Context) {
         return read(payload.optString("operation"), payload.optString("token"))
     }
 
-    @Synchronized
-    fun clear(expectedOperation: String, expectedToken: String): Boolean {
-        // Token-matched clear also removes a corrupt record with that token.
-        val encoded = preferences.getString("pending", null) ?: return false
-        val payload = runCatching { org.json.JSONObject(encoded) }.getOrNull() ?: return false
-        if (payload.optString("operation") != expectedOperation ||
-            payload.optString("token") != expectedToken
-        ) return false
-        return preferences.edit().remove("pending").commit()
-    }
+    fun clear(expectedOperation: String, expectedToken: String): Boolean =
+        synchronized(LOCK) {
+            // Token-matched clear also removes a corrupt record with that token.
+            val encoded = preferences.getString("pending", null)
+                ?: return@synchronized false
+            val payload = runCatching { org.json.JSONObject(encoded) }.getOrNull()
+                ?: return@synchronized false
+            if (payload.optString("operation") != expectedOperation ||
+                payload.optString("token") != expectedToken
+            ) {
+                false
+            } else {
+                preferences.edit().remove("pending").commit()
+            }
+        }
+
+    /**
+     * Mark the outcome as already reported after a failed clear, so the
+     * orphan path retries only the discard instead of re-reporting (or
+     * mis-reporting) the operation.
+     */
+    fun markReported(expectedOperation: String, expectedToken: String): Boolean =
+        synchronized(LOCK) {
+            val current = read(expectedOperation, expectedToken)
+                ?: return@synchronized false
+            if (current.reported) {
+                true
+            } else {
+                runCatching {
+                    save(current.copy(reported = true))
+                    true
+                }.getOrDefault(false)
+            }
+        }
 
     fun hasCorruptRecord(): Boolean =
         preferences.getString("pending", null) != null && readAny() == null
 
-    @Synchronized
-    fun clearCorruptRecord(): Boolean {
-        if (!hasCorruptRecord()) return false
-        return preferences.edit().remove("pending").commit()
+    fun clearCorruptRecord(): Boolean = synchronized(LOCK) {
+        if (!hasCorruptRecord()) false
+        else preferences.edit().remove("pending").commit()
     }
 
     companion object {
         private val OPERATIONS = setOf("copy", "move", "source_delete")
+        // Process-wide: instances are created per call site.
+        private val LOCK = Any()
     }
 }
 internal fun vaultPickerExpiryMessage(
@@ -477,26 +628,236 @@ fun VaultScreen() {
         }
     }
 
+    fun vaultPermissionSlotAlive(orphan: VaultPendingPermissionResult): Boolean {
+        val activity = context as? MainActivity ?: return false
+        val kind = when (orphan.operation) {
+            "copy" -> "private-vault-copy-permission"
+            "move" -> "private-vault-move-permission"
+            else -> "private-vault-source-delete"
+        }
+        return activity.isExternalPickerTokenCurrent(kind, orphan.token) &&
+            !activity.externalPickerRestoredAfterProcessDeath(kind, orphan.token) &&
+            !VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                orphan.startedAtElapsedRealtime,
+                android.os.SystemClock.elapsedRealtime(),
+                orphan.screenOffGeneration,
+                currentVaultScreenOffSignal()
+            )
+    }
+
+    /**
+     * Verify an orphaned Vault permission request. Source-delete splits
+     * ACTIVE/TRASHED/MISSING/UNKNOWN and clears Gallery proof only for
+     * confirmed-removed MISSING originals.
+     */
+    fun verifyVaultPermissionOrphan(orphan: VaultPendingPermissionResult): String =
+        if (orphan.operation == "source_delete") {
+            val states = queryGalleryConsentStates(context, orphan.sourceUris)
+            val proofClearFailed = states.filterValues {
+                it == GalleryConsentFileState.MISSING
+            }.keys.count { uri ->
+                runCatching { factory.markGallerySourceRemoved(uri) }.isFailure
+            }
+            vaultSourceDeleteOutcomeMessage(
+                importedCount = orphan.importedCount,
+                states = states.values,
+                unsupportedCount = orphan.unsupportedCount,
+                proofClearFailed = proofClearFailed
+            )
+        } else {
+            // Uncertain, not "not applied": Android may have granted the
+            // permission and the copy/move may have run before the
+            // interruption, so the user must check both sides first.
+            "A previous Gallery ${orphan.operation} permission request was interrupted. Whether Android granted the permission and whether the ${orphan.operation} was applied could not be verified; check Gallery and Vault before trying again, as retrying may create a duplicate."
+        }
+
+    /**
+     * Reconcile an orphan: verify, re-read to confirm the same record is
+     * still saved (no duplicate notice for a replacement), append the
+     * unlock notice, and only then clear. Returns success to the notice
+     * text; on failure the record is kept for the next reconciliation.
+     */
+    fun reconcileVaultPermissionOrphan(
+        orphan: VaultPendingPermissionResult
+    ): Pair<Boolean, String> {
+        val currentAtStart = VaultPendingPermissionStore(context).readAny()
+        if (orphan.reported || (currentAtStart?.operation == orphan.operation &&
+                currentAtStart.token == orphan.token && currentAtStart.reported)
+        ) {
+            // Outcome was already reported; a failed clear left this
+            // record behind. Retry only the discard, never re-report.
+            val cleared = VaultPendingPermissionStore(context)
+                .clear(orphan.operation, orphan.token)
+            return cleared to if (cleared) {
+                ""
+            } else {
+                "A previous Vault permission record whose outcome was already reported could not be discarded; restart the app, then try again."
+            }
+        }
+        val notice = verifyVaultPermissionOrphan(orphan)
+        val current = VaultPendingPermissionStore(context).readAny()
+        if (current == null || current.operation != orphan.operation ||
+            current.token != orphan.token
+        ) {
+            return false to
+                "A previous Vault permission record changed before it could be reported, so it was not cleared or reported twice. Reopen Private Vault so the current record can be verified."
+        }
+        if (!pendingUnlockNoticeStore.appendNotice(notice, orphan.vaultKind)) {
+            return false to joinGalleryMessages(
+                notice,
+                "This outcome could not be saved for the next unlock, so the saved permission record was kept and will be verified again."
+            )
+        }
+        val cleared = VaultPendingPermissionStore(context)
+            .clear(orphan.operation, orphan.token)
+        if (!cleared) {
+            VaultPendingPermissionStore(context)
+                .markReported(orphan.operation, orphan.token)
+        }
+        return cleared to if (cleared) {
+            notice
+        } else {
+            joinGalleryMessages(
+                notice,
+                "The saved permission record could not be discarded; its outcome has been reported and will not be reported again."
+            )
+        }
+    }
+
+    /**
+     * Clear a permission record only after its outcome has been verified
+     * and is being reported. On clear failure the record is marked
+     * reported so orphan reconciliation retries only the discard.
+     * Returns the note to join into the report, or null when cleared.
+     */
+    fun clearVaultPermissionRecordAfterReport(
+        pendingResult: VaultPendingPermissionResult,
+        label: String
+    ): String? {
+        if (VaultPendingPermissionStore(context)
+                .clear(pendingResult.operation, pendingResult.token)
+        ) {
+            return null
+        }
+        val marked = VaultPendingPermissionStore(context)
+            .markReported(pendingResult.operation, pendingResult.token)
+        return if (marked) {
+            "The saved $label record could not be discarded; its outcome has been reported and will not be reported again."
+        } else {
+            "The saved $label record could not be discarded or marked as reported; it will be verified again when Private Vault is reopened."
+        }
+    }
+
+    /**
+     * Mismatch-callback orphan: provider verification runs on IO, not the
+     * main thread; the report is joined into the current error when ready
+     * and its unlock notice consumed because it is shown now.
+     */
+    fun reportVaultPermissionMismatch(mismatch: VaultPendingPermissionResult?) {
+        if (mismatch == null) return
+        if (vaultPermissionSlotAlive(mismatch)) {
+            error = joinGalleryMessages(
+                error,
+                "A different previous Vault permission request is still pending and was not overwritten."
+            )
+            return
+        }
+        activityTaskScope.launch {
+            val (reconciled, report) = withContext(Dispatchers.IO) {
+                reconcileVaultPermissionOrphan(mismatch)
+            }
+            if (report.isNotBlank()) {
+                if (reconciled) {
+                    pendingUnlockNoticeStore.removeNotice(report, mismatch.vaultKind)
+                }
+                error = joinGalleryMessages(error, report)
+            }
+        }
+    }
+
+    /**
+     * Shared launch guard for copy/move/source-delete permission dialogs.
+     * The single pending slot is never silently overwritten: corrupt
+     * records are cleared and reported, a live request stays pending, and
+     * an orphan is verified with its notice saved before clearing; only
+     * then may the new dialog begin. Failure cancels the launch.
+     */
+    fun guardVaultPermissionLaunch(newOperation: String): Boolean {
+        val store = VaultPendingPermissionStore(context)
+        val existing = store.readAny()
+        return when (
+            vaultPermissionLaunchDecision(
+                hasCorruptRecord = store.hasCorruptRecord(),
+                hasValidRecord = existing != null,
+                slotAlive = existing?.let { vaultPermissionSlotAlive(it) } ?: false
+            )
+        ) {
+            VaultPermissionLaunchDecision.PROCEED -> true
+            VaultPermissionLaunchDecision.BLOCK_CORRUPT -> {
+                error = if (store.clearCorruptRecord()) {
+                    "A previous Vault permission operation could not be verified and was discarded. Check Gallery and Vault, then try again."
+                } else {
+                    "A previous Vault permission operation could not be verified or discarded. Restart the app, then try again."
+                }
+                false
+            }
+            VaultPermissionLaunchDecision.BLOCK_PENDING -> {
+                error =
+                    "A previous Vault ${existing!!.operation.replace('_', ' ')} permission request is still pending. Finish it before starting another; nothing was overwritten."
+                false
+            }
+            VaultPermissionLaunchDecision.RECONCILE_ORPHAN_THEN_PROCEED -> {
+                val (reconciled, report) = reconcileVaultPermissionOrphan(existing!!)
+                if (!reconciled) {
+                    error = joinGalleryMessages(
+                        report,
+                        "The new $newOperation permission request was not started."
+                    )
+                } else if (report.isNotBlank()) {
+                    // The Vault is unlocked here: show the orphan outcome
+                    // now instead of leaving it only for the next unlock,
+                    // and consume the saved notice so it is not repeated.
+                    pendingUnlockNoticeStore.removeNotice(report, existing.vaultKind)
+                    message = joinGalleryMessages(message, report)
+                }
+                reconciled
+            }
+        }
+    }
+
     // Orphan reconciliation: a persisted pending import/permission whose
     // slot is gone (callback lost with the old process) is reported truthfully
     // via the unlock notice instead of silently vanishing or being overwritten.
     LaunchedEffect(Unit) {
         val activity = context as? MainActivity
-        val notices = mutableMapOf<VaultKind, MutableList<String>>()
-        fun addNotice(kind: VaultKind, text: String) {
-            notices.getOrPut(kind) { mutableListOf() }.add(text)
+        val entryMessages = mutableListOf<String>()
+        fun addEntryMessage(text: String?) {
+            if (!text.isNullOrBlank()) entryMessages.add(text)
+            if (entryMessages.isNotEmpty()) {
+                message = entryMessages.distinct().joinToString(" ")
+            }
         }
         if (vaultImportPendingStore.hasCorruptRecord()) {
             // Corrupt record: report generically without attributing it to
             // either Vault, then clear so it cannot wedge later imports.
-            if (vaultImportPendingStore.clearCorruptRecord()) {
-                message = "A previous Vault import could not be verified and was discarded. No files were imported by it; check Vault before retrying."
-            }
+            val cleared = vaultImportPendingStore.clearCorruptRecord()
+            addEntryMessage(
+                if (cleared) {
+                    "A previous Vault import could not be verified and was discarded. No files were imported by it; check Vault before retrying."
+                } else {
+                    "A previous Vault import could not be verified or discarded. Restart the app, then check Vault before retrying."
+                }
+            )
         }
         if (VaultPendingPermissionStore(context).hasCorruptRecord()) {
-            if (VaultPendingPermissionStore(context).clearCorruptRecord()) {
-                message = "A previous Vault permission operation could not be verified and was discarded. Check Gallery and Vault before retrying."
-            }
+            val cleared = VaultPendingPermissionStore(context).clearCorruptRecord()
+            addEntryMessage(
+                if (cleared) {
+                    "A previous Vault permission operation could not be verified and was discarded. Check Gallery and Vault before retrying."
+                } else {
+                    "A previous Vault permission operation could not be verified or discarded. Restart the app, then check Gallery and Vault before retrying."
+                }
+            )
         }
         val orphanImport = vaultImportPendingStore.readAny()
         val importExpired = orphanImport != null &&
@@ -515,88 +876,31 @@ fun VaultScreen() {
                         "private-vault-files", orphanImport.pickerToken
                     )))
         if (importOrphaned && orphanImport != null) {
-            addNotice(
-                orphanImport.vaultKind,
-                "A previous Vault import was interrupted before files were chosen. No files were imported. Unlock Private Vault and choose files again."
+            // Append (never overwrite) the notice first; only then clear,
+            // so a failed notice save cannot silently lose the outcome.
+            val noticeSaved = pendingUnlockNoticeStore.appendNotice(
+                "A previous Vault import was interrupted before files were chosen. No files were imported. Unlock Private Vault and choose files again.",
+                orphanImport.vaultKind
             )
+            if (noticeSaved) {
+                if (!vaultImportPendingStore.clear(orphanImport.operationToken)) {
+                    addEntryMessage(
+                        "A previous Vault import record could not be discarded; it will be reported again without duplicating its notice."
+                    )
+                }
+                showVaultGalleryPicker = false
+            } else {
+                addEntryMessage(
+                    "A previous Vault import was interrupted, but its outcome could not be saved for the next unlock. The saved record was kept and will be verified again."
+                )
+            }
         }
         val orphanPermission = VaultPendingPermissionStore(context).readAny()
-        var permissionOrphaned = false
-        if (orphanPermission != null) {
-            val kind = when (orphanPermission.operation) {
-                "copy" -> "private-vault-copy-permission"
-                "move" -> "private-vault-move-permission"
-                else -> "private-vault-source-delete"
+        if (orphanPermission != null && !vaultPermissionSlotAlive(orphanPermission)) {
+            val (reconciled, report) = withContext(Dispatchers.IO) {
+                reconcileVaultPermissionOrphan(orphanPermission)
             }
-            val slotAlive = activity != null &&
-                activity.isExternalPickerTokenCurrent(kind, orphanPermission.token) &&
-                !activity.externalPickerRestoredAfterProcessDeath(kind, orphanPermission.token) &&
-                !VaultSessionSecurityPolicy.shouldRejectPickerResult(
-                    orphanPermission.startedAtElapsedRealtime,
-                    android.os.SystemClock.elapsedRealtime(),
-                    orphanPermission.screenOffGeneration,
-                    currentVaultScreenOffSignal()
-                )
-            if (!slotAlive) {
-                permissionOrphaned = true
-                val notice = if (orphanPermission.operation == "source_delete") {
-                    val presence = withContext(Dispatchers.IO) {
-                        orphanPermission.sourceUris.associateWith { uri ->
-                            runCatching {
-                                val cursor = context.contentResolver.query(
-                                    uri, arrayOf(MediaStore.MediaColumns._ID),
-                                    null, null, null
-                                ) ?: return@runCatching null
-                                cursor.use { it.moveToFirst() }
-                            }.getOrNull()
-                        }
-                    }
-                    val removed = presence.filterValues { it == false }.keys
-                    val proofClearFailed = removed.count { uri ->
-                        runCatching { factory.markGallerySourceRemoved(uri) }.isFailure
-                    }
-                    val remaining = presence.filterValues { it == true }.size
-                    val unknown = presence.filterValues { it == null }.size
-                    "${orphanPermission.importedCount} file(s) were encrypted in Vault. " +
-                        "${removed.size} original media file(s) confirmed removed by Android; " +
-                        "$remaining remain in Gallery and $unknown could not be checked. " +
-                        (if (proofClearFailed > 0) {
-                            "Gallery proof for $proofClearFailed removed file(s) could not be cleared; re-import before deleting anything at those locations. "
-                        } else "") +
-                        "Encrypted Vault copies are retained."
-                } else {
-                    "A previous Gallery ${orphanPermission.operation} permission request was interrupted and the operation was not applied. Unlock Private Vault and try again."
-                }
-                addNotice(orphanPermission.vaultKind, notice)
-            }
-        }
-        // Save the combined notice first; only then clear the records, so a
-        // failed notice save cannot silently lose the outcome.
-        val savedKinds = mutableSetOf<VaultKind>()
-        notices.forEach { (kind, texts) ->
-            val existing = pendingUnlockNoticeStore.read(kind)
-            val fresh = texts.filter { existing == null || !existing.contains(it) }
-            if (fresh.isEmpty()) {
-                savedKinds.add(kind)
-            } else {
-                val combined = (listOfNotNull(existing) + fresh).joinToString(" ")
-                if (runCatching { pendingUnlockNoticeStore.save(combined, kind) }.isSuccess) {
-                    savedKinds.add(kind)
-                }
-            }
-        }
-        if (importOrphaned && orphanImport != null &&
-            orphanImport.vaultKind in savedKinds
-        ) {
-            vaultImportPendingStore.clear(orphanImport.operationToken)
-            showVaultGalleryPicker = false
-        }
-        if (permissionOrphaned && orphanPermission != null &&
-            orphanPermission.vaultKind in savedKinds
-        ) {
-            VaultPendingPermissionStore(context).clear(
-                orphanPermission.operation, orphanPermission.token
-            )
+            if (!reconciled) addEntryMessage(report)
         }
     }
 
@@ -946,7 +1250,7 @@ fun VaultScreen() {
                 selectedItemLabel
             )
             val noticeSaved = noticeVaultKind != null && runCatching {
-                pendingUnlockNoticeStore.save(expiryMessage, noticeVaultKind)
+                check(pendingUnlockNoticeStore.appendNotice(expiryMessage, noticeVaultKind))
             }.isSuccess
             // Show it now only when it will not reappear after unlock.
             if (!noticeSaved) message = expiryMessage
@@ -1074,10 +1378,21 @@ fun VaultScreen() {
                 // Stale callback: complete no-op, newer state untouched.
                 return@rememberLauncherForActivityResult
             }
-            VaultPendingPermissionStore(context).clearCorruptRecord()
+            val hasCorrupt = VaultPendingPermissionStore(context).hasCorruptRecord()
+            val corruptNote = galleryCorruptRecordNote(
+                "Vault permission operation", hasCorrupt,
+                hasCorrupt && VaultPendingPermissionStore(context).clearCorruptRecord()
+            )
+            val mismatch = if (!hasCorrupt) {
+                VaultPendingPermissionStore(context).readAny()
+            } else null
             activity.finishExternalPicker("private-vault-copy-permission", callbackToken)
             if (galleryCopyPermissionToken == callbackToken) galleryCopyPermissionToken = null
-            error = "The Gallery copy permission result had no matching saved operation. The Vault original was not changed."
+            error = joinGalleryMessages(
+                "The Gallery copy permission result had no matching saved operation. The Vault original was not changed.",
+                corruptNote
+            )
+            reportVaultPermissionMismatch(mismatch)
             return@rememberLauncherForActivityResult
         }
         val slotOwner = (context as? MainActivity)?.currentExternalPickerToken("private-vault-copy-permission")
@@ -1087,7 +1402,6 @@ fun VaultScreen() {
         }
         val screenOff = pendingResult.screenOffGeneration != currentVaultScreenOffSignal()
         val permissionExpired = finishVaultPermissionDialog(pendingResult)
-        VaultPendingPermissionStore(context).clear("copy", pendingResult.token)
         galleryCopyPermissionToken = null
         val selected = pendingGalleryCopyFile ?: pendingResult.fileId?.let { fileId ->
             catalog?.files?.firstOrNull { it.fileId == fileId }
@@ -1098,18 +1412,39 @@ fun VaultScreen() {
         val permissionMessage = vaultStoragePermissionResultMessage(
             "copy", actuallyGranted, permissionExpired, screenOff
         )
+        // Record is cleared only after the outcome is determined and
+        // being reported; a failed clear marks it reported so the orphan
+        // path cannot duplicate or mis-report this operation.
         if (permissionExpired) {
             pendingGalleryCopyFile = null
-            error = permissionMessage
+            error = joinGalleryMessages(
+                permissionMessage,
+                clearVaultPermissionRecordAfterReport(
+                    pendingResult, "Vault copy permission"
+                )
+            )
         } else if (actuallyGranted && selected != null) {
+            val clearNote = clearVaultPermissionRecordAfterReport(
+                pendingResult, "Vault copy permission"
+            )
             runGalleryCopy(selected)
+            if (clearNote != null &&
+                !pendingUnlockNoticeStore.appendNotice(clearNote, pendingResult.vaultKind)
+            ) {
+                error = clearNote
+            }
         } else {
             pendingGalleryCopyFile = null
-            error = permissionMessage ?: if (actuallyGranted || granted) {
-                "Android granted Gallery write permission, but no pending copy operation remained. The Vault original is unchanged."
-            } else {
-                "Android did not grant Gallery write permission. The Vault original remains unchanged."
-            }
+            error = joinGalleryMessages(
+                permissionMessage ?: if (actuallyGranted || granted) {
+                    "Android granted Gallery write permission, but no pending copy operation remained. The Vault original is unchanged."
+                } else {
+                    "Android did not grant Gallery write permission. The Vault original remains unchanged."
+                },
+                clearVaultPermissionRecordAfterReport(
+                    pendingResult, "Vault copy permission"
+                )
+            )
         }
     }
 
@@ -1118,6 +1453,7 @@ fun VaultScreen() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
             PackageManager.PERMISSION_GRANTED
         ) {
+            if (!guardVaultPermissionLaunch("copy")) return
             val permissionToken = beginVaultPermissionDialog("private-vault-copy-permission")
             if (permissionToken == null) {
                 error = "The previous Android picker is still active. Finish it before requesting Gallery write permission."
@@ -1139,10 +1475,20 @@ fun VaultScreen() {
             }.onFailure { failure ->
                 permissionDialogStartedAt = 0L
                 (context as? MainActivity)?.finishExternalPicker("private-vault-copy-permission", permissionToken)
-                VaultPendingPermissionStore(context).clear("copy", permissionToken)
+                val clearNote = if (VaultPendingPermissionStore(context)
+                        .read("copy", permissionToken) != null &&
+                    !VaultPendingPermissionStore(context).clear("copy", permissionToken)
+                ) {
+                    VaultPendingPermissionStore(context)
+                        .markReported("copy", permissionToken)
+                    "The saved Vault copy permission record could not be discarded; its outcome has been reported and will not be reported again."
+                } else null
                 if (galleryCopyPermissionToken == permissionToken) galleryCopyPermissionToken = null
                 pendingGalleryCopyFile = null
-                error = "Could not request Gallery write permission: ${failure.message ?: "Unknown error"}"
+                error = joinGalleryMessages(
+                    "Could not request Gallery write permission: ${failure.message ?: "Unknown error"}",
+                    clearNote
+                )
             }
         } else {
             runGalleryCopy(file)
@@ -1221,10 +1567,21 @@ fun VaultScreen() {
                 // Stale callback: complete no-op, newer state untouched.
                 return@rememberLauncherForActivityResult
             }
-            VaultPendingPermissionStore(context).clearCorruptRecord()
+            val hasCorrupt = VaultPendingPermissionStore(context).hasCorruptRecord()
+            val corruptNote = galleryCorruptRecordNote(
+                "Vault permission operation", hasCorrupt,
+                hasCorrupt && VaultPendingPermissionStore(context).clearCorruptRecord()
+            )
+            val mismatch = if (!hasCorrupt) {
+                VaultPendingPermissionStore(context).readAny()
+            } else null
             activity.finishExternalPicker("private-vault-move-permission", callbackToken)
             if (galleryMovePermissionToken == callbackToken) galleryMovePermissionToken = null
-            error = "The Gallery move permission result had no matching saved operation. The Vault original was not changed."
+            error = joinGalleryMessages(
+                "The Gallery move permission result had no matching saved operation. The Vault original was not changed.",
+                corruptNote
+            )
+            reportVaultPermissionMismatch(mismatch)
             return@rememberLauncherForActivityResult
         }
         val slotOwner = (context as? MainActivity)?.currentExternalPickerToken("private-vault-move-permission")
@@ -1234,7 +1591,6 @@ fun VaultScreen() {
         }
         val screenOff = pendingResult.screenOffGeneration != currentVaultScreenOffSignal()
         val permissionExpired = finishVaultPermissionDialog(pendingResult)
-        VaultPendingPermissionStore(context).clear("move", pendingResult.token)
         galleryMovePermissionToken = null
         val selected = pendingGalleryMoveFile ?: pendingResult.fileId?.let { fileId ->
             catalog?.files?.firstOrNull { it.fileId == fileId }
@@ -1245,20 +1601,41 @@ fun VaultScreen() {
         val permissionMessage = vaultStoragePermissionResultMessage(
             "move", actuallyGranted, permissionExpired, screenOff
         )
+        // Record is cleared only after the outcome is determined and
+        // being reported; a failed clear marks it reported so the orphan
+        // path cannot duplicate or mis-report this operation.
         if (permissionExpired) {
             pendingGalleryMoveFile = null
             fileToMoveToGallery = null
-            error = permissionMessage
+            error = joinGalleryMessages(
+                permissionMessage,
+                clearVaultPermissionRecordAfterReport(
+                    pendingResult, "Vault move permission"
+                )
+            )
         } else if (actuallyGranted && selected != null) {
+            val clearNote = clearVaultPermissionRecordAfterReport(
+                pendingResult, "Vault move permission"
+            )
             runGalleryMove(selected)
+            if (clearNote != null &&
+                !pendingUnlockNoticeStore.appendNotice(clearNote, pendingResult.vaultKind)
+            ) {
+                error = clearNote
+            }
         } else {
             pendingGalleryMoveFile = null
             fileToMoveToGallery = null
-            error = permissionMessage ?: if (actuallyGranted || granted) {
-                "Android granted Gallery write permission, but no pending move operation remained. The Vault original is unchanged."
-            } else {
-                "Android did not grant Gallery write permission. The Vault original remains unchanged."
-            }
+            error = joinGalleryMessages(
+                permissionMessage ?: if (actuallyGranted || granted) {
+                    "Android granted Gallery write permission, but no pending move operation remained. The Vault original is unchanged."
+                } else {
+                    "Android did not grant Gallery write permission. The Vault original remains unchanged."
+                },
+                clearVaultPermissionRecordAfterReport(
+                    pendingResult, "Vault move permission"
+                )
+            )
         }
     }
 
@@ -1267,6 +1644,7 @@ fun VaultScreen() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
             PackageManager.PERMISSION_GRANTED
         ) {
+            if (!guardVaultPermissionLaunch("move")) return
             val permissionToken = beginVaultPermissionDialog("private-vault-move-permission")
             if (permissionToken == null) {
                 error = "The previous Android picker is still active. Finish it before requesting Gallery move permission."
@@ -1288,10 +1666,20 @@ fun VaultScreen() {
             }.onFailure { failure ->
                 permissionDialogStartedAt = 0L
                 (context as? MainActivity)?.finishExternalPicker("private-vault-move-permission", permissionToken)
-                VaultPendingPermissionStore(context).clear("move", permissionToken)
+                val clearNote = if (VaultPendingPermissionStore(context)
+                        .read("move", permissionToken) != null &&
+                    !VaultPendingPermissionStore(context).clear("move", permissionToken)
+                ) {
+                    VaultPendingPermissionStore(context)
+                        .markReported("move", permissionToken)
+                    "The saved Vault move permission record could not be discarded; its outcome has been reported and will not be reported again."
+                } else null
                 if (galleryMovePermissionToken == permissionToken) galleryMovePermissionToken = null
                 pendingGalleryMoveFile = null
-                error = "Could not request Gallery move permission: ${failure.message ?: "Unknown error"}"
+                error = joinGalleryMessages(
+                    "Could not request Gallery move permission: ${failure.message ?: "Unknown error"}",
+                    clearNote
+                )
             }
         } else {
             runGalleryMove(file)
@@ -1312,10 +1700,21 @@ fun VaultScreen() {
                 // Stale callback: complete no-op, newer state untouched.
                 return@rememberLauncherForActivityResult
             }
-            VaultPendingPermissionStore(context).clearCorruptRecord()
+            val hasCorrupt = VaultPendingPermissionStore(context).hasCorruptRecord()
+            val corruptNote = galleryCorruptRecordNote(
+                "Vault permission operation", hasCorrupt,
+                hasCorrupt && VaultPendingPermissionStore(context).clearCorruptRecord()
+            )
+            val mismatch = if (!hasCorrupt) {
+                VaultPendingPermissionStore(context).readAny()
+            } else null
             activity.finishExternalPicker("private-vault-source-delete", callbackToken)
             if (sourceDeletePermissionToken == callbackToken) sourceDeletePermissionToken = null
-            error = "The Android source-removal result had no matching saved Vault import operation. No original file was deleted by this callback."
+            error = joinGalleryMessages(
+                "The Android source-removal result had no matching saved Vault import operation. No original file was deleted by this callback.",
+                corruptNote
+            )
+            reportVaultPermissionMismatch(mismatch)
             return@rememberLauncherForActivityResult
         }
         val targets = pendingSourceDeleteUris.ifEmpty { pendingResult.sourceUris }
@@ -1327,63 +1726,86 @@ fun VaultScreen() {
         if (slotOwner != null && slotOwner != pendingResult.token) {
             return@rememberLauncherForActivityResult
         }
+        val capturedToken = pendingResult.token
         val screenOffAtStart = pendingResult.screenOffGeneration
         val permissionExpired = finishVaultPermissionDialog(pendingResult)
-        VaultPendingPermissionStore(context).clear("source_delete", pendingResult.token)
+        // Record stays saved until verification and proof-clearing are
+        // done below; clearing first would lose the outcome on process
+        // death and let the orphan path mis-report it.
         sourceDeletePermissionToken = null
         pendingSourceDeleteUris = emptyList()
         pendingSourceDeleteImportedCount = 0
         pendingSourceDeleteUnsupportedCount = 0
-        if (targets.isNotEmpty()) scope.launch {
-            val presence = withContext(Dispatchers.IO) {
-                targets.associateWith { uri ->
-                    runCatching {
-                        val cursor = context.contentResolver.query(
-                            uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null
-                        ) ?: return@runCatching null
-                        cursor.use { it.moveToFirst() }
-                    }.getOrNull()
+        // Activity scope: leaving/recreating this screen must not lose the
+        // verified outcome. The captured token decides at the end whether
+        // this report may replace the current message or must be saved as
+        // an unlock notice behind a newer operation/session.
+        activityTaskScope.launch {
+            val verifiedReport = if (targets.isNotEmpty()) {
+                val states = withContext(Dispatchers.IO) {
+                    queryGalleryConsentStates(context, targets)
                 }
-            }
-            val removed = presence.filterValues { it == false }.keys
-            val remaining = presence.filterValues { it == true }.keys
-            val unknown = presence.filterValues { it == null }.keys
-            val proofClearFailed = removed.count { uri ->
-                runCatching { factory.markGallerySourceRemoved(uri) }.isFailure
-            }
-            if (!permissionExpired) lockVaultIfScreenOffDuringOperation(screenOffAtStart)
-            message = buildString {
-                append("$importedCount file(s) encrypted in Vault; ")
-                append("${removed.size} original media file(s) confirmed removed by Android.")
-                if (remaining.isNotEmpty()) {
-                    append(" ${remaining.size} original(s) are still present in Gallery.")
+                val proofClearFailed = withContext(Dispatchers.IO) {
+                    states.filterValues {
+                        it == GalleryConsentFileState.MISSING
+                    }.keys.count { uri ->
+                        runCatching { factory.markGallerySourceRemoved(uri) }.isFailure
+                    }
                 }
-                if (unknown.isNotEmpty()) {
-                    append(" ${unknown.size} original(s) could not be checked; their status is unknown.")
-                }
-                if (permissionExpired) {
-                    append(" The source-delete result arrived after the Vault permission deadline; no further Vault action was continued.")
-                } else if (result.resultCode != Activity.RESULT_OK && removed.isEmpty() &&
-                    remaining.size == targets.size && unknown.isEmpty()
-                ) {
-                    append(" Android did not approve removal; the originals remain unchanged.")
-                }
-                if (unsupportedCount > 0) {
-                    append(" $unsupportedCount source file(s) could not be safely matched for removal; their originals were not changed by this request.")
-                }
-                if (proofClearFailed > 0) {
-                    append(" Gallery proof for $proofClearFailed removed file(s) could not be cleared; re-import before deleting anything at those locations.")
-                }
-                append(" Encrypted Vault copies are retained.")
-            }
-        } else if (importedCount > 0) {
-            message = if (permissionExpired) {
-                "$importedCount file(s) were encrypted in Vault. Android's late source-delete result contained no files to verify; original status is unchanged."
+                joinGalleryMessages(
+                    vaultSourceDeleteOutcomeMessage(
+                        importedCount = importedCount,
+                        states = states.values,
+                        unsupportedCount = unsupportedCount,
+                        proofClearFailed = proofClearFailed
+                    ),
+                    if (permissionExpired) {
+                        "The source-delete result arrived after the Vault permission deadline; no further Vault action was continued."
+                    } else if (result.resultCode != Activity.RESULT_OK &&
+                        states.values.none { it == GalleryConsentFileState.MISSING }
+                    ) {
+                        "Android did not approve removal in this request."
+                    } else null
+                )
             } else {
-                "$importedCount file(s) encrypted in Vault. No source files were selected for deletion."
+                joinGalleryMessages(
+                    if (permissionExpired) {
+                        "$importedCount file(s) were encrypted in Vault. Android's late source-delete result contained no files to verify; no original was removed by this callback."
+                    } else {
+                        "$importedCount file(s) encrypted in Vault. No source files were selected for deletion."
+                    },
+                    if (unsupportedCount > 0) {
+                        "$unsupportedCount source file(s) could not be safely matched for removal; their originals were not changed by this request."
+                    } else null
+                )
             }
-            if (unsupportedCount > 0) {
-                error = "$unsupportedCount source file(s) could not be safely matched for removal; their originals were not changed by this request."
+            val report = joinGalleryMessages(
+                verifiedReport,
+                withContext(Dispatchers.IO) {
+                    clearVaultPermissionRecordAfterReport(
+                        pendingResult, "source-delete"
+                    )
+                }
+            )
+            if (!permissionExpired) lockVaultIfScreenOffDuringOperation(screenOffAtStart)
+            val newerToken = sourceDeletePermissionToken
+            val sessionChanged = catalog == null ||
+                sessionVaultKind != pendingResult.vaultKind
+            if ((newerToken != null && newerToken != capturedToken) || sessionChanged) {
+                if (!pendingUnlockNoticeStore.appendNotice(
+                        report, pendingResult.vaultKind
+                    )
+                ) {
+                    message = joinGalleryMessages(message, report)
+                }
+            } else {
+                // Merge (never silently drop) an older error, then clear it.
+                val previousError = error
+                error = null
+                message = joinGalleryMessages(
+                    report,
+                    previousError?.takeIf { !report.contains(it) }
+                )
             }
         }
     }
@@ -1527,8 +1949,14 @@ fun VaultScreen() {
                 showTelegramRecoveryPassword = false
                 telegramRecoveryPassword = ""
                 val restoreMessage = "Telegram Vault recovery completed. The encrypted catalogue was restored. Files remain encrypted in the private Telegram channel until opened in Habib Storage. The previous phone-local backup was disconnected and its files were preserved; choose a new empty folder or restore that backup before enabling automatic backup."
-                message = pendingUnlockNoticeStore.read(VaultKind.ORIGINAL) ?: restoreMessage
-                pendingUnlockNoticeStore.clear(VaultKind.ORIGINAL)
+                message = joinGalleryMessages(
+                    joinVaultUnlockMessage(
+                        pendingUnlockNoticeStore.read(VaultKind.ORIGINAL), restoreMessage
+                    ),
+                    if (!pendingUnlockNoticeStore.clear(VaultKind.ORIGINAL)) {
+                        "A saved Vault notice could not be discarded and may be shown again at the next unlock."
+                    } else null
+                )
             } catch (failure: Exception) {
                 error = failure.message ?: "Telegram Vault recovery failed. Existing local Vault data was not overwritten."
             } finally {
@@ -1634,8 +2062,14 @@ fun VaultScreen() {
                 } else {
                     "Vault recovery completed. All local files passed authentication checks. The previous local backup remains untouched; choose a new empty folder or restore that backup before enabling automatic backup."
                 }
-                message = pendingUnlockNoticeStore.read(opened.kind) ?: restoreMessage
-                pendingUnlockNoticeStore.clear(opened.kind)
+                message = joinGalleryMessages(
+                    joinVaultUnlockMessage(
+                        pendingUnlockNoticeStore.read(opened.kind), restoreMessage
+                    ),
+                    if (!pendingUnlockNoticeStore.clear(opened.kind)) {
+                        "A saved Vault notice could not be discarded and may be shown again at the next unlock."
+                    } else null
+                )
                 pendingRecoveryUri = null
                 pendingRecoveryIsLocalFolder = false
                 recoveryPassword = ""
@@ -1864,85 +2298,136 @@ fun VaultScreen() {
                 val unlockMessage = if (count > 0) "$count file(s) encrypted and added to Private Vault."
                     else if (opened.catalog.files.isEmpty()) "Private Vault is ready. Choose files to add."
                     else "Vault unlocked."
-                message = pendingUnlockNoticeStore.read(opened.kind) ?: unlockMessage
-                pendingUnlockNoticeStore.clear(opened.kind)
+                message = joinGalleryMessages(
+                    joinVaultUnlockMessage(
+                        pendingUnlockNoticeStore.read(opened.kind), unlockMessage
+                    ),
+                    if (!pendingUnlockNoticeStore.clear(opened.kind)) {
+                        "A saved Vault notice could not be discarded and may be shown again at the next unlock."
+                    } else null
+                )
                 if (count > 0 && batch.importedMediaUris.isNotEmpty()) {
                     val stillVerified = withContext(Dispatchers.IO) {
                         batch.importedMediaUris.filter(factory::isGallerySourceVerified)
                     }
                     val changedSinceImport = batch.importedMediaUris.size - stillVerified.size
                     if (changedSinceImport > 0) {
-                        error = "$changedSinceImport Gallery file(s) changed or could not be re-verified after import. They were not deleted; import the current files first."
+                        error = joinGalleryMessages(
+                            "$count file(s) were encrypted in Vault. $changedSinceImport Gallery file(s) changed or could not be re-verified after import. They were not deleted; import the current files first.",
+                            if (batch.unsupportedMediaSourceCount > 0) {
+                                "${batch.unsupportedMediaSourceCount} source file(s) could not be safely matched for removal; their originals were not changed by this request."
+                            } else null
+                        )
                     }
                     if (stillVerified.isNotEmpty()) {
+                        val accounting =
+                            "$count file(s) were encrypted in Vault; removal of " +
+                                "${stillVerified.size} verified original media file(s) was not requested. " +
+                                "${batch.unsupportedMediaSourceCount} source file(s) could not be safely matched for removal and were not changed by this request. " +
+                                "$changedSinceImport Gallery file(s) changed or could not be re-verified and were not deleted."
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            // In-memory pending is set only after begin
-                            // succeeds, so a failed begin cannot erase a
-                            // previous operation's state.
-                            var attemptedToken: String? = null
-                            runCatching {
-                                // Recheck immediately before requesting deletion. The proof
-                                // binds this URI to the exact encrypted Vault object.
-                                val verifiedAgain = stillVerified.filter(factory::isGallerySourceVerified)
-                                check(verifiedAgain.size == stillVerified.size) {
-                                    "A Gallery file changed after import. It was kept; import the current file before deleting it."
-                                }
-                                val request = MediaStore.createDeleteRequest(
-                                    context.contentResolver,
-                                    verifiedAgain
-                                )
-                                val permissionToken = beginVaultPermissionDialog(
-                                    pickerKind = "private-vault-source-delete",
-                                    startedAtElapsedRealtime = operationStartedAt,
-                                    screenOffGenerationAtStart = operationScreenOffAtStart
-                                ) ?: error("The previous Android picker is still active.")
-                                attemptedToken = permissionToken
-                                sourceDeletePermissionToken = permissionToken
-                                pendingSourceDeleteUris = verifiedAgain
-                                pendingSourceDeleteImportedCount = count
-                                pendingSourceDeleteUnsupportedCount = batch.unsupportedMediaSourceCount
-                                VaultPendingPermissionStore(context).save(VaultPendingPermissionResult(
-                                    operation = "source_delete",
-                                    token = permissionToken,
-                                    startedAtElapsedRealtime = permissionDialogStartedAt,
-                                    screenOffGeneration = permissionDialogScreenOffAtStart,
-                                    unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart,
-                                    sourceUris = verifiedAgain,
-                                    importedCount = count,
-                                    unsupportedCount = batch.unsupportedMediaSourceCount,
-                                    vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL
-                                ))
-                                sourceDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
-                            }.onFailure {
-                                attemptedToken?.let { token ->
-                                    (context as? MainActivity)?.finishExternalPicker(
-                                        "private-vault-source-delete", token
-                                    )
-                                    VaultPendingPermissionStore(context).clear("source_delete", token)
-                                    if (sourceDeletePermissionToken == token) {
-                                        sourceDeletePermissionToken = null
+                            val priorError = error
+                            if (!guardVaultPermissionLaunch("source_delete")) {
+                                error = joinGalleryMessages(priorError, error, accounting)
+                            } else {
+                                // In-memory pending is set only after begin
+                                // succeeds, so a failed begin cannot erase a
+                                // previous operation's state.
+                                var attemptedToken: String? = null
+                                var savedRecord = false
+                                runCatching {
+                                    // Recheck immediately before requesting deletion. The proof
+                                    // binds this URI to the exact encrypted Vault object.
+                                    val verifiedAgain = stillVerified.filter(factory::isGallerySourceVerified)
+                                    check(verifiedAgain.size == stillVerified.size) {
+                                        "A Gallery file changed after import. It was kept; import the current file before deleting it."
                                     }
+                                    val request = MediaStore.createDeleteRequest(
+                                        context.contentResolver,
+                                        verifiedAgain
+                                    )
+                                    val permissionToken = beginVaultPermissionDialog(
+                                        pickerKind = "private-vault-source-delete",
+                                        startedAtElapsedRealtime = operationStartedAt,
+                                        screenOffGenerationAtStart = operationScreenOffAtStart
+                                    ) ?: error("The previous Android picker is still active.")
+                                    attemptedToken = permissionToken
+                                    sourceDeletePermissionToken = permissionToken
+                                    pendingSourceDeleteUris = verifiedAgain
+                                    pendingSourceDeleteImportedCount = count
+                                    pendingSourceDeleteUnsupportedCount = batch.unsupportedMediaSourceCount
+                                    VaultPendingPermissionStore(context).save(VaultPendingPermissionResult(
+                                        operation = "source_delete",
+                                        token = permissionToken,
+                                        startedAtElapsedRealtime = permissionDialogStartedAt,
+                                        screenOffGeneration = permissionDialogScreenOffAtStart,
+                                        unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart,
+                                        sourceUris = verifiedAgain,
+                                        importedCount = count,
+                                        unsupportedCount = batch.unsupportedMediaSourceCount,
+                                        vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL
+                                    ))
+                                    savedRecord = true
+                                    sourceDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                                }.onFailure { failure ->
+                                    var clearNote: String? = null
+                                    attemptedToken?.let { token ->
+                                        (context as? MainActivity)?.finishExternalPicker(
+                                            "private-vault-source-delete", token
+                                        )
+                                        if (savedRecord) {
+                                            // Keep the saved record as an orphan:
+                                            // reconciliation verifies and reports
+                                            // the originals instead of losing them.
+                                            clearNote =
+                                                "The saved source-delete request was kept and will be verified and reported when Private Vault is reopened or another permission request starts."
+                                        } else if (!VaultPendingPermissionStore(context)
+                                                .clear("source_delete", token)
+                                        ) {
+                                            clearNote =
+                                                "The saved source-delete record could not be discarded; it will be verified and reported again."
+                                        }
+                                        if (sourceDeletePermissionToken == token) {
+                                            sourceDeletePermissionToken = null
+                                        }
+                                    }
+                                    if (attemptedToken != null &&
+                                        sourceDeletePermissionToken == null
+                                    ) {
+                                        pendingSourceDeleteUris = emptyList()
+                                        pendingSourceDeleteImportedCount = 0
+                                        pendingSourceDeleteUnsupportedCount = 0
+                                    }
+                                    error = joinGalleryMessages(
+                                        priorError,
+                                        "Vault copy is safely encrypted, but Android could not safely request removal: ${failure.message ?: "Unknown error"}",
+                                        accounting,
+                                        clearNote
+                                    )
                                 }
-                                if (attemptedToken != null &&
-                                    sourceDeletePermissionToken == null
-                                ) {
-                                    pendingSourceDeleteUris = emptyList()
-                                    pendingSourceDeleteImportedCount = 0
-                                    pendingSourceDeleteUnsupportedCount = 0
-                                }
-                                error = "Vault copy is safely encrypted, but Android could not safely request removal of ${stillVerified.size} original media file(s). Those originals remain in Gallery unchanged: ${it.message ?: "Unknown error"}"
                             }
                         } else {
-                            error = "Vault copy is safely encrypted. Removing originals requires Android 11 or newer; original media files remain unchanged."
+                            error = joinGalleryMessages(
+                                error,
+                                "Vault copy is safely encrypted. Removing originals requires Android 11 or newer, so removal was not requested.",
+                                accounting
+                            )
                         }
                     }
                 } else if (count > 0 && batch.unsupportedMediaSourceCount > 0) {
                     error = "Vault copy is safely encrypted. ${batch.unsupportedMediaSourceCount} source file(s) could not be verified as the same imported file or do not support safe MediaStore removal; originals remain unchanged."
                 }
-                if (failures.isNotEmpty()) error = failures.joinToString("\n")
+                // Join, never overwrite: error may already carry the
+                // source-delete accounting/guard report from above.
+                if (failures.isNotEmpty()) {
+                    error = joinGalleryMessages(error, failures.joinToString("\n"))
+                }
                 val pendingCount = if (opened.kind == VaultKind.ORIGINAL) factory.pendingImportCount() else 0
                 if (pendingCount > 0) {
-                    error = "$pendingCount encrypted transfer(s) are still waiting to import. They remain protected and will retry the next time you unlock Vault."
+                    error = joinGalleryMessages(
+                        error,
+                        "$pendingCount encrypted transfer(s) are still waiting to import. They remain protected and will retry the next time you unlock Vault."
+                    )
                 }
             }.onFailure {
                 error = it.message ?: "Unable to open Private Vault. Check your password."
@@ -4086,7 +4571,7 @@ fun VaultScreen() {
                             )
                             val expiryNotice = message
                             if (expiryNotice != null && runCatching {
-                                    pendingUnlockNoticeStore.save(expiryNotice, saved.vaultKind)
+                                    check(pendingUnlockNoticeStore.appendNotice(expiryNotice, saved.vaultKind))
                                 }.isSuccess
                             ) {
                                 // Shown after unlock; do not duplicate now.

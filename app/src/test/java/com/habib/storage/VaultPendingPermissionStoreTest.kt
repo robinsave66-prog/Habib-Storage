@@ -30,6 +30,9 @@ class VaultPendingPermissionStoreTest {
         )
         store.save(copy)
         assertEquals(copy, VaultPendingPermissionStore(context).read("copy", "copy-token"))
+        // Single slot: the copy record must be cleared before a move
+        // record may be saved; it is never silently overwritten.
+        assertTrue(store.clear("copy", "copy-token"))
 
         val move = copy.copy(operation = "move", token = "move-token", fileId = "vault-file-move")
         store.save(move)

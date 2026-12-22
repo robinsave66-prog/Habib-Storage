@@ -167,9 +167,19 @@ internal class GalleryPendingConsentStore(context: Context) {
         "device_gallery_pending_consent_v1", Context.MODE_PRIVATE
     )
 
-    fun save(uris: List<Uri>, action: String, token: String) {
+    fun save(uris: List<Uri>, action: String, token: String): Unit = synchronized(LOCK) {
         require(action in setOf("trash", "folder_move", "restore", "permanent", "vault_move"))
         require(token.isNotBlank())
+        // Backstop: the single consent slot must never silently overwrite a
+        // previous (valid or corrupt) request. Launch guards report and
+        // clear it first; anything reaching here unguarded fails closed.
+        val existing = read()
+        check(
+            (existing == null && !hasCorruptRecord()) ||
+                (existing?.token == token && existing.action == action)
+        ) {
+            "A previous Gallery permission request is still pending and was not overwritten."
+        }
         val payload = org.json.JSONObject().apply {
             put("action", action)
             put("token", token)
@@ -200,19 +210,27 @@ internal class GalleryPendingConsentStore(context: Context) {
     fun hasCorruptRecord(): Boolean =
         preferences.getString("pending_consent", null) != null && read() == null
 
-    @Synchronized
-    fun clearCorruptRecord(): Boolean {
-        if (!hasCorruptRecord()) return false
-        return preferences.edit().remove("pending_consent").commit()
+    fun clearCorruptRecord(): Boolean = synchronized(LOCK) {
+        if (!hasCorruptRecord()) false
+        else preferences.edit().remove("pending_consent").commit()
     }
 
     /** Clear only the request that owns [expectedToken]; never another operation's. */
-    fun clear(expectedToken: String?) {
-        if (expectedToken.isNullOrBlank()) return
-        if (read()?.token != expectedToken) return
-        // Best-effort: a failed clear must not crash the callback; the
-        // orphan reconciliation reports and retries on next entry.
-        preferences.edit().remove("pending_consent").commit()
+    fun clear(expectedToken: String?): Boolean = synchronized(LOCK) {
+        if (expectedToken.isNullOrBlank()) {
+            false
+        } else if (read()?.token != expectedToken) {
+            false
+        } else {
+            // A failed clear must not crash the callback; callers check the
+            // result, report it, and orphan reconciliation retries on entry.
+            preferences.edit().remove("pending_consent").commit()
+        }
+    }
+
+    companion object {
+        // Process-wide: instances are created per call site.
+        private val LOCK = Any()
     }
 }
 
@@ -240,11 +258,160 @@ internal fun galleryConsentActionConfirmed(
     action: String,
     state: GalleryConsentFileState
 ): Boolean? = when (action) {
-    "trash", "folder_move" -> state == GalleryConsentFileState.TRASHED
+    "trash" -> state == GalleryConsentFileState.TRASHED
+    // folder_move succeeds when the original left Gallery either way:
+    // trashed by the consent dialog or already gone entirely.
+    "folder_move" -> state == GalleryConsentFileState.TRASHED ||
+        state == GalleryConsentFileState.MISSING
     "restore" -> state == GalleryConsentFileState.ACTIVE
     "permanent", "vault_move" -> state == GalleryConsentFileState.MISSING
     else -> null
 }
+
+/** Query every uri, keeping uri/state pairing (never parallel lists). */
+internal fun queryGalleryConsentStates(
+    context: Context,
+    uris: List<Uri>
+): Map<Uri, GalleryConsentFileState> = uris.distinct().associateWith { uri ->
+    runCatching {
+        val queryArgs = Bundle().apply {
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+        }
+        galleryConsentFileState(
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.IS_TRASHED),
+                queryArgs,
+                null
+            )
+        )
+    }.getOrDefault(GalleryConsentFileState.UNKNOWN)
+}
+
+/**
+ * Truthful per-state counts. UNKNOWN is always "could not be checked",
+ * never "remain" and never confirmed; folder_move counts MISSING as a
+ * successful removal, permanent/vault_move confirm only MISSING.
+ */
+internal fun galleryConsentOutcomeMessage(
+    action: String?,
+    states: Collection<GalleryConsentFileState>
+): String {
+    val active = states.count { it == GalleryConsentFileState.ACTIVE }
+    val trashed = states.count { it == GalleryConsentFileState.TRASHED }
+    val missing = states.count { it == GalleryConsentFileState.MISSING }
+    val unknown = states.count { it == GalleryConsentFileState.UNKNOWN }
+    val confirmed = states.count { galleryConsentActionConfirmed(action.orEmpty(), it) == true }
+    val breakdown = "$active still present outside Recycle Bin, $trashed in Recycle Bin, " +
+        "$missing no longer exist, and $unknown could not be checked"
+    return when (action) {
+        "restore" -> "$confirmed file(s) confirmed restored; $breakdown."
+        "trash" -> "$confirmed file(s) confirmed in Recycle Bin; $breakdown."
+        "folder_move" -> "$confirmed original file(s) confirmed removed after the destination " +
+            "copy (in Recycle Bin or no longer existing); $breakdown. " +
+            "Any completed destination copy was retained."
+        "permanent" -> "$confirmed file(s) confirmed permanently removed; $breakdown. " +
+            "Files that could not be checked are not confirmed removed."
+        "vault_move" -> "$confirmed original file(s) confirmed removed after the Vault copy; " +
+            "$breakdown. Files that could not be checked are not confirmed removed."
+        else -> "File states were checked: $breakdown. No further action was taken."
+    }
+}
+
+internal enum class GalleryConsentLaunchDecision {
+    PROCEED, BLOCK_CORRUPT, BLOCK_PENDING, BLOCK_ORPHAN_REPORT
+}
+
+/** A launch may proceed only with an empty consent slot. */
+internal fun galleryConsentLaunchDecision(
+    hasCorruptRecord: Boolean,
+    hasValidRecord: Boolean,
+    slotAlive: Boolean
+): GalleryConsentLaunchDecision = when {
+    hasCorruptRecord -> GalleryConsentLaunchDecision.BLOCK_CORRUPT
+    hasValidRecord && slotAlive -> GalleryConsentLaunchDecision.BLOCK_PENDING
+    hasValidRecord -> GalleryConsentLaunchDecision.BLOCK_ORPHAN_REPORT
+    else -> GalleryConsentLaunchDecision.PROCEED
+}
+
+/** Note for a corrupt record found after the stale check; null when absent. */
+internal fun galleryCorruptRecordNote(
+    label: String,
+    hasCorruptRecord: Boolean,
+    cleared: Boolean
+): String? = when {
+    !hasCorruptRecord -> null
+    cleared -> "A previous $label could not be verified and was discarded; check the file(s) before retrying."
+    else -> "A previous $label could not be verified or discarded. Restart the app, then try again."
+}
+
+internal fun joinGalleryMessages(vararg messages: String?): String =
+    messages.mapNotNull { it?.takeIf(String::isNotBlank) }.distinct().joinToString(" ")
+
+internal enum class GalleryExecutingEntryDecision {
+    WAIT_FOR_TOKEN, RECONCILE, SKIP_LIVE_PICKER
+}
+
+/**
+ * Entry reconciliation for a pending operation: a live picker owns its
+ * outcome; an executing operation in this process is waited for (never
+ * skipped forever). Lease expiry while the writer is still alive is only
+ * reported: the record is never freed or unmarked under a live writer,
+ * which would open a duplicate-operation race. Release happens when the
+ * writer finishes (record cleared / token inactive / copy-done phase).
+ */
+internal fun galleryExecutingEntryDecision(
+    phase: String,
+    tokenActive: Boolean,
+    slotCurrent: Boolean,
+    expired: Boolean
+): GalleryExecutingEntryDecision = when {
+    phase == GalleryPendingOperation.PHASE_EXECUTING && tokenActive ->
+        GalleryExecutingEntryDecision.WAIT_FOR_TOKEN
+    slotCurrent && !expired &&
+        phase == GalleryPendingOperation.PHASE_AWAITING_CALLBACK ->
+        GalleryExecutingEntryDecision.SKIP_LIVE_PICKER
+    else -> GalleryExecutingEntryDecision.RECONCILE
+}
+
+internal enum class GalleryCopyTargetOutcome { COMPLETE, PARTIAL, UNKNOWN, OVERSIZED }
+
+/**
+ * Size-verified destination state for an interrupted copy/move. Only a
+ * confirmed non-empty target smaller than the expected size is PARTIAL
+ * (safe to delete): a zero/unknown target size, an unknown expected size,
+ * or a larger-than-expected target is never deleted on a guess, because
+ * the provider may not have flushed/reported the real size yet.
+ */
+internal fun galleryCopyTargetOutcome(
+    expectedSizeBytes: Long,
+    targetSizeBytes: Long?
+): GalleryCopyTargetOutcome {
+    if (targetSizeBytes == null || expectedSizeBytes <= 0L || targetSizeBytes <= 0L) {
+        return GalleryCopyTargetOutcome.UNKNOWN
+    }
+    return when {
+        targetSizeBytes == expectedSizeBytes -> GalleryCopyTargetOutcome.COMPLETE
+        targetSizeBytes < expectedSizeBytes -> GalleryCopyTargetOutcome.PARTIAL
+        else -> GalleryCopyTargetOutcome.OVERSIZED
+    }
+}
+
+/**
+ * Executing lease is measured from when execution started, not from when
+ * the picker opened. Legacy records without an execution timestamp fall
+ * back to the picker start for reporting only; a live writer is still
+ * never freed at expiry.
+ */
+internal fun galleryExecutingLeaseExpired(
+    executingStartedAtElapsedRealtime: Long,
+    pickerStartedAtElapsedRealtime: Long,
+    nowElapsedRealtime: Long
+): Boolean = VaultSessionSecurityPolicy.hasPickerTimedOut(
+    executingStartedAtElapsedRealtime.takeIf { it > 0L }
+        ?: pickerStartedAtElapsedRealtime,
+    nowElapsedRealtime
+)
 
 internal fun galleryRenameCallbackMayApply(
     pendingOperation: GalleryPendingOperation?,
@@ -537,10 +704,25 @@ internal fun DeviceGalleryScreen(
             galleryConsentCallbackStale = false
             return@rememberLauncherForActivityResult
         }
+        // Stale check passed: a corrupt record is cleared and reported in
+        // the same message as the callback outcome, never silently.
+        val corruptNote = if (restoredPending == null) {
+            val hasCorrupt = GalleryPendingConsentStore(context).hasCorruptRecord()
+            galleryCorruptRecordNote(
+                "Gallery permission request", hasCorrupt,
+                hasCorrupt && GalleryPendingConsentStore(context).clearCorruptRecord()
+            )
+        } else null
         val targets = restoredPending?.uris?.map { uri ->
             DeviceMediaItem(-1L, uri, uri.lastPathSegment.orEmpty(), "", 0L, 0L, false)
         }?.takeIf { it.isNotEmpty() } ?: pendingTrashTargets
-        GalleryPendingConsentStore(context).clear(consentToken)
+        var clearNote: String? = null
+        if (restoredPending != null &&
+            !GalleryPendingConsentStore(context).clear(consentToken)
+        ) {
+            clearNote = "The saved Gallery permission request could not be discarded; " +
+                "it will be verified and reported again when Gallery is reopened."
+        }
         if (action == "folder_move") {
             // The Move record lived through copy + removal confirmation;
             // its outcome is now being reported, so it can be cleared.
@@ -549,7 +731,12 @@ internal fun DeviceGalleryScreen(
                 moveRecord.phase == GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL &&
                 targets.any { it.uri == moveRecord.mediaUri }
             ) {
-                GalleryPendingOperationStore(context).clear("folder", moveRecord.token)
+                if (!GalleryPendingOperationStore(context).clear("folder", moveRecord.token)) {
+                    clearNote = joinGalleryMessages(
+                        clearNote,
+                        "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                    )
+                }
                 GalleryActivePendingTokens.unmark(moveRecord.token)
             }
         }
@@ -558,21 +745,7 @@ internal fun DeviceGalleryScreen(
         if (expired) {
             scope.launch {
                 val observedStates = withContext(Dispatchers.IO) {
-                    targets.associate { item ->
-                        val state = runCatching {
-                            val queryArgs = Bundle().apply {
-                                putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
-                            }
-                            val cursor = context.contentResolver.query(
-                                item.uri,
-                                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.IS_TRASHED),
-                                queryArgs,
-                                null
-                            )
-                            galleryConsentFileState(cursor)
-                        }.getOrDefault(GalleryConsentFileState.UNKNOWN)
-                        item.uri to state
-                    }
+                    queryGalleryConsentStates(context, targets.map { it.uri })
                 }
                 val confirmed = targets.filter {
                     galleryConsentActionConfirmed(
@@ -585,6 +758,7 @@ internal fun DeviceGalleryScreen(
                 }.keys
                 var proofClearFailed = 0
                 if (action == "vault_move") {
+                    // Only confirmed-removed (MISSING) originals clear proof.
                     proofClearFailed = confirmed.count { item ->
                         runCatching { vaultImportFactory.markGallerySourceRemoved(item.uri) }.isFailure
                     }
@@ -610,47 +784,39 @@ internal fun DeviceGalleryScreen(
                         }
                     }
                 }
-                val activeCount = observedStates.values.count { it == GalleryConsentFileState.ACTIVE }
-                val trashedCount = observedStates.values.count { it == GalleryConsentFileState.TRASHED }
-                val missingCount = observedStates.values.count { it == GalleryConsentFileState.MISSING }
-                val unknownCount = observedStates.values.count { it == GalleryConsentFileState.UNKNOWN }
-                galleryActionMessage = when (action) {
-                    "restore" -> "${confirmed.size} file(s) confirmed restored; $trashedCount remain in Recycle Bin, $missingCount no longer exist, and $unknownCount could not be checked. Gallery refreshed."
-                    "trash" -> "${confirmed.size} file(s) confirmed in Recycle Bin; $activeCount remain outside it, $missingCount no longer exist, and $unknownCount could not be checked. Gallery refreshed."
-                    "folder_move" -> "${confirmed.size} original file(s) confirmed removed after the destination copy; $activeCount original(s) remain in Gallery, $missingCount no longer exist, and $unknownCount could not be checked. Any completed destination copy was retained."
-                    "permanent" -> "${confirmed.size} file(s) confirmed permanently removed; ${activeCount + trashedCount} still exist, and $unknownCount could not be checked. Gallery refreshed."
-                    "vault_move" -> "${confirmed.size} original file(s) confirmed removed after Vault copy; ${activeCount + trashedCount} remain, and $unknownCount could not be checked. Gallery refreshed."
-                    else -> "The Gallery request expired. File states were checked and Gallery was refreshed."
-                } + if (proofClearFailed > 0) {
-                    " Gallery proof for $proofClearFailed removed file(s) could not be cleared; re-import before deleting anything at those locations."
-                } else ""
+                galleryActionMessage = joinGalleryMessages(
+                    "The Gallery request expired. " +
+                        galleryConsentOutcomeMessage(action, observedStates.values) +
+                        " Gallery was refreshed.",
+                    if (proofClearFailed > 0) {
+                        "Gallery proof for $proofClearFailed removed file(s) could not be cleared; re-import before deleting anything at those locations."
+                    } else null,
+                    corruptNote,
+                    clearNote
+                )
             }
         } else if (targets.isNotEmpty() && action != null) {
-            // Verify the provider state for every item; a system dialog result alone is not enough.
-            val failed = targets.filter { item ->
-                val observedState = runCatching {
-                    val verifyArgs = Bundle().apply {
-                        putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
-                    }
-                    val cursor = context.contentResolver.query(
-                        item.uri,
-                        arrayOf(
-                            MediaStore.MediaColumns._ID,
-                            MediaStore.MediaColumns.IS_TRASHED
-                        ),
-                        verifyArgs,
-                        null
-                    )
-                    galleryConsentFileState(cursor)
-                }.getOrDefault(GalleryConsentFileState.UNKNOWN)
-                galleryConsentActionConfirmed(action, observedState) != true
+            // Verify the provider state for every item; a system dialog
+            // result alone is not enough. Counts split every state, so
+            // UNKNOWN is never claimed as remaining or removed. Provider
+            // queries run on IO, not the main thread.
+            scope.launch {
+            val observedStates = withContext(Dispatchers.IO) {
+                queryGalleryConsentStates(context, targets.map { it.uri })
             }
+            val succeededTargets = targets.filter { item ->
+                galleryConsentActionConfirmed(
+                    action.orEmpty(), observedStates[item.uri] ?: GalleryConsentFileState.UNKNOWN
+                ) == true
+            }
+            val failed = targets.filterNot { it in succeededTargets }
             refreshKey++
             selectedMediaKeys = emptySet()
-            val succeededTargets = targets.filterNot { it in failed }
             val proofClearFailed = if (action == "vault_move") {
-                succeededTargets.count { item ->
-                    runCatching { vaultImportFactory.markGallerySourceRemoved(item.uri) }.isFailure
+                withContext(Dispatchers.IO) {
+                    succeededTargets.count { item ->
+                        runCatching { vaultImportFactory.markGallerySourceRemoved(item.uri) }.isFailure
+                    }
                 }
             } else 0
             val activePreview = previewItem
@@ -668,104 +834,253 @@ internal fun DeviceGalleryScreen(
                 previewItem = remainingPreviewItems.getOrNull(currentIndex.coerceAtMost(remainingPreviewItems.lastIndex))
                     ?: remainingPreviewItems.lastOrNull()
             }
-            if (failed.isEmpty()) {
-                // Keep the preview open on the next item after a successful single-item action.
-                if (!activePreviewWasRemoved) {
-                    galleryActionMessage = when (action) {
-                        "trash" -> "${targets.size} file(s) deleted successfully."
-                        "folder_move" -> "${targets.size} file(s) copied to the selected folder and the original(s) were removed."
-                        "restore" -> "${targets.size} file(s) restored to their original locations."
-                        "vault_move" -> "${targets.size} file(s) moved to encrypted Vault storage. Unlock Private Vault to view them."
-                        else -> "${targets.size} file(s) permanently deleted."
-                    }
-                }
-            } else {
-                galleryActionMessage = when (action) {
-                    "trash" -> "Could not move ${failed.size} of ${targets.size} file(s) to Recycle Bin. Those files were not confirmed as trashed."
-                    "folder_move" -> "The destination copy was completed, but Android did not confirm removal of ${failed.size} original file(s). The copies remain in the selected folder and the originals remain in Gallery."
-                    "restore" -> "Could not confirm restoration for ${failed.size} of ${targets.size} file(s). Gallery was refreshed; check each file's current location."
-                    "vault_move" -> "Could not verify removal of ${failed.size} original file(s). The encrypted Vault copy is retained; no further deletion was attempted."
-                    else -> "Could not permanently delete ${failed.size} of ${targets.size} file(s)."
-                }
+            val outcome = galleryConsentOutcomeMessage(action, observedStates.values)
+            // Keep the preview open on the next item after a successful
+            // single-item action; only stay silent when nothing else
+            // (corrupt/clear/proof) needs reporting.
+            val needsReport = !activePreviewWasRemoved || failed.isNotEmpty() ||
+                proofClearFailed > 0 || corruptNote != null || clearNote != null
+            if (needsReport) {
+                galleryActionMessage = joinGalleryMessages(
+                    when {
+                        failed.isEmpty() && action == "trash" ->
+                            "${targets.size} file(s) deleted successfully. $outcome"
+                        failed.isEmpty() && action == "folder_move" ->
+                            "${targets.size} file(s) copied to the selected folder and the original(s) were removed. $outcome"
+                        failed.isEmpty() && action == "restore" ->
+                            "${targets.size} file(s) restored to their original locations. $outcome"
+                        failed.isEmpty() && action == "vault_move" ->
+                            "${targets.size} file(s) moved to encrypted Vault storage. Unlock Private Vault to view them. $outcome"
+                        failed.isEmpty() ->
+                            "${targets.size} file(s) permanently deleted. $outcome"
+                        action == "folder_move" ->
+                            "The destination copy was completed, but removal of ${failed.size} original file(s) was not confirmed. The copies remain in the selected folder. $outcome"
+                        action == "vault_move" ->
+                            "Removal of ${failed.size} original file(s) was not confirmed. The encrypted Vault copy is retained; no further deletion was attempted. $outcome"
+                        else -> "The requested change was not confirmed for ${failed.size} of ${targets.size} file(s). Gallery was refreshed. $outcome"
+                    },
+                    if (proofClearFailed > 0) {
+                        "Gallery proof for $proofClearFailed removed file(s) could not be cleared; re-import before deleting anything at those locations."
+                    } else null,
+                    corruptNote,
+                    clearNote
+                )
             }
-            if (proofClearFailed > 0 && galleryActionMessage != null) {
-                galleryActionMessage = galleryActionMessage +
-                    " Gallery proof for $proofClearFailed removed file(s) could not be cleared; re-import before deleting anything at those locations."
             }
         } else if (targets.isNotEmpty()) {
-            galleryActionMessage = when (action) {
-                "vault_move" -> "Vault copy is safely encrypted on this phone, but the original remains in Gallery because removal was not approved."
-                "folder_move" -> "The destination copy is retained, but the original remains in Gallery because removal was not approved."
-                else -> "No changes made. The operation was cancelled."
+            scope.launch {
+                val observedStates = withContext(Dispatchers.IO) {
+                    queryGalleryConsentStates(context, targets.map { it.uri })
+                }
+                galleryActionMessage = joinGalleryMessages(
+                    "The Gallery result had no saved action, so no further action was taken. " +
+                        galleryConsentOutcomeMessage(action, observedStates.values),
+                    corruptNote,
+                    clearNote
+                )
             }
+        } else {
+            // Empty targets: still report, never a silent callback.
+            refreshKey++
+            galleryActionMessage = joinGalleryMessages(
+                "Android returned a Gallery result, but no saved files were attached to it, " +
+                    "so nothing was verified or changed by this callback. Gallery was refreshed; check the files before retrying.",
+                corruptNote,
+                clearNote
+            )
         }
     }
     /** Clear a copy-done Move record when removal will not be requested. */
-    fun clearCopyDoneMoveRecord() {
+    fun clearCopyDoneMoveRecord(): Boolean {
         val record = GalleryPendingOperationStore(context).readAny()
         if (record != null && record.operation == "folder" &&
             record.phase == GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL
         ) {
-            GalleryPendingOperationStore(context).clear("folder", record.token)
+            val cleared = GalleryPendingOperationStore(context).clear("folder", record.token)
             GalleryActivePendingTokens.unmark(record.token)
+            return cleared
+        }
+        return true
+    }
+
+    fun galleryConsentSlotAlive(consent: GalleryConsentRequest): Boolean {
+        val activity = context as? MainActivity ?: return false
+        val kind = if (consent.action == "vault_move") {
+            "device-gallery-vault-move"
+        } else {
+            "device-gallery-trash"
+        }
+        if (!activity.isExternalPickerTokenCurrent(kind, consent.token)) return false
+        if (activity.externalPickerRestoredAfterProcessDeath(kind, consent.token)) return false
+        val startedAt = galleryConsentPrefs.getLong("${GALLERY_DIALOG_STARTED_AT}_$kind", 0L)
+        val screenOffAtStart = galleryConsentPrefs.getInt(
+            "${GALLERY_DIALOG_SCREEN_OFF}_$kind", activity.vaultScreenOffSignal
+        )
+        return startedAt > 0L && !VaultSessionSecurityPolicy.shouldRejectPickerResult(
+            startedAt,
+            android.os.SystemClock.elapsedRealtime(),
+            screenOffAtStart,
+            activity.vaultScreenOffSignal
+        )
+    }
+
+    /**
+     * Verify an orphaned consent request and clear it, returning the
+     * report. Vault proof is cleared (only for confirmed-removed MISSING
+     * originals) before the consent record; a blocked new folder_move
+     * keeps its copy-done Move record ([clearCopyDone] false).
+     */
+    fun verifyAndClearGalleryConsentOrphan(
+        consent: GalleryConsentRequest,
+        clearCopyDone: Boolean,
+        refresh: Boolean = true
+    ): String {
+        val states = queryGalleryConsentStates(context, consent.uris)
+        var proofClearFailed = 0
+        if (consent.action == "vault_move") {
+            proofClearFailed = states.filterValues {
+                it == GalleryConsentFileState.MISSING
+            }.keys.count { uri ->
+                runCatching { vaultImportFactory.markGallerySourceRemoved(uri) }.isFailure
+            }
+        }
+        val consentCleared = GalleryPendingConsentStore(context).clear(consent.token)
+        var copyDoneCleared = true
+        if (consent.action == "folder_move" && clearCopyDone) {
+            copyDoneCleared = clearCopyDoneMoveRecord()
+        }
+        if (refresh) refreshKey++
+        return joinGalleryMessages(
+            "A previous Gallery ${consent.action.replace('_', ' ')} request was interrupted. " +
+                galleryConsentOutcomeMessage(consent.action, states.values) +
+                " Gallery was refreshed; no further action was taken.",
+            if (proofClearFailed > 0) {
+                "Gallery proof for $proofClearFailed removed file(s) could not be cleared; re-import before deleting anything at those locations."
+            } else null,
+            if (!consentCleared) {
+                "The previous Gallery permission request could not be discarded; restart the app, then try again."
+            } else null,
+            if (!copyDoneCleared) {
+                "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+            } else null
+        )
+    }
+
+    /**
+     * Shared launch guard for every consent dialog (restore, trash,
+     * folder_move, permanent, vault_move). The single consent slot is
+     * never silently overwritten, cross-kind included: corrupt records
+     * are cleared and reported, a live request stays pending, and an
+     * orphan is verified/reported first. Any block returns false with a
+     * message; the caller must not begin, save, clear a copy-done Move
+     * record, or touch Vault proof for the new action.
+     */
+    fun guardGalleryConsentLaunch(newAction: String): Boolean {
+        val store = GalleryPendingConsentStore(context)
+        val existing = store.read()
+        return when (
+            galleryConsentLaunchDecision(
+                hasCorruptRecord = store.hasCorruptRecord(),
+                hasValidRecord = existing != null,
+                slotAlive = existing?.let { galleryConsentSlotAlive(it) } ?: false
+            )
+        ) {
+            GalleryConsentLaunchDecision.PROCEED -> true
+            GalleryConsentLaunchDecision.BLOCK_CORRUPT -> {
+                galleryActionMessage = if (store.clearCorruptRecord()) {
+                    refreshKey++
+                    "A previous Gallery permission request could not be verified and was discarded. Gallery was refreshed; check the files, then try again."
+                } else {
+                    "A previous Gallery permission request could not be verified or discarded. Restart the app, then try again."
+                }
+                false
+            }
+            GalleryConsentLaunchDecision.BLOCK_PENDING -> {
+                galleryActionMessage =
+                    "A previous Gallery ${existing!!.action.replace('_', ' ')} request is still pending. Finish it before starting another Gallery permission request; nothing was overwritten."
+                false
+            }
+            GalleryConsentLaunchDecision.BLOCK_ORPHAN_REPORT -> {
+                galleryActionMessage = verifyAndClearGalleryConsentOrphan(
+                    existing!!,
+                    clearCopyDone = newAction != "folder_move"
+                ) + " Try the action again."
+                false
+            }
         }
     }
+
     fun requestTrash(targets: List<DeviceMediaItem>, afterCopy: Boolean = false) {
         if (afterCopy) {
-            // The snapshot may be stale: if every original is already
-            // trashed or gone, removal must not be requested (and never
-            // escalated to permanent deletion); free the Move record.
-            val states = targets.map { item ->
-                runCatching {
-                    val queryArgs = Bundle().apply {
-                        putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
-                    }
-                    galleryConsentFileState(
-                        context.contentResolver.query(
-                            item.uri,
-                            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.IS_TRASHED),
-                            queryArgs, null
-                        )
-                    )
-                }.getOrDefault(GalleryConsentFileState.UNKNOWN)
-            }
-            if (states.isNotEmpty() && states.none {
-                    it == GalleryConsentFileState.ACTIVE || it == GalleryConsentFileState.UNKNOWN
-                }
-            ) {
-                clearCopyDoneMoveRecord()
+            // Eligibility and the message come from the queried provider
+            // state, not the stale snapshot. UNKNOWN is never treated as
+            // remaining or removable: removal is not requested for it.
+            val states = queryGalleryConsentStates(context, targets.map { it.uri })
+            val unknownCount = states.values.count { it == GalleryConsentFileState.UNKNOWN }
+            if (unknownCount > 0) {
+                val cleared = clearCopyDoneMoveRecord()
                 refreshKey++
-                galleryActionMessage = if (states.all { it == GalleryConsentFileState.TRASHED }) {
-                    "Copy completed and retained. The original was already in Recycle Bin, so removal was not requested again."
-                } else {
-                    "Copy completed and retained. The original is already in Recycle Bin or no longer exists, so removal was not requested."
-                }
+                galleryActionMessage = joinGalleryMessages(
+                    "Copy completed and retained. $unknownCount original file(s) could not be checked; " +
+                        "removal not requested. " +
+                        galleryConsentOutcomeMessage("folder_move", states.values) +
+                        " Check Gallery before deleting anything manually.",
+                    if (!cleared) {
+                        "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                    } else null
+                )
                 return
             }
+            val eligible = targets.filter {
+                states[it.uri] == GalleryConsentFileState.ACTIVE
+            }
+            if (eligible.isEmpty()) {
+                val cleared = clearCopyDoneMoveRecord()
+                refreshKey++
+                galleryActionMessage = joinGalleryMessages(
+                    "Copy completed and retained. Removal was not requested again. " +
+                        galleryConsentOutcomeMessage("folder_move", states.values),
+                    if (!cleared) {
+                        "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                    } else null
+                )
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                pendingDeleteConfirmationTargets = eligible
+                pendingDeleteConfirmationAction = "folder_move"
+            } else {
+                val cleared = clearCopyDoneMoveRecord()
+                galleryActionMessage = joinGalleryMessages(
+                    "The destination copy was completed, but Android 11 or newer is required to request removal of the original, so removal was not requested. Check Gallery for the original's current state.",
+                    if (!cleared) {
+                        "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                    } else null
+                )
+            }
+            return
         }
         val eligible = targets.filterNot { it.isTrashed }
         if (eligible.isNotEmpty()) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 pendingDeleteConfirmationTargets = eligible
-                pendingDeleteConfirmationAction = if (afterCopy) "folder_move" else "trash"
+                pendingDeleteConfirmationAction = "trash"
             } else {
-                if (afterCopy) clearCopyDoneMoveRecord()
-                galleryActionMessage = if (afterCopy) {
-                    "The destination copy was completed, but Android 11 or newer is required to request removal of the original. The original remains in Gallery."
-                } else {
+                galleryActionMessage =
                     "Recycle Bin requires Android 11 or newer. No files were deleted."
-                }
             }
-        } else if (afterCopy) {
-            clearCopyDoneMoveRecord()
-            galleryActionMessage =
-                "Copy completed and retained. The original was already in Recycle Bin, so removal was not requested again."
         } else {
             showDeleteUnavailable = true
         }
     }
     val requestRestore: (List<DeviceMediaItem>) -> Unit = { targets ->
-        if (targets.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        // SDK check first and separate: a guard block keeps the guard's
+        // own message instead of being overwritten by the SDK message.
+        if (targets.isEmpty()) {
+            // Nothing to restore.
+        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            galleryActionMessage = "Restore requires Android 11 or newer. Your files remain unchanged."
+        } else if (guardGalleryConsentLaunch("restore")) {
             var attemptedToken: String? = null
             val previousTargets = pendingTrashTargets
             val previousAction = pendingTrashAction
@@ -786,10 +1101,14 @@ internal fun DeviceGalleryScreen(
                 trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
             }.onFailure {
                 val consentToken = attemptedToken
+                var clearNote: String? = null
                 if (consentToken != null) {
                     finishGallerySystemDialog("device-gallery-trash", consentToken)
                     galleryConsentCallbackStale = false
-                    GalleryPendingConsentStore(context).clear(consentToken)
+                    if (!GalleryPendingConsentStore(context).clear(consentToken)) {
+                        clearNote =
+                            "The saved restore request could not be discarded; it will be verified and reported when Gallery is reopened."
+                    }
                 }
                 if (attemptedToken == null) {
                     pendingTrashTargets = previousTargets
@@ -798,11 +1117,13 @@ internal fun DeviceGalleryScreen(
                     pendingTrashTargets = emptyList()
                     pendingTrashAction = null
                 }
-                galleryActionMessage = "Could not restore selected file(s): ${it.message ?: "Unknown error"}"
+                galleryActionMessage = joinGalleryMessages(
+                    "Could not restore selected file(s): ${it.message ?: "Unknown error"}. No restore was requested by this attempt; check Gallery for the files' current state.",
+                    clearNote
+                )
             }
-        } else if (targets.isNotEmpty()) {
-            galleryActionMessage = "Restore requires Android 11 or newer. Your files remain unchanged."
         }
+        // Guard-blocked: guardGalleryConsentLaunch already set the message.
     }
     val requestPermanentDelete: (List<DeviceMediaItem>) -> Unit = { targets ->
         val eligible = targets.filter { it.isTrashed }
@@ -816,9 +1137,15 @@ internal fun DeviceGalleryScreen(
     val confirmDeleteAction: () -> Unit = {
         val targets = pendingDeleteConfirmationTargets
         val action = pendingDeleteConfirmationAction
-        pendingDeleteConfirmationTargets = emptyList()
-        pendingDeleteConfirmationAction = null
-        if (targets.isNotEmpty() && action != null) {
+        // Guard first: a block keeps the confirmation state for retry and
+        // must not clear a copy-done Move record.
+        val guardPassed = targets.isEmpty() || action == null ||
+            guardGalleryConsentLaunch(action)
+        if (guardPassed) {
+            pendingDeleteConfirmationTargets = emptyList()
+            pendingDeleteConfirmationAction = null
+        }
+        if (guardPassed && targets.isNotEmpty() && action != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 var attemptedToken: String? = null
                 val previousTargets = pendingTrashTargets
@@ -845,10 +1172,14 @@ internal fun DeviceGalleryScreen(
                     trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
                 }.onFailure {
                     val consentToken = attemptedToken
+                    var clearNote: String? = null
                     if (consentToken != null) {
                         finishGallerySystemDialog("device-gallery-trash", consentToken)
                         galleryConsentCallbackStale = false
-                        GalleryPendingConsentStore(context).clear(consentToken)
+                        if (!GalleryPendingConsentStore(context).clear(consentToken)) {
+                            clearNote =
+                                "The saved Gallery permission request could not be discarded; it will be verified and reported when Gallery is reopened."
+                        }
                     }
                     if (attemptedToken == null) {
                         pendingTrashTargets = previousTargets
@@ -857,12 +1188,20 @@ internal fun DeviceGalleryScreen(
                         pendingTrashTargets = emptyList()
                         pendingTrashAction = null
                     }
-                    if (action == "folder_move") clearCopyDoneMoveRecord()
-                    galleryActionMessage = when (action) {
-                        "trash" -> "Could not move files to Recycle Bin: ${it.message ?: "Unknown error"}. No files were deleted."
-                        "folder_move" -> "The destination copy is retained, but removal of the original could not be requested: ${it.message ?: "Unknown error"}. The original remains in Gallery."
-                        else -> "Could not request permanent deletion: ${it.message ?: "Unknown error"}"
-                    }
+                    val copyDoneCleared = if (action == "folder_move") {
+                        clearCopyDoneMoveRecord()
+                    } else true
+                    galleryActionMessage = joinGalleryMessages(
+                        when (action) {
+                            "trash" -> "Could not move files to Recycle Bin: ${it.message ?: "Unknown error"}. Removal was not requested by this attempt; check Gallery for the files' current state."
+                            "folder_move" -> "The destination copy is retained, but removal of the original could not be requested: ${it.message ?: "Unknown error"}. Check Gallery for the original's current state before deleting anything manually."
+                            else -> "Could not request permanent deletion: ${it.message ?: "Unknown error"}. No permanent deletion was requested by this attempt; check Gallery for the files' current state."
+                        },
+                        clearNote,
+                        if (!copyDoneCleared) {
+                            "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                        } else null
+                    )
                 }
             } else {
                 galleryActionMessage = "This Gallery action requires Android 11 or newer. Your files remain unchanged."
@@ -885,11 +1224,26 @@ internal fun DeviceGalleryScreen(
         val pendingOperation = GalleryPendingOperationStore(context).read(
             "rename", callbackToken
         )
+        // Corrupt record (checked before clearing, so a clear failure is
+        // reported differently) is handled on both expired and live paths.
+        val corruptNote = if (pendingOperation == null) {
+            val hasCorrupt = GalleryPendingOperationStore(context).hasCorruptRecord()
+            galleryCorruptRecordNote(
+                "Gallery operation", hasCorrupt,
+                hasCorrupt && GalleryPendingOperationStore(context).clearCorruptRecord()
+            )
+        } else null
         if (expired) {
-            if (pendingOperation != null) {
-                GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
+            var clearNote: String? = null
+            if (pendingOperation != null &&
+                !GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
+            ) {
+                clearNote = "The saved rename record could not be discarded; it will be reported again when Gallery is reopened."
             }
-            galleryActionMessage = "The rename permission request expired. The original file name is unchanged."
+            galleryActionMessage = joinGalleryMessages(
+                "The rename permission request expired. The original file name is unchanged.",
+                corruptNote, clearNote
+            )
         } else if (galleryRenameCallbackMayApply(
                 pendingOperation, callbackToken, result.resultCode, expired
             )
@@ -903,8 +1257,14 @@ internal fun DeviceGalleryScreen(
                     GalleryPendingOperation.PHASE_EXECUTING
                 )
             ) {
-                GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
-                galleryActionMessage = "The rename could not be preserved safely, so it was not started. The original file name is unchanged."
+                val cleared = GalleryPendingOperationStore(context)
+                    .clear("rename", pendingOperation.token)
+                galleryActionMessage = joinGalleryMessages(
+                    "The rename could not be preserved safely, so it was not started. The original file name is unchanged.",
+                    if (!cleared) {
+                        "The saved rename record could not be discarded; it will be reported again when Gallery is reopened."
+                    } else null
+                )
                 return@rememberLauncherForActivityResult
             }
             GalleryActivePendingTokens.mark(pendingOperation.token)
@@ -917,27 +1277,51 @@ internal fun DeviceGalleryScreen(
                     GalleryActivePendingTokens.unmark(pendingOperation.token)
                     throw renamed.exceptionOrNull() as kotlinx.coroutines.CancellationException
                 }
-                GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
+                val recordCleared = GalleryPendingOperationStore(context)
+                    .clear("rename", pendingOperation.token)
                 GalleryActivePendingTokens.unmark(pendingOperation.token)
+                val clearNote = if (!recordCleared) {
+                    "The saved rename record could not be discarded; it will be reported again when Gallery is reopened."
+                } else null
                 renamed.onSuccess { actualName ->
                     refreshKey++
                     previewItems = previewItems.map { if (it.uri == item.uri) it.copy(name = actualName) else it }
                     previewItem = previewItem?.let { if (it.uri == item.uri) it.copy(name = actualName) else it }
-                    galleryActionMessage = if (actualName == newName) {
-                        "Renamed successfully to $actualName."
-                    } else {
-                        "The storage provider saved the file as $actualName."
-                    }
+                    galleryActionMessage = joinGalleryMessages(
+                        if (actualName == newName) {
+                            "Renamed successfully to $actualName."
+                        } else {
+                            "The storage provider saved the file as $actualName."
+                        },
+                        clearNote
+                    )
                 }.onFailure {
                     refreshKey++
-                    galleryActionMessage = "Could not verify or complete the rename: ${it.message ?: "Unknown error"}. The Gallery has been refreshed."
+                    galleryActionMessage = joinGalleryMessages(
+                        "Could not verify or complete the rename: ${it.message ?: "Unknown error"}. The Gallery has been refreshed.",
+                        clearNote
+                    )
                 }
             }
         } else if (pendingOperation != null) {
-            GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
-            galleryActionMessage = "Rename was not approved. The original file name is unchanged."
+            val cleared = GalleryPendingOperationStore(context)
+                .clear("rename", pendingOperation.token)
+            galleryActionMessage = joinGalleryMessages(
+                "Rename was not approved. The original file name is unchanged.",
+                if (!cleared) {
+                    "The saved rename record could not be discarded; it will be reported again when Gallery is reopened."
+                } else null
+            )
         } else {
-            galleryActionMessage = "The rename result had no matching saved operation. The original file name is unchanged."
+            val mismatchNote = if (corruptNote == null &&
+                GalleryPendingOperationStore(context).readAny() != null
+            ) {
+                "A different previous Gallery operation is still saved and was not overwritten; reopen Gallery so it can be verified and reported."
+            } else null
+            galleryActionMessage = joinGalleryMessages(
+                "The rename result had no matching saved operation. The original file name is unchanged.",
+                corruptNote, mismatchNote
+            )
         }
     }
     val requestRename: (DeviceMediaItem) -> Unit = { item ->
@@ -969,10 +1353,22 @@ internal fun DeviceGalleryScreen(
             "folder", folderPickerToken
         )
         if (pendingOperation == null) {
-            GalleryPendingOperationStore(context).clearCorruptRecord()
+            val hasCorrupt = GalleryPendingOperationStore(context).hasCorruptRecord()
+            val corruptNote = galleryCorruptRecordNote(
+                "Gallery operation", hasCorrupt,
+                hasCorrupt && GalleryPendingOperationStore(context).clearCorruptRecord()
+            )
+            val mismatchNote = if (!hasCorrupt &&
+                GalleryPendingOperationStore(context).readAny() != null
+            ) {
+                "A different previous Gallery operation is still saved and was not overwritten; reopen Gallery so it can be verified and reported."
+            } else null
             activity.finishExternalPicker("device-gallery-folder", folderPickerToken)
             folderPickerToken = null
-            galleryActionMessage = "The destination-folder result had no matching saved operation. No copy or move was performed."
+            galleryActionMessage = joinGalleryMessages(
+                "The destination-folder result had no matching saved operation. No copy or move was performed.",
+                corruptNote, mismatchNote
+            )
             return@rememberLauncherForActivityResult
         }
         val processDeath = activity.externalPickerRestoredAfterProcessDeath(
@@ -991,8 +1387,10 @@ internal fun DeviceGalleryScreen(
         pendingFolderItem = null
         pendingFolderAction = null
         if (pickerExpired) {
-            GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
-            galleryActionMessage = if (processDeath) {
+            val cleared = GalleryPendingOperationStore(context)
+                .clear("folder", pendingOperation.token)
+            galleryActionMessage = joinGalleryMessages(
+                if (processDeath) {
                 "The app was restarted while the destination-folder picker was open, so the selection was discarded. The copy/move did not start; choose the folder again."
             } else {
                 externalPickerExpiryMessage(
@@ -1000,10 +1398,20 @@ internal fun DeviceGalleryScreen(
                     screenOff = screenOff,
                     hasSelection = treeUri != null
                 ) + " The copy/move did not start."
-            }
+                },
+                if (!cleared) {
+                    "The saved copy/move record could not be discarded; it will be reported again when Gallery is reopened."
+                } else null
+            )
         } else if (treeUri == null) {
-            GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
-            galleryActionMessage = "Destination folder selection cancelled. No copy or move was performed."
+            val cleared = GalleryPendingOperationStore(context)
+                .clear("folder", pendingOperation.token)
+            galleryActionMessage = joinGalleryMessages(
+                "Destination folder selection cancelled. No copy or move was performed.",
+                if (!cleared) {
+                    "The saved copy/move record could not be discarded; it will be reported again when Gallery is reopened."
+                } else null
+            )
         } else if (action != null) {
             // Keep the record through execution (and, for Move, through the
             // removal confirmation) so process death is reconciled truthfully.
@@ -1013,14 +1421,31 @@ internal fun DeviceGalleryScreen(
                     treeUri = treeUri.toString()
                 )
             ) {
-                GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
-                galleryActionMessage = "The copy/move could not be preserved safely, so it was not started. The original is unchanged."
+                val cleared = GalleryPendingOperationStore(context)
+                    .clear("folder", pendingOperation.token)
+                galleryActionMessage = joinGalleryMessages(
+                    "The copy/move could not be preserved safely, so it was not started. The original is unchanged.",
+                    if (!cleared) {
+                        "The saved copy/move record could not be discarded; it will be reported again when Gallery is reopened."
+                    } else null
+                )
                 return@rememberLauncherForActivityResult
             }
             GalleryActivePendingTokens.mark(pendingOperation.token)
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    runCatching { copyGalleryItemToFolder(context, item, treeUri) }
+                    runCatching {
+                        copyGalleryItemToFolder(context, item, treeUri) { createdTarget ->
+                            // Persist the destination immediately, so an
+                            // interrupted copy can be size-verified instead
+                            // of silently duplicating on retry.
+                            GalleryPendingOperationStore(context).updatePhase(
+                                "folder", pendingOperation.token,
+                                GalleryPendingOperation.PHASE_EXECUTING,
+                                targetUri = createdTarget.toString()
+                            )
+                        }
+                    }
                 }
                 if (result.exceptionOrNull() is kotlinx.coroutines.CancellationException) {
                     GalleryActivePendingTokens.unmark(pendingOperation.token)
@@ -1035,27 +1460,51 @@ internal fun DeviceGalleryScreen(
                             targetUri = targetUri.toString()
                         )
                         if (!phaseSaved) {
-                            GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
+                            val cleared = GalleryPendingOperationStore(context)
+                                .clear("folder", pendingOperation.token)
                             GalleryActivePendingTokens.unmark(pendingOperation.token)
-                            galleryActionMessage = "Copy completed and retained. The original remains in Gallery; removal was not requested because the pending move could not be preserved."
+                            galleryActionMessage = joinGalleryMessages(
+                                "Copy completed and retained. Removal was not requested because the pending move could not be preserved; check Gallery for the original's current state before deleting anything manually.",
+                                if (!cleared) {
+                                    "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                                } else null
+                            )
                         } else {
                             galleryActionMessage = "Copy completed. Android will now ask permission to remove the original."
                             requestTrash(listOf(item), afterCopy = true)
                         }
                     } else {
-                        GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
+                        val cleared = GalleryPendingOperationStore(context)
+                            .clear("folder", pendingOperation.token)
                         GalleryActivePendingTokens.unmark(pendingOperation.token)
-                        galleryActionMessage = "File copied successfully."
+                        galleryActionMessage = joinGalleryMessages(
+                            "File copied successfully.",
+                            if (!cleared) {
+                                "The saved copy record could not be discarded; it will be reported again when Gallery is reopened."
+                            } else null
+                        )
                     }
                 }.onFailure {
-                    GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
+                    val cleared = GalleryPendingOperationStore(context)
+                        .clear("folder", pendingOperation.token)
                     GalleryActivePendingTokens.unmark(pendingOperation.token)
-                    galleryActionMessage = "Could not ${action.lowercase()} this file: ${it.message ?: "Unknown error"}. Any partial destination file was removed."
+                    galleryActionMessage = joinGalleryMessages(
+                        "Could not ${action.lowercase()} this file: ${it.message ?: "Unknown error"}",
+                        if (!cleared) {
+                            "The saved copy/move record could not be discarded; it will be reported again when Gallery is reopened."
+                        } else null
+                    )
                 }
             }
         } else {
-            GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
-            galleryActionMessage = "The saved copy/move operation was invalid. No copy or move was performed."
+            val cleared = GalleryPendingOperationStore(context)
+                .clear("folder", pendingOperation.token)
+            galleryActionMessage = joinGalleryMessages(
+                "The saved copy/move operation was invalid. No copy or move was performed.",
+                if (!cleared) {
+                    "The saved copy/move record could not be discarded; it will be reported again when Gallery is reopened."
+                } else null
+            )
         }
     }
     fun launchGalleryFolderPicker(item: DeviceMediaItem, action: String) {
@@ -1102,39 +1551,151 @@ internal fun DeviceGalleryScreen(
             // Clear only this attempt's pending operation. A failed begin
             // (previous picker still owns the slot) must not erase the
             // previous operation's pending state or token.
+            var clearNote: String? = null
             launchedToken?.let { token ->
-                GalleryPendingOperationStore(context).clear("folder", token)
+                if (!GalleryPendingOperationStore(context).clear("folder", token)) {
+                    clearNote = "The saved copy/move record could not be discarded; it will be reported again when Gallery is reopened."
+                }
                 if (folderPickerToken == token) folderPickerToken = null
             }
             if (launchedToken != null) {
                 pendingFolderItem = null
                 pendingFolderAction = null
             }
-            galleryActionMessage = "Could not open the destination folder picker: ${failure.message ?: "Unknown error"}"
+            galleryActionMessage = joinGalleryMessages(
+                "Could not open the destination folder picker: ${failure.message ?: "Unknown error"}. No copy or move was performed.",
+                clearNote
+            )
         }
     }
 
     // Reconcile a pending Gallery operation whose callback/execution was
     // interrupted (process death, lost saved-state, screen-off expiry, or
     // leaving during the removal confirmation). A live, unexpired picker
-    // slot still owns its outcome; everything else is reported and freed
-    // here so rename/copy/move can run again.
+    // slot still owns its outcome; an executing operation is waited for
+    // in this same composition (never skipped into a wedge). Lease expiry
+    // under a live writer is reported only, never freed/unmarked. Every notice is
+    // accumulated and joined, never overwritten by the next one.
     LaunchedEffect(Unit) {
         val activity = context as? MainActivity
+        val notices = mutableListOf<String>()
+        var publishedNotices = 0
+        fun publishNotices() {
+            val fresh = notices.drop(publishedNotices)
+            if (fresh.isEmpty()) return
+            publishedNotices = notices.size
+            galleryActionMessage = joinGalleryMessages(
+                galleryActionMessage, *fresh.toTypedArray()
+            )
+        }
+        fun addNotice(text: String?) {
+            if (!text.isNullOrBlank()) notices.add(text)
+            publishNotices()
+        }
         if (GalleryPendingOperationStore(context).hasCorruptRecord()) {
-            if (GalleryPendingOperationStore(context).clearCorruptRecord()) {
-                refreshKey++
-                galleryActionMessage =
-                    "A previous Gallery operation could not be verified and was discarded. Gallery was refreshed; check the file before retrying."
-            }
+            val cleared = GalleryPendingOperationStore(context).clearCorruptRecord()
+            if (cleared) refreshKey++
+            addNotice(
+                galleryCorruptRecordNote("Gallery operation", true, cleared)
+                    ?.plus(" Gallery was refreshed.")
+            )
         }
         if (GalleryPendingConsentStore(context).hasCorruptRecord()) {
-            if (GalleryPendingConsentStore(context).clearCorruptRecord()) {
-                refreshKey++
-                galleryActionMessage =
-                    "A previous Gallery permission request could not be verified and was discarded. Gallery was refreshed; check the files before retrying."
-            }
+            val cleared = GalleryPendingConsentStore(context).clearCorruptRecord()
+            if (cleared) refreshKey++
+            addNotice(
+                galleryCorruptRecordNote("Gallery permission request", true, cleared)
+                    ?.plus(" Gallery was refreshed.")
+            )
         }
+
+        fun operationExpired(orphan: GalleryPendingOperation): Boolean {
+            val kind = if (orphan.operation == "rename") {
+                "device-gallery-rename"
+            } else {
+                "device-gallery-folder"
+            }
+            val processDeath = activity?.externalPickerRestoredAfterProcessDeath(
+                kind, orphan.token
+            ) == true
+            return processDeath || VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                orphan.startedAtElapsedRealtime,
+                android.os.SystemClock.elapsedRealtime(),
+                orphan.screenOffGeneration,
+                activity?.vaultScreenOffSignal ?: orphan.screenOffGeneration
+            )
+        }
+
+        suspend fun reconcileOperation(
+            orphan: GalleryPendingOperation,
+            resumeCopyDone: Boolean = false
+        ) {
+            val kind = if (orphan.operation == "rename") {
+                "device-gallery-rename"
+            } else {
+                "device-gallery-folder"
+            }
+            if (activity != null &&
+                activity.isExternalPickerTokenCurrent(kind, orphan.token)
+            ) {
+                activity.finishExternalPicker(kind, orphan.token)
+            }
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    reconcileGalleryPendingOperation(context, orphan, resumeCopyDone)
+                }
+            }.getOrElse {
+                GalleryReconcileOutcome(
+                    "A previous Gallery ${orphan.operation} was interrupted and could not be verified. Gallery was refreshed; check the file before retrying."
+                )
+            }
+            refreshKey++
+            if (outcome.resumeMoveRemoval) {
+                // Keep the record as copy-done and resume the removal
+                // confirmation instead of clearing it into a duplicate.
+                val phaseSaved = GalleryPendingOperationStore(context).updatePhase(
+                    "folder", orphan.token,
+                    GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL,
+                    targetUri = orphan.targetUri
+                )
+                if (phaseSaved) {
+                    addNotice(outcome.message)
+                    val before = galleryActionMessage
+                    requestTrash(listOf(orphan.toDeviceMediaItem()), afterCopy = true)
+                    if (galleryActionMessage != before && before != null) {
+                        galleryActionMessage = joinGalleryMessages(
+                            before, galleryActionMessage
+                        )
+                    }
+                    return
+                }
+                val cleared = GalleryPendingOperationStore(context)
+                    .clear(orphan.operation, orphan.token)
+                GalleryActivePendingTokens.unmark(orphan.token)
+                addNotice(
+                    joinGalleryMessages(
+                        outcome.message,
+                        "Removal could not resume because the pending move could not be preserved; check Gallery for the original's current state before deleting anything manually.",
+                        if (!cleared) {
+                            "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                        } else null
+                    )
+                )
+                return
+            }
+            val cleared = GalleryPendingOperationStore(context)
+                .clear(orphan.operation, orphan.token)
+            GalleryActivePendingTokens.unmark(orphan.token)
+            addNotice(
+                joinGalleryMessages(
+                    outcome.message,
+                    if (!cleared) {
+                        "The saved Gallery operation record could not be discarded; it will be reported again when Gallery is reopened."
+                    } else null
+                )
+            )
+        }
+
         val orphan = GalleryPendingOperationStore(context).readAny()
         if (orphan != null) {
             val kind = if (orphan.operation == "rename") {
@@ -1144,99 +1705,87 @@ internal fun DeviceGalleryScreen(
             }
             val slotCurrent = activity != null &&
                 activity.isExternalPickerTokenCurrent(kind, orphan.token)
-            val processDeath = activity?.externalPickerRestoredAfterProcessDeath(
-                kind, orphan.token
-            ) == true
-            val expired = processDeath || VaultSessionSecurityPolicy.shouldRejectPickerResult(
-                orphan.startedAtElapsedRealtime,
-                android.os.SystemClock.elapsedRealtime(),
-                orphan.screenOffGeneration,
-                activity?.vaultScreenOffSignal ?: orphan.screenOffGeneration
-            )
-            val executingHere = GalleryActivePendingTokens.isActive(orphan.token) &&
-                orphan.phase == GalleryPendingOperation.PHASE_EXECUTING
-            val awaitingLivePicker = slotCurrent && !expired &&
-                orphan.phase == GalleryPendingOperation.PHASE_AWAITING_CALLBACK
-            if (!executingHere && !awaitingLivePicker) {
-                // Copy-done with no confirmation dialog alive, expired
-                // screen-off/timeout pending, and lost callbacks all land
-                // here: free the slot/record/token and report the truth.
-                if (slotCurrent) activity?.finishExternalPicker(kind, orphan.token)
-                val outcome = withContext(Dispatchers.IO) {
-                    runCatching { reconcileGalleryPendingOperation(context, orphan) }
-                }
-                GalleryPendingOperationStore(context).clear(orphan.operation, orphan.token)
-                GalleryActivePendingTokens.unmark(orphan.token)
-                refreshKey++
-                galleryActionMessage = outcome.getOrElse {
-                    "A previous Gallery ${orphan.operation} was interrupted and could not be verified. Gallery was refreshed; check the file before retrying."
+            when (
+                galleryExecutingEntryDecision(
+                    phase = orphan.phase,
+                    tokenActive = GalleryActivePendingTokens.isActive(orphan.token),
+                    slotCurrent = slotCurrent,
+                    expired = operationExpired(orphan)
+                )
+            ) {
+                GalleryExecutingEntryDecision.SKIP_LIVE_PICKER -> Unit
+                GalleryExecutingEntryDecision.RECONCILE ->
+                    reconcileOperation(orphan)
+                GalleryExecutingEntryDecision.WAIT_FOR_TOKEN -> {
+                    // Leaving and quickly returning must not wedge rename/
+                    // copy/move behind an executing record nobody reports.
+                    // Wait in this composition: copy-done resumes removal
+                    // at once, a cleared record is reported (never a silent
+                    // break), an inactive token reconciles here, and lease
+                    // expiry under a live writer is reported once without
+                    // freeing/unmarking the record (no duplicate race);
+                    // release happens only when the writer finishes.
+                    scope.launch {
+                        var leaseReported = false
+                        while (true) {
+                            val current = GalleryPendingOperationStore(context).readAny()
+                            if (current == null || current.token != orphan.token) {
+                                refreshKey++
+                                addNotice(
+                                    "A previous Gallery ${orphan.operation} finished and its saved record was cleared. Gallery was refreshed; check the file before retrying anything."
+                                )
+                                break
+                            }
+                            val stillActive =
+                                GalleryActivePendingTokens.isActive(current.token)
+                            when {
+                                current.phase ==
+                                    GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL -> {
+                                    reconcileOperation(current, resumeCopyDone = true)
+                                    break
+                                }
+                                !stillActive -> {
+                                    reconcileOperation(current)
+                                    break
+                                }
+                                !leaseReported && galleryExecutingLeaseExpired(
+                                    current.executingStartedAtElapsedRealtime,
+                                    current.startedAtElapsedRealtime,
+                                    android.os.SystemClock.elapsedRealtime()
+                                ) -> {
+                                    leaseReported = true
+                                    addNotice(
+                                        "A previous Gallery ${current.operation} is still running after its time limit, so its outcome could not be verified yet. Its saved record was kept and no duplicate operation was started; it will be reported when it finishes. No file was deleted by this check."
+                                    )
+                                }
+                            }
+                            kotlinx.coroutines.delay(500L)
+                        }
+                    }
                 }
             }
         }
         // Consent orphan: callback lost (screen-off/process death) must be
         // verified and reported, never silently overwritten by the next one.
         val consent = GalleryPendingConsentStore(context).read()
-        if (consent != null && consent.token != null) {
+        if (consent != null && !galleryConsentSlotAlive(consent)) {
             val consentKind = if (consent.action == "vault_move") {
                 "device-gallery-vault-move"
             } else {
                 "device-gallery-trash"
             }
-            val slotCurrent = activity != null &&
+            if (activity != null &&
                 activity.isExternalPickerTokenCurrent(consentKind, consent.token)
-            val processDeath = activity?.externalPickerRestoredAfterProcessDeath(
-                consentKind, consent.token
-            ) == true
-            val startedAt = galleryConsentPrefs.getLong(
-                "${GALLERY_DIALOG_STARTED_AT}_$consentKind", 0L
-            )
-            val screenOffAtStart = galleryConsentPrefs.getInt(
-                "${GALLERY_DIALOG_SCREEN_OFF}_$consentKind",
-                activity?.vaultScreenOffSignal ?: 0
-            )
-            val expired = processDeath || startedAt <= 0L ||
-                VaultSessionSecurityPolicy.shouldRejectPickerResult(
-                    startedAt,
-                    android.os.SystemClock.elapsedRealtime(),
-                    screenOffAtStart,
-                    activity?.vaultScreenOffSignal ?: screenOffAtStart
-                )
-            if (!slotCurrent || expired) {
-                if (slotCurrent) activity?.finishExternalPicker(consentKind, consent.token)
-                val states = withContext(Dispatchers.IO) {
-                    consent.uris.map { uri ->
-                        runCatching {
-                            val queryArgs = Bundle().apply {
-                                putInt(
-                                    MediaStore.QUERY_ARG_MATCH_TRASHED,
-                                    MediaStore.MATCH_INCLUDE
-                                )
-                            }
-                            galleryConsentFileState(
-                                context.contentResolver.query(
-                                    uri,
-                                    arrayOf(
-                                        MediaStore.MediaColumns._ID,
-                                        MediaStore.MediaColumns.IS_TRASHED
-                                    ),
-                                    queryArgs, null
-                                )
-                            )
-                        }.getOrDefault(GalleryConsentFileState.UNKNOWN)
-                    }
-                }
-                val confirmed = states.count {
-                    galleryConsentActionConfirmed(consent.action, it) == true
-                }
-                val unknown = states.count { it == GalleryConsentFileState.UNKNOWN }
-                GalleryPendingConsentStore(context).clear(consent.token)
-                if (consent.action == "folder_move") clearCopyDoneMoveRecord()
-                refreshKey++
-                galleryActionMessage =
-                    "A previous Gallery ${consent.action.replace('_', ' ')} request was interrupted. " +
-                        "$confirmed of ${consent.uris.size} file(s) are confirmed in the requested state; " +
-                        "$unknown could not be checked. Gallery was refreshed; no further action was taken."
+            ) {
+                activity.finishExternalPicker(consentKind, consent.token)
             }
+            val report = withContext(Dispatchers.IO) {
+                verifyAndClearGalleryConsentOrphan(
+                    consent, clearCopyDone = true, refresh = false
+                )
+            }
+            refreshKey++
+            addNotice(report)
         }
     }
 
@@ -1891,6 +2440,14 @@ internal fun DeviceGalleryScreen(
                         // The original may be removed only after the encrypted Vault object
                         // and its catalogue entry were committed successfully on Vault unlock.
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            // Guard before begin/save: a block touches
+                            // neither the verified proof nor the original.
+                            if (!guardGalleryConsentLaunch("vault_move")) {
+                                galleryActionMessage = joinGalleryMessages(
+                                    galleryActionMessage,
+                                    "The verified Vault copy is safe and its Gallery proof was not touched; tap Hide again once the previous request is resolved."
+                                )
+                            } else {
                             var attemptedToken: String? = null
                             val previousTargets = pendingTrashTargets
                             val previousAction = pendingTrashAction
@@ -1914,10 +2471,13 @@ internal fun DeviceGalleryScreen(
                                 trashActionLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
                             }.onFailure {
                                 val consentToken = attemptedToken
+                                var clearNote: String? = null
                                 if (consentToken != null) {
                                     finishGallerySystemDialog("device-gallery-vault-move", consentToken)
                                     galleryConsentCallbackStale = false
-                                    GalleryPendingConsentStore(context).clear(consentToken)
+                                    if (!GalleryPendingConsentStore(context).clear(consentToken)) {
+                                        clearNote = "The saved Vault-move request could not be discarded; it will be verified and reported when Gallery is reopened."
+                                    }
                                 }
                                 if (attemptedToken == null) {
                                     pendingTrashTargets = previousTargets
@@ -1926,7 +2486,11 @@ internal fun DeviceGalleryScreen(
                                     pendingTrashTargets = emptyList()
                                     pendingTrashAction = null
                                 }
-                                galleryActionMessage = "The verified Vault copy is safe. The original remains in Gallery because Android could not open the removal approval: ${it.message ?: "Unknown error"}"
+                                galleryActionMessage = joinGalleryMessages(
+                                    "The verified Vault copy is safe. Android could not open the removal approval, so this attempt did not remove the original: ${it.message ?: "Unknown error"}. Check Gallery for the original's current state.",
+                                    clearNote
+                                )
+                            }
                             }
                         } else {
                             galleryActionMessage = "The encrypted Vault copy is verified. Android 11 or newer is required to request removal of the Gallery original; it has been kept."
@@ -2043,12 +2607,20 @@ internal fun DeviceGalleryScreen(
                                     pendingRenameItem = null
                                 }.onFailure {
                                     val failedToken = attemptedToken
+                                    var clearNote: String? = null
                                     if (failedToken != null) {
                                         finishGallerySystemDialog("device-gallery-rename", failedToken)
                                         galleryConsentCallbackStale = false
-                                        GalleryPendingOperationStore(context).clear("rename", failedToken)
+                                        if (!GalleryPendingOperationStore(context)
+                                                .clear("rename", failedToken)
+                                        ) {
+                                            clearNote = "The saved rename record could not be discarded; it will be reported again when Gallery is reopened."
+                                        }
                                     }
-                                    renameError = "Could not request rename permission: ${it.message ?: "Unknown error"}"
+                                    renameError = joinGalleryMessages(
+                                        "Could not request rename permission: ${it.message ?: "Unknown error"}",
+                                        clearNote
+                                    )
                                 }
                             }
                         }
@@ -2069,8 +2641,13 @@ internal fun DeviceGalleryScreen(
         AlertDialog(
             onDismissRequest = {
                 if (pendingDeleteConfirmationAction == "folder_move") {
-                    clearCopyDoneMoveRecord()
-                    galleryActionMessage = "Removal cancelled. The destination copy is retained and the original remains in Gallery."
+                    val cleared = clearCopyDoneMoveRecord()
+                    galleryActionMessage = joinGalleryMessages(
+                        "Removal cancelled, so no removal was requested. The destination copy is retained; check Gallery for the original's current state.",
+                        if (!cleared) {
+                            "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                        } else null
+                    )
                 }
                 pendingDeleteConfirmationTargets = emptyList()
                 pendingDeleteConfirmationAction = null
@@ -2103,14 +2680,19 @@ internal fun DeviceGalleryScreen(
             dismissButton = {
                 TextButton(onClick = {
                     val wasFolderMove = pendingDeleteConfirmationAction == "folder_move"
-                    if (wasFolderMove) clearCopyDoneMoveRecord()
+                    val cleared = if (wasFolderMove) clearCopyDoneMoveRecord() else true
                     pendingDeleteConfirmationTargets = emptyList()
                     pendingDeleteConfirmationAction = null
-                    galleryActionMessage = if (wasFolderMove) {
-                        "Removal cancelled. The destination copy is retained and the original remains in Gallery."
-                    } else {
-                        "Cancelled. No files were changed."
-                    }
+                    galleryActionMessage = joinGalleryMessages(
+                        if (wasFolderMove) {
+                            "Removal cancelled, so no removal was requested. The destination copy is retained; check Gallery for the original's current state."
+                        } else {
+                            "Cancelled. No removal was requested by this attempt."
+                        },
+                        if (!cleared) {
+                            "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                        } else null
+                    )
                 }) { Text("No") }
             }
         )
@@ -2432,98 +3014,196 @@ private fun formatGallerySize(bytes: Long): String {
 
 /**
  * Truthful outcome for a Gallery pending operation interrupted by process
- * death. Never deletes anything: an unverifiable partial copy is reported,
- * not silently removed or claimed as success.
+ * death. Only a confirmed partial destination is removed; an unverifiable
+ * destination is kept and reported, never claimed as success.
  */
+internal data class GalleryReconcileOutcome(
+    val message: String,
+    val resumeMoveRemoval: Boolean = false
+)
+
+private data class GalleryTargetInfo(
+    val name: String?,
+    val sizeBytes: Long?,
+    // True only when the provider confirms the document no longer exists
+    // (empty cursor / FileNotFound), distinct from "could not be checked".
+    val missing: Boolean
+)
+
 private fun reconcileGalleryPendingOperation(
     context: Context,
-    orphan: GalleryPendingOperation
-): String {
-    fun queryNameAndSize(uri: Uri): Pair<String?, Long?>? = runCatching {
-        context.contentResolver.query(
+    orphan: GalleryPendingOperation,
+    resumeCopyDone: Boolean = false
+): GalleryReconcileOutcome {
+    fun queryTarget(uri: Uri): GalleryTargetInfo = try {
+        val cursor = context.contentResolver.query(
             uri,
             arrayOf(
                 android.provider.OpenableColumns.DISPLAY_NAME,
                 android.provider.OpenableColumns.SIZE
             ),
             null, null, null
-        )?.use { cursor ->
-            if (!cursor.moveToFirst()) return@use null
-            val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-            val sizeIndex = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
-            (if (nameIndex >= 0) cursor.getString(nameIndex) else null) to
-                (if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else null)
+        )
+        if (cursor == null) {
+            GalleryTargetInfo(null, null, missing = false)
+        } else {
+            cursor.use {
+                if (!it.moveToFirst()) {
+                    GalleryTargetInfo(null, null, missing = true)
+                } else {
+                    val nameIndex = it.getColumnIndex(
+                        android.provider.OpenableColumns.DISPLAY_NAME
+                    )
+                    val sizeIndex = it.getColumnIndex(
+                        android.provider.OpenableColumns.SIZE
+                    )
+                    GalleryTargetInfo(
+                        name = if (nameIndex >= 0) it.getString(nameIndex) else null,
+                        sizeBytes = if (sizeIndex >= 0 && !it.isNull(sizeIndex)) {
+                            it.getLong(sizeIndex)
+                        } else null,
+                        missing = false
+                    )
+                }
+            }
         }
-    }.getOrNull()
+    } catch (failure: java.io.FileNotFoundException) {
+        GalleryTargetInfo(null, null, missing = true)
+    } catch (failure: Exception) {
+        GalleryTargetInfo(null, null, missing = false)
+    }
+
+    fun originalState(): GalleryConsentFileState =
+        queryGalleryConsentStates(context, listOf(orphan.mediaUri))[orphan.mediaUri]
+            ?: GalleryConsentFileState.UNKNOWN
 
     return when {
         orphan.operation == "rename" &&
             orphan.phase == GalleryPendingOperation.PHASE_AWAITING_CALLBACK ->
-            "A previous rename request was interrupted before it was approved. The original file name is unchanged."
+            GalleryReconcileOutcome(
+                "A previous rename request was interrupted before it was approved. The original file name is unchanged."
+            )
         orphan.operation == "rename" -> {
-            val currentName = queryNameAndSize(orphan.mediaUri)?.first
-            when {
-                currentName == null ->
-                    "A previous rename was interrupted and the file could not be checked. Gallery was refreshed."
-                currentName == orphan.newName ->
-                    "A previous rename had completed before the app restarted: the file is now named $currentName."
-                else ->
-                    "A previous rename did not complete. The file is still named $currentName."
-            }
+            val target = queryTarget(orphan.mediaUri)
+            GalleryReconcileOutcome(
+                when {
+                    target.missing ->
+                        "A previous rename was interrupted and the file no longer exists. Gallery was refreshed."
+                    target.name == null ->
+                        "A previous rename was interrupted and the file could not be checked. Gallery was refreshed."
+                    target.name == orphan.newName ->
+                        "A previous rename had completed: the file is now named ${target.name}."
+                    else ->
+                        "A previous rename did not complete. The file is still named ${target.name}."
+                }
+            )
         }
         orphan.phase == GalleryPendingOperation.PHASE_AWAITING_CALLBACK ->
-            "A previous ${orphan.action?.lowercase() ?: "copy/move"} was interrupted before a destination folder was confirmed. It did not start; the original is unchanged."
+            GalleryReconcileOutcome(
+                "A previous ${orphan.action?.lowercase() ?: "copy/move"} was interrupted before a destination folder was confirmed. It did not start; the original is unchanged."
+            )
         orphan.phase == GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL -> {
-            val target = orphan.targetUri?.let { queryNameAndSize(Uri.parse(it)) }
-            val targetVerified = target != null && target.second != null &&
-                orphan.sizeBytes > 0L && target.second == orphan.sizeBytes
-            val originalState = runCatching {
-                val queryArgs = android.os.Bundle().apply {
-                    putInt(
-                        android.provider.MediaStore.QUERY_ARG_MATCH_TRASHED,
-                        android.provider.MediaStore.MATCH_INCLUDE
-                    )
-                }
-                galleryConsentFileState(
-                    context.contentResolver.query(
-                        orphan.mediaUri,
-                        arrayOf(
-                            android.provider.MediaStore.MediaColumns._ID,
-                            android.provider.MediaStore.MediaColumns.IS_TRASHED
-                        ),
-                        queryArgs, null
-                    )
+            val target = orphan.targetUri?.let { queryTarget(Uri.parse(it)) }
+            val targetVerified = target != null && !target.missing &&
+                galleryCopyTargetOutcome(
+                    orphan.sizeBytes, target.sizeBytes
+                ) == GalleryCopyTargetOutcome.COMPLETE
+            val state = originalState()
+            if (resumeCopyDone && targetVerified &&
+                state == GalleryConsentFileState.ACTIVE
+            ) {
+                GalleryReconcileOutcome(
+                    "A previous move's destination copy (${target?.name ?: "copied file"}) was verified complete. Removal of the original will resume for your confirmation.",
+                    resumeMoveRemoval = true
                 )
-            }.getOrDefault(GalleryConsentFileState.UNKNOWN)
-            buildString {
-                append("A previous move was interrupted after the destination copy")
-                if (targetVerified) {
-                    append(" (${target?.first ?: "copied file"}) was verified")
-                } else {
-                    append(" could not be verified")
-                }
-                append(". ")
-                when (originalState) {
-                    GalleryConsentFileState.ACTIVE ->
-                        append("The original is still in Gallery; delete it manually only if the copy is complete. No further deletion was attempted.")
-                    GalleryConsentFileState.TRASHED ->
-                        append("The original is already in Recycle Bin. No further deletion was attempted.")
-                    GalleryConsentFileState.MISSING ->
-                        append("The original no longer exists.")
-                    GalleryConsentFileState.UNKNOWN ->
-                        append("The original could not be checked. No further deletion was attempted.")
+            } else {
+                GalleryReconcileOutcome(buildString {
+                    append("A previous move was interrupted after the destination copy")
+                    if (targetVerified) {
+                        append(" (${target?.name ?: "copied file"}) was verified")
+                    } else if (target?.missing == true) {
+                        append(" no longer exists at the destination")
+                    } else {
+                        append(" could not be verified")
+                    }
+                    append(". ")
+                    when (state) {
+                        GalleryConsentFileState.ACTIVE ->
+                            append("The original is still in Gallery; delete it manually only if the copy is complete. No further deletion was attempted.")
+                        GalleryConsentFileState.TRASHED ->
+                            append("The original is already in Recycle Bin. No further deletion was attempted.")
+                        GalleryConsentFileState.MISSING ->
+                            append("The original no longer exists.")
+                        GalleryConsentFileState.UNKNOWN ->
+                            append("The original could not be checked. No further deletion was attempted.")
+                    }
+                })
+            }
+        }
+        else -> {
+            // Executing copy/move interrupted after the destination was
+            // persisted: size-verify it instead of duplicating on retry.
+            // Only a confirmed partial (0 < target < expected) is deleted;
+            // UNKNOWN/zero-size/oversized/unknown-expected destinations are
+            // kept and reported, never removed on a guess.
+            val targetUri = orphan.targetUri?.let { Uri.parse(it) }
+            if (targetUri == null) {
+                GalleryReconcileOutcome(
+                    "A previous ${orphan.action?.lowercase() ?: "copy/move"} was interrupted while copying, before its destination could be saved. The original is unchanged; check the destination folder for a partial file before retrying."
+                )
+            } else {
+                val target = queryTarget(targetUri)
+                val actionLabel = orphan.action?.lowercase() ?: "copy/move"
+                when {
+                    target.missing -> GalleryReconcileOutcome(
+                        "A previous $actionLabel was interrupted and its destination file no longer exists, so there is no partial copy to remove. The original is unchanged; you can retry."
+                    )
+                    else -> when (
+                        galleryCopyTargetOutcome(orphan.sizeBytes, target.sizeBytes)
+                    ) {
+                        GalleryCopyTargetOutcome.COMPLETE ->
+                            if (orphan.action == "Move") {
+                                GalleryReconcileOutcome(
+                                    "A previous move's destination copy (${target.name ?: "copied file"}) was verified complete. Removal of the original will resume for your confirmation.",
+                                    resumeMoveRemoval = true
+                                )
+                            } else {
+                                GalleryReconcileOutcome(
+                                    "A previous copy had already completed at the destination (${target.name ?: "copied file"}). It was retained; retrying the copy would create a duplicate. The original is unchanged."
+                                )
+                            }
+                        GalleryCopyTargetOutcome.PARTIAL -> {
+                            val deleted = runCatching {
+                                DocumentsContract.deleteDocument(
+                                    context.contentResolver, targetUri
+                                )
+                            }.getOrDefault(false)
+                            GalleryReconcileOutcome(
+                                "A previous $actionLabel was interrupted and its destination file was only partially copied. " +
+                                    if (deleted) {
+                                        "The partial destination file was removed. The original is unchanged; you can retry."
+                                    } else {
+                                        "The partial destination file could not be removed; check the destination folder and delete it manually before retrying. The original is unchanged."
+                                    }
+                            )
+                        }
+                        GalleryCopyTargetOutcome.UNKNOWN,
+                        GalleryCopyTargetOutcome.OVERSIZED -> GalleryReconcileOutcome(
+                            "A previous $actionLabel was interrupted and its destination file could not be verified as complete, so it was kept and not deleted. " +
+                                "Check the destination folder before retrying; retrying without checking may create a duplicate. The original is unchanged."
+                        )
+                    }
                 }
             }
         }
-        else ->
-            "A previous ${orphan.action?.lowercase() ?: "copy/move"} was interrupted while copying. The original is unchanged; check the destination folder for a partial file before retrying."
     }
 }
 
 private fun copyGalleryItemToFolder(
     context: Context,
     item: DeviceMediaItem,
-    treeUri: Uri
+    treeUri: Uri,
+    onTargetCreated: (Uri) -> Boolean
 ): Uri {
     val resolver = context.contentResolver
     val treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -2531,6 +3211,22 @@ private fun copyGalleryItemToFolder(
     val mime = resolver.getType(item.uri) ?: when { item.isVideo -> "video/*"; item.isAudio -> "audio/*"; else -> "image/*" }
     val target = DocumentsContract.createDocument(resolver, parentUri, mime, item.name)
         ?: throw IllegalStateException("The selected folder did not create a destination file.")
+    // Persist the destination immediately after creation, before writing,
+    // so process death mid-copy is reconciled by size instead of leaving
+    // an unknown partial/complete file that a retry would duplicate.
+    if (!onTargetCreated(target)) {
+        val deleted = runCatching {
+            DocumentsContract.deleteDocument(resolver, target)
+        }.getOrDefault(false)
+        throw IllegalStateException(
+            "The destination file could not be preserved safely, so the copy was not started. " +
+                if (deleted) {
+                    "The created destination file was removed."
+                } else {
+                    "The created destination file could not be removed; check the selected folder before retrying."
+                }
+        )
+    }
     try {
         val input = resolver.openInputStream(item.uri)
             ?: throw IllegalStateException("Cannot read the original media.")
@@ -2561,10 +3257,19 @@ private fun copyGalleryItemToFolder(
         }
         return target
     } catch (failure: Exception) {
-        runCatching { DocumentsContract.deleteDocument(resolver, target) }
-        throw failure
-    } 
-
+        val deleted = runCatching {
+            DocumentsContract.deleteDocument(resolver, target)
+        }.getOrDefault(false)
+        if (failure is kotlinx.coroutines.CancellationException) throw failure
+        throw IllegalStateException(
+            (failure.message ?: "The copy failed.") + " " +
+                if (deleted) {
+                    "Any partial destination file was removed."
+                } else {
+                    "The partial destination file could not be removed; check the selected folder and delete it manually before retrying."
+                }
+        )
+    }
 }
 
 

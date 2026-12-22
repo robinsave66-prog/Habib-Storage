@@ -2,6 +2,7 @@ package com.habib.storage
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import org.json.JSONObject
 
 internal data class GalleryPendingOperation(
@@ -26,7 +27,10 @@ internal data class GalleryPendingOperation(
     // process death mid-operation can be reconciled truthfully on return.
     val phase: String = PHASE_AWAITING_CALLBACK,
     val treeUri: String? = null,
-    val targetUri: String? = null
+    val targetUri: String? = null,
+    // When execution actually started (elapsedRealtime); the executing
+    // lease is measured from here, not from picker launch. 0 = legacy.
+    val executingStartedAtElapsedRealtime: Long = 0L
 ) {
     companion object {
         const val PHASE_AWAITING_CALLBACK = "awaiting_callback"
@@ -49,7 +53,7 @@ internal class GalleryPendingOperationStore(context: Context) {
         Context.MODE_PRIVATE
     )
 
-    fun save(operation: GalleryPendingOperation) {
+    fun save(operation: GalleryPendingOperation): Unit = synchronized(LOCK) {
         require(operation.operation in setOf("rename", "folder"))
         require(operation.token.isNotBlank())
         require(operation.startedAtElapsedRealtime > 0L)
@@ -77,6 +81,18 @@ internal class GalleryPendingOperationStore(context: Context) {
             put("phase", operation.phase)
             put("treeUri", operation.treeUri ?: JSONObject.NULL)
             put("targetUri", operation.targetUri ?: JSONObject.NULL)
+            put("executingStartedAt", operation.executingStartedAtElapsedRealtime)
+        }
+        // Backstop: only an empty slot or the same operation+token (phase
+        // updates) may be written; a different or corrupt record is never
+        // silently overwritten.
+        val existing = readAny()
+        check(
+            (existing == null && !hasCorruptRecord()) ||
+                (existing?.operation == operation.operation &&
+                    existing.token == operation.token)
+        ) {
+            "A previous Gallery operation is still pending and was not overwritten."
         }
         check(preferences.edit().putString(KEY_PENDING, payload.toString()).commit()) {
             "Could not preserve the pending Gallery operation."
@@ -133,31 +149,46 @@ internal class GalleryPendingOperationStore(context: Context) {
                     )
                 } ?: return null,
                 treeUri = payload.optString("treeUri").takeIf { it.isNotBlank() && it != "null" },
-                targetUri = payload.optString("targetUri").takeIf { it.isNotBlank() && it != "null" }
+                targetUri = payload.optString("targetUri").takeIf { it.isNotBlank() && it != "null" },
+                executingStartedAtElapsedRealtime =
+                    payload.optLong("executingStartedAt", 0L).coerceAtLeast(0L)
             )
         }.getOrNull()
     }
 
-    @Synchronized
     fun updatePhase(
         expectedOperation: String,
         expectedToken: String,
         phase: String,
         treeUri: String? = null,
         targetUri: String? = null
-    ): Boolean {
-        val current = read(expectedOperation, expectedToken) ?: return false
-        return runCatching {
+    ): Boolean = synchronized(LOCK) {
+        val current = read(expectedOperation, expectedToken)
+            ?: return@synchronized false
+        runCatching {
             save(current.copy(
                 phase = phase,
                 treeUri = treeUri ?: current.treeUri,
-                targetUri = targetUri ?: current.targetUri
+                targetUri = targetUri ?: current.targetUri,
+                // Stamp execution start once; later executing updates
+                // (e.g. destination persisted) must not extend the lease.
+                executingStartedAtElapsedRealtime =
+                    if (phase == GalleryPendingOperation.PHASE_EXECUTING &&
+                        current.executingStartedAtElapsedRealtime <= 0L
+                    ) {
+                        SystemClock.elapsedRealtime()
+                    } else {
+                        current.executingStartedAtElapsedRealtime
+                    }
             ))
             true
         }.getOrDefault(false)
     }
 
-    fun clear(expectedOperation: String, expectedToken: String): Boolean {
+    fun clear(expectedOperation: String, expectedToken: String): Boolean =
+        synchronized(LOCK) { clearLocked(expectedOperation, expectedToken) }
+
+    private fun clearLocked(expectedOperation: String, expectedToken: String): Boolean {
         // Token-matched clear also removes a corrupt record with that token,
         // so it cannot wedge every later operation.
         val encoded = preferences.getString(KEY_PENDING, null) ?: return false
@@ -173,13 +204,15 @@ internal class GalleryPendingOperationStore(context: Context) {
         preferences.getString(KEY_PENDING, null) != null && readAny() == null
 
     /** Remove a corrupt record so it cannot wedge later operations. */
-    @Synchronized
-    fun clearCorruptRecord(): Boolean {
-        if (!hasCorruptRecord()) return false
-        return preferences.edit().remove(KEY_PENDING).commit()
+    fun clearCorruptRecord(): Boolean = synchronized(LOCK) {
+        if (!hasCorruptRecord()) false
+        else preferences.edit().remove(KEY_PENDING).commit()
     }
 
     companion object {
         private const val KEY_PENDING = "pending_operation"
+        // Process-wide: store instances are created per call site, so an
+        // instance lock would not serialize anything.
+        private val LOCK = Any()
     }
 }
