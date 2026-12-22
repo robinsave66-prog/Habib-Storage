@@ -140,6 +140,22 @@ internal data class VaultPendingPermissionResult(
     val unlockGenerationAtStart: Int = 0
 )
 
+internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
+    private val preferences = context.applicationContext.getSharedPreferences(
+        "vault_pending_unlock_notice_v1", android.content.Context.MODE_PRIVATE
+    )
+
+    fun save(notice: String) {
+        require(notice.isNotBlank())
+        check(preferences.edit().putString("notice", notice).commit()) {
+            "Could not preserve the expired Vault permission message."
+        }
+    }
+
+    fun read(): String? = preferences.getString("notice", null)?.takeIf { it.isNotBlank() }
+
+    fun clear(): Boolean = preferences.edit().remove("notice").commit()
+}
 internal class VaultPendingPermissionStore(context: android.content.Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
         "vault_pending_android_permission_v1", android.content.Context.MODE_PRIVATE
@@ -313,6 +329,7 @@ fun VaultScreen() {
     var passwordConfirmation by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    val pendingUnlockNoticeStore = remember(context) { VaultPendingUnlockNoticeStore(context) }
     var error by remember { mutableStateOf<String?>(null) }
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showVaultGalleryPicker by rememberSaveable { mutableStateOf(false) }
@@ -590,6 +607,14 @@ fun VaultScreen() {
         )
         permissionDialogStartedAt = 0L
         if (timedOut) {
+            val screenOff = screenOffAtStart != currentVaultScreenOffSignal()
+            pendingUnlockNoticeStore.save(
+                if (screenOff) {
+                    "The phone screen was turned off while the permission request was open. The pending operation was not applied. Unlock Private Vault and try again."
+                } else {
+                    "The ten-minute permission request limit expired. The pending operation was not applied. Unlock Private Vault and try again."
+                }
+            )
             // A late Android permission callback belongs to the old Vault session.
             // If the user has since unlocked successfully, never let that stale
             // callback erase the newer session.
@@ -1536,9 +1561,11 @@ fun VaultScreen() {
                     LocalVaultBackupScheduler.enqueue(context)
                 }
                 pendingUris = emptyList()
-                message = if (count > 0) "$count file(s) encrypted and added to Private Vault."
+                val unlockMessage = if (count > 0) "$count file(s) encrypted and added to Private Vault."
                     else if (opened.catalog.files.isEmpty()) "Private Vault is ready. Choose files to add."
                     else "Vault unlocked."
+                message = pendingUnlockNoticeStore.read() ?: unlockMessage
+                pendingUnlockNoticeStore.clear()
                 if (count > 0 && batch.importedMediaUris.isNotEmpty()) {
                     val stillVerified = withContext(Dispatchers.IO) {
                         batch.importedMediaUris.filter(factory::isGallerySourceVerified)
