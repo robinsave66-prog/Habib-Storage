@@ -406,7 +406,11 @@ class MainActivity : FragmentActivity() {
             return
         }
         val now = SystemClock.elapsedRealtime()
-        if (VaultSessionSecurityPolicy.hasPickerTimedOut(externalPickerStartedAtElapsedRealtime, now)) {
+        val screenOffWhilePickerWasOutstanding =
+            externalPickerScreenOffGeneration != vaultScreenOffGeneration
+        if (screenOffWhilePickerWasOutstanding ||
+            VaultSessionSecurityPolicy.hasPickerTimedOut(externalPickerStartedAtElapsedRealtime, now)
+        ) {
             externalPickerExpired = true
             externalPickerInProgress = false
             persistExternalPickerSession()
@@ -419,8 +423,19 @@ class MainActivity : FragmentActivity() {
     /** Keep the active app session while one named Android system picker is open. */
     fun beginExternalPicker(pickerKind: String): String {
         require(pickerKind.isNotBlank())
-        check(externalPickerToken.isBlank()) {
-            "The previous Android picker result is still pending. Finish that selection before opening another picker."
+        if (externalPickerToken.isNotBlank()) {
+            val previousSessionExpired = externalPickerExpired ||
+                externalPickerScreenOffGeneration != vaultScreenOffGeneration ||
+                VaultSessionSecurityPolicy.hasPickerTimedOut(
+                    externalPickerStartedAtElapsedRealtime,
+                    SystemClock.elapsedRealtime()
+                )
+            check(previousSessionExpired) {
+                "The previous Android picker is still active. Its result must finish before another picker can open."
+            }
+            // Reclaim only an expired slot. A late callback carries the old token and
+            // cannot consume the new picker session.
+            clearExternalPickerSession()
         }
         externalPickerInProgress = true
         externalPickerExpired = false
