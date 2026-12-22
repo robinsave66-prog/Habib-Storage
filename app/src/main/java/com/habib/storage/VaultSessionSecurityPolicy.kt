@@ -123,6 +123,10 @@ internal object VaultSessionSecurityPolicy {
         pendingImportScreenOffGeneration: Int
     ): VaultUnlockAttemptContext = if (hasPendingImports && pendingImportStartedAt > 0L) {
         VaultUnlockAttemptContext(pendingImportStartedAt, pendingImportScreenOffGeneration)
+    } else if (hasPendingImports) {
+        // Fail closed: a pending selection whose original deadline evidence
+        // was lost must never receive a fresh ten-minute window.
+        VaultUnlockAttemptContext(1L, pendingImportScreenOffGeneration)
     } else {
         VaultUnlockAttemptContext(nowElapsedRealtime, currentScreenOffGeneration)
     }

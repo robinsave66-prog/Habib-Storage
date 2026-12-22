@@ -535,6 +535,13 @@ class MainActivity : FragmentActivity() {
             expectedLauncherId = VaultSessionSecurityPolicy.externalPickerLauncherId(expectedPickerKind)
         )
 
+    /** True when this exact outstanding picker was restored after process death. */
+    fun externalPickerRestoredAfterProcessDeath(
+        expectedPickerKind: String,
+        expectedPickerToken: String?
+    ): Boolean = externalPickerRestoredAfterProcessDeath &&
+        isExternalPickerTokenCurrent(expectedPickerKind, expectedPickerToken)
+
     fun finishExternalPicker(expectedPickerKind: String, expectedPickerToken: String?): Boolean {
         if (!VaultSessionSecurityPolicy.matchesExternalPickerToken(
                 storedToken = externalPickerToken,

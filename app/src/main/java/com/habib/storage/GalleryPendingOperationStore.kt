@@ -20,8 +20,28 @@ internal data class GalleryPendingOperation(
     val isTrashed: Boolean,
     val durationMs: Long?,
     val action: String? = null,
-    val newName: String? = null
-)
+    val newName: String? = null,
+    // awaiting_callback -> executing -> copy_done_awaiting_removal (Move only).
+    // The record is cleared only after the verified outcome is reported, so
+    // process death mid-operation can be reconciled truthfully on return.
+    val phase: String = PHASE_AWAITING_CALLBACK,
+    val treeUri: String? = null,
+    val targetUri: String? = null
+) {
+    companion object {
+        const val PHASE_AWAITING_CALLBACK = "awaiting_callback"
+        const val PHASE_EXECUTING = "executing"
+        const val PHASE_COPY_DONE_AWAITING_REMOVAL = "copy_done_awaiting_removal"
+    }
+}
+
+/** Tokens executing in THIS process; reconciliation must not touch them. */
+internal object GalleryActivePendingTokens {
+    private val active = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    fun mark(token: String) { active.add(token) }
+    fun unmark(token: String) { active.remove(token) }
+    fun isActive(token: String): Boolean = token in active
+}
 
 internal class GalleryPendingOperationStore(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
@@ -54,10 +74,20 @@ internal class GalleryPendingOperationStore(context: Context) {
             put("durationMs", operation.durationMs ?: JSONObject.NULL)
             put("action", operation.action ?: JSONObject.NULL)
             put("newName", operation.newName ?: JSONObject.NULL)
+            put("phase", operation.phase)
+            put("treeUri", operation.treeUri ?: JSONObject.NULL)
+            put("targetUri", operation.targetUri ?: JSONObject.NULL)
         }
         check(preferences.edit().putString(KEY_PENDING, payload.toString()).commit()) {
             "Could not preserve the pending Gallery operation."
         }
+    }
+
+    /** Any persisted pending operation, for orphan reconciliation on entry. */
+    fun readAny(): GalleryPendingOperation? {
+        val encoded = preferences.getString(KEY_PENDING, null) ?: return null
+        val payload = runCatching { JSONObject(encoded) }.getOrNull() ?: return null
+        return read(payload.optString("operation"), payload.optString("token"))
     }
 
     fun read(expectedOperation: String, expectedToken: String?): GalleryPendingOperation? {
@@ -67,6 +97,14 @@ internal class GalleryPendingOperationStore(context: Context) {
             val payload = JSONObject(encoded)
             if (payload.optString("operation") != expectedOperation ||
                 payload.optString("token") != expectedToken
+            ) return null
+            val action = payload.optString("action").takeIf { it.isNotBlank() && it != "null" }
+            val newName = payload.optString("newName").takeIf { it.isNotBlank() && it != "null" }
+            // Re-validate on read: a corrupt/legacy record must not drive a
+            // copy with an unknown action or a rename with no name.
+            if (payload.getLong("startedAt") <= 0L ||
+                (expectedOperation == "folder" && action !in setOf("Copy", "Move")) ||
+                (expectedOperation == "rename" && newName.isNullOrBlank())
             ) return null
             GalleryPendingOperation(
                 operation = expectedOperation,
@@ -83,15 +121,48 @@ internal class GalleryPendingOperationStore(context: Context) {
                 isAudio = payload.optBoolean("isAudio"),
                 isTrashed = payload.optBoolean("isTrashed"),
                 durationMs = if (payload.isNull("durationMs")) null else payload.optLong("durationMs"),
-                action = payload.optString("action").takeIf { it.isNotBlank() && it != "null" },
-                newName = payload.optString("newName").takeIf { it.isNotBlank() && it != "null" }
+                action = action,
+                newName = newName,
+                phase = payload.optString("phase").takeIf {
+                    it in setOf(
+                        GalleryPendingOperation.PHASE_AWAITING_CALLBACK,
+                        GalleryPendingOperation.PHASE_EXECUTING,
+                        GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL
+                    )
+                } ?: GalleryPendingOperation.PHASE_AWAITING_CALLBACK,
+                treeUri = payload.optString("treeUri").takeIf { it.isNotBlank() && it != "null" },
+                targetUri = payload.optString("targetUri").takeIf { it.isNotBlank() && it != "null" }
             )
         }.getOrNull()
     }
 
-    fun clear(expectedOperation: String, expectedToken: String): Boolean {
+    @Synchronized
+    fun updatePhase(
+        expectedOperation: String,
+        expectedToken: String,
+        phase: String,
+        treeUri: String? = null,
+        targetUri: String? = null
+    ): Boolean {
         val current = read(expectedOperation, expectedToken) ?: return false
-        check(current.token == expectedToken)
+        return runCatching {
+            save(current.copy(
+                phase = phase,
+                treeUri = treeUri ?: current.treeUri,
+                targetUri = targetUri ?: current.targetUri
+            ))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun clear(expectedOperation: String, expectedToken: String): Boolean {
+        // Token-matched clear also removes a corrupt record with that token,
+        // so it cannot wedge every later operation.
+        val encoded = preferences.getString(KEY_PENDING, null) ?: return false
+        val payload = runCatching { JSONObject(encoded) }.getOrNull() ?: return false
+        if (payload.optString("operation") != expectedOperation ||
+            payload.optString("token") != expectedToken
+        ) return false
         return preferences.edit().remove(KEY_PENDING).commit()
     }
 

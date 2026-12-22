@@ -52,9 +52,9 @@ internal class VaultImportPendingStore(context: Context) {
                 targetFolder = payload.getString("targetFolder"),
                 source = payload.getString("source"),
                 pickerToken = payload.optString("pickerToken").takeIf { it.isNotBlank() && it != "null" },
-                vaultKind = runCatching {
-                    VaultKind.valueOf(payload.optString("vaultKind", VaultKind.ORIGINAL.name))
-                }.getOrDefault(VaultKind.ORIGINAL)
+                // Unknown/corrupt kind fails closed instead of silently
+                // attributing the import (and its notice) to Original.
+                vaultKind = if (payload.has("vaultKind")) VaultKind.valueOf(payload.getString("vaultKind")) else VaultKind.ORIGINAL
             ).takeIf {
                 it.startedAtElapsedRealtime > 0L &&
                     it.screenOffGeneration >= 0 &&
@@ -71,9 +71,16 @@ internal class VaultImportPendingStore(context: Context) {
         return true
     }
 
+    /** Any persisted pending import, for orphan reconciliation on entry. */
+    fun readAny(): VaultImportPendingOperation? {
+        val encoded = preferences.getString(KEY_PENDING, null) ?: return null
+        val token = runCatching { JSONObject(encoded).optString("operationToken") }.getOrNull()
+        return read(token)
+    }
+
     @Synchronized
     fun clear(expectedOperationToken: String): Boolean {
-        if (read(expectedOperationToken) == null) return false
+        // Token-matched clear also removes a corrupt record with that token.
         val encoded = preferences.getString(KEY_PENDING, null) ?: return false
         val currentToken = runCatching { JSONObject(encoded).optString("operationToken") }.getOrNull()
         if (currentToken != expectedOperationToken) return false

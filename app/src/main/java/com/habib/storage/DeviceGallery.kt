@@ -528,6 +528,18 @@ internal fun DeviceGalleryScreen(
             DeviceMediaItem(-1L, uri, uri.lastPathSegment.orEmpty(), "", 0L, 0L, false)
         }?.takeIf { it.isNotEmpty() } ?: pendingTrashTargets
         GalleryPendingConsentStore(context).clear(consentToken)
+        if (action == "folder_move") {
+            // The Move record lived through copy + removal confirmation;
+            // its outcome is now being reported, so it can be cleared.
+            val moveRecord = GalleryPendingOperationStore(context).readAny()
+            if (moveRecord != null && moveRecord.operation == "folder" &&
+                moveRecord.phase == GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL &&
+                targets.any { it.uri == moveRecord.mediaUri }
+            ) {
+                GalleryPendingOperationStore(context).clear("folder", moveRecord.token)
+                GalleryActivePendingTokens.unmark(moveRecord.token)
+            }
+        }
         pendingTrashTargets = emptyList()
         pendingTrashAction = null
         if (expired) {
@@ -664,6 +676,16 @@ internal fun DeviceGalleryScreen(
             }
         }
     }
+    /** Clear a copy-done Move record when removal will not be requested. */
+    fun clearCopyDoneMoveRecord() {
+        val record = GalleryPendingOperationStore(context).readAny()
+        if (record != null && record.operation == "folder" &&
+            record.phase == GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL
+        ) {
+            GalleryPendingOperationStore(context).clear("folder", record.token)
+            GalleryActivePendingTokens.unmark(record.token)
+        }
+    }
     fun requestTrash(targets: List<DeviceMediaItem>, afterCopy: Boolean = false) {
         val eligible = targets.filterNot { it.isTrashed }
         if (eligible.isNotEmpty()) {
@@ -671,6 +693,7 @@ internal fun DeviceGalleryScreen(
                 pendingDeleteConfirmationTargets = eligible
                 pendingDeleteConfirmationAction = if (afterCopy) "folder_move" else "trash"
             } else {
+                if (afterCopy) clearCopyDoneMoveRecord()
                 galleryActionMessage = if (afterCopy) {
                     "The destination copy was completed, but Android 11 or newer is required to request removal of the original. The original remains in Gallery."
                 } else {
@@ -774,10 +797,11 @@ internal fun DeviceGalleryScreen(
                         pendingTrashTargets = emptyList()
                         pendingTrashAction = null
                     }
-                    galleryActionMessage = if (action == "trash") {
-                        "Could not move files to Recycle Bin: ${it.message ?: "Unknown error"}. No files were deleted."
-                    } else {
-                        "Could not request permanent deletion: ${it.message ?: "Unknown error"}"
+                    if (action == "folder_move") clearCopyDoneMoveRecord()
+                    galleryActionMessage = when (action) {
+                        "trash" -> "Could not move files to Recycle Bin: ${it.message ?: "Unknown error"}. No files were deleted."
+                        "folder_move" -> "The destination copy is retained, but removal of the original could not be requested: ${it.message ?: "Unknown error"}. The original remains in Gallery."
+                        else -> "Could not request permanent deletion: ${it.message ?: "Unknown error"}"
                     }
                 }
             } else {
@@ -789,7 +813,10 @@ internal fun DeviceGalleryScreen(
     val renamePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
+        // Saved-state may be lost while the persisted slot token survives;
+        // fall back to it so the callback can still finish truthfully.
         val callbackToken = galleryRenamePickerToken
+            ?: (context as? MainActivity)?.currentExternalPickerToken("device-gallery-rename")
         val expired = finishGallerySystemDialog("device-gallery-rename", callbackToken)
         if (galleryConsentCallbackStale) {
             galleryConsentCallbackStale = false
@@ -798,10 +825,10 @@ internal fun DeviceGalleryScreen(
         val pendingOperation = GalleryPendingOperationStore(context).read(
             "rename", callbackToken
         )
-        if (pendingOperation != null) {
-            GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
-        }
         if (expired) {
+            if (pendingOperation != null) {
+                GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
+            }
             galleryActionMessage = "The rename permission request expired. The original file name is unchanged."
         } else if (galleryRenameCallbackMayApply(
                 pendingOperation, callbackToken, result.resultCode, expired
@@ -809,10 +836,29 @@ internal fun DeviceGalleryScreen(
         ) {
             val item = pendingOperation!!.toDeviceMediaItem()
             val newName = pendingOperation.newName.orEmpty()
+            // Keep the record until the verified outcome is reported, so a
+            // process death mid-rename is reconciled instead of silent.
+            if (!GalleryPendingOperationStore(context).updatePhase(
+                    "rename", pendingOperation.token,
+                    GalleryPendingOperation.PHASE_EXECUTING
+                )
+            ) {
+                GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
+                galleryActionMessage = "The rename could not be preserved safely, so it was not started. The original file name is unchanged."
+                return@rememberLauncherForActivityResult
+            }
+            GalleryActivePendingTokens.mark(pendingOperation.token)
             scope.launch {
                 val renamed = withContext(Dispatchers.IO) {
                     runCatching { renameGalleryMediaItem(context, item, newName) }
                 }
+                if (renamed.exceptionOrNull() is kotlinx.coroutines.CancellationException) {
+                    // Keep the record: orphan reconciliation reports the truth.
+                    GalleryActivePendingTokens.unmark(pendingOperation.token)
+                    throw renamed.exceptionOrNull() as kotlinx.coroutines.CancellationException
+                }
+                GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
+                GalleryActivePendingTokens.unmark(pendingOperation.token)
                 renamed.onSuccess { actualName ->
                     refreshKey++
                     previewItems = previewItems.map { if (it.uri == item.uri) it.copy(name = actualName) else it }
@@ -828,6 +874,7 @@ internal fun DeviceGalleryScreen(
                 }
             }
         } else if (pendingOperation != null) {
+            GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
             galleryActionMessage = "Rename was not approved. The original file name is unchanged."
         } else {
             galleryActionMessage = "The rename result had no matching saved operation. The original file name is unchanged."
@@ -848,10 +895,14 @@ internal fun DeviceGalleryScreen(
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
         val activity = context as? MainActivity
+        if (folderPickerToken == null && activity != null) {
+            folderPickerToken = activity.currentExternalPickerToken("device-gallery-folder")
+        }
         if (activity == null ||
             !activity.isExternalPickerTokenCurrent("device-gallery-folder", folderPickerToken)
         ) {
-            galleryActionMessage = "A stale destination-folder result was ignored. Open the folder picker again."
+            // Stale callback: complete no-op. It must not overwrite a newer
+            // operation's message or touch its pending state.
             return@rememberLauncherForActivityResult
         }
         val pendingOperation = GalleryPendingOperationStore(context).read(
@@ -863,13 +914,15 @@ internal fun DeviceGalleryScreen(
             galleryActionMessage = "The destination-folder result had no matching saved operation. No copy or move was performed."
             return@rememberLauncherForActivityResult
         }
+        val processDeath = activity.externalPickerRestoredAfterProcessDeath(
+            "device-gallery-folder", folderPickerToken
+        )
         val pickerExpired = activity.finishExternalPicker("device-gallery-folder", folderPickerToken) ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(
                 pendingOperation.startedAtElapsedRealtime,
                 android.os.SystemClock.elapsedRealtime()
             )
         val screenOff = activity?.vaultScreenOffSignal != pendingOperation.screenOffGeneration
-        GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
         folderPickerStartedAt = 0L
         folderPickerToken = null
         val item = pendingOperation.toDeviceMediaItem()
@@ -877,29 +930,78 @@ internal fun DeviceGalleryScreen(
         pendingFolderItem = null
         pendingFolderAction = null
         if (pickerExpired) {
-            galleryActionMessage = externalPickerExpiryMessage(
-                itemDescription = "destination folder",
-                screenOff = screenOff,
-                hasSelection = treeUri != null
-            ) + " The copy/move did not start."
-        } else if (!pickerExpired && treeUri != null && item != null && action != null) {
+            GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
+            galleryActionMessage = if (processDeath) {
+                "The app was restarted while the destination-folder picker was open, so the selection was discarded. The copy/move did not start; choose the folder again."
+            } else {
+                externalPickerExpiryMessage(
+                    itemDescription = "destination folder",
+                    screenOff = screenOff,
+                    hasSelection = treeUri != null
+                ) + " The copy/move did not start."
+            }
+        } else if (treeUri == null) {
+            GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
+            galleryActionMessage = "Destination folder selection cancelled. No copy or move was performed."
+        } else if (action != null) {
+            // Keep the record through execution (and, for Move, through the
+            // removal confirmation) so process death is reconciled truthfully.
+            if (!GalleryPendingOperationStore(context).updatePhase(
+                    "folder", pendingOperation.token,
+                    GalleryPendingOperation.PHASE_EXECUTING,
+                    treeUri = treeUri.toString()
+                )
+            ) {
+                GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
+                galleryActionMessage = "The copy/move could not be preserved safely, so it was not started. The original is unchanged."
+                return@rememberLauncherForActivityResult
+            }
+            GalleryActivePendingTokens.mark(pendingOperation.token)
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching { copyGalleryItemToFolder(context, item, treeUri) }
                 }
-                result.onSuccess {
+                if (result.exceptionOrNull() is kotlinx.coroutines.CancellationException) {
+                    GalleryActivePendingTokens.unmark(pendingOperation.token)
+                    throw result.exceptionOrNull() as kotlinx.coroutines.CancellationException
+                }
+                result.onSuccess { targetUri ->
                     refreshKey++
-                    galleryActionMessage = if (action == "Move") {
-                        "Copy completed. Android will now ask permission to remove the original."
-                    } else "File copied successfully."
-                    if (action == "Move") requestTrash(listOf(item), afterCopy = true)
+                    if (action == "Move") {
+                        val phaseSaved = GalleryPendingOperationStore(context).updatePhase(
+                            "folder", pendingOperation.token,
+                            GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL,
+                            targetUri = targetUri.toString()
+                        )
+                        if (!phaseSaved) {
+                            GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
+                            GalleryActivePendingTokens.unmark(pendingOperation.token)
+                            galleryActionMessage = "Copy completed and retained. The original remains in Gallery; removal was not requested because the pending move could not be preserved."
+                        } else {
+                            galleryActionMessage = "Copy completed. Android will now ask permission to remove the original."
+                            requestTrash(listOf(item), afterCopy = true)
+                        }
+                    } else {
+                        GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
+                        GalleryActivePendingTokens.unmark(pendingOperation.token)
+                        galleryActionMessage = "File copied successfully."
+                    }
                 }.onFailure {
-                    galleryActionMessage = "Could not ${action.lowercase()} this file: ${it.message ?: "Unknown error"}"
+                    GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
+                    GalleryActivePendingTokens.unmark(pendingOperation.token)
+                    galleryActionMessage = "Could not ${action.lowercase()} this file: ${it.message ?: "Unknown error"}. Any partial destination file was removed."
                 }
             }
+        } else {
+            GalleryPendingOperationStore(context).clear("folder", pendingOperation.token)
+            galleryActionMessage = "The saved copy/move operation was invalid. No copy or move was performed."
         }
     }
     fun launchGalleryFolderPicker(item: DeviceMediaItem, action: String) {
+        if (GalleryPendingOperationStore(context).readAny() != null) {
+            galleryActionMessage = "A previous Gallery operation is still pending. Wait for its result before starting another copy or move."
+            return
+        }
         val activity = context as? MainActivity
         if (activity == null) {
             galleryActionMessage = "Could not open the destination folder picker: the main app screen is unavailable. No copy or move was performed."
@@ -939,6 +1041,37 @@ internal fun DeviceGalleryScreen(
                 pendingFolderAction = null
             }
             galleryActionMessage = "Could not open the destination folder picker: ${failure.message ?: "Unknown error"}"
+        }
+    }
+
+    // Reconcile a pending Gallery operation whose callback/execution was
+    // interrupted (process death, lost saved-state). A record whose picker
+    // slot is still current is left alone — its callback owns the outcome.
+    LaunchedEffect(Unit) {
+        val orphan = GalleryPendingOperationStore(context).readAny()
+            ?: return@LaunchedEffect
+        val activity = context as? MainActivity
+        val kind = if (orphan.operation == "rename") {
+            "device-gallery-rename"
+        } else {
+            "device-gallery-folder"
+        }
+        if (GalleryActivePendingTokens.isActive(orphan.token)) {
+            return@LaunchedEffect
+        }
+        if (activity != null &&
+            activity.isExternalPickerTokenCurrent(kind, orphan.token) &&
+            orphan.phase == GalleryPendingOperation.PHASE_AWAITING_CALLBACK
+        ) {
+            return@LaunchedEffect
+        }
+        val outcome = withContext(Dispatchers.IO) {
+            runCatching { reconcileGalleryPendingOperation(context, orphan) }
+        }
+        GalleryPendingOperationStore(context).clear(orphan.operation, orphan.token)
+        refreshKey++
+        galleryActionMessage = outcome.getOrElse {
+            "A previous Gallery ${orphan.operation} was interrupted and could not be verified. Gallery was refreshed; check the file before retrying."
         }
     }
 
@@ -1716,6 +1849,9 @@ internal fun DeviceGalleryScreen(
                             } else {
                                 var attemptedToken: String? = null
                                 runCatching {
+                                    check(GalleryPendingOperationStore(context).readAny() == null) {
+                                        "A previous Gallery operation is still pending. Wait for its result before renaming."
+                                    }
                                     val request = MediaStore.createWriteRequest(
                                         context.contentResolver,
                                         listOf(item.uri)
@@ -1764,6 +1900,10 @@ internal fun DeviceGalleryScreen(
         val isPermanent = pendingDeleteConfirmationAction == "permanent"
         AlertDialog(
             onDismissRequest = {
+                if (pendingDeleteConfirmationAction == "folder_move") {
+                    clearCopyDoneMoveRecord()
+                    galleryActionMessage = "Removal cancelled. The destination copy is retained and the original remains in Gallery."
+                }
                 pendingDeleteConfirmationTargets = emptyList()
                 pendingDeleteConfirmationAction = null
             },
@@ -1794,9 +1934,15 @@ internal fun DeviceGalleryScreen(
             },
             dismissButton = {
                 TextButton(onClick = {
+                    val wasFolderMove = pendingDeleteConfirmationAction == "folder_move"
+                    if (wasFolderMove) clearCopyDoneMoveRecord()
                     pendingDeleteConfirmationTargets = emptyList()
                     pendingDeleteConfirmationAction = null
-                    galleryActionMessage = "Cancelled. No files were changed."
+                    galleryActionMessage = if (wasFolderMove) {
+                        "Removal cancelled. The destination copy is retained and the original remains in Gallery."
+                    } else {
+                        "Cancelled. No files were changed."
+                    }
                 }) { Text("No") }
             }
         )
@@ -2116,6 +2262,69 @@ private fun formatGallerySize(bytes: Long): String {
     return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
 }
 
+/**
+ * Truthful outcome for a Gallery pending operation interrupted by process
+ * death. Never deletes anything: an unverifiable partial copy is reported,
+ * not silently removed or claimed as success.
+ */
+private fun reconcileGalleryPendingOperation(
+    context: Context,
+    orphan: GalleryPendingOperation
+): String {
+    fun queryNameAndSize(uri: Uri): Pair<String?, Long?>? = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(
+                android.provider.OpenableColumns.DISPLAY_NAME,
+                android.provider.OpenableColumns.SIZE
+            ),
+            null, null, null
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            val sizeIndex = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+            (if (nameIndex >= 0) cursor.getString(nameIndex) else null) to
+                (if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else null)
+        }
+    }.getOrNull()
+
+    return when {
+        orphan.operation == "rename" &&
+            orphan.phase == GalleryPendingOperation.PHASE_AWAITING_CALLBACK ->
+            "A previous rename request was interrupted before it was approved. The original file name is unchanged."
+        orphan.operation == "rename" -> {
+            val currentName = queryNameAndSize(orphan.mediaUri)?.first
+            when {
+                currentName == null ->
+                    "A previous rename was interrupted and the file could not be checked. Gallery was refreshed."
+                currentName == orphan.newName ->
+                    "A previous rename had completed before the app restarted: the file is now named $currentName."
+                else ->
+                    "A previous rename did not complete. The file is still named $currentName."
+            }
+        }
+        orphan.phase == GalleryPendingOperation.PHASE_AWAITING_CALLBACK ->
+            "A previous ${orphan.action?.lowercase() ?: "copy/move"} was interrupted before a destination folder was confirmed. It did not start; the original is unchanged."
+        orphan.phase == GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL -> {
+            val target = orphan.targetUri?.let { queryNameAndSize(Uri.parse(it)) }
+            val originalPresent = queryNameAndSize(orphan.mediaUri) != null
+            buildString {
+                append("A previous move was interrupted after the destination copy")
+                if (target != null) append(" (${target.first ?: "copied file"}) was verified")
+                else append(" could not be verified")
+                append(". ")
+                if (originalPresent) {
+                    append("The original is still in Gallery; delete it manually only if the copy is complete. No further deletion was attempted.")
+                } else {
+                    append("The original is no longer in Gallery.")
+                }
+            }
+        }
+        else ->
+            "A previous ${orphan.action?.lowercase() ?: "copy/move"} was interrupted while copying. The original is unchanged; check the destination folder for a partial file before retrying."
+    }
+}
+
 private fun copyGalleryItemToFolder(
     context: Context,
     item: DeviceMediaItem,
@@ -2135,6 +2344,23 @@ private fun copyGalleryItemToFolder(
         val copied = input.use { source -> output.use { destination -> source.copyTo(destination) } }
         if (item.sizeBytes > 0L && copied != item.sizeBytes) {
             throw IllegalStateException("The copied file size did not match the original.")
+        }
+        // Even when the source size was unknown, verify the destination
+        // actually holds every copied byte before claiming success.
+        val targetSize = runCatching {
+            resolver.query(
+                target,
+                arrayOf(android.provider.OpenableColumns.SIZE),
+                null, null, null
+            )?.use { cursor ->
+                val sizeIndex = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                if (cursor.moveToFirst() && sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                    cursor.getLong(sizeIndex)
+                } else null
+            }
+        }.getOrNull()
+        if (targetSize != null && targetSize != copied) {
+            throw IllegalStateException("The copied file could not be verified at the destination.")
         }
         return target
     } catch (failure: Exception) {

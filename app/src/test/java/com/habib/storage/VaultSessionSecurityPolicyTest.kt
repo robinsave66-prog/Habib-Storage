@@ -300,6 +300,27 @@ class VaultSessionSecurityPolicyTest {
     }
 
     @Test
+    fun pendingImportWithLostDeadlineEvidenceFailsClosedInsteadOfFreshWindow() {
+        // Documents picker returned, then the password dialog sat open: the
+        // original started-at must survive, and if it was lost the selection
+        // is expired, never granted a fresh ten minutes.
+        val context = VaultSessionSecurityPolicy.createUnlockAttemptContext(
+            nowElapsedRealtime = 900_000L,
+            currentScreenOffGeneration = 5,
+            hasPendingImports = true,
+            pendingImportStartedAt = 0L,
+            pendingImportScreenOffGeneration = 5
+        )
+        assertTrue(VaultSessionSecurityPolicy.hasPickerTimedOut(
+            context.startedAtElapsedRealtime, 900_000L
+        ))
+        assertTrue(VaultSessionSecurityPolicy.shouldRejectPickerResult(
+            context.startedAtElapsedRealtime, 900_000L,
+            context.screenOffGeneration, 5
+        ))
+    }
+
+    @Test
     fun expiredPickerSelectionIsDiscardedBeforePasswordCanTurnItIntoAnImport() {
         val pickerStartedAt = 100_000L
         val expiredAt = pickerStartedAt + VaultSessionSecurityPolicy.PICKER_TIMEOUT_MILLIS

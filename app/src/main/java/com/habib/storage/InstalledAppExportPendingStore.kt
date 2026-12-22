@@ -8,8 +8,25 @@ internal data class InstalledAppExportPendingOperation(
     val token: String,
     val startedAtElapsedRealtime: Long,
     val screenOffGeneration: Int,
-    val selectedPackages: Set<String>
-)
+    val selectedPackages: Set<String>,
+    // awaiting_callback -> executing (destination chosen, archive being
+    // written). Cleared only after the verified outcome is reported.
+    val phase: String = PHASE_AWAITING_CALLBACK,
+    val destinationUri: String? = null
+) {
+    companion object {
+        const val PHASE_AWAITING_CALLBACK = "awaiting_callback"
+        const val PHASE_EXECUTING = "executing"
+    }
+}
+
+/** Tokens executing in THIS process; reconciliation must not touch them. */
+internal object InstalledExportActiveTokens {
+    private val active = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    fun mark(token: String) { active.add(token) }
+    fun unmark(token: String) { active.remove(token) }
+    fun isActive(token: String): Boolean = token in active
+}
 
 internal class InstalledAppExportPendingStore(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
@@ -40,6 +57,8 @@ internal class InstalledAppExportPendingStore(context: Context) {
             put("selectedPackages", JSONArray().apply {
                 operation.selectedPackages.sorted().forEach(::put)
             })
+            put("phase", operation.phase)
+            put("destinationUri", operation.destinationUri ?: JSONObject.NULL)
         }.toString()
         check(preferences.edit().putString(KEY_PENDING, encoded).commit()) {
             "Could not preserve the pending installed-app export."
@@ -59,14 +78,41 @@ internal class InstalledAppExportPendingStore(context: Context) {
                 screenOffGeneration = payload.getInt("screenOffGeneration"),
                 selectedPackages = buildSet {
                     for (index in 0 until packages.length()) add(packages.getString(index))
-                }
+                },
+                phase = payload.optString("phase").takeIf {
+                    it in setOf(
+                        InstalledAppExportPendingOperation.PHASE_AWAITING_CALLBACK,
+                        InstalledAppExportPendingOperation.PHASE_EXECUTING
+                    )
+                } ?: InstalledAppExportPendingOperation.PHASE_AWAITING_CALLBACK,
+                destinationUri = payload.optString("destinationUri")
+                    .takeIf { it.isNotBlank() && it != "null" }
             ).takeIf { it.startedAtElapsedRealtime > 0L && it.selectedPackages.isNotEmpty() }
         }.getOrNull()
     }
 
+    /** Any persisted pending export, for orphan reconciliation on entry. */
+    fun readAnyPending(): InstalledAppExportPendingOperation? {
+        val encoded = preferences.getString(KEY_PENDING, null) ?: return null
+        val token = runCatching { JSONObject(encoded).optString("token") }.getOrNull()
+        return readPending(token)
+    }
+
+    @Synchronized
+    fun markExecuting(expectedToken: String, destinationUri: String): Boolean {
+        val current = readPending(expectedToken) ?: return false
+        return runCatching {
+            savePending(current.copy(
+                phase = InstalledAppExportPendingOperation.PHASE_EXECUTING,
+                destinationUri = destinationUri
+            ))
+            true
+        }.getOrDefault(false)
+    }
+
     @Synchronized
     fun clearPending(expectedToken: String): Boolean {
-        if (readPending(expectedToken) == null) return false
+        // Token-matched clear also removes a corrupt record with that token.
         val current = preferences.getString(KEY_PENDING, null) ?: return false
         val currentToken = runCatching { JSONObject(current).optString("token") }.getOrNull()
         if (currentToken != expectedToken) return false

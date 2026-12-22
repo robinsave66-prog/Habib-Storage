@@ -30,6 +30,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,12 +94,35 @@ internal fun InstalledAppBackupScreen() {
     var exportPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
     fun updateSelection(next: Set<String>) {
         selectedPackages = next
-        pendingStore.saveSelection(next)
+        runCatching { pendingStore.saveSelection(next) }.onFailure {
+            status = "The app selection could not be preserved on this device."
+        }
     }
     var status by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var pickerScreenOffAtStart by remember {
         mutableStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
+    }
+    // Reconcile an export interrupted by process death. A record whose
+    // picker slot is still current is left to its callback.
+    LaunchedEffect(Unit) {
+        val orphan = pendingStore.readAnyPending() ?: return@LaunchedEffect
+        val activity = context as? MainActivity
+        if (InstalledExportActiveTokens.isActive(orphan.token)) {
+            return@LaunchedEffect
+        }
+        if (activity != null &&
+            activity.isExternalPickerTokenCurrent("installed-app-export", orphan.token) &&
+            orphan.phase == InstalledAppExportPendingOperation.PHASE_AWAITING_CALLBACK
+        ) {
+            return@LaunchedEffect
+        }
+        pendingStore.clearPending(orphan.token)
+        status = if (orphan.phase == InstalledAppExportPendingOperation.PHASE_EXECUTING) {
+            "A previous app export was interrupted while writing. The selected destination may contain an incomplete ZIP; check it before relying on it. No success was confirmed."
+        } else {
+            "A previous app export was interrupted before a destination was confirmed. No archive was saved; export again."
+        }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -106,17 +130,23 @@ internal fun InstalledAppBackupScreen() {
     ) { uri: Uri? ->
         val activity = context as? MainActivity
         val callbackToken = exportPickerToken
+            ?: activity?.currentExternalPickerToken("installed-app-export")
         val pending = pendingStore.readPending(callbackToken)
         val tokenIsCurrent = callbackToken != null && activity != null &&
             activity.isExternalPickerTokenCurrent("installed-app-export", callbackToken)
-        if (!tokenIsCurrent || pending == null) {
-            if (tokenIsCurrent && activity != null) {
-                activity.finishExternalPicker("installed-app-export", callbackToken)
-                exportPickerToken = null
-            }
+        if (!tokenIsCurrent) {
+            // Stale callback: complete no-op, never overwrite a newer status.
+            return@rememberLauncherForActivityResult
+        }
+        if (pending == null) {
+            activity?.finishExternalPicker("installed-app-export", callbackToken)
+            exportPickerToken = null
             status = "The app-export result had no matching saved operation. No archive was created."
             return@rememberLauncherForActivityResult
         }
+        val processDeath = activity?.externalPickerRestoredAfterProcessDeath(
+            "installed-app-export", callbackToken
+        ) == true
         val pickerExpired = activity?.finishExternalPicker("installed-app-export", callbackToken) != false ||
             VaultSessionSecurityPolicy.shouldRejectPickerResult(
                 pending.startedAtElapsedRealtime,
@@ -124,23 +154,37 @@ internal fun InstalledAppBackupScreen() {
                 pending.screenOffGeneration,
                 activity?.vaultScreenOffSignal ?: pending.screenOffGeneration
             )
-        pendingStore.clearPending(callbackToken)
         exportPickerToken = null
         val screenOff = (activity?.vaultScreenOffSignal ?: pending.screenOffGeneration) != pending.screenOffGeneration
         if (pickerExpired) {
-            status = externalPickerExpiryMessage(
-                itemDescription = "export location",
-                screenOff = screenOff,
-                hasSelection = uri != null
-            ) + " No archive was saved."
+            pendingStore.clearPending(callbackToken)
+            status = if (processDeath) {
+                "The app was restarted while the export-location picker was open, so the selection was discarded. No archive was saved; export again."
+            } else {
+                externalPickerExpiryMessage(
+                    itemDescription = "export location",
+                    screenOff = screenOff,
+                    hasSelection = uri != null
+                ) + " No archive was saved."
+            }
         } else if (uri == null) {
+            pendingStore.clearPending(callbackToken)
             status = "Export cancelled. No app files were changed."
         } else {
             val selected = apps.filter { it.packageName in pending.selectedPackages }
             if (selected.size != pending.selectedPackages.size) {
-                status = "One or more selected apps are no longer installed. No incomplete archive was saved."
+                pendingStore.clearPending(callbackToken)
+                status = "One or more selected apps are no longer available for export. No incomplete archive was saved."
                 return@rememberLauncherForActivityResult
             }
+            // Keep the record through execution so process death mid-write
+            // is reported instead of leaving a silent partial archive.
+            if (!pendingStore.markExecuting(callbackToken, uri.toString())) {
+                pendingStore.clearPending(callbackToken)
+                status = "The export could not be preserved safely, so writing was not started. No archive was saved."
+                return@rememberLauncherForActivityResult
+            }
+            InstalledExportActiveTokens.mark(callbackToken)
             exporting = true
             scope.launch {
                 val result = runCatching {
@@ -209,8 +253,30 @@ internal fun InstalledAppBackupScreen() {
                         withContext(Dispatchers.IO) {
                             val output = context.contentResolver.openOutputStream(uri, "w")
                                 ?: error("Android could not open the selected export destination.")
-                            output.use { destination ->
+                            val copied = output.use { destination ->
                                 tempZip.inputStream().buffered().use { source -> source.copyTo(destination) }
+                            }
+                            check(copied == tempZip.length()) {
+                                "The export destination did not receive the complete archive."
+                            }
+                            // Reopen and verify the destination size before
+                            // claiming success.
+                            val destinationSize = runCatching {
+                                context.contentResolver.query(
+                                    uri,
+                                    arrayOf(android.provider.OpenableColumns.SIZE),
+                                    null, null, null
+                                )?.use { cursor ->
+                                    val sizeIndex = cursor.getColumnIndex(
+                                        android.provider.OpenableColumns.SIZE
+                                    )
+                                    if (cursor.moveToFirst() && sizeIndex >= 0 &&
+                                        !cursor.isNull(sizeIndex)
+                                    ) cursor.getLong(sizeIndex) else null
+                                }
+                            }.getOrNull()
+                            check(destinationSize == null || destinationSize == tempZip.length()) {
+                                "The exported archive could not be verified at the destination."
                             }
                         }
                     } finally {
@@ -218,9 +284,21 @@ internal fun InstalledAppBackupScreen() {
                     }
                 }
                 exporting = false
+                InstalledExportActiveTokens.unmark(callbackToken)
+                if (result.exceptionOrNull() is kotlinx.coroutines.CancellationException) {
+                    // Keep the executing record for orphan reconciliation.
+                    throw result.exceptionOrNull() as kotlinx.coroutines.CancellationException
+                }
+                pendingStore.clearPending(callbackToken)
                 status = result.fold(
-                    onSuccess = { "App APKs and metadata exported. Add this ZIP to the Vault Apps folder." },
-                    onFailure = { it.message ?: "App export failed." }
+                    onSuccess = { "App APKs and metadata exported and verified. Add this ZIP to the Vault Apps folder." },
+                    onFailure = {
+                        if (it is kotlinx.coroutines.CancellationException) {
+                            "App export was interrupted. The selected destination may contain an incomplete ZIP; check it before relying on it."
+                        } else {
+                            "${it.message ?: "App export failed."} The selected destination may contain an incomplete ZIP; check it before relying on it."
+                        }
+                    }
                 )
             }
         }
@@ -302,7 +380,7 @@ internal fun InstalledAppBackupScreen() {
         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(apps, key = { it.packageName }) { app ->
                 Row(
-                    Modifier.fillMaxWidth().clickable {
+                    Modifier.fillMaxWidth().clickable(enabled = !exporting) {
                         updateSelection(if (app.packageName in selectedPackages) selectedPackages - app.packageName
                         else selectedPackages + app.packageName)
                     }.padding(horizontal = 16.dp, vertical = 8.dp),
