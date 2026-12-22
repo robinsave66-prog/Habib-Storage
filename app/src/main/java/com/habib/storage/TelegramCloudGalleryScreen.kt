@@ -413,42 +413,41 @@ internal fun TelegramCloudGalleryScreen(
                     Icon(Icons.Default.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(if (catalog == null) 30.dp else 22.dp))
                 }
                 if (catalog == null) {
-                    if (catalog == null) {
-                        Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                            Text("Telegram Cloud Gallery", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = CloudGalleryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                if (accountId != null) "Browse encrypted files in this Telegram account"
-                                else "Browse encrypted files in your Telegram accounts",
-                                fontSize = 12.sp,
-                                color = CloudGalleryMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    } else {
-                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                            Text(
-                                catalog?.accountName.orEmpty(),
-                                fontWeight = FontWeight.Bold,
-                                color = CloudGalleryInk,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                when {
-                                    recentOnly -> "Recent files"
-                                    currentFolder.isNotBlank() -> currentFolder
-                                    mediaCategory != null -> mediaCategory!!
-                                    else -> "All files"
-                                },
-                                fontSize = 10.sp,
-                                color = CloudGalleryMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text("Telegram Cloud Gallery", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = CloudGalleryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            if (accountId != null) "Browse encrypted files in this Telegram account"
+                            else "Browse encrypted files in your Telegram accounts",
+                            fontSize = 12.sp,
+                            color = CloudGalleryMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
+                } else {
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(
+                            catalog?.accountName.orEmpty(),
+                            fontWeight = FontWeight.Bold,
+                            color = CloudGalleryInk,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            when {
+                                recentOnly -> "Recent files"
+                                currentFolder.isNotBlank() -> currentFolder
+                                mediaCategory != null -> mediaCategory!!
+                                else -> "All files"
+                            },
+                            fontSize = 10.sp,
+                            color = CloudGalleryMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                     IconButton(
                         enabled = !busy,
                         onClick = {
