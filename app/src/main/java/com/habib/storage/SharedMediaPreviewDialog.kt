@@ -68,6 +68,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 
 sealed interface PreviewMediaSource {
     data class UriSource(val uri: Uri) : PreviewMediaSource
@@ -99,7 +100,8 @@ fun SharedMediaPreviewDialog(
     onWallpaper: (() -> Unit)? = null,
     onRecycleBin: (() -> Unit)? = null,
     isHideInProgress: Boolean = false,
-    sourceMimeType: String? = null
+    sourceMimeType: String? = null,
+    imageCacheKey: String? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
@@ -489,6 +491,16 @@ fun SharedMediaPreviewDialog(
                     var swipeOffset by remember(source) { mutableFloatStateOf(0f) }
                     val swipeScope = rememberCoroutineScope()
                     val model: Any = previewSourceModel(source)
+                    val imageRequest = remember(model, imageCacheKey, context) {
+                        ImageRequest.Builder(context)
+                            .data(model)
+                            .apply {
+                                imageCacheKey?.let { key ->
+                                    memoryCacheKey(key)
+                                }
+                            }
+                            .build()
+                    }
                     val previousModel = previousSource?.let { previewSourceModel(it) }
                     val nextModel = nextSource?.let { previewSourceModel(it) }
                     Box(
@@ -602,7 +614,7 @@ fun SharedMediaPreviewDialog(
                             )
                         }
                         AsyncImage(
-                            model = model, contentDescription = displayName,
+                            model = imageRequest, contentDescription = displayName,
                             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                             modifier = Modifier.fillMaxSize().graphicsLayer {
                                 scaleX = scale

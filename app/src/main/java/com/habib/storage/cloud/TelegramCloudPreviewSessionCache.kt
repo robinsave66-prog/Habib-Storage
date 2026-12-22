@@ -23,6 +23,18 @@ internal class TelegramCloudPreviewSessionCache(
         directory.listFiles()?.forEach { if (it.isFile) it.delete() }
     }
 
+    fun getIfPresent(accountId: String, entryId: String, expectedSizeBytes: Long): File? {
+        require(accountId.isNotBlank() && entryId.isNotBlank() && expectedSizeBytes > 0L)
+        val key = keyFor(accountId, entryId)
+        synchronized(entries) {
+            val cached = entries[key] ?: return null
+            if (cached.isFile && cached.length() == expectedSizeBytes) return cached
+            entries.remove(key)
+            cached.delete()
+            return null
+        }
+    }
+
     suspend fun getOrCreate(
         accountId: String,
         entryId: String,
