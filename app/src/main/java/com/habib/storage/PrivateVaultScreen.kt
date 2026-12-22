@@ -1274,7 +1274,7 @@ fun VaultScreen() {
                 catalog = opened.catalog
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = restored.vaultPassphrase.copyOf()
-                vaultUnlockGeneration++
+                vaultUnlockGeneration = vaultUnlockGenerationStore.advance()
                 if (restored.usedRecoveryCode) {
                     recoveredVaultPassword = restored.vaultPassphrase.concatToString()
                 }
