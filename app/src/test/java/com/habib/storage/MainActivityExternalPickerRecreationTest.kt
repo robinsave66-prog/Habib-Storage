@@ -1,5 +1,9 @@
 package com.habib.storage
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -15,6 +19,12 @@ class MainActivityExternalPickerRecreationTest {
 
     @Test
     fun outstandingPickerLauncherIdentityAndCallbackSurviveActivityRecreation() {
+        // The production manifest intentionally disables WorkManager's startup initializer.
+        // Initialize it explicitly before MainActivity observes running work.
+        WorkManager.initialize(
+            ApplicationProvider.getApplicationContext<Context>(),
+            Configuration.Builder().build()
+        )
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
             val originalActivity = controller.get()
