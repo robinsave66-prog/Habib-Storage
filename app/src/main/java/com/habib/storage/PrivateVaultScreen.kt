@@ -1041,9 +1041,10 @@ fun VaultScreen() {
                 false
             }
             VaultPermissionLaunchDecision.RECONCILE_ORPHAN_THEN_PROCEED -> {
+                val orphan = existing!!
                 // Provider verification on IO, never the main thread.
                 val (reconciled, report) = withContext(Dispatchers.IO) {
-                    reconcileVaultPermissionOrphan(existing!!)
+                    reconcileVaultPermissionOrphan(orphan)
                 }
                 if (!reconciled) {
                     error = joinGalleryMessages(
@@ -1051,12 +1052,12 @@ fun VaultScreen() {
                         "The new $newOperation permission request was not started."
                     )
                 } else if (report.isNotBlank()) {
-                    if (catalog != null && existing.vaultKindKnown &&
-                        sessionVaultKind == existing.vaultKind
+                    if (catalog != null && orphan.vaultKindKnown &&
+                        sessionVaultKind == orphan.vaultKind
                     ) {
                         message = joinGalleryMessages(message, report)
                         val consumed = pendingUnlockNoticeStore
-                            .removeNotice(report, existing.vaultKind)
+                            .removeNotice(report, orphan.vaultKind)
                         if (!consumed) {
                             message = joinGalleryMessages(
                                 message,
@@ -1962,8 +1963,7 @@ fun VaultScreen() {
                 },
                 clearVaultPermissionRecordAfterReport(
                     pendingResult, "Vault copy permission"
-                ),
-                pendingResult.vaultKindKnown
+                )
             )
         }
     }
@@ -2161,8 +2161,7 @@ fun VaultScreen() {
                 },
                 clearVaultPermissionRecordAfterReport(
                     pendingResult, "Vault move permission"
-                ),
-                pendingResult.vaultKindKnown
+                )
             )
         }
     }

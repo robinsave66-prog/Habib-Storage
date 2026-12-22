@@ -299,15 +299,24 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     uploadedAtEpochMillis = job.uploadedAtEpochMillis ?: previous.uploadedAtEpochMillis,
                     requiresRekeyBeforeUpload = previous.requiresRekeyBeforeUpload || job.requiresRekeyBeforeUpload,
                     catalogMetadataSha256 = previous.catalogMetadataSha256,
-                    // Explicit clear by the newer owner snapshot stays
-                    // cleared; only an equal-timestamp snapshot (which
-                    // may predate the claim) inherits the live lease.
-                    leaseOwner = if (job.updatedAtEpochMillis > previous.updatedAtEpochMillis) {
+                    // A live lease is never cleared or replaced by a
+                    // snapshot save, whatever its timestamp; only the
+                    // explicit release/recovery APIs free it. An expired
+                    // lease may be cleared by a newer snapshot.
+                    leaseOwner = if (previous.hasLiveLease() &&
+                        job.leaseOwner != previous.leaseOwner
+                    ) {
+                        previous.leaseOwner
+                    } else if (job.updatedAtEpochMillis > previous.updatedAtEpochMillis) {
                         job.leaseOwner
                     } else {
                         previous.leaseOwner ?: job.leaseOwner
                     },
-                    leaseExpiresAtEpochMillis = if (job.updatedAtEpochMillis > previous.updatedAtEpochMillis) {
+                    leaseExpiresAtEpochMillis = if (previous.hasLiveLease() &&
+                        job.leaseOwner != previous.leaseOwner
+                    ) {
+                        previous.leaseExpiresAtEpochMillis
+                    } else if (job.updatedAtEpochMillis > previous.updatedAtEpochMillis) {
                         job.leaseExpiresAtEpochMillis
                     } else {
                         previous.leaseExpiresAtEpochMillis ?: job.leaseExpiresAtEpochMillis
@@ -654,7 +663,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         ) {
             // Another live publisher owns it; do not mutate.
             return@synchronized false
-        } else if (current.leaseOwner != null &&
+        } else if (owner == null && current.leaseOwner != null &&
             (current.leaseExpiresAtEpochMillis ?: 0L) > now
         ) {
             // Ownerless verification is a read-only preflight. Never mutate a job
