@@ -178,6 +178,41 @@ internal fun TelegramCloudGalleryScreen(
     // Vault screen cannot be dismissed underneath an in-flight operation.
     val cloudGalleryBusy = busy || previewBusy || renameBusy || deleteBusy || batchDeleteBusy
     var batchDeleteError by remember { mutableStateOf<String?>(null) }
+    var observedScreenOffGeneration by remember { mutableStateOf(screenOffSignal()) }
+    var observedAccountParameter by remember { mutableStateOf(accountId) }
+    val currentScreenOffGeneration = screenOffSignal()
+
+    val clearGallerySessionForScreenOff: (Int) -> Unit = { previousGeneration ->
+        previewService.clearPreviewCache()
+        previewSessionPassword?.fill('\u0000')
+        previewSessionPassword = null
+        previewFile = null
+        previewEntry = null
+        observedScreenOffGeneration = screenOffSignal()
+        onScreenOffDuringOperation(previousGeneration)
+    }
+
+    LaunchedEffect(currentScreenOffGeneration) {
+        if (observedScreenOffGeneration != currentScreenOffGeneration) {
+            previewService.clearPreviewCache()
+            previewSessionPassword?.fill('\u0000')
+            previewSessionPassword = null
+            previewFile = null
+            previewEntry = null
+            observedScreenOffGeneration = currentScreenOffGeneration
+        }
+    }
+
+    LaunchedEffect(accountId) {
+        if (observedAccountParameter != accountId) {
+            previewService.clearPreviewCache()
+            previewSessionPassword?.fill('\u0000')
+            previewSessionPassword = null
+            previewFile = null
+            previewEntry = null
+            observedAccountParameter = accountId
+        }
+    }
 
     // Selection must never survive a change in account or visible gallery location.
     LaunchedEffect(selectedAccountId, currentFolder, search, recentOnly, mediaCategory) {
@@ -217,8 +252,7 @@ internal fun TelegramCloudGalleryScreen(
                         }
                     }
                     if (screenOffSignal() != screenOffAtStart) {
-                        decryptedPreview.delete()
-                        onScreenOffDuringOperation(screenOffAtStart)
+                        clearGallerySessionForScreenOff(screenOffAtStart)
                         return@launch
                     }
                     previewFile = decryptedPreview
@@ -230,7 +264,7 @@ internal fun TelegramCloudGalleryScreen(
                 } catch (failure: Exception) {
                     previewError = failure.message ?: "Could not securely preview this Cloud file."
                 } finally {
-                    if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
+                    if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
                     secret.fill('\u0000')
                     previewBusy = false
                     previewJob = null
@@ -268,7 +302,7 @@ internal fun TelegramCloudGalleryScreen(
                     }
                 }
                 if (screenOffSignal() != screenOffAtStart) {
-                    onScreenOffDuringOperation(screenOffAtStart)
+                    clearGallerySessionForScreenOff(screenOffAtStart)
                     return@launch
                 }
                 withContext(Dispatchers.IO) {
@@ -281,7 +315,7 @@ internal fun TelegramCloudGalleryScreen(
                     )
                 }
                 if (screenOffSignal() != screenOffAtStart) {
-                    onScreenOffDuringOperation(screenOffAtStart)
+                    clearGallerySessionForScreenOff(screenOffAtStart)
                     return@launch
                 }
                 previewDownloadPercent = 100
@@ -293,8 +327,7 @@ internal fun TelegramCloudGalleryScreen(
             } catch (failure: Exception) {
                 previewError = failure.message ?: "Could not securely save this Cloud file to your phone."
             } finally {
-                if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
-                plaintextFile?.delete()
+                if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
                 secret.fill('\u0000')
                 previewBusy = false
                 previewJob = null
@@ -393,6 +426,9 @@ internal fun TelegramCloudGalleryScreen(
                 IconButton(enabled = !busy, onClick = {
                     accounts = repository.getAccounts()
                     if (accounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
+                        previewService.clearPreviewCache()
+                        previewFile = null
+                        previewEntry = null
                         previewSessionPassword?.fill('\u0000')
                         previewSessionPassword = null
                         selectedAccountId = accountId ?: accounts.firstOrNull {
@@ -418,6 +454,9 @@ internal fun TelegramCloudGalleryScreen(
                         Row(
                             Modifier.fillMaxWidth().clickable(enabled = !busy) {
                                 if (selectedAccountId != account.id) {
+                                    previewService.clearPreviewCache()
+                                    previewFile = null
+                                    previewEntry = null
                                     previewSessionPassword?.fill('\u0000')
                                     previewSessionPassword = null
                                     selectedAccountId = account.id
@@ -435,6 +474,9 @@ internal fun TelegramCloudGalleryScreen(
                         ) {
                             RadioButton(selected = selectedAccountId == account.id, enabled = !busy, onClick = {
                                 if (selectedAccountId != account.id) {
+                                    previewService.clearPreviewCache()
+                                    previewFile = null
+                                    previewEntry = null
                                     previewSessionPassword?.fill('\u0000')
                                     previewSessionPassword = null
                                 }
@@ -487,7 +529,7 @@ internal fun TelegramCloudGalleryScreen(
                                             )
                                         }
                                         if (screenOffSignal() != screenOffAtStart) {
-                                            onScreenOffDuringOperation(screenOffAtStart)
+                                            clearGallerySessionForScreenOff(screenOffAtStart)
                                             return@launch
                                         }
                                         if (selectedAccountId == unlockAccountId) {
@@ -517,7 +559,7 @@ internal fun TelegramCloudGalleryScreen(
                                             error = failure.message ?: "Could not load this Telegram Cloud catalogue."
                                         }
                                     } finally {
-                                        if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
+                                        if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
                                         if (!keepSessionSecret) sessionSecret.fill('\u0000')
                                         unlockProgress = null
                                         busy = false
@@ -630,7 +672,7 @@ internal fun TelegramCloudGalleryScreen(
                                             )
                                         }
                                         if (screenOffSignal() != screenOffAtStart) {
-                                            onScreenOffDuringOperation(screenOffAtStart)
+                                            clearGallerySessionForScreenOff(screenOffAtStart)
                                             return@launch
                                         }
                                         if (selectedAccountId == refreshAccountId) {
@@ -655,7 +697,7 @@ internal fun TelegramCloudGalleryScreen(
                                             error = failure.message ?: "Could not refresh this Telegram Cloud catalogue."
                                         }
                                     } finally {
-                                        if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
+                                        if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
                                         secret.fill('\u0000')
                                         unlockProgress = null
                                         busy = false
@@ -883,8 +925,11 @@ internal fun TelegramCloudGalleryScreen(
                                         )
                                     }
                                     if (screenOffSignal() != screenOffAtStart) {
-                                        onScreenOffDuringOperation(screenOffAtStart)
+                                        clearGallerySessionForScreenOff(screenOffAtStart)
                                         return@launch
+                                    }
+                                    result.deletedEntryIds.forEach { entryId ->
+                                        previewService.invalidatePreviewCache(selectedAccountId, entryId)
                                     }
                                     catalog = result.catalog
                                     selectedEntryIds = selectedEntryIds - result.deletedEntryIds
@@ -905,7 +950,7 @@ internal fun TelegramCloudGalleryScreen(
                                 } catch (failure: Exception) {
                                     batchDeleteError = failure.message ?: "Could not delete the selected Cloud files."
                                 } finally {
-                                    if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
+                                    if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
                                     secret.fill('\u0000')
                                     batchDeleteBusy = false
                                     batchDeleteCancelSignal.set(false)
@@ -944,7 +989,7 @@ internal fun TelegramCloudGalleryScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(selected.displayName, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     if (sessionSecret == null) {
-                        Text("Enter your Telegram Cloud password to securely download and decrypt this file for preview. The temporary plaintext copy stays inside app-private storage and is deleted when the preview closes.", fontSize = 12.sp)
+                        Text("Enter your Telegram Cloud password to securely download and decrypt this file for preview. The plaintext copy stays in the app-private Gallery session cache and is cleared when you leave the Gallery or the app locks.", fontSize = 12.sp)
                         OutlinedTextField(
                             value = previewPassword,
                             onValueChange = { previewPassword = it; previewError = null },
@@ -1076,9 +1121,10 @@ internal fun TelegramCloudGalleryScreen(
                                     )
                                 }
                                 if (screenOffSignal() != screenOffAtStart) {
-                                    onScreenOffDuringOperation(screenOffAtStart)
+                                    clearGallerySessionForScreenOff(screenOffAtStart)
                                     return@launch
                                 }
+                                previewService.invalidatePreviewCache(selectedAccountId, selected.entryId)
                                 catalog = result
                                 renameEntry = null
                                 renameName = ""
@@ -1091,7 +1137,7 @@ internal fun TelegramCloudGalleryScreen(
                             } catch (failure: Exception) {
                                 renameError = failure.message ?: "Could not rename this Telegram Cloud file."
                             } finally {
-                                if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
+                                if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
                                 secret.fill('\u0000')
                                 renameBusy = false
                                 renameJob = null
@@ -1169,9 +1215,10 @@ internal fun TelegramCloudGalleryScreen(
                                     )
                                 }
                                 if (screenOffSignal() != screenOffAtStart) {
-                                    onScreenOffDuringOperation(screenOffAtStart)
+                                    clearGallerySessionForScreenOff(screenOffAtStart)
                                     return@launch
                                 }
+                                previewService.invalidatePreviewCache(selectedAccountId, selected.entryId)
                                 catalog = deletedCatalog
                                 deleteEntry = null
                                 deleteError = null
@@ -1184,7 +1231,7 @@ internal fun TelegramCloudGalleryScreen(
                             } catch (failure: Exception) {
                                 deleteError = failure.message ?: "Could not delete this Telegram Cloud file."
                             } finally {
-                                if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
+                                if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
                                 secret.fill('\u0000')
                                 deleteBusy = false
                                 deleteJob = null
@@ -1220,7 +1267,6 @@ internal fun TelegramCloudGalleryScreen(
             displayName = previewDisplayName,
             sourceMimeType = previewDisplayMimeType,
             onDismiss = {
-                file.delete()
                 previewFile = null
                 previewEntry = null
             }

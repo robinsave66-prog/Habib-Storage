@@ -14,7 +14,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Downloads and decrypts one authenticated ordinary Telegram Cloud entry for in-app preview.
- * Plaintext is written only to app-private cache and must be deleted by the caller on dismissal.
+ * Plaintext is written only to the bounded app-private session cache and is cleared when
+ * the Gallery session ends, the account changes, or the app is locked.
  * No Private Vault, Fake Vault, MediaStore, or external-storage path is used.
  */
 internal fun ensureTelegramCloudPreviewDirectory(directory: File) {
@@ -34,10 +35,13 @@ class TelegramCloudFilePreviewService(context: Context) {
     )
     private val crypto = TelegramCloudFileCrypto()
     private val channelCache = TelegramCloudChannelCache(appContext)
+    private val sessionCache = TelegramCloudPreviewSessionCache(
+        File(appContext.cacheDir, "telegram_cloud_previews")
+    )
 
     /**
      * The supplied Cloud password is consumed and wiped. The returned plaintext file is
-     * caller-owned, resides under cacheDir, and must be deleted when preview ends.
+     * owned by the app-private Gallery session cache and is cleared when that session ends.
      */
     suspend fun downloadForPreview(
         accountId: String,
@@ -46,8 +50,6 @@ class TelegramCloudFilePreviewService(context: Context) {
         allowLargeFiles: Boolean = false,
         onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
-        var encryptedFile: File? = null
-        var plaintextFile: File? = null
         try {
             require(accountId.isNotBlank()) { "Select a Telegram account." }
             require(entry.originalSizeBytes > 0L && (allowLargeFiles || entry.originalSizeBytes <= MAX_PREVIEW_BYTES)) {
@@ -60,6 +62,9 @@ class TelegramCloudFilePreviewService(context: Context) {
                 "Connect and enable this Telegram account before previewing Cloud files."
             }
 
+            // Keep the existing password-verifier and authenticated-catalogue checks on
+            // every request, including cache hits. Only the media document download/decrypt
+            // is skipped when this authenticated entry already has a session preview.
             val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
             client.start(
                 TelegramApiCredentials.fromBuildConfig(),
@@ -117,58 +122,71 @@ class TelegramCloudFilePreviewService(context: Context) {
                 "This Cloud file changed after the gallery was loaded. Refresh before previewing it."
             }
 
-            encryptedFile = File(stagingDirectory, "encrypted-" + UUID.randomUUID() + ".tmp")
-            val downloaded = client.downloadVerifiedCloudDocument(
-                channelId = channelId,
-                messageId = authenticatedEntry.messageId,
-                expectedOpaqueFileName = authenticatedEntry.opaqueFileName,
-                expectedRemoteFileId = authenticatedEntry.remoteFileId,
-                expectedEncryptedSizeBytes = authenticatedEntry.encryptedSizeBytes,
-                destination = encryptedFile!!,
-                onProgress = onProgress,
-                cancelRemoteDownloadOnCancellation = true
-            )
-            check(downloaded == authenticatedEntry.encryptedSizeBytes &&
-                encryptedFile!!.length() == authenticatedEntry.encryptedSizeBytes) {
-                "Downloaded Telegram Cloud file failed its encrypted size check."
-            }
-
-            ensureTelegramCloudPreviewDirectory(previewDirectory)
             val safeExtension = authenticatedEntry.displayName.substringAfterLast('.', "")
                 .lowercase()
                 .takeIf { it.matches(Regex("^[a-z0-9]{1,12}$")) }
                 ?.let { ".$it" }.orEmpty()
-            plaintextFile = File(previewDirectory, "preview-" + UUID.randomUUID() + safeExtension)
-            FileOutputStream(plaintextFile!!).use { raw ->
-                val bounded = BoundedOutputStream(raw, authenticatedEntry.originalSizeBytes)
-                encryptedFile!!.inputStream().use { input ->
-                    crypto.decrypt(input, bounded, password.copyOf())
-                }
-                raw.fd.sync()
-                check(bounded.bytesWritten == authenticatedEntry.originalSizeBytes) {
-                    "Decrypted Telegram Cloud file size does not match its authenticated catalogue entry."
+
+            // A hit returns the previously AES-GCM-authenticated app-private plaintext.
+            // The loader below runs only for a miss and is the only path that downloads
+            // and decrypts the selected media document.
+            sessionCache.getOrCreate(
+                accountId = account.id,
+                entryId = authenticatedEntry.entryId,
+                expectedSizeBytes = authenticatedEntry.originalSizeBytes,
+                extension = safeExtension
+            ) { plaintextFile ->
+                var encryptedFile: File? = null
+                try {
+                    encryptedFile = File(stagingDirectory, "encrypted-" + UUID.randomUUID() + ".tmp")
+                    val downloaded = client.downloadVerifiedCloudDocument(
+                        channelId = channelId,
+                        messageId = authenticatedEntry.messageId,
+                        expectedOpaqueFileName = authenticatedEntry.opaqueFileName,
+                        expectedRemoteFileId = authenticatedEntry.remoteFileId,
+                        expectedEncryptedSizeBytes = authenticatedEntry.encryptedSizeBytes,
+                        destination = encryptedFile!!,
+                        onProgress = onProgress,
+                        cancelRemoteDownloadOnCancellation = true
+                    )
+                    check(downloaded == authenticatedEntry.encryptedSizeBytes &&
+                        encryptedFile!!.length() == authenticatedEntry.encryptedSizeBytes) {
+                        "Downloaded Telegram Cloud file failed its encrypted size check."
+                    }
+
+                    ensureTelegramCloudPreviewDirectory(previewDirectory)
+                    FileOutputStream(plaintextFile).use { raw ->
+                        val bounded = BoundedOutputStream(raw, authenticatedEntry.originalSizeBytes)
+                        encryptedFile!!.inputStream().use { input ->
+                            crypto.decrypt(input, bounded, password.copyOf())
+                        }
+                        raw.fd.sync()
+                        check(bounded.bytesWritten == authenticatedEntry.originalSizeBytes) {
+                            "Decrypted Telegram Cloud file size does not match its authenticated catalogue entry."
+                        }
+                    }
+                    check(plaintextFile.isFile && plaintextFile.length() == authenticatedEntry.originalSizeBytes) {
+                        "Decrypted Telegram Cloud preview failed its final size verification."
+                    }
+                } finally {
+                    encryptedFile?.delete()
                 }
             }
-            check(plaintextFile!!.isFile && plaintextFile!!.length() == authenticatedEntry.originalSizeBytes) {
-                "Decrypted Telegram Cloud preview failed its final size verification."
-            }
-            plaintextFile!!
-        } catch (failure: Exception) {
-            plaintextFile?.delete()
-            throw failure
         } finally {
-            encryptedFile?.delete()
             password.fill('\u0000')
         }
     }
 
     /** Wipes cached preview plaintext when the gallery/session is closed. */
     fun clearPreviewCache() {
-        previewDirectory.listFiles()?.forEach { file ->
-            if (file.isFile) file.delete()
-        }
+        sessionCache.clear()
         stagingDirectory.listFiles()?.filter { it.name.startsWith("verifier-") || it.name.startsWith("encrypted-") }
             ?.forEach { it.delete() }
+    }
+
+    /** Remove one entry's decrypted preview after a confirmed rename or delete. */
+    fun invalidatePreviewCache(accountId: String, entryId: String) {
+        sessionCache.invalidate(accountId, entryId)
     }
 
     private val stagingDirectory: File
