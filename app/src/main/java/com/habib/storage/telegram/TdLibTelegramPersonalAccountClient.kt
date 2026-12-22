@@ -94,6 +94,26 @@ internal fun isMatchingPendingEncryptedUploadCleanup(
         (expectedRemoteFileId.isNullOrBlank() || actualRemoteFileId.isBlank() ||
             actualRemoteFileId == expectedRemoteFileId)
 
+/**
+ * Preview is bound to the authenticated message identity, opaque name and encrypted size.
+ * TDLib may clear/change remote.id or report upload incomplete after it has a local copy;
+ * those two transient remote-state fields are diagnostic only, never identity proof.
+ */
+@Suppress("UNUSED_PARAMETER")
+internal fun isMatchingVerifiedCloudPreviewDocumentMetadata(
+    actualFileName: String,
+    actualMessageId: Long,
+    actualSizeBytes: Long,
+    actualRemoteFileId: String,
+    actualUploadCompleted: Boolean,
+    expectedFileName: String,
+    expectedMessageId: Long,
+    expectedSizeBytes: Long
+): Boolean =
+    actualFileName == expectedFileName &&
+        actualMessageId == expectedMessageId &&
+        actualSizeBytes == expectedSizeBytes
+
 class TdLibTelegramPersonalAccountClient(
     context: Context,
     private val databaseKeys: TelegramDatabaseKeyProvider
@@ -1375,18 +1395,10 @@ class TdLibTelegramPersonalAccountClient(
         check(document.fileName == expectedOpaqueFileName) {
             "Telegram Cloud file name does not match its authenticated catalogue entry."
         }
-        val remote = document.document.remote
-        val uploadCompleted = remote.isUploadingCompleted
-        val remoteIdMatches = remote.id == expectedRemoteFileId
-        val remoteIdBlank = remote.id.isBlank()
-        val encryptedSizeMatches = document.document.size == expectedEncryptedSizeBytes
-        Log.w(
-            "TelegramCloudPreview",
-            "Verified preview metadata: uploadCompleted=$uploadCompleted, " +
-                "remoteIdBlank=$remoteIdBlank, remoteIdMatches=$remoteIdMatches, " +
-                "encryptedSizeMatches=$encryptedSizeMatches, opaqueNameMatches=true"
-        )
-        check(uploadCompleted && remoteIdMatches && encryptedSizeMatches) {
+        check(document.document.remote.isUploadingCompleted &&
+            document.document.remote.id == expectedRemoteFileId &&
+            document.document.size == expectedEncryptedSizeBytes
+        ) {
             "Telegram Cloud file reference or size changed after the gallery was loaded."
         }
 
@@ -1459,12 +1471,38 @@ class TdLibTelegramPersonalAccountClient(
         check(document.fileName == expectedOpaqueFileName) {
             "Telegram Cloud file name does not match its authenticated catalogue entry."
         }
-        check(document.document.remote.isUploadingCompleted &&
-            document.document.remote.id == expectedRemoteFileId &&
-            document.document.size == expectedEncryptedSizeBytes) {
-            "Telegram Cloud file reference or size changed after the gallery was loaded."
+        val remote = document.document.remote
+        val uploadCompleted = remote.isUploadingCompleted
+        val remoteIdMatches = remote.id == expectedRemoteFileId
+        val remoteIdBlank = remote.id.isBlank()
+        val encryptedSizeMatches = document.document.size == expectedEncryptedSizeBytes
+        Log.w(
+            "TelegramCloudPreview",
+            "Preview metadata: messageIdMatches=${message.id == messageId}, " +
+                "uploadCompleted=$uploadCompleted, remoteIdBlank=$remoteIdBlank, " +
+                "remoteIdMatches=$remoteIdMatches, encryptedSizeMatches=$encryptedSizeMatches, " +
+                "opaqueNameMatches=${document.fileName == expectedOpaqueFileName}"
+        )
+        check(isMatchingVerifiedCloudPreviewDocumentMetadata(
+            actualFileName = document.fileName,
+            actualMessageId = message.id,
+            actualSizeBytes = document.document.size,
+            actualRemoteFileId = remote.id,
+            actualUploadCompleted = uploadCompleted,
+            expectedFileName = expectedOpaqueFileName,
+            expectedMessageId = messageId,
+            expectedSizeBytes = expectedEncryptedSizeBytes
+        )) {
+            "Telegram Cloud file name, message identity or encrypted size changed after the gallery was loaded."
         }
-        return downloadEncryptedDocument(channelId, messageId, destination, onProgress, cancelRemoteDownloadOnCancellation).also { downloaded ->
+        return downloadEncryptedDocument(
+            channelId,
+            messageId,
+            destination,
+            onProgress,
+            cancelRemoteDownloadOnCancellation,
+            requireUploadCompleted = false
+        ).also { downloaded ->
             check(downloaded == expectedEncryptedSizeBytes) {
                 "Downloaded Telegram Cloud file size does not match its authenticated catalogue entry."
             }
@@ -1477,7 +1515,8 @@ class TdLibTelegramPersonalAccountClient(
         messageId: Long,
         destination: File,
         onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
-        cancelRemoteDownloadOnCancellation: Boolean = false
+        cancelRemoteDownloadOnCancellation: Boolean = false,
+        requireUploadCompleted: Boolean = true
     ): Long {
         require(channelId != 0L && messageId != 0L)
         require(destination.parentFile?.isDirectory == true)
@@ -1487,7 +1526,9 @@ class TdLibTelegramPersonalAccountClient(
         val content = message.content as? TdApi.MessageDocument
             ?: error("Telegram message is not an encrypted Vault document.")
         val remoteFile = content.document.document
-        check(remoteFile.remote.isUploadingCompleted) { "Telegram backup upload is not complete." }
+        check(!requireUploadCompleted || remoteFile.remote.isUploadingCompleted) {
+            "Telegram backup upload is not complete."
+        }
         var lastFailure: Exception? = null
         for (attempt in 1..TelegramDownloadRetryPolicy.MAX_ATTEMPTS) {
             try {
