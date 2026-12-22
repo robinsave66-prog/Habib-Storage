@@ -1229,6 +1229,17 @@ fun VaultScreen() {
             message = joinGalleryMessages(message, neutralSavedMessage)
         }
     }
+    fun dismissVisibleVaultNotices() {
+        val kind = sessionVaultKind ?: return
+        pendingUnlockNoticeStore.acknowledgeShownOrWarn(kind)
+        if (kind == VaultKind.ORIGINAL) {
+            PendingExpiredNoticeStore(context).acknowledgeShownOrWarn(
+                PendingExpiredNoticeStore.KEY_PRIVATE_VAULT
+            )
+        }
+        message = null
+        error = null
+    }
     var showLockConfirmation by remember { mutableStateOf(false) }
     var permissionDialogStartedAt by remember { mutableStateOf(0L) }
     var galleryCopyPermissionToken by rememberSaveable { mutableStateOf<String?>(null) }
@@ -2684,17 +2695,15 @@ fun VaultScreen() {
                     )
                 }
                 sessionVaultKind != null -> {
-                    // Left normally after seeing them: acknowledge ONLY
-                    // this session's own kind (generic only in an
-                    // Original session) — a Fake session must never
-                    // eat the Original shown notice, or vice versa.
+                    // A notice is acknowledged only by its explicit
+                    // Dismiss action. Leaving/disposal without dismiss
+                    // must return this session's notices to pending.
                     val kind = sessionVaultKind!!
-                    pendingUnlockNoticeStore.acknowledgeShownOrWarn(kind)
+                    pendingUnlockNoticeStore.reappendShownOrWarn(kind)
                     if (kind == VaultKind.ORIGINAL) {
-                        PendingExpiredNoticeStore(context)
-                            .acknowledgeShownOrWarn(
-                                PendingExpiredNoticeStore.KEY_PRIVATE_VAULT
-                            )
+                        PendingExpiredNoticeStore(context).reappendShownOrWarn(
+                            PendingExpiredNoticeStore.KEY_PRIVATE_VAULT
+                        )
                     }
                 }
                 else -> {
@@ -5996,7 +6005,13 @@ fun VaultScreen() {
     Column(
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))
-        ).padding(if (catalog != null) 16.dp else 18.dp).then(
+        ).padding(
+            when {
+                selectedCloudGalleryAccountId != null -> 8.dp
+                catalog != null -> 16.dp
+                else -> 18.dp
+            }
+        ).then(
             if (catalog != null && currentFolder == null && selectedCloudGalleryAccountId == null) Modifier.verticalScroll(rememberScrollState())
             else Modifier
         )
@@ -6013,35 +6028,55 @@ fun VaultScreen() {
             Spacer(Modifier.height(18.dp))
         }
 
-        if (busy || message != null || error != null) {
+        val visibleVaultMessage = joinGalleryMessages(message, error)
+        if (busy || visibleVaultMessage != null) {
+            val cloudGalleryOpen = selectedCloudGalleryAccountId != null
             Card(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = if (cloudGalleryOpen) 4.dp else 12.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF173B70)),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(if (cloudGalleryOpen) 10.dp else 14.dp)
             ) {
                 Column(
-                    Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Modifier.fillMaxWidth().padding(if (cloudGalleryOpen) 6.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (cloudGalleryOpen) 2.dp else 4.dp)
                 ) {
                     if (busy) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                                 color = Color(0xFFFFC928),
                                 strokeWidth = 2.dp
                             )
-                            Spacer(Modifier.width(10.dp))
-                            Text("Working in Private Vault…", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Working in Private Vault…",
+                                modifier = Modifier.weight(1f),
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                    message?.let { Text(it, color = Color(0xFFB7F7D0), fontSize = 12.sp) }
-                    error?.let { Text(it, color = Color(0xFFFFB4AB), fontSize = 12.sp) }
+                    visibleVaultMessage?.let {
+                        CompactExpandableMessage(
+                            text = it,
+                            color = if (error != null) Color(0xFFFFB4AB) else Color(0xFFB7F7D0),
+                            maxLines = 2,
+                            fontSize = 12.sp,
+                            onDismiss = ::dismissVisibleVaultNotices
+                        )
+                    }
                 }
             }
         }
 
         if (selectedCloudGalleryAccountId != null && sessionVaultKind == VaultKind.ORIGINAL) {
             TelegramCloudGalleryScreen(
+                modifier = Modifier.weight(1f),
                 accountId = selectedCloudGalleryAccountId,
                 onBack = { selectedCloudGalleryAccountId = null },
                 screenOffSignal = ::currentVaultScreenOffSignal,

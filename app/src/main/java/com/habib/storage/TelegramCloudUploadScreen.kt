@@ -1767,7 +1767,12 @@ internal fun TelegramCloudUploadScreen(
             }
             message?.let {
                 Spacer(Modifier.size(10.dp))
-                Text(it, color = if (results.isNotEmpty() && results.all { item -> item.success }) UploadGreen else MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
+                CompactExpandableMessage(
+                    text = it,
+                    color = if (results.isNotEmpty() && results.all { item -> item.success }) UploadGreen else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 3,
+                    fontSize = 12.sp
+                )
             }
             results.forEach { result ->
                 Card(

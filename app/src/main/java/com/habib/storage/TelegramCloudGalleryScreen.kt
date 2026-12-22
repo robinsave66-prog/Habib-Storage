@@ -107,7 +107,8 @@ internal fun TelegramCloudGalleryScreen(
     accountId: String? = null,
     onBack: (() -> Unit)? = null,
     screenOffSignal: () -> Int = { 0 },
-    onScreenOffDuringOperation: (Int) -> Unit = {}
+    onScreenOffDuringOperation: (Int) -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -136,6 +137,7 @@ internal fun TelegramCloudGalleryScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var unlockProgress by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var warningDismissed by remember(catalog) { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     var currentFolder by remember { mutableStateOf("") }
     var mediaCategory by remember { mutableStateOf<String?>(null) }
@@ -383,7 +385,7 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     Column(
-        Modifier.fillMaxSize()
+        modifier.fillMaxSize()
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xFFF4F7FC))
             .padding(12.dp)
@@ -417,27 +419,126 @@ internal fun TelegramCloudGalleryScreen(
                             if (accountId != null) "Browse encrypted files in this Telegram account"
                             else "Browse encrypted files in your Telegram accounts",
                             fontSize = 12.sp,
-                            color = CloudGalleryMuted
+                            color = CloudGalleryMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                IconButton(enabled = !busy, onClick = {
-                    accounts = repository.getAccounts()
-                    if (accounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
-                        previewService.clearPreviewCache()
-                        previewFile = null
-                        previewEntry = null
-                        previewSessionPassword?.fill('\u0000')
-                        previewSessionPassword = null
-                        selectedAccountId = accountId ?: accounts.firstOrNull {
-                            it.provider == CloudProvider.TELEGRAM && it.enabled &&
-                                it.connectionState == CloudConnectionState.CONNECTED
-                        }?.id.orEmpty()
-                        catalog = null
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(
+                            catalog?.accountName.orEmpty(),
+                            fontWeight = FontWeight.Bold,
+                            color = CloudGalleryInk,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            when {
+                                recentOnly -> "Recent files"
+                                currentFolder.isNotBlank() -> currentFolder
+                                mediaCategory != null -> mediaCategory!!
+                                else -> "All files"
+                            },
+                            fontSize = 10.sp,
+                            color = CloudGalleryMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh accounts") }
+                }
+                    IconButton(
+                        enabled = !busy,
+                        onClick = {
+                            if (catalog == null) {
+                                accounts = repository.getAccounts()
+                                if (accounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
+                                    previewService.clearPreviewCache()
+                                    previewFile = null
+                                    previewEntry = null
+                                    previewSessionPassword?.fill('\u0000')
+                                    previewSessionPassword = null
+                                    selectedAccountId = accountId ?: accounts.firstOrNull {
+                                        it.provider == CloudProvider.TELEGRAM && it.enabled &&
+                                            it.connectionState == CloudConnectionState.CONNECTED
+                                    }?.id.orEmpty()
+                                    catalog = null
+                                }
+                            } else {
+                                val sessionSecret = previewSessionPassword
+                                if (sessionSecret == null) {
+                                    error = "Your Cloud Gallery session has expired. Enter your Cloud password to unlock and refresh."
+                                    catalog = null
+                                    selectedEntryIds = emptySet()
+                                    selectionMode = false
+                                } else {
+                                    val refreshAccountId = selectedAccountId
+                                    val screenOffAtStart = screenOffSignal()
+                                    val secret = sessionSecret.copyOf()
+                                    busy = true
+                                    unlockProgress = "Refreshing Telegram Cloud catalogue…"
+                                    error = null
+                                    isRefreshing = true
+                                    refreshCancelRequested = false
+                                    refreshJob = scope.launch {
+                                        try {
+                                            val refreshedCatalog = withTimeout(90_000L) {
+                                                accessService.loadAccountSnapshot(
+                                                    refreshAccountId,
+                                                    secret,
+                                                    onProgress = { stage -> unlockProgress = stage }
+                                                )
+                                            }
+                                            if (screenOffSignal() != screenOffAtStart) {
+                                                clearGallerySessionForScreenOff(screenOffAtStart)
+                                                return@launch
+                                            }
+                                            if (selectedAccountId == refreshAccountId) {
+                                                catalog = refreshedCatalog
+                                                selectedEntryIds = emptySet()
+                                            }
+                                        } catch (timeout: TimeoutCancellationException) {
+                                            if (selectedAccountId == refreshAccountId) {
+                                                error = "Cloud Gallery refresh timed out after 90 seconds while waiting for Telegram or reading the catalogue. Your previous gallery remains available."
+                                            }
+                                        } catch (cancelled: CancellationException) {
+                                            if (refreshCancelRequested && selectedAccountId == refreshAccountId) {
+                                                error = "Cloud Gallery refresh was cancelled. Your previous gallery remains available."
+                                            } else throw cancelled
+                                        } catch (failure: OutOfMemoryError) {
+                                            CloudGalleryCrashLog.record(context, "Cloud Gallery refresh ran out of memory", failure)
+                                            if (selectedAccountId == refreshAccountId) {
+                                                error = "Cloud Gallery ran out of available memory while refreshing. Close other apps and try again. Diagnostic log saved inside Habib Storage."
+                                            }
+                                        } catch (failure: Exception) {
+                                            if (selectedAccountId == refreshAccountId) {
+                                                error = failure.message ?: "Could not refresh this Telegram Cloud catalogue."
+                                            }
+                                        } finally {
+                                            if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
+                                            secret.fill('\u0000')
+                                            unlockProgress = null
+                                            busy = false
+                                            isRefreshing = false
+                                            refreshJob = null
+                                            refreshCancelRequested = false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ) {
+                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Refresh, contentDescription = if (catalog == null) "Refresh accounts" else "Refresh catalogue")
+                    }
+                    if (isRefreshing) {
+                        TextButton(onClick = {
+                            refreshCancelRequested = true
+                            error = "Cancelling Cloud Gallery refresh…"
+                            refreshJob?.cancel()
+                        }) { Text("Cancel refresh") }
+                    }
             }
 
             if (connectedAccounts.isEmpty()) {
@@ -597,129 +698,31 @@ internal fun TelegramCloudGalleryScreen(
                 }
             }
 
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+            error?.let {
+                CompactExpandableMessage(
+                    text = it,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                    onDismiss = { error = null }
+                )
+            }
         }
 
         if (catalog != null) {
-            catalog?.warning?.let { warning ->
-                Text(
-                    "Warning: $warning",
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            catalog?.warning?.takeUnless { warningDismissed }?.let { warning ->
+                CompactExpandableMessage(
+                    text = "Warning: $warning",
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
                     color = Color(0xFF9A6700),
-                    fontSize = 12.sp
+                    maxLines = 2,
+                    onDismiss = { warningDismissed = true }
                 )
             }
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (currentFolder.isNotEmpty() || recentOnly || mediaCategory != null) {
-                        IconButton(enabled = !cloudGalleryBusy, onClick = navigateBackWithinGallery) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Back")
-                        }
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            catalog?.accountName.orEmpty(),
-                            fontWeight = FontWeight.Bold,
-                            color = CloudGalleryInk,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            when {
-                                recentOnly -> "Recent files"
-                                currentFolder.isNotBlank() -> currentFolder
-                                mediaCategory != null -> mediaCategory!!
-                                else -> "All files"
-                            },
-                            fontSize = 11.sp,
-                            color = CloudGalleryMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(
-                        enabled = !busy,
-                        onClick = {
-                            val sessionSecret = previewSessionPassword
-                            if (sessionSecret == null) {
-                                error = "Your Cloud Gallery session has expired. Enter your Cloud password to unlock and refresh."
-                                catalog = null
-                                selectedEntryIds = emptySet()
-                                selectionMode = false
-                            } else {
-                                val refreshAccountId = selectedAccountId
-                                val screenOffAtStart = screenOffSignal()
-                                val secret = sessionSecret.copyOf()
-                                busy = true
-                                unlockProgress = "Refreshing Telegram Cloud catalogue…"
-                                error = null
-                                isRefreshing = true
-                                refreshCancelRequested = false
-                                refreshJob = scope.launch {
-                                    try {
-                                        val refreshedCatalog = withTimeout(90_000L) {
-                                            accessService.loadAccountSnapshot(
-                                                refreshAccountId,
-                                                secret,
-                                                onProgress = { stage -> unlockProgress = stage }
-                                            )
-                                        }
-                                        if (screenOffSignal() != screenOffAtStart) {
-                                            clearGallerySessionForScreenOff(screenOffAtStart)
-                                            return@launch
-                                        }
-                                        if (selectedAccountId == refreshAccountId) {
-                                            catalog = refreshedCatalog
-                                            selectedEntryIds = emptySet()
-                                        }
-                                    } catch (timeout: TimeoutCancellationException) {
-                                        if (selectedAccountId == refreshAccountId) {
-                                            error = "Cloud Gallery refresh timed out after 90 seconds while waiting for Telegram or reading the catalogue. Your previous gallery remains available."
-                                        }
-                                    } catch (cancelled: CancellationException) {
-                                        if (refreshCancelRequested && selectedAccountId == refreshAccountId) {
-                                            error = "Cloud Gallery refresh was cancelled. Your previous gallery remains available."
-                                        } else throw cancelled
-                                    } catch (failure: OutOfMemoryError) {
-                                        CloudGalleryCrashLog.record(context, "Cloud Gallery refresh ran out of memory", failure)
-                                        if (selectedAccountId == refreshAccountId) {
-                                            error = "Cloud Gallery ran out of available memory while refreshing. Close other apps and try again. Diagnostic log saved inside Habib Storage."
-                                        }
-                                    } catch (failure: Exception) {
-                                        if (selectedAccountId == refreshAccountId) {
-                                            error = failure.message ?: "Could not refresh this Telegram Cloud catalogue."
-                                        }
-                                    } finally {
-                                        if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
-                                        secret.fill('\u0000')
-                                        unlockProgress = null
-                                        busy = false
-                                        isRefreshing = false
-                                        refreshJob = null
-                                        refreshCancelRequested = false
-                                    }
-                                }
-                            }
-                        }
-                    ) {
-                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.Default.Refresh, contentDescription = "Refresh catalogue")
-                    }
-                    if (isRefreshing) {
-                        TextButton(onClick = {
-                            refreshCancelRequested = true
-                            error = "Cancelling Cloud Gallery refresh…"
-                            refreshJob?.cancel()
-                        }) { Text("Cancel refresh") }
-                    }
-                }
+
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
