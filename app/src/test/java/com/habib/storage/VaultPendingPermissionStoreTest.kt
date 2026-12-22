@@ -60,6 +60,28 @@ class VaultPendingPermissionStoreTest {
         VaultPendingPermissionStore(context).clear("source_delete", "source-delete-token")
     }    
     @Test
+    fun expiredPermissionCallbackCannotRelockVaultAfterANewerSuccessfulUnlock() {
+        val store = VaultPendingPermissionStore(context)
+        val pending = VaultPendingPermissionResult(
+            operation = "copy",
+            token = "copy-before-reunlock",
+            startedAtElapsedRealtime = 77_000L,
+            screenOffGeneration = 11,
+            fileId = "vault-file",
+            unlockGenerationAtStart = 4
+        )
+        store.save(pending)
+
+        val restoredAfterProcessRecreation =
+            VaultPendingPermissionStore(context).read("copy", "copy-before-reunlock")
+        assertEquals(pending, restoredAfterProcessRecreation)
+        assertTrue(shouldLockVaultForExpiredPermissionCallback(4, 4))
+        assertFalse(shouldLockVaultForExpiredPermissionCallback(4, 5))
+        assertFalse(shouldLockVaultForExpiredPermissionCallback(4, 6))
+        store.clear("copy", "copy-before-reunlock")
+    }
+
+    @Test
     fun permissionCallbacksRequireExactOperationAndTokenAndCannotClearReplacement() {
         val store = VaultPendingPermissionStore(context)
         val current = VaultPendingPermissionResult(
