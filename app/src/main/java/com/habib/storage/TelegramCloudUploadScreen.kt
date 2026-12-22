@@ -112,6 +112,39 @@ internal fun isRecoverableUploadQueueState(state: TelegramCloudUploadJobState): 
         TelegramCloudUploadJobState.CATALOG_PENDING
     )
 
+/** Runs the same guarded deletion sequence used by the Upload screen. */
+internal suspend fun deleteTelegramCloudUploadJob(
+    jobId: String,
+    loadJob: suspend (String) -> TelegramCloudUploadJob?,
+    cancelAndAwait: suspend (String) -> Unit,
+    releaseCatalogPendingLease: suspend (String) -> Boolean,
+    removeAndDelete: suspend (String) -> Boolean
+) {
+    val latest = loadJob(jobId)
+        ?: error("This saved upload task is no longer available. Refresh the upload list.")
+    check(latest.leaseOwner == null ||
+        (latest.leaseExpiresAtEpochMillis ?: 0L) <= System.currentTimeMillis()
+    ) {
+        "A catalogue publisher still owns this item. Delete is blocked until its lease expires; the active publisher has not been interrupted."
+    }
+
+    cancelAndAwait(jobId)
+
+    // Cancellation can change the queue state. Only CATALOG_PENDING owns the
+    // catalogue-publisher lease-release protocol; other states are guarded by
+    // removeAndDelete itself.
+    val stopped = loadJob(jobId)
+        ?: error("This saved upload task is no longer available. Refresh the upload list.")
+    if (stopped.state == TelegramCloudUploadJobState.CATALOG_PENDING) {
+        check(releaseCatalogPendingLease(jobId)) {
+            "The catalogue publisher lease is still active. Delete was stopped; wait until the lease expires."
+        }
+    }
+    check(removeAndDelete(jobId)) {
+        "The saved upload task could not be deleted. Refresh the upload list and try again."
+    }
+}
+
 @Composable
 internal fun TelegramCloudUploadScreen(
     initialFileUris: List<Uri> = emptyList(),
@@ -391,21 +424,19 @@ internal fun TelegramCloudUploadScreen(
                     jobPendingDelete = null
                     scope.launch {
                         try {
-                            val latest = withContext(Dispatchers.IO) { uploadQueue.get(job.jobId) }
-                                ?: error("This saved upload task is no longer available. Refresh the upload list.")
-                            check(latest.leaseOwner == null ||
-                                (latest.leaseExpiresAtEpochMillis ?: 0L) <= System.currentTimeMillis()
-                            ) {
-                                "A catalogue publisher still owns this item. Delete is blocked until its lease expires; the active publisher has not been interrupted."
-                            }
-                            TelegramCloudUploadScheduler.cancelAndAwait(context, job.jobId)
-                            val leaseReleased = withContext(Dispatchers.IO) {
-                                uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(job.jobId)
-                            }
-                            check(leaseReleased) {
-                                "The catalogue publisher lease is still active. Delete was stopped; wait until the lease expires."
-                            }
-                            withContext(Dispatchers.IO) { uploadQueue.removeAndDelete(job.jobId) }
+                            deleteTelegramCloudUploadJob(
+                                jobId = job.jobId,
+                                loadJob = { id -> withContext(Dispatchers.IO) { uploadQueue.get(id) } },
+                                cancelAndAwait = { id -> TelegramCloudUploadScheduler.cancelAndAwait(context, id) },
+                                releaseCatalogPendingLease = { id ->
+                                    withContext(Dispatchers.IO) {
+                                        uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(id)
+                                    }
+                                },
+                                removeAndDelete = { id ->
+                                    withContext(Dispatchers.IO) { uploadQueue.removeAndDelete(id) }
+                                }
+                            )
                             uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
                             message = "Saved upload task deleted. The original phone file was not changed."
                         } catch (error: Exception) {
