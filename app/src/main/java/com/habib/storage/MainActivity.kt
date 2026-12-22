@@ -120,6 +120,21 @@ private val Green = Color(0xFF0B7A55)
 @Volatile
 private var vaultPreviewCacheCleanedForProcess = false
 
+/**
+ * True once this process has either begun an external picker or restored one
+ * that it already knew about. A persisted picker session found while this is
+ * still false means the previous process died with the picker outstanding:
+ * a screen-off during that gap cannot be observed, so the session must be
+ * treated as expired instead of trusting its selection.
+ */
+@Volatile
+private var externalPickerKnownToProcess = false
+
+/** Test-only: simulate a fresh process that never saw the persisted picker. */
+internal fun resetExternalPickerProcessKnowledgeForTest() {
+    externalPickerKnownToProcess = false
+}
+
 private fun applyAccentPalette(accent: AppAccent) {
     when (accent) {
         AppAccent.BLUE -> {
@@ -182,6 +197,7 @@ class MainActivity : FragmentActivity() {
     private var externalPickerToken = ""
     private var externalPickerKind = ""
     private var externalPickerLauncherId = ""
+    private var externalPickerRestoredAfterProcessDeath = false
     private var externalPickerWatchdogJob: Job? = null
     private val externalPickerPreferences by lazy {
         getSharedPreferences("external_picker_session_v2", Context.MODE_PRIVATE)
@@ -361,6 +377,7 @@ class MainActivity : FragmentActivity() {
             .putString("launcher_id", externalPickerLauncherId)
             .putLong("started_at", externalPickerStartedAtElapsedRealtime)
             .putBoolean("expired", externalPickerExpired)
+            .putBoolean("restored_after_process_death", externalPickerRestoredAfterProcessDeath)
             .putInt("screen_off_generation", externalPickerScreenOffGeneration)
             .commit()
     }
@@ -370,6 +387,7 @@ class MainActivity : FragmentActivity() {
         externalPickerToken = ""
         externalPickerKind = ""
         externalPickerLauncherId = ""
+        externalPickerRestoredAfterProcessDeath = false
         externalPickerStartedAtElapsedRealtime = 0L
         externalPickerExpired = false
         externalPickerInProgress = false
@@ -414,7 +432,18 @@ class MainActivity : FragmentActivity() {
         val now = SystemClock.elapsedRealtime()
         val screenOffWhilePickerWasOutstanding =
             externalPickerScreenOffGeneration != vaultScreenOffGeneration
-        if (screenOffWhilePickerWasOutstanding ||
+        // The previous process died with this picker outstanding. A screen-off
+        // in that gap was never observed (the receiver died with the process),
+        // so fail closed: the restored selection is expired, never accepted.
+        // Activity recreation inside a live process does not take this path.
+        // Persisted so a later Activity recreation in this process (rotation)
+        // cannot turn a reclaimable expired session into a permanently
+        // stuck slot when its callback was lost with the old process.
+        externalPickerRestoredAfterProcessDeath = !externalPickerKnownToProcess ||
+            externalPickerPreferences.getBoolean("restored_after_process_death", false)
+        externalPickerKnownToProcess = true
+        if (externalPickerRestoredAfterProcessDeath ||
+            screenOffWhilePickerWasOutstanding ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(externalPickerStartedAtElapsedRealtime, now)
         ) {
             externalPickerExpired = true
@@ -438,11 +467,16 @@ class MainActivity : FragmentActivity() {
                     externalPickerStartedAtElapsedRealtime,
                     SystemClock.elapsedRealtime()
                 )
-            check(!VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(true, previousSessionExpired)) {
+            check(!VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(
+                hasOutstandingPicker = true,
+                previousSessionExpired = previousSessionExpired,
+                previousSessionRestoredAfterProcessDeath = externalPickerRestoredAfterProcessDeath
+            )) {
                 "The previous Android picker is still active. Its result must finish before another picker can open."
             }
-            // Reclaim only an expired slot. A late callback carries the old token and
-            // cannot consume the new picker session.
+            // Reclaim only an expired session restored after process death. In
+            // the same process an expired slot stays owned until its callback
+            // arrives, so the late callback cannot consume a new token.
             clearExternalPickerSession()
         }
         externalPickerInProgress = true
@@ -452,6 +486,8 @@ class MainActivity : FragmentActivity() {
         externalPickerKind = pickerKind
         externalPickerLauncherId = launcherId
         externalPickerToken = java.util.UUID.randomUUID().toString()
+        externalPickerRestoredAfterProcessDeath = false
+        externalPickerKnownToProcess = true
         val token = externalPickerToken
         persistExternalPickerSession()
         AppLockBackgroundState(this).clear()
@@ -1259,13 +1295,13 @@ private fun ManualFoldersScreen() {
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val activity = context as? MainActivity
-        if (activity != null &&
+        if (activity == null ||
             !activity.isExternalPickerTokenCurrent("device-folder-browser", folderPickerToken)
         ) {
             errorMessage = "A stale folder-picker result was ignored. Open the folder picker again."
             return@rememberLauncherForActivityResult
         }
-        val pickerExpired = activity?.finishExternalPicker("device-folder-browser", folderPickerToken) == true
+        val pickerExpired = activity.finishExternalPicker("device-folder-browser", folderPickerToken)
         folderPickerToken = null
         val screenOff = activity?.vaultScreenOffSignal != folderPickerScreenOffAtStart
         if (pickerExpired) {
@@ -1360,14 +1396,14 @@ private fun ManualFoldersScreen() {
                 Spacer(Modifier.height(14.dp))
                 Button(onClick = {
                     val activity = context as? MainActivity
-                    folderPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
                     val failure = if (activity != null) {
                         activity.launchExternalPickerSafelyWithToken("device-folder-browser") { token ->
+                            folderPickerScreenOffAtStart = activity.vaultScreenOffSignal
                             folderPickerToken = token
                             folderPicker.launch(null)
                         }
                     } else {
-                        runCatching { folderPicker.launch(null) }.exceptionOrNull()
+                        IllegalStateException("The folder picker needs the main app screen. Nothing was opened.")
                     }
                     if (failure != null) {
                         errorMessage = "Could not open the folder picker: ${failure.message ?: "Unknown error"}"

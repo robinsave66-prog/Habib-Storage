@@ -62,11 +62,15 @@ class DeviceGalleryConsentFlowTest {
             Uri.parse("content://media/external/images/media/42"),
             Uri.parse("content://media/external/video/media/84")
         )
-        store.save(targets, "restore")
+        store.save(targets, "restore", "restore-token-1")
         val restoredAfterCompositionRecreation = GalleryPendingConsentStore(context).read()
         assertEquals("restore", restoredAfterCompositionRecreation?.action)
         assertEquals(targets, restoredAfterCompositionRecreation?.uris)
-        GalleryPendingConsentStore(context).clear()
+        assertEquals("restore-token-1", restoredAfterCompositionRecreation?.token)
+        // A stale callback must not clear another operation's pending consent.
+        GalleryPendingConsentStore(context).clear("stale-token")
+        assertEquals("restore", GalleryPendingConsentStore(context).read()?.action)
+        GalleryPendingConsentStore(context).clear("restore-token-1")
         assertEquals(null, GalleryPendingConsentStore(context).read())
     }
 
@@ -75,11 +79,15 @@ class DeviceGalleryConsentFlowTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = GalleryPendingConsentStore(context)
         val target = Uri.parse("content://media/external/images/media/123")
-        store.save(listOf(target), "vault_move")
+        store.save(listOf(target), "vault_move", "vault-move-token-1")
         val restored = GalleryPendingConsentStore(context).read()
         assertEquals("vault_move", restored?.action)
         assertEquals(listOf(target), restored?.uris)
-        store.clear()
+        assertEquals("vault-move-token-1", restored?.token)
+        store.clear("stale-token")
+        assertEquals("vault_move", store.read()?.action)
+        store.clear("vault-move-token-1")
+        assertEquals(null, store.read())
     }
 
     @Test

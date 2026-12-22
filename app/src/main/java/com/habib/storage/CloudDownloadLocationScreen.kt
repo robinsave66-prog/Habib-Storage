@@ -41,7 +41,8 @@ internal fun CloudDownloadLocationScreen() {
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker("download-location-folder", folderPickerToken).also { folderPickerToken = null } == true
+        val pickerExpired = activity == null ||
+            activity.finishExternalPicker("download-location-folder", folderPickerToken).also { folderPickerToken = null }
         val screenOff = activity?.vaultScreenOffSignal != pickerScreenOffAtStart
         if (pickerExpired) {
             error = externalPickerExpiryMessage(
@@ -104,14 +105,14 @@ internal fun CloudDownloadLocationScreen() {
                     Button(
                         onClick = {
                             val activity = context as? MainActivity
-                            pickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
                             val failure = if (activity != null) {
                                 activity.launchExternalPickerSafelyWithToken("download-location-folder") { token ->
+                                    pickerScreenOffAtStart = activity.vaultScreenOffSignal
                                     folderPickerToken = token
                                     folderPicker.launch(location?.treeUri)
                                 }
                             } else {
-                                runCatching { folderPicker.launch(location?.treeUri) }.exceptionOrNull()
+                                IllegalStateException("The download-folder picker needs the main app screen. Nothing was opened.")
                             }
                             if (failure != null) {
                                 error = "Could not open the download-folder picker: ${failure.message ?: "Unknown error"}"

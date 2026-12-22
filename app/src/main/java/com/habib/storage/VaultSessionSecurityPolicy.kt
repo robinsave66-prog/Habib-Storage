@@ -14,14 +14,61 @@ internal data class VaultUnlockAttemptContext(
 internal object VaultSessionSecurityPolicy {
     const val PICKER_TIMEOUT_MILLIS = 10L * 60L * 1000L
 
+    /**
+     * Every picker/consent kind used by production code. Each entry is a
+     * distinct Android ActivityResult launcher (or a distinct operation on a
+     * shared launcher) and must keep its own stable identity so a callback
+     * for one operation can never consume another operation's token.
+     */
+    val externalPickerKinds: Set<String> = setOf(
+        "device-folder-browser",
+        "device-gallery-permission",
+        "device-gallery-trash",
+        "device-gallery-rename",
+        "device-gallery-vault-move",
+        "device-gallery-folder",
+        "download-location-folder",
+        "installed-app-export",
+        "private-vault-files",
+        "private-vault-phone-folder",
+        "private-vault-recovery-backup",
+        "private-vault-recovery-restore",
+        "private-vault-local-recovery-folder",
+        "private-vault-copy-permission",
+        "private-vault-move-permission",
+        "private-vault-source-delete",
+        "telegram-notification-permission",
+        "telegram-upload-files",
+        "telegram-recovery-export",
+        "telegram-recovery-import"
+    )
+
     /** Stable identity for each distinct Android ActivityResult launcher. */
     fun externalPickerLauncherId(pickerKind: String): String? = when (pickerKind) {
         "device-folder-browser" -> "launcher:device-folder-browser"
+        "device-gallery-permission" -> "launcher:device-gallery-permission"
+        "device-gallery-trash" -> "launcher:device-gallery-trash"
+        "device-gallery-rename" -> "launcher:device-gallery-rename"
+        "device-gallery-vault-move" -> "launcher:device-gallery-vault-move"
+        "device-gallery-folder" -> "launcher:device-gallery-folder"
+        // Legacy kind persisted by older builds; kept only so a restored
+        // session is recognised (and rejected as expired) instead of being
+        // silently dropped. No production caller launches it any more.
+        "device-gallery-consent" -> "launcher:device-gallery-consent-legacy"
+        "download-location-folder" -> "launcher:download-location-folder"
+        "installed-app-export" -> "launcher:installed-app-export"
         "private-vault-files" -> "launcher:private-vault-documents"
         "private-vault-phone-folder" -> "launcher:private-vault-phone-folder"
         "private-vault-recovery-backup" -> "launcher:private-vault-recovery-backup"
         "private-vault-recovery-restore" -> "launcher:private-vault-recovery-restore"
         "private-vault-local-recovery-folder" -> "launcher:private-vault-local-recovery-folder"
+        "private-vault-copy-permission" -> "launcher:private-vault-copy-permission"
+        "private-vault-move-permission" -> "launcher:private-vault-move-permission"
+        "private-vault-source-delete" -> "launcher:private-vault-source-delete"
+        "telegram-notification-permission" -> "launcher:telegram-notification-permission"
+        "telegram-upload-files" -> "launcher:telegram-upload-files"
+        "telegram-recovery-export" -> "launcher:telegram-recovery-export"
+        "telegram-recovery-import" -> "launcher:telegram-recovery-import"
         else -> null
     }
 
@@ -40,11 +87,21 @@ internal object VaultSessionSecurityPolicy {
         !expectedLauncherId.isNullOrBlank() &&
         storedLauncherId == expectedLauncherId
 
-    /** A live picker owns the single ActivityResult slot until its own callback arrives. */
+    /**
+     * An outstanding picker owns the single ActivityResult slot until its own
+     * callback arrives. Even an expired session is not reclaimed in the same
+     * process: its late callback reads the caller's current token variable,
+     * so relaunching first would let the old result consume the new token.
+     * The only reclaimable case is an expired session restored after the
+     * process died, whose callback was either redelivered on recreation or
+     * will never arrive.
+     */
     fun shouldRejectNewExternalPicker(
         hasOutstandingPicker: Boolean,
-        previousSessionExpired: Boolean
-    ): Boolean = hasOutstandingPicker && !previousSessionExpired
+        previousSessionExpired: Boolean,
+        previousSessionRestoredAfterProcessDeath: Boolean = false
+    ): Boolean = hasOutstandingPicker &&
+        !(previousSessionExpired && previousSessionRestoredAfterProcessDeath)
 
     fun hasPickerTimedOut(startedAtElapsedRealtime: Long, nowElapsedRealtime: Long): Boolean =
         startedAtElapsedRealtime > 0L &&

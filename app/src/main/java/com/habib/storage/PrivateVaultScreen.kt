@@ -601,22 +601,42 @@ fun VaultScreen() {
         return true
     }
 
+    /**
+     * Begin one named Vault permission dialog in the shared external-picker
+     * slot. Returns its launch token, or null when the dialog must not open
+     * (no MainActivity, or a previous picker/consent still owns the slot).
+     * A failed begin overwrites no pending state or deadline evidence.
+     */
     fun beginVaultPermissionDialog(
+        pickerKind: String,
         startedAtElapsedRealtime: Long? = null,
         screenOffGenerationAtStart: Int? = null
-    ): String {
+    ): String? {
+        val activity = context as? MainActivity ?: return null
+        val token = runCatching { activity.beginExternalPicker(pickerKind) }.getOrNull()
+            ?: return null
         permissionDialogStartedAt = startedAtElapsedRealtime
             ?: android.os.SystemClock.elapsedRealtime()
         permissionDialogScreenOffAtStart = screenOffGenerationAtStart
-            ?: currentVaultScreenOffSignal()
+            ?: activity.vaultScreenOffSignal
         permissionDialogUnlockGenerationAtStart = vaultUnlockGeneration
-        return java.util.UUID.randomUUID().toString()
+        return token
     }
 
     fun finishVaultPermissionDialog(pendingResult: VaultPendingPermissionResult): Boolean {
+        val pickerKind = when (pendingResult.operation) {
+            "copy" -> "private-vault-copy-permission"
+            "move" -> "private-vault-move-permission"
+            else -> "private-vault-source-delete"
+        }
+        val activity = context as? MainActivity
+        // Fail closed without the owning Activity, and let the shared slot
+        // reject a stale/tokenless callback without consuming a newer token.
+        val slotExpired = activity == null ||
+            activity.finishExternalPicker(pickerKind, pendingResult.token)
         val startedAt = pendingResult.startedAtElapsedRealtime
         val screenOffAtStart = pendingResult.screenOffGeneration
-        val timedOut = VaultSessionSecurityPolicy.shouldRejectPickerResult(
+        val timedOut = slotExpired || VaultSessionSecurityPolicy.shouldRejectPickerResult(
             startedAt,
             android.os.SystemClock.elapsedRealtime(),
             screenOffAtStart,
@@ -674,38 +694,36 @@ fun VaultScreen() {
         }
     }
 
-    fun startVaultExternalPicker() {
-        vaultPickerVaultKindAtStart = (sessionVaultKind ?: VaultKind.ORIGINAL).name
-        vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
-        vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
-        lastVaultPickerScreenOffMessageGeneration = -1
-        vaultFilesPickerToken = (context as? MainActivity)?.beginExternalPicker("private-vault-files")
-    }
-
     fun launchVaultExternalPicker(
         pickerKind: String,
         failureMessage: String,
         saveToken: (String?) -> Unit,
         launch: () -> Unit
     ) {
-        vaultPickerVaultKindAtStart = (sessionVaultKind ?: VaultKind.ORIGINAL).name
-        vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
-        vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
-        lastVaultPickerScreenOffMessageGeneration = -1
         val activity = context as? MainActivity
+        var launchedToken: String? = null
         val failure = if (activity != null) {
             activity.launchExternalPickerSafelyWithToken(pickerKind) { token ->
+                launchedToken = token
+                vaultPickerVaultKindAtStart = (sessionVaultKind ?: VaultKind.ORIGINAL).name
+                vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
+                vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
+                lastVaultPickerScreenOffMessageGeneration = -1
                 saveToken(token)
                 launch()
             }
         } else {
-            runCatching(launch).exceptionOrNull()
+            IllegalStateException("The picker needs the main app screen. Nothing was opened.")
         }
         if (failure != null) {
-            saveToken(null)
-            vaultPickerStartedAt = 0L
-            vaultImportStartedAt = 0L
-            pendingUris = emptyList()
+            // A failed begin must not erase the previous picker's token,
+            // deadline evidence or pending selection.
+            if (launchedToken != null) {
+                saveToken(null)
+                vaultPickerStartedAt = 0L
+                vaultImportStartedAt = 0L
+                pendingUris = emptyList()
+            }
             error = "$failureMessage: ${failure.message ?: "Unknown error"}"
         }
     }
@@ -716,20 +734,18 @@ fun VaultScreen() {
         pickerKind: String,
         pickerToken: String?
     ): Boolean {
-        val pickerActivity = context as? MainActivity
+        val pickerActivity = context as? MainActivity ?: return true
         val savedImport = if (pickerKind == "private-vault-files") {
             vaultImportPendingStore.read(vaultImportOperationToken)
         } else null
         if (pickerKind == "private-vault-files" && savedImport == null) {
-            if (pickerActivity?.isExternalPickerTokenCurrent(pickerKind, pickerToken) == true) {
+            if (pickerActivity.isExternalPickerTokenCurrent(pickerKind, pickerToken)) {
                 pickerActivity.finishExternalPicker(pickerKind, pickerToken)
             }
             return true
         }
         if (pickerKind == "private-vault-files" && savedImport?.pickerToken != pickerToken) return true
-        if (pickerActivity != null &&
-            !pickerActivity.isExternalPickerTokenCurrent(pickerKind, pickerToken)
-        ) return true
+        if (!pickerActivity.isExternalPickerTokenCurrent(pickerKind, pickerToken)) return true
         val screenOffGenerationAtStart = savedImport?.screenOffGeneration ?: vaultPickerScreenOffAtStart
         val noticeVaultKind = savedImport?.vaultKind ?: runCatching {
             VaultKind.valueOf(vaultPickerVaultKindAtStart)
@@ -739,7 +755,7 @@ fun VaultScreen() {
             screenOffGenerationAtStart,
             currentVaultScreenOffSignal()
         )
-        val appExpired = pickerActivity?.finishExternalPicker(pickerKind, pickerToken) == true
+        val appExpired = pickerActivity.finishExternalPicker(pickerKind, pickerToken)
         when (pickerKind) {
             "private-vault-files" -> vaultFilesPickerToken = null
             "private-vault-phone-folder" -> phoneExportFolderPickerToken = null
@@ -878,6 +894,13 @@ fun VaultScreen() {
         val callbackToken = galleryCopyPermissionToken
         val pendingResult = VaultPendingPermissionStore(context).read("copy", callbackToken)
         if (pendingResult == null) {
+            val activity = context as? MainActivity
+            if (activity != null &&
+                activity.isExternalPickerTokenCurrent("private-vault-copy-permission", callbackToken)
+            ) {
+                activity.finishExternalPicker("private-vault-copy-permission", callbackToken)
+                galleryCopyPermissionToken = null
+            }
             error = "The Gallery copy permission result had no matching saved operation. The Vault original was not changed."
             return@rememberLauncherForActivityResult
         }
@@ -914,8 +937,12 @@ fun VaultScreen() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
             PackageManager.PERMISSION_GRANTED
         ) {
+            val permissionToken = beginVaultPermissionDialog("private-vault-copy-permission")
+            if (permissionToken == null) {
+                error = "The previous Android picker is still active. Finish it before requesting Gallery write permission."
+                return
+            }
             pendingGalleryCopyFile = file
-            val permissionToken = beginVaultPermissionDialog()
             galleryCopyPermissionToken = permissionToken
             VaultPendingPermissionStore(context).save(VaultPendingPermissionResult(
                 operation = "copy",
@@ -930,8 +957,9 @@ fun VaultScreen() {
                 galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }.onFailure { failure ->
                 permissionDialogStartedAt = 0L
-                galleryCopyPermissionToken?.let { VaultPendingPermissionStore(context).clear("copy", it) }
-                galleryCopyPermissionToken = null
+                (context as? MainActivity)?.finishExternalPicker("private-vault-copy-permission", permissionToken)
+                VaultPendingPermissionStore(context).clear("copy", permissionToken)
+                if (galleryCopyPermissionToken == permissionToken) galleryCopyPermissionToken = null
                 pendingGalleryCopyFile = null
                 error = "Could not request Gallery write permission: ${failure.message ?: "Unknown error"}"
             }
@@ -1004,6 +1032,13 @@ fun VaultScreen() {
         val callbackToken = galleryMovePermissionToken
         val pendingResult = VaultPendingPermissionStore(context).read("move", callbackToken)
         if (pendingResult == null) {
+            val activity = context as? MainActivity
+            if (activity != null &&
+                activity.isExternalPickerTokenCurrent("private-vault-move-permission", callbackToken)
+            ) {
+                activity.finishExternalPicker("private-vault-move-permission", callbackToken)
+                galleryMovePermissionToken = null
+            }
             error = "The Gallery move permission result had no matching saved operation. The Vault original was not changed."
             return@rememberLauncherForActivityResult
         }
@@ -1038,8 +1073,12 @@ fun VaultScreen() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
             PackageManager.PERMISSION_GRANTED
         ) {
+            val permissionToken = beginVaultPermissionDialog("private-vault-move-permission")
+            if (permissionToken == null) {
+                error = "The previous Android picker is still active. Finish it before requesting Gallery move permission."
+                return
+            }
             pendingGalleryMoveFile = file
-            val permissionToken = beginVaultPermissionDialog()
             galleryMovePermissionToken = permissionToken
             VaultPendingPermissionStore(context).save(VaultPendingPermissionResult(
                 operation = "move",
@@ -1054,8 +1093,9 @@ fun VaultScreen() {
                 galleryMovePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }.onFailure { failure ->
                 permissionDialogStartedAt = 0L
-                galleryMovePermissionToken?.let { VaultPendingPermissionStore(context).clear("move", it) }
-                galleryMovePermissionToken = null
+                (context as? MainActivity)?.finishExternalPicker("private-vault-move-permission", permissionToken)
+                VaultPendingPermissionStore(context).clear("move", permissionToken)
+                if (galleryMovePermissionToken == permissionToken) galleryMovePermissionToken = null
                 pendingGalleryMoveFile = null
                 error = "Could not request Gallery move permission: ${failure.message ?: "Unknown error"}"
             }
@@ -1070,6 +1110,13 @@ fun VaultScreen() {
         val callbackToken = sourceDeletePermissionToken
         val pendingResult = VaultPendingPermissionStore(context).read("source_delete", callbackToken)
         if (pendingResult == null) {
+            val activity = context as? MainActivity
+            if (activity != null &&
+                activity.isExternalPickerTokenCurrent("private-vault-source-delete", callbackToken)
+            ) {
+                activity.finishExternalPicker("private-vault-source-delete", callbackToken)
+                sourceDeletePermissionToken = null
+            }
             error = "The Android source-removal result had no matching saved Vault import operation. No original file was deleted by this callback."
             return@rememberLauncherForActivityResult
         }
@@ -1614,6 +1661,7 @@ fun VaultScreen() {
                             pendingSourceDeleteUris = stillVerified
                             pendingSourceDeleteImportedCount = count
                             pendingSourceDeleteUnsupportedCount = batch.unsupportedMediaSourceCount
+                            var attemptedToken: String? = null
                             runCatching {
                                 // Recheck immediately before requesting deletion. The proof
                                 // binds this URI to the exact encrypted Vault object.
@@ -1626,9 +1674,11 @@ fun VaultScreen() {
                                     verifiedAgain
                                 )
                                 val permissionToken = beginVaultPermissionDialog(
+                                    pickerKind = "private-vault-source-delete",
                                     startedAtElapsedRealtime = operationStartedAt,
                                     screenOffGenerationAtStart = operationScreenOffAtStart
-                                )
+                                ) ?: error("The previous Android picker is still active.")
+                                attemptedToken = permissionToken
                                 sourceDeletePermissionToken = permissionToken
                                 VaultPendingPermissionStore(context).save(VaultPendingPermissionResult(
                                     operation = "source_delete",
@@ -1643,8 +1693,15 @@ fun VaultScreen() {
                                 ))
                                 sourceDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
                             }.onFailure {
-                                sourceDeletePermissionToken?.let { VaultPendingPermissionStore(context).clear("source_delete", it) }
-                                sourceDeletePermissionToken = null
+                                attemptedToken?.let { token ->
+                                    (context as? MainActivity)?.finishExternalPicker(
+                                        "private-vault-source-delete", token
+                                    )
+                                    VaultPendingPermissionStore(context).clear("source_delete", token)
+                                    if (sourceDeletePermissionToken == token) {
+                                        sourceDeletePermissionToken = null
+                                    }
+                                }
                                 pendingSourceDeleteUris = emptyList()
                                 pendingSourceDeleteImportedCount = 0
                                 pendingSourceDeleteUnsupportedCount = 0
@@ -1912,13 +1969,6 @@ fun VaultScreen() {
                 source = "documents",
                 vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL
             )
-        vaultImportPendingStore.save(pending)
-        vaultImportOperationToken = operationToken
-        vaultPickerStartedAt = pending.startedAtElapsedRealtime
-        vaultImportStartedAt = pending.startedAtElapsedRealtime
-        vaultPickerScreenOffAtStart = pending.screenOffGeneration
-        lastVaultPickerScreenOffMessageGeneration = -1
-        showVaultGalleryPicker = false
         val root = folder.substringBefore('/')
         val mime = when (root) {
             "Pictures" -> "image/*"
@@ -1934,24 +1984,35 @@ fun VaultScreen() {
             arrayOf(mime)
         }
         val activity = context as? MainActivity
+        var launchedToken: String? = null
         val failure = if (activity != null) {
             activity.launchExternalPickerSafelyWithToken("private-vault-files") { token ->
-                check(vaultImportPendingStore.updatePickerToken(operationToken, token)) {
-                    "The Vault import operation changed before the file picker opened."
-                }
+                launchedToken = token
+                // Persist the pending import bound to this launch token only
+                // after the picker slot is ours; a failed begin must not
+                // overwrite a previous operation's pending state.
+                vaultImportPendingStore.save(pending.copy(pickerToken = token))
+                vaultImportOperationToken = operationToken
+                vaultPickerStartedAt = pending.startedAtElapsedRealtime
+                vaultImportStartedAt = pending.startedAtElapsedRealtime
+                vaultPickerScreenOffAtStart = pending.screenOffGeneration
+                lastVaultPickerScreenOffMessageGeneration = -1
+                showVaultGalleryPicker = false
                 vaultFilesPickerToken = token
                 picker.launch(mimeTypes)
             }
         } else {
-            runCatching { picker.launch(mimeTypes) }.exceptionOrNull()
+            IllegalStateException("The file picker needs the main app screen. Nothing was opened.")
         }
         if (failure != null) {
-            vaultImportPendingStore.clear(operationToken)
-            vaultImportOperationToken = null
-            vaultFilesPickerToken = null
-            vaultPickerStartedAt = 0L
-            vaultImportStartedAt = 0L
-            pendingUris = emptyList()
+            if (launchedToken != null) {
+                vaultImportPendingStore.clear(operationToken)
+                vaultImportOperationToken = null
+                vaultFilesPickerToken = null
+                vaultPickerStartedAt = 0L
+                vaultImportStartedAt = 0L
+                pendingUris = emptyList()
+            }
             error = "Could not open the file picker: ${failure.message ?: "Unknown error"}"
         }
     }

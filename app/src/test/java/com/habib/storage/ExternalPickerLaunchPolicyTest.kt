@@ -3,6 +3,7 @@ package com.habib.storage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.io.File
 
 class ExternalPickerLaunchPolicyTest {
     @Test
@@ -59,24 +60,93 @@ class ExternalPickerLaunchPolicyTest {
 
     @Test
     fun everyRegisteredPickerLauncherHasItsOwnStableIdentity() {
-        val launcherIds = listOf(
+        // Every kind production code launches must be registered; a missing
+        // entry used to make beginExternalPicker throw and crash the caller.
+        val productionKinds = setOf(
             "device-folder-browser",
+            "device-gallery-permission",
+            "device-gallery-trash",
+            "device-gallery-rename",
+            "device-gallery-vault-move",
+            "device-gallery-folder",
+            "download-location-folder",
+            "installed-app-export",
             "private-vault-files",
             "private-vault-phone-folder",
             "private-vault-recovery-backup",
             "private-vault-recovery-restore",
-            "private-vault-local-recovery-folder"
-        ).map { VaultSessionSecurityPolicy.externalPickerLauncherId(it) }
-
-        assertEquals(6, launcherIds.filterNotNull().size)
+            "private-vault-local-recovery-folder",
+            "private-vault-copy-permission",
+            "private-vault-move-permission",
+            "private-vault-source-delete",
+            "telegram-notification-permission",
+            "telegram-upload-files",
+            "telegram-recovery-export",
+            "telegram-recovery-import"
+        )
+        assertEquals(productionKinds, VaultSessionSecurityPolicy.externalPickerKinds)
+        val launcherIds = productionKinds.map {
+            VaultSessionSecurityPolicy.externalPickerLauncherId(it)
+        }
+        assertEquals(productionKinds.size, launcherIds.filterNotNull().size)
         assertEquals(launcherIds.size, launcherIds.toSet().size)
         assertNull(VaultSessionSecurityPolicy.externalPickerLauncherId("unknown-picker"))
     }
 
     @Test
-    fun concurrentPickerCannotReplaceAnUnexpiredOutstandingPicker() {
+    fun galleryConsentOperationsHaveSeparateLauncherIdentities() {
+        val ids = listOf(
+            "device-gallery-permission",
+            "device-gallery-trash",
+            "device-gallery-rename",
+            "device-gallery-vault-move"
+        ).map { VaultSessionSecurityPolicy.externalPickerLauncherId(it) }
+        assertEquals(4, ids.filterNotNull().size)
+        assertEquals(ids.size, ids.toSet().size)
+    }
+
+    @Test
+    fun outstandingPickerKeepsSlotUntilItsOwnCallbackArrives() {
         assertEquals(true, VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(true, false))
-        assertEquals(false, VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(true, true))
+        // Even an expired session is not reclaimed in the same process: its
+        // late callback must not be able to consume a replacement token.
+        assertEquals(true, VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(true, true))
+        // Only an expired session restored after process death may be reclaimed.
+        assertEquals(
+            false,
+            VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(
+                hasOutstandingPicker = true,
+                previousSessionExpired = true,
+                previousSessionRestoredAfterProcessDeath = true
+            )
+        )
+        assertEquals(
+            true,
+            VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(
+                hasOutstandingPicker = true,
+                previousSessionExpired = false,
+                previousSessionRestoredAfterProcessDeath = true
+            )
+        )
         assertEquals(false, VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(false, false))
+    }
+
+    @Test
+    fun everyPickerKindLiteralInProductionSourceIsRegistered() {
+        // Scan the production sources so a newly added picker kind that was
+        // forgotten in the registry fails here instead of crashing at runtime.
+        val sourceRoot = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+            .map { File(it, "app/src/main/java/com/habib/storage") }
+            .firstOrNull { it.isDirectory }
+            ?: File("src/main/java/com/habib/storage")
+        assertEquals(true, sourceRoot.isDirectory)
+        val kindLiteral = Regex(
+            "\"((?:device|private|telegram|download|installed)-[a-z-]+)\""
+        )
+        val usedKinds = sourceRoot.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .flatMap { file -> kindLiteral.findAll(file.readText()).map { it.groupValues[1] } }
+            .toSet() - setOf("telegram-key-material", "device-gallery-consent")
+        assertEquals(VaultSessionSecurityPolicy.externalPickerKinds, usedKinds)
     }
 }

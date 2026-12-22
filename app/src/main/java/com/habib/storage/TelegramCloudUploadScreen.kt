@@ -196,7 +196,7 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
         val activity = context as? MainActivity
-        val expired = activity?.finishExternalPicker("telegram-notification-permission", notificationPermissionPickerToken).also { notificationPermissionPickerToken = null } == true ||
+        val expired = (activity == null || activity.finishExternalPicker("telegram-notification-permission", notificationPermissionPickerToken).also { notificationPermissionPickerToken = null }) ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(
                 notificationPermissionStartedAt,
                 android.os.SystemClock.elapsedRealtime()
@@ -218,20 +218,20 @@ internal fun TelegramCloudUploadScreen(
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             val activity = context as? MainActivity
-            notificationPermissionStartedAt = android.os.SystemClock.elapsedRealtime()
-            externalPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
+            var launchedToken: String? = null
             val failure = if (activity != null) {
                 activity.launchExternalPickerSafelyWithToken("telegram-notification-permission") { token ->
+                    launchedToken = token
+                    notificationPermissionStartedAt = android.os.SystemClock.elapsedRealtime()
+                    externalPickerScreenOffAtStart = activity.vaultScreenOffSignal
                     notificationPermissionPickerToken = token
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             } else {
-                runCatching {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }.exceptionOrNull()
+                IllegalStateException("The notification permission request needs the main app screen. Nothing was opened.")
             }
             if (failure != null) {
-                notificationPermissionStartedAt = 0L
+                if (launchedToken != null) notificationPermissionStartedAt = 0L
                 notificationPermissionStatus = "Could not request notification permission: ${failure.message ?: "Unknown error"}"
             }
         }
@@ -244,9 +244,9 @@ internal fun TelegramCloudUploadScreen(
         launch: () -> Unit
     ) {
         val activity = context as? MainActivity
-        externalPickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
         val failure = if (activity != null) {
             activity.launchExternalPickerSafelyWithToken(pickerKind) { token ->
+                externalPickerScreenOffAtStart = activity.vaultScreenOffSignal
                 when (pickerKind) {
                     "telegram-upload-files" -> uploadFilesPickerToken = token
                     "telegram-recovery-export" -> recoveryExportPickerToken = token
@@ -255,7 +255,7 @@ internal fun TelegramCloudUploadScreen(
                 launch()
             }
         } else {
-            runCatching(launch).exceptionOrNull()
+            IllegalStateException("The picker needs the main app screen. Nothing was opened.")
         }
         if (failure != null) {
             message = "$failureLabel: ${failure.message ?: "Unknown error"}"
@@ -460,7 +460,7 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker("telegram-upload-files", uploadFilesPickerToken).also { uploadFilesPickerToken = null } == true
+        val pickerExpired = (activity == null || activity.finishExternalPicker("telegram-upload-files", uploadFilesPickerToken).also { uploadFilesPickerToken = null })
         val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
         if (pickerExpired) {
             message = when {
@@ -511,7 +511,7 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker("telegram-recovery-export", recoveryExportPickerToken).also { recoveryExportPickerToken = null } == true
+        val pickerExpired = (activity == null || activity.finishExternalPicker("telegram-recovery-export", recoveryExportPickerToken).also { recoveryExportPickerToken = null })
         val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
         if (pickerExpired) {
             message = if (uri == null) {
@@ -544,7 +544,7 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker("telegram-recovery-import", recoveryImportPickerToken).also { recoveryImportPickerToken = null } == true
+        val pickerExpired = (activity == null || activity.finishExternalPicker("telegram-recovery-import", recoveryImportPickerToken).also { recoveryImportPickerToken = null })
         val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
         if (pickerExpired) {
             message = if (uri == null) {
