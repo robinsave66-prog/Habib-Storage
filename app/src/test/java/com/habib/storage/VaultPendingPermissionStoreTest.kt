@@ -110,4 +110,16 @@ class VaultPendingPermissionStoreTest {
         assertTrue(store.clear("move", "move-current"))
     }
 
+    @Test
+    fun expiredPermissionNoticeSurvivesProcessRecreationUntilSuccessfulUnlockConsumesIt() {
+        val firstStore = VaultPendingUnlockNoticeStore(context)
+        val notice = "The ten-minute permission request limit expired. The pending operation was not applied. Unlock Private Vault and try again."
+        firstStore.save(notice)
+
+        val recreatedAfterProcessDeath = VaultPendingUnlockNoticeStore(context)
+        assertEquals(notice, recreatedAfterProcessDeath.read())
+        assertTrue(recreatedAfterProcessDeath.clear())
+        assertEquals(null, VaultPendingUnlockNoticeStore(context).read())
+    }
+
 }
