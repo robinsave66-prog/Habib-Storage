@@ -30,6 +30,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -101,31 +102,68 @@ internal fun InstalledAppBackupScreen() {
      * those segments — but only while live-unlocked. Completion during
      * App Lock keeps the saved segments for entry after unlock.
      */
-    fun persistAndShowInstalledNotice(segments: List<String>, display: String) {
+    fun persistAndShowInstalledNotice(
+        segments: List<String>,
+        display: String,
+        token: String? = null
+    ): Boolean {
         val store = PendingExpiredNoticeStore(context)
-        val savedSegments = segments.filter {
-            store.appendNotice(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, it)
+        // Per-segment accounting: each segment gets its own content-
+        // derived tombstone (stable when the segment list shifts; the
+        // legacy index token still counts as already-reported). An
+        // already-reported segment is SAVED — never a false "could
+        // not be saved" — and is neither re-appended nor shown again.
+        var displayText = display
+        val savedSegments = mutableListOf<String>()
+        var allSaved = true
+        segments.forEachIndexed { index, segment ->
+            val segmentToken = token?.let { noticeSegmentToken(it, segment) }
+            val legacyToken = token?.let { it + ":seg" + index }
+            // Token-less segments use the content tombstone, so a
+            // stale repeat is already-reported, never re-shown.
+            val already = store.hasReportedNotice(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                segmentToken, segment
+            ) || store.hasReportedToken(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, legacyToken
+            )
+            if (already) {
+                displayText = removeNoticeSegmentText(displayText, segment)
+                    ?: displayText
+            } else if (store.appendNoticeOnce(
+                    PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                    segmentToken, segment
+                )
+            ) {
+                savedSegments += segment
+            } else {
+                allSaved = false
+            }
         }
-        val allSaved = savedSegments.size == segments.size
-        if ((context as? MainActivity)?.isAppUnlockedLive != true && allSaved) return
+        if ((context as? MainActivity)?.isAppUnlockedLive != true && allSaved) {
+            return allSaved
+        }
         status = joinGalleryMessages(
-            status, display,
+            status, displayText,
             if (!allSaved) "This outcome could not be saved to show again later." else null
         )
         if ((context as? MainActivity)?.isAppUnlockedLive == true) {
             savedSegments.forEach {
-                store.removeNotice(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, it)
+                store.removeNoticeForDisplay(
+                    PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, it
+                )
             }
         }
+        return allSaved
     }
 
-    fun reportInstalledNotice(report: String) =
-        persistAndShowInstalledNotice(listOf(report), report)
+    fun reportInstalledNotice(report: String, token: String? = null) =
+        persistAndShowInstalledNotice(listOf(report), report, token)
 
     /** Corrupt record: report saved before clear; save failure keeps it. */
     fun reportCorruptInstalledRecord() {
         val base = "A previous app export could not be verified. " +
-            "The selected destination may contain an incomplete ZIP; check it before relying on it."
+            "The selected destination may contain an empty or incomplete ZIP; check it before relying on it."
         val store = PendingExpiredNoticeStore(context)
         if (!store.appendNotice(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, base)) {
             status = joinGalleryMessages(
@@ -135,26 +173,40 @@ internal fun InstalledAppBackupScreen() {
             return
         }
         val cleared = pendingStore.clearCorruptRecord()
-        val report = joinGalleryMessages(
-            base,
-            if (cleared) "It was discarded. Export again when ready."
-            else "It could not be discarded. Restart the app, then export again."
+        val report = corruptRecordReport(
+            base, cleared,
+            clearedTail = "It was discarded. Export again when ready.",
+            unclearedTail = "It could not be discarded. Restart the app, then export again."
         )
-        // Atomic replace: base and final report never both survive.
-        val finalSaved = store.replaceNoticeSegment(
-            PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, base, report
+        // Label-scoped replace: earlier corrupt segment (any tail) goes.
+        val finalSaved = store.replaceCorruptNotice(
+            PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, "app export", base, report
         )
-        if ((context as? MainActivity)?.isAppUnlockedLive != true && finalSaved) return
-        status = joinGalleryMessages(
-            status, report,
-            if (!finalSaved) {
-                "This outcome could not be saved to show again later."
-            } else null
-        )
-        if (finalSaved &&
-            (context as? MainActivity)?.isAppUnlockedLive == true
-        ) {
-            store.removeNotice(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, report)
+        if (!finalSaved) {
+            // Warning persisted as its own segment beside the base:
+            // App-locked, both stay saved and show together later.
+            store.appendNotice(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                CORRUPT_FINAL_UNSAVED_WARNING
+            )
+        }
+        if ((context as? MainActivity)?.isAppUnlockedLive != true) return
+        if (finalSaved) {
+            status = joinGalleryMessages(status, report)
+            store.removeNoticeForDisplay(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, report
+            )
+        } else {
+            status = joinGalleryMessages(
+                status, base, CORRUPT_FINAL_UNSAVED_WARNING
+            )
+            store.removeNoticeForDisplay(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, base
+            )
+            store.removeNoticeForDisplay(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                CORRUPT_FINAL_UNSAVED_WARNING
+            )
         }
     }
     fun clearPendingNote(token: String): String? =
@@ -170,13 +222,28 @@ internal fun InstalledAppBackupScreen() {
     var pickerScreenOffAtStart by remember {
         mutableStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
     }
+    DisposableEffect(Unit) {
+        onDispose {
+            val store = PendingExpiredNoticeStore(context)
+            val activity = context as? MainActivity
+            when {
+                activity?.isChangingConfigurations == true -> Unit
+                activity?.isAppUnlockedLive != true -> store.reappendShownOrWarn(
+                    PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT
+                )
+                else -> store.acknowledgeShownOrWarn(
+                    PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT
+                )
+            }
+        }
+    }
     // Reconcile an export interrupted by process death. A record whose
     // picker slot is still current is left to its callback.
     LaunchedEffect(Unit) {
         // Saved expired/orphan reports show once on entry, then clear.
         val noticeStore = PendingExpiredNoticeStore(context)
         var consumedEntryNotice: String? = null
-        noticeStore.consumeNotice(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT)
+        noticeStore.consumeNoticeForDisplay(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT)
             ?.let {
                 consumedEntryNotice = it
                 status = joinGalleryMessages(
@@ -249,16 +316,25 @@ internal fun InstalledAppBackupScreen() {
         try {
             val current = pendingStore.readPending(orphan.token)
                 ?: return@LaunchedEffect
-            if (slotCurrent) activity?.finishExternalPicker("installed-app-export", current.token)
             val report = if (current.phase == InstalledAppExportPendingOperation.PHASE_EXECUTING) {
-                "A previous app export was interrupted while writing. The selected destination may contain an incomplete ZIP; check it before relying on it. No success was confirmed."
+                "A previous app export was interrupted while writing. The selected destination may contain an empty or incomplete ZIP; check it before relying on it. No success was confirmed."
             } else {
-                "A previous app export was interrupted before a destination was confirmed. No archive was saved; export again."
+                "A previous app export was interrupted before a destination was confirmed. No archive was confirmed saved; if a destination file was created, it may be empty. Export again."
             }
-            // Notice saved BEFORE the record clears.
-            val noticeSaved = PendingExpiredNoticeStore(context).appendNotice(
-                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, report
+            val already = PendingExpiredNoticeStore(context).hasReportedToken(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, current.token
             )
+            // Notice saved BEFORE the record clears / session commits.
+            val noticeSaved = PendingExpiredNoticeStore(context).appendNoticeOnce(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, current.token, report
+            )
+            if (slotCurrent && noticeSaved) {
+                activity?.commitFinishExternalPicker(
+                    "installed-app-export", current.token
+                )
+                PendingPickerLaunchEvidenceStore(context)
+                    .clearIfToken("installed-app-export", current.token)
+            }
             val clearNote = if (noticeSaved) {
                 clearPendingNote(current.token)
             } else {
@@ -266,21 +342,22 @@ internal fun InstalledAppBackupScreen() {
             }
             // Entry duplicate guard: a segment already consumed+shown
             // at this entry is not shown a second time.
-            val alreadyShown = consumedEntryNotice != null &&
+            val alreadyShown = already || (consumedEntryNotice != null &&
                 VaultPendingUnlockNoticeStore.containsNoticeSegment(
                     consumedEntryNotice!!, report
-                )
+                ))
             val segments = listOfNotNull(
                 report.takeIf { noticeSaved }, clearNote
             )
             persistAndShowInstalledNotice(
-                segments,
+                if (already) listOfNotNull(clearNote) else segments,
                 joinGalleryMessages(
                     if (alreadyShown) null else report, clearNote,
                     if (!noticeSaved) {
                         "This outcome could not be saved to show again later."
                     } else null
-                )
+                ),
+                current.token?.let { it + ":clear" }
             )
         } finally {
             pendingStore.releaseReconcileClaim(orphan.token)
@@ -300,14 +377,15 @@ internal fun InstalledAppBackupScreen() {
             // Stale callback: joined message + persisted notice, never
             // silent, and newer state is not touched.
             reportInstalledNotice(
-                "An expired app-export result was discarded because it no longer matched the current request. No archive was created by this callback; export again."
+                "An expired app-export result was discarded because it no longer matched the current request. No archive was created by this callback; export again.",
+                callbackToken
             )
             return@rememberLauncherForActivityResult
         }
         if (pending == null) {
             val hasCorrupt = pendingStore.hasCorruptRecord()
-            val corruptBase = "A previous app export could not be verified; " +
-                "the selected destination may contain an incomplete ZIP."
+            val corruptBase = "A previous app export could not be verified. " +
+                "The selected destination may contain an empty or incomplete ZIP; check it before relying on it."
             val corruptSaved = !hasCorrupt || PendingExpiredNoticeStore(context)
                 .appendNotice(PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, corruptBase)
             val corruptNote = if (!hasCorrupt) null else if (!corruptSaved) {
@@ -316,14 +394,25 @@ internal fun InstalledAppBackupScreen() {
                     "This outcome could not be saved, so the saved record was kept and will be reported again."
                 )
             } else {
-                galleryCorruptRecordNote(
-                    "app export", true, pendingStore.clearCorruptRecord()
-                )?.also { note ->
-                    // Replace the base segment atomically so base+note
-                    // never duplicate in the saved notice.
-                    PendingExpiredNoticeStore(context).replaceNoticeSegment(
+                val clearedCorrupt = pendingStore.clearCorruptRecord()
+                val note = corruptRecordReport(
+                    corruptBase, clearedCorrupt,
+                    clearedTail = "It was discarded. Export again when ready.",
+                    unclearedTail =
+                        "It could not be discarded. Restart the app, then export again."
+                )
+                val replaced = PendingExpiredNoticeStore(context)
+                    .replaceCorruptNotice(
                         PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
-                        corruptBase, note
+                        "app export", corruptBase, note
+                    )
+                if (replaced) note else {
+                    PendingExpiredNoticeStore(context).appendNotice(
+                        PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                        CORRUPT_FINAL_UNSAVED_WARNING
+                    )
+                    joinGalleryMessages(
+                        corruptBase, CORRUPT_FINAL_UNSAVED_WARNING
                     )
                 }
             }
@@ -332,70 +421,187 @@ internal fun InstalledAppBackupScreen() {
             ) {
                 "A different previous app export is still saved and was not overwritten; reopen this screen so it can be verified and reported."
             } else null
-            activity?.finishExternalPicker("installed-app-export", callbackToken)
-            exportPickerToken = null
             val noMatchReport =
-                "The app-export result had no matching saved operation. No archive was created."
-            persistAndShowInstalledNotice(
-                listOfNotNull(noMatchReport, corruptNote, mismatchNote),
-                joinGalleryMessages(noMatchReport, corruptNote, mismatchNote)
+                "The app-export result had no matching saved operation. No archive was confirmed saved; if a destination file was created, it may be empty."
+            val noMatchAlready = PendingExpiredNoticeStore(context)
+                .hasReportedNotice(
+                    PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                    callbackToken, noMatchReport
+                )
+            val noMatchSaved = PendingExpiredNoticeStore(context).appendNoticeOnce(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                callbackToken, noMatchReport
             )
+            val segmentsSaved = persistAndShowInstalledNotice(
+                listOfNotNull(
+                    noMatchReport.takeIf { noMatchSaved && !noMatchAlready },
+                    corruptNote, mismatchNote
+                ),
+                joinGalleryMessages(
+                    if (noMatchAlready) null else noMatchReport,
+                    corruptNote, mismatchNote
+                ),
+                callbackToken?.let { it + ":clear" }
+            )
+            if (noMatchSaved && segmentsSaved) {
+                activity?.commitFinishExternalPicker(
+                    "installed-app-export", callbackToken
+                )
+                PendingPickerLaunchEvidenceStore(context)
+                    .clearIfToken("installed-app-export", callbackToken)
+                exportPickerToken = null
+            }
             return@rememberLauncherForActivityResult
         }
         val processDeath = activity?.externalPickerRestoredAfterProcessDeath(
             "installed-app-export", callbackToken
         ) == true
-        val pickerExpired = activity?.finishExternalPicker("installed-app-export", callbackToken) != false ||
+        val pickerPeek = activity?.peekExternalPickerExpiry(
+            "installed-app-export", callbackToken
+        )
+        val pickerExpired = pickerPeek?.expired != false ||
             VaultSessionSecurityPolicy.shouldRejectPickerResult(
                 pending.startedAtElapsedRealtime,
                 android.os.SystemClock.elapsedRealtime(),
                 pending.screenOffGeneration,
                 activity?.vaultScreenOffSignal ?: pending.screenOffGeneration
             )
-        exportPickerToken = null
         val screenOff = (activity?.vaultScreenOffSignal ?: pending.screenOffGeneration) != pending.screenOffGeneration
         if (pickerExpired) {
             val report = if (processDeath) {
-                "The app was restarted while the export-location picker was open, so the selection was discarded. No archive was saved; export again."
+                "The app was restarted while the export-location picker was open, so the selection was discarded. No archive was confirmed saved; if a destination file was created, it may be empty. Export again."
             } else {
                 externalPickerExpiryMessage(
                     itemDescription = "export location",
                     screenOff = screenOff,
                     hasSelection = uri != null
-                ) + " No archive was saved."
+                ) + " No archive was confirmed saved; if a destination file was created, it may be empty."
             }
-            val noticeSaved = PendingExpiredNoticeStore(context).appendNotice(
-                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, report
+            val already = PendingExpiredNoticeStore(context).hasReportedNotice(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                callbackToken, report
+            )
+            val noticeSaved = PendingExpiredNoticeStore(context).appendNoticeOnce(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, callbackToken, report
             )
             val clearNote = if (noticeSaved) clearPendingNote(callbackToken) else
                 "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
-            persistAndShowInstalledNotice(
-                listOfNotNull(report.takeIf { noticeSaved }, clearNote),
-                joinGalleryMessages(report, clearNote)
+            val segmentsSaved = persistAndShowInstalledNotice(
+                listOfNotNull(
+                    report.takeIf { noticeSaved && !already }, clearNote
+                ),
+                joinGalleryMessages(if (already) null else report, clearNote),
+                callbackToken?.let { it + ":clear" }
             )
+            if (noticeSaved && segmentsSaved) {
+                activity?.commitFinishExternalPicker(
+                    "installed-app-export", callbackToken
+                )
+                PendingPickerLaunchEvidenceStore(context)
+                    .clearIfToken("installed-app-export", callbackToken)
+                exportPickerToken = null
+            }
         } else if (uri == null) {
-            status = joinGalleryMessages(
-                "Export cancelled. No app files were changed.",
-                clearPendingNote(callbackToken)
+            val report = "Export cancelled. No app files were changed. " +
+                "No archive was confirmed saved; if a destination file was created, it may be empty."
+            val already = PendingExpiredNoticeStore(context).hasReportedNotice(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                callbackToken, report
             )
+            val noticeSaved = PendingExpiredNoticeStore(context).appendNoticeOnce(
+                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT, callbackToken, report
+            )
+            val clearNote = if (noticeSaved) clearPendingNote(callbackToken) else
+                "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
+            val segmentsSaved = persistAndShowInstalledNotice(
+                listOfNotNull(
+                    report.takeIf { noticeSaved && !already }, clearNote
+                ),
+                joinGalleryMessages(
+                    if (already) null else report, clearNote
+                ),
+                callbackToken?.let { it + ":clear" }
+            )
+            if (noticeSaved && segmentsSaved) {
+                activity?.commitFinishExternalPicker(
+                    "installed-app-export", callbackToken
+                )
+                PendingPickerLaunchEvidenceStore(context)
+                    .clearIfToken("installed-app-export", callbackToken)
+                exportPickerToken = null
+            }
         } else {
             val selected = apps.filter { it.packageName in pending.selectedPackages }
             if (selected.size != pending.selectedPackages.size) {
-                status = joinGalleryMessages(
-                    "One or more selected apps are no longer available for export. No incomplete archive was saved.",
-                    clearPendingNote(callbackToken)
+                val report = "One or more selected apps are no longer available for export. " +
+                    "No archive was confirmed saved; if a destination file was created, it may be empty."
+                val already = PendingExpiredNoticeStore(context).hasReportedNotice(
+                    PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                    callbackToken, report
                 )
+                val noticeSaved = PendingExpiredNoticeStore(context)
+                    .appendNoticeOnce(
+                        PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                        callbackToken, report
+                    )
+                val clearNote = if (noticeSaved) clearPendingNote(callbackToken) else
+                    "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
+                val segmentsSaved = persistAndShowInstalledNotice(
+                    listOfNotNull(
+                        report.takeIf { noticeSaved && !already }, clearNote
+                    ),
+                    joinGalleryMessages(if (already) null else report, clearNote),
+                    callbackToken?.let { it + ":clear" }
+                )
+                if (noticeSaved && segmentsSaved) {
+                    activity?.commitFinishExternalPicker(
+                        "installed-app-export", callbackToken
+                    )
+                    PendingPickerLaunchEvidenceStore(context)
+                        .clearIfToken("installed-app-export", callbackToken)
+                    exportPickerToken = null
+                }
                 return@rememberLauncherForActivityResult
             }
             // Keep the record through execution so process death mid-write
             // is reported instead of leaving a silent partial archive.
             if (!pendingStore.markExecuting(callbackToken, uri.toString())) {
-                status = joinGalleryMessages(
-                    "The export could not be preserved safely, so writing was not started. No archive was saved.",
-                    clearPendingNote(callbackToken)
+                val report = "The export could not be preserved safely, so writing was not started. " +
+                    "No archive was confirmed saved; if a destination file was created, it may be empty."
+                val already = PendingExpiredNoticeStore(context).hasReportedNotice(
+                    PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                    callbackToken, report
                 )
+                val noticeSaved = PendingExpiredNoticeStore(context)
+                    .appendNoticeOnce(
+                        PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                        callbackToken, report
+                    )
+                val clearNote = if (noticeSaved) clearPendingNote(callbackToken) else
+                    "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
+                val segmentsSaved = persistAndShowInstalledNotice(
+                    listOfNotNull(
+                        report.takeIf { noticeSaved && !already }, clearNote
+                    ),
+                    joinGalleryMessages(if (already) null else report, clearNote),
+                    callbackToken?.let { it + ":clear" }
+                )
+                if (noticeSaved && segmentsSaved) {
+                    activity?.commitFinishExternalPicker(
+                        "installed-app-export", callbackToken
+                    )
+                    PendingPickerLaunchEvidenceStore(context)
+                        .clearIfToken("installed-app-export", callbackToken)
+                    exportPickerToken = null
+                }
                 return@rememberLauncherForActivityResult
             }
+            // Execution handoff: the executing record is kept, so its
+            // outcome is still reported truthfully when writing ends.
+            activity?.commitFinishExternalPicker(
+                "installed-app-export", callbackToken
+            )
+            exportPickerToken = null
             InstalledExportActiveTokens.mark(callbackToken)
             exporting = true
             activityTaskScope.launch {
@@ -509,9 +715,9 @@ internal fun InstalledAppBackupScreen() {
                     onSuccess = { "App APKs and metadata exported and verified. Add this ZIP to the Vault Apps folder." },
                     onFailure = {
                         if (it is kotlinx.coroutines.CancellationException) {
-                            "App export was interrupted. The selected destination may contain an incomplete ZIP; check it before relying on it."
+                            "App export was interrupted. The selected destination may contain an empty or incomplete ZIP; check it before relying on it."
                         } else {
-                            "${it.message ?: "App export failed."} The selected destination may contain an incomplete ZIP; check it before relying on it."
+                            "${it.message ?: "App export failed."} The selected destination may contain an empty or incomplete ZIP; check it before relying on it."
                         }
                     }
                 )
@@ -522,10 +728,15 @@ internal fun InstalledAppBackupScreen() {
                     try {
                         // Notice saved BEFORE the record clears; a
                         // failed save keeps the record for reconcile.
-                        val noticeSaved = PendingExpiredNoticeStore(context)
-                            .appendNotice(
+                        val already = PendingExpiredNoticeStore(context)
+                            .hasReportedToken(
                                 PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
-                                outcome
+                                callbackToken
+                            )
+                        val noticeSaved = PendingExpiredNoticeStore(context)
+                            .appendNoticeOnce(
+                                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                                callbackToken, outcome
                             )
                         val clearNote = if (noticeSaved) {
                             clearPendingNote(callbackToken)
@@ -534,9 +745,13 @@ internal fun InstalledAppBackupScreen() {
                         }
                         persistAndShowInstalledNotice(
                             listOfNotNull(
-                                outcome.takeIf { noticeSaved }, clearNote
+                                outcome.takeIf { noticeSaved && !already },
+                                clearNote
                             ),
-                            joinGalleryMessages(outcome, clearNote)
+                            joinGalleryMessages(
+                                if (already) null else outcome, clearNote
+                            ),
+                            callbackToken?.let { it + ":clear" }
                         )
                     } finally {
                         pendingStore.releaseReconcileClaim(callbackToken)
@@ -613,17 +828,44 @@ internal fun InstalledAppBackupScreen() {
                         IllegalStateException("The app-export picker needs the main app screen. Nothing was opened.")
                     }
                     if (failure != null) {
-                        // Only this attempt's pending operation may be cleared;
-                        // a failed begin leaves the previous operation intact.
-                        var clearNote: String? = null
-                        launchedToken?.let { token ->
-                            clearNote = clearPendingNote(token)
+                        val report = "Could not open the app-export location picker: ${failure.message ?: "Unknown error"}"
+                        val token = launchedToken
+                        // Same tombstone as the record token: launch
+                        // failure and orphan reconcile show once.
+                        val already = PendingExpiredNoticeStore(context)
+                            .hasReportedNotice(
+                                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                                token, report
+                            )
+                        val noticeSaved = PendingExpiredNoticeStore(context)
+                            .appendNoticeOnce(
+                                PendingExpiredNoticeStore.KEY_INSTALLED_EXPORT,
+                                token, report
+                            )
+                        val clearNote = when {
+                            token == null -> null
+                            !noticeSaved ->
+                                "This outcome could not be saved, so the saved app-export record was kept and will be reported again when this screen is reopened."
+                            else -> clearPendingNote(token)
+                        }
+                        val segmentsSaved = persistAndShowInstalledNotice(
+                            listOfNotNull(
+                                report.takeIf { noticeSaved && !already },
+                                clearNote
+                            ),
+                            joinGalleryMessages(
+                                if (already) null else report, clearNote
+                            ),
+                            token?.let { it + ":clear" }
+                        )
+                        if (token != null && noticeSaved && segmentsSaved) {
+                            activity?.commitFinishExternalPicker(
+                                "installed-app-export", token
+                            )
+                            PendingPickerLaunchEvidenceStore(context)
+                                .clearIfToken("installed-app-export", token)
                             if (exportPickerToken == token) exportPickerToken = null
                         }
-                        status = joinGalleryMessages(
-                            "Could not open the app-export location picker: ${failure.message ?: "Unknown error"}",
-                            clearNote
-                        )
                     }
                 },
                 enabled = selectedPackages.isNotEmpty() && !exporting,

@@ -99,11 +99,18 @@ import kotlinx.coroutines.withContext
 private val vaultThumbnailSemaphore = Semaphore(permits = 2)
 
 private class VaultImportDeadlineExceededException : IllegalStateException(
-    "The Vault import exceeded its ten-minute time limit, including time spent in Gallery."
+    "The Vault import expired or was interrupted, including time spent in Gallery."
 )
 
 
-internal enum class VaultPickerExpiryCause { SCREEN_OFF, TIMEOUT, PROCESS_DEATH }
+internal enum class VaultPickerExpiryCause { SCREEN_OFF, TIMEOUT, PROCESS_DEATH, UNKNOWN }
+
+internal fun PickerExpiryCause.toVaultPickerExpiryCause(): VaultPickerExpiryCause = when (this) {
+    PickerExpiryCause.SCREEN_OFF -> VaultPickerExpiryCause.SCREEN_OFF
+    PickerExpiryCause.TIMEOUT -> VaultPickerExpiryCause.TIMEOUT
+    PickerExpiryCause.PROCESS_DEATH -> VaultPickerExpiryCause.PROCESS_DEATH
+    PickerExpiryCause.UNKNOWN -> VaultPickerExpiryCause.UNKNOWN
+}
 
 internal fun shouldLockVaultForExpiredPermissionCallback(
     unlockGenerationAtStart: Int,
@@ -231,10 +238,10 @@ internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
                     false
                 } else {
                     val existing = read(vaultKind)
-                    if (existing != null && containsNoticeSegment(existing, notice)) {
+                    val combined = mergeNoticeText(existing, notice)
+                    if (combined == existing) {
                         true
                     } else {
-                        val combined = listOfNotNull(existing, notice).joinToString(" ")
                         runCatching { save(combined, vaultKind) }.isSuccess
                     }
                 }
@@ -250,7 +257,17 @@ internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
         runCatching {
             if (newNotice.isBlank()) return@runCatching false
             val combined = replaceNoticeSegmentText(read(vaultKind), oldNotice, newNotice)
-            runCatching { save(combined, vaultKind) }.isSuccess
+            val editor = preferences.edit().putString(key(vaultKind), combined)
+            if (vaultKind == VaultKind.ORIGINAL) editor.remove("notice")
+            // The replaced segment must not survive in shown either.
+            shownUnacknowledged(vaultKind)?.let { shown ->
+                removeInterimSegmentText(shown, oldNotice, newNotice)
+                    ?.let { remaining ->
+                        if (remaining.isBlank()) editor.remove(shownKey(vaultKind))
+                        else editor.putString(shownKey(vaultKind), remaining)
+                    }
+            }
+            editor.commit()
         }.getOrDefault(false)
     }
 
@@ -276,16 +293,243 @@ internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
     /**
      * Atomically read and clear this kind's notice inside the lock, so
      * two unlock paths can never both show (or one show and the other
-     * clear unseen) the same notice. Returned even when the clear
-     * commit fails; callers check [read] afterwards and warn that it
-     * may be shown again instead of losing it silently.
+     * clear unseen) the same notice. A failed move commit keeps the
+     * saved notice and returns null, so it shows at the next unlock.
      */
     fun consumeNotice(vaultKind: VaultKind): String? = synchronized(LOCK) {
         runCatching {
             val existing = read(vaultKind) ?: return@runCatching null
-            clear(vaultKind)
-            existing
+            // Move into shown-unacknowledged in the same commit so lock,
+            // disposal or process death before acknowledgement cannot
+            // lose it with the in-memory message.
+            val shown = shownUnacknowledged(vaultKind)
+            val combinedShown = mergeNoticeText(shown, existing)
+            val editor = preferences.edit()
+                .remove(key(vaultKind))
+                .putString(shownKey(vaultKind), combinedShown)
+            if (vaultKind == VaultKind.ORIGINAL) editor.remove("notice")
+            // Commit failure: saved notice kept, not consumed now; it
+            // shows at the next unlock instead of duplicating/vanishing.
+            if (editor.commit()) existing else null
         }.getOrNull()
+    }
+
+    /** Shown-unacknowledged plus any newly saved notice, de-duplicated. */
+    fun consumeNoticeForDisplay(vaultKind: VaultKind): String? {
+        val shown = shownUnacknowledged(vaultKind)
+        val fresh = consumeNotice(vaultKind)
+        return when {
+            shown == null -> fresh
+            fresh == null -> shown
+            else -> mergeNoticeText(shown, fresh)
+        }?.takeIf { it.isNotBlank() }
+    }
+
+    private fun reportedKey(vaultKind: VaultKind): String =
+        "reported_${vaultKind.name.lowercase()}"
+    private fun shownKey(vaultKind: VaultKind): String =
+        "shown_${vaultKind.name.lowercase()}"
+
+    private fun reportedTokenHashes(vaultKind: VaultKind): List<String> = runCatching {
+        preferences.getString(reportedKey(vaultKind), null)
+            ?.split("\n")?.filter { it.isNotBlank() }.orEmpty()
+    }.getOrDefault(emptyList())
+
+    fun hasReportedToken(token: String?, vaultKind: VaultKind): Boolean =
+        !token.isNullOrBlank() &&
+            reportedTokenHashes(vaultKind).contains(
+                PendingExpiredNoticeStore.tokenHash(token)
+            )
+
+    /** Already persisted/shown, including token-less content tombstones. */
+    fun hasReportedNotice(
+        notice: String,
+        vaultKind: VaultKind,
+        token: String?
+    ): Boolean = hasReportedToken(effectiveNoticeToken(token, notice), vaultKind)
+
+    /**
+     * Idempotent token-scoped append: segment + reported-token tombstone
+     * in ONE commit; consume/remove never delete the tombstone (bounded
+     * to the last [PendingExpiredNoticeStore.MAX_REPORTED_TOKENS]),
+     * so death between append and record clear, a
+     * consumed/shown segment, or regenerated different text can never
+     * duplicate the report.
+     */
+    fun appendNoticeOnce(notice: String, vaultKind: VaultKind, token: String?): Boolean =
+        synchronized(LOCK) {
+            runCatching {
+                if (notice.isBlank()) false
+                else if (hasReportedNotice(notice, vaultKind, token)) true
+                else {
+                    // Token-less: deterministic content tombstone in
+                    // the same commit (stale retry cannot resurrect).
+                    val existing = read(vaultKind)
+                    val combined = mergeNoticeText(existing, notice)
+                    val editor = preferences.edit().putString(key(vaultKind), combined)
+                    if (vaultKind == VaultKind.ORIGINAL) editor.remove("notice")
+                    editor.putString(
+                        reportedKey(vaultKind),
+                        (reportedTokenHashes(vaultKind) +
+                            PendingExpiredNoticeStore.tokenHash(
+                                effectiveNoticeToken(token, notice)
+                            ))
+                            .takeLast(PendingExpiredNoticeStore.MAX_REPORTED_TOKENS)
+                            .joinToString("\n")
+                    ).commit()
+                }
+            }.getOrDefault(false)
+        }
+
+    /** Replace an interim segment with the final report + tombstone, one commit. */
+    fun replaceNoticeSegmentOnce(
+        oldNotice: String,
+        newNotice: String,
+        vaultKind: VaultKind,
+        token: String?
+    ): Boolean = synchronized(LOCK) {
+        runCatching {
+            if (newNotice.isBlank()) return@runCatching false
+            if (hasReportedNotice(newNotice, vaultKind, token)) {
+                // Final already persisted once; drop any interim copy
+                // from saved AND shown without orphaning the final tail.
+                val editor = preferences.edit()
+                var changed = false
+                read(vaultKind)?.let { existing ->
+                    val withoutOld =
+                        removeInterimSegmentText(existing, oldNotice, newNotice)
+                    if (withoutOld != null && withoutOld != existing) {
+                        changed = true
+                        if (withoutOld.isBlank()) {
+                            editor.remove(key(vaultKind))
+                            if (vaultKind == VaultKind.ORIGINAL) {
+                                editor.remove("notice")
+                            }
+                        } else editor.putString(key(vaultKind), withoutOld)
+                    }
+                }
+                shownUnacknowledged(vaultKind)?.let { shown ->
+                    val withoutOld =
+                        removeInterimSegmentText(shown, oldNotice, newNotice)
+                    if (withoutOld != null && withoutOld != shown) {
+                        changed = true
+                        if (withoutOld.isBlank()) editor.remove(shownKey(vaultKind))
+                        else editor.putString(shownKey(vaultKind), withoutOld)
+                    }
+                }
+                if (changed) editor.commit() else true
+            } else {
+                val combined = replaceNoticeSegmentText(read(vaultKind), oldNotice, newNotice)
+                val editor = preferences.edit().putString(key(vaultKind), combined)
+                if (vaultKind == VaultKind.ORIGINAL) editor.remove("notice")
+                editor.putString(
+                    reportedKey(vaultKind),
+                    (reportedTokenHashes(vaultKind) +
+                        PendingExpiredNoticeStore.tokenHash(
+                            effectiveNoticeToken(token, newNotice)
+                        ))
+                        .takeLast(PendingExpiredNoticeStore.MAX_REPORTED_TOKENS)
+                        .joinToString("\n")
+                )
+                shownUnacknowledged(vaultKind)?.let { shown ->
+                    removeInterimSegmentText(shown, oldNotice, newNotice)
+                        ?.let { remaining ->
+                            if (remaining.isBlank()) {
+                                editor.remove(shownKey(vaultKind))
+                            } else editor.putString(shownKey(vaultKind), remaining)
+                        }
+                }
+                editor.commit()
+            }
+        }.getOrDefault(false)
+    }
+
+    fun shownUnacknowledged(vaultKind: VaultKind): String? = runCatching {
+        preferences.getString(shownKey(vaultKind), null)?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    fun markShownUnacknowledged(notice: String, vaultKind: VaultKind): Boolean =
+        synchronized(LOCK) {
+            runCatching {
+                if (notice.isBlank()) false else {
+                    val existing = shownUnacknowledged(vaultKind)
+                    val combined = mergeNoticeText(existing, notice)
+                    if (combined == existing) true
+                    else preferences.edit().putString(
+                        shownKey(vaultKind), combined
+                    ).commit()
+                }
+            }.getOrDefault(false)
+        }
+
+    /**
+     * Remove because displayed; keep durable in the shown slot, one
+     * commit. A segment absent from saved is never inserted into
+     * shown (no resurrection of an already-consumed report); only
+     * the part actually removed from saved moves to shown.
+     */
+    fun removeNoticeForDisplay(notice: String, vaultKind: VaultKind): Boolean =
+        synchronized(LOCK) {
+            runCatching {
+                val shown = shownUnacknowledged(vaultKind)
+                val existing = read(vaultKind)
+                val removal = existing?.let {
+                    removeNoticeForDisplayText(it, notice)
+                }
+                if (removal == null) {
+                    return@runCatching shown != null &&
+                        containsNoticeSegment(shown, notice)
+                }
+                val (remaining, removed) = removal
+                val editor = preferences.edit()
+                    .putString(shownKey(vaultKind), mergeNoticeText(shown, removed))
+                if (remaining.isBlank()) {
+                    editor.remove(key(vaultKind))
+                    if (vaultKind == VaultKind.ORIGINAL) editor.remove("notice")
+                } else editor.putString(key(vaultKind), remaining)
+                editor.commit()
+            }.getOrDefault(false)
+        }
+
+    fun acknowledgeShown(vaultKind: VaultKind): Boolean = synchronized(LOCK) {
+        runCatching { preferences.edit().remove(shownKey(vaultKind)).commit() }
+            .getOrDefault(false)
+    }
+
+    /** Acknowledge; on commit failure persist a warning, never silent. */
+    fun acknowledgeShownOrWarn(vaultKind: VaultKind): Boolean {
+        if (acknowledgeShown(vaultKind)) return true
+        val warning = "A previous Vault outcome could not be marked as " +
+            "seen, so it may be shown again at the next unlock."
+        if (!appendNotice(warning, vaultKind)) {
+            markShownUnacknowledged(warning, vaultKind)
+        }
+        return false
+    }
+
+    /** Re-append; on commit failure persist a warning, never silent. */
+    fun reappendShownOrWarn(vaultKind: VaultKind): Boolean {
+        if (reappendShown(vaultKind)) return true
+        val warning = "A previous Vault outcome could not be saved again " +
+            "after it was shown, so it may be shown again at the next unlock."
+        if (!appendNotice(warning, vaultKind)) {
+            markShownUnacknowledged(warning, vaultKind)
+        }
+        return false
+    }
+
+    /** Lock/screen-off/disposal: displayed notice goes back to saved. */
+    fun reappendShown(vaultKind: VaultKind): Boolean = synchronized(LOCK) {
+        runCatching {
+            val shown = shownUnacknowledged(vaultKind) ?: return@runCatching true
+            val existing = read(vaultKind)
+            val combined = mergeNoticeText(existing, shown)
+            val editor = preferences.edit()
+                .putString(key(vaultKind), combined)
+                .remove(shownKey(vaultKind))
+            if (vaultKind == VaultKind.ORIGINAL) editor.remove("notice")
+            editor.commit()
+        }.getOrDefault(false)
     }
 
     companion object {
@@ -381,10 +625,36 @@ internal fun vaultSourceDeleteOutcomeMessage(
     }
 }
 
-/** An unlock notice never swallows the restore/unlock message, or vice versa. */
+/**
+ * An unlock notice never swallows the restore/unlock message, or vice
+ * versa — and a warning already inside the consumed notice (it was
+ * saved before consume) is never duplicated beside it.
+ */
 internal fun joinVaultUnlockMessage(notice: String?, baseMessage: String): String =
-    listOfNotNull(notice?.takeIf { it.isNotBlank() }, baseMessage)
-        .distinct().joinToString(" ")
+    when {
+        notice.isNullOrBlank() -> baseMessage
+        baseMessage.isBlank() -> notice
+        else -> mergeNoticeText(notice, baseMessage)
+    }
+
+/**
+ * Truthful Telegram restore failure wording: once the manifest was
+ * restored, a later failure must never claim existing Vault data was
+ * not overwritten or that recovery simply failed.
+ */
+internal fun telegramRestoreFailureMessage(
+    manifestRestored: Boolean,
+    failureMessage: String?
+): String = if (manifestRestored) {
+    "Telegram Vault recovery restored the encrypted catalogue, but the " +
+        "restored Vault could not be opened: " +
+        (failureMessage ?: "Unknown error") +
+        ". Unlock Private Vault with the recovery password to view it; " +
+        "do not run the recovery again unless unlocking fails."
+} else {
+    failureMessage
+        ?: "Telegram Vault recovery failed. Existing local Vault data was not overwritten."
+}
 
 internal class VaultPendingPermissionStore(context: android.content.Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
@@ -565,6 +835,7 @@ internal fun vaultPickerExpiryMessage(
         VaultPickerExpiryCause.SCREEN_OFF -> "The phone screen was turned off while the picker was open. $selection Unlock Private Vault and choose again."
         VaultPickerExpiryCause.TIMEOUT -> "The ten-minute picker limit expired. $selection Unlock Private Vault and choose again."
         VaultPickerExpiryCause.PROCESS_DEATH -> "The app was restarted while the picker was open. $selection Unlock Private Vault and choose again."
+        VaultPickerExpiryCause.UNKNOWN -> "The picker expired or was interrupted before its result could be accepted. $selection Unlock Private Vault and choose again."
     }
 }
 
@@ -588,6 +859,7 @@ internal fun vaultGalleryCancelMessage(cause: VaultPickerExpiryCause?): String =
     VaultPickerExpiryCause.SCREEN_OFF -> "The Gallery selection was cancelled because the phone screen was turned off. Unlock Private Vault before choosing files again."
     VaultPickerExpiryCause.TIMEOUT -> "The Gallery selection timed out after ten minutes. Unlock Private Vault before choosing files again."
     VaultPickerExpiryCause.PROCESS_DEATH -> "The Gallery selection was cancelled because the app was restarted. Unlock Private Vault before choosing files again."
+    VaultPickerExpiryCause.UNKNOWN -> "The Gallery selection expired or was interrupted. Unlock Private Vault before choosing files again."
     null -> "The Gallery selection was cancelled. No files were imported."
 }
 
@@ -605,6 +877,12 @@ fun VaultScreen() {
     // Declared before the corrupt-report helpers below: they must check
     // the live session kind before showing/removing a generic segment.
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
+    // Kind of the session that was showing notices before a manual
+    // lock cleared sessionVaultKind: disposal after manual lock must
+    // re-append (never acknowledge/eat) that kind's shown notice.
+    var noticeSessionKindBeforeLock by remember {
+        mutableStateOf<VaultKind?>(null)
+    }
     var connectedCloudAccounts by remember { mutableStateOf<List<CloudAccount>>(emptyList()) }
     var pendingTelegramRecoveries by remember { mutableStateOf<List<Pair<String, TelegramVaultChannelCandidate>>>(emptyList()) }
     LaunchedEffect(context) {
@@ -690,21 +968,46 @@ fun VaultScreen() {
             return
         }
         val cleared = clear()
-        val report = joinGalleryMessages(
-            base,
-            if (cleared) "It was discarded."
-            else "It could not be discarded. Restart the app, then try again."
+        val report = corruptRecordReport(base, cleared)
+        val finalSaved = store.replaceCorruptNotice(
+            PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, label, base, report
         )
-        val finalSaved = store.replaceNoticeSegment(
-            PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, base, report
-        )
+        if (!finalSaved) {
+            // Warning persisted beside the base: App-locked/Fake, both
+            // stay saved and show together at the Original unlock.
+            store.appendNotice(
+                PendingExpiredNoticeStore.KEY_PRIVATE_VAULT,
+                CORRUPT_FINAL_UNSAVED_WARNING
+            )
+        }
         when (displayNow()) {
             CorruptVaultGenericDisplay.SHOW_GENERIC -> {
-                message = joinGalleryMessages(
-                    message, "A previous Vault operation outcome: $report"
-                )
                 if (finalSaved) {
-                    store.removeNotice(PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, report)
+                    message = joinGalleryMessages(
+                        message, "A previous Vault operation outcome: $report"
+                    )
+                    store.removeNoticeForDisplay(
+                        PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, report
+                    )
+                } else {
+                    // Base is saved, final form is not: show the base
+                    // with a truthful warning (not the unsaved final
+                    // report) and display-remove the base, so the
+                    // saved base does not duplicate this display at
+                    // the next unlock; lock/disposal re-append can
+                    // still bring it back.
+                    message = joinGalleryMessages(
+                        message,
+                        "A previous Vault operation outcome: $base",
+                        CORRUPT_FINAL_UNSAVED_WARNING
+                    )
+                    store.removeNoticeForDisplay(
+                        PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, base
+                    )
+                    store.removeNoticeForDisplay(
+                        PendingExpiredNoticeStore.KEY_PRIVATE_VAULT,
+                        CORRUPT_FINAL_UNSAVED_WARNING
+                    )
                 }
             }
             CorruptVaultGenericDisplay.NEUTRAL_SAVED ->
@@ -740,26 +1043,35 @@ fun VaultScreen() {
                 "A previous Vault operation outcome could not be saved, so the saved record was kept and will be reported again."
             }
         }
-        val note = galleryCorruptRecordNote(label, true, clear())
-        if (note != null) {
-            val replaced = store.replaceNoticeSegment(
-                PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, base, note
+        val note = corruptRecordReport(base, clear())
+        val replaced = store.replaceCorruptNotice(
+            PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, label, base, note
+        )
+        if (!replaced) {
+            // Replace failed: warning persisted beside the saved base;
+            // report neutrally and keep both segments for unlock.
+            store.appendNotice(
+                PendingExpiredNoticeStore.KEY_PRIVATE_VAULT,
+                CORRUPT_FINAL_UNSAVED_WARNING
             )
-            // Caller shows the note in this live session; remove its
-            // segment so entry cannot duplicate it. Only an Original
-            // session may consume it; Fake/App-locked keep it saved.
-            if (replaced &&
-                displayNow() == CorruptVaultGenericDisplay.SHOW_GENERIC
-            ) {
-                store.removeNotice(PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, note)
+            return if (displayNow() == CorruptVaultGenericDisplay.SHOW_GENERIC) {
+                joinGalleryMessages(base, CORRUPT_FINAL_UNSAVED_WARNING)
+            } else {
+                "A previous Vault operation outcome was saved and will be shown when that Vault is unlocked."
             }
         }
-        return when {
-            note == null -> null
-            displayNow() == CorruptVaultGenericDisplay.SHOW_GENERIC ->
-                "A previous Vault operation outcome: $note"
-            else ->
-                "A previous Vault operation outcome was saved and will be shown when that Vault is unlocked."
+        // Caller shows the note as a SEPARATE segment (never embedded in
+        // another persisted report); only an Original session may
+        // consume it here, Fake/App-locked keep it saved untouched.
+        if (displayNow() == CorruptVaultGenericDisplay.SHOW_GENERIC) {
+            store.removeNoticeForDisplay(
+                PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, note
+            )
+        }
+        return if (displayNow() == CorruptVaultGenericDisplay.SHOW_GENERIC) {
+            "A previous Vault operation outcome: $note"
+        } else {
+            "A previous Vault operation outcome was saved and will be shown when that Vault is unlocked."
         }
     }
 
@@ -792,6 +1104,68 @@ fun VaultScreen() {
     } else {
         PendingExpiredNoticeStore(context).replaceNoticeSegment(
             PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, oldText, newText
+        )
+    }
+
+    /** Idempotent token-scoped append (tombstone in the same commit). */
+    fun appendVaultNoticeOnce(
+        text: String,
+        kind: VaultKind,
+        kindKnown: Boolean,
+        token: String?
+    ): Boolean = if (kindKnown) {
+        pendingUnlockNoticeStore.appendNoticeOnce(text, kind, token)
+    } else {
+        PendingExpiredNoticeStore(context).appendNoticeOnce(
+            PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, token, text
+        )
+    }
+
+    fun vaultNoticeAlreadyReported(
+        kind: VaultKind,
+        kindKnown: Boolean,
+        token: String?,
+        text: String? = null
+    ): Boolean = if (text != null) {
+        if (kindKnown) {
+            pendingUnlockNoticeStore.hasReportedNotice(text, kind, token)
+        } else {
+            PendingExpiredNoticeStore(context).hasReportedNotice(
+                PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, token, text
+            )
+        }
+    } else if (kindKnown) {
+        pendingUnlockNoticeStore.hasReportedToken(token, kind)
+    } else {
+        PendingExpiredNoticeStore(context).hasReportedToken(
+            PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, token
+        )
+    }
+
+    /** Remove because displayed; durable shown slot until ack/lock. */
+    fun removeVaultNoticeForDisplay(
+        text: String,
+        kind: VaultKind,
+        kindKnown: Boolean
+    ): Boolean = if (kindKnown) {
+        pendingUnlockNoticeStore.removeNoticeForDisplay(text, kind)
+    } else {
+        PendingExpiredNoticeStore(context).removeNoticeForDisplay(
+            PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, text
+        )
+    }
+
+    fun replaceVaultNoticeSegmentOnce(
+        oldText: String,
+        newText: String,
+        kind: VaultKind,
+        kindKnown: Boolean,
+        token: String?
+    ): Boolean = if (kindKnown) {
+        pendingUnlockNoticeStore.replaceNoticeSegmentOnce(oldText, newText, kind, token)
+    } else {
+        PendingExpiredNoticeStore(context).replaceNoticeSegmentOnce(
+            PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, token, oldText, newText
         )
     }
 
@@ -850,7 +1224,7 @@ fun VaultScreen() {
             } else {
                 message = joinGalleryMessages(message, display)
             }
-            segments.forEach { removeVaultNotice(it, kind, kindKnown) }
+            segments.forEach { removeVaultNoticeForDisplay(it, kind, kindKnown) }
         } else if (!isLiveAppLocked()) {
             message = joinGalleryMessages(message, neutralSavedMessage)
         }
@@ -939,9 +1313,12 @@ fun VaultScreen() {
             else -> false
         }
         if (!stillOwned) {
-            val noticeSaved = appendVaultNotice(
+            val alreadyReported = vaultNoticeAlreadyReported(
+                saved.vaultKind, saved.vaultKindKnown, operationToken
+            )
+            val noticeSaved = appendVaultNoticeOnce(
                 "A pending Vault import was interrupted. Its previous selection was discarded; no files were imported. Choose the destination and files again.",
-                saved.vaultKind, saved.vaultKindKnown
+                saved.vaultKind, saved.vaultKindKnown, operationToken
             )
             val cleared = noticeSaved && vaultImportPendingStore.clear(operationToken)
             vaultImportOperationToken = null
@@ -959,12 +1336,20 @@ fun VaultScreen() {
                     "The saved import record could not be discarded; it will be reported again without duplicating its notice."
                 else -> null
             }
-            if (importClearNote != null) {
-                appendVaultNotice(importClearNote, saved.vaultKind, saved.vaultKindKnown)
+            if (importClearNote != null && !alreadyReported) {
+                appendVaultNoticeOnce(
+                    importClearNote, saved.vaultKind, saved.vaultKindKnown,
+                    operationToken + ":clear"
+                )
             }
             showVaultOutcomeSegments(
-                joinGalleryMessages(importReport, importClearNote),
-                listOfNotNull(importReport.takeIf { noticeSaved }, importClearNote),
+                joinGalleryMessages(
+                    if (alreadyReported) null else importReport, importClearNote
+                ),
+                listOfNotNull(
+                    importReport.takeIf { noticeSaved && !alreadyReported },
+                    importClearNote.takeIf { !alreadyReported }
+                ),
                 saved.vaultKind, saved.vaultKindKnown,
                 "A previous Vault import outcome was saved and will be shown when that Vault is unlocked."
             )
@@ -1054,8 +1439,10 @@ fun VaultScreen() {
                 emptyList()
             )
         }
-        if (orphan.reported || (currentAtStart?.operation == orphan.operation &&
-                currentAtStart.token == orphan.token && currentAtStart.reported)
+        if (orphan.reported || currentAtStart.reported ||
+            vaultNoticeAlreadyReported(
+                orphan.vaultKind, orphan.vaultKindKnown, orphan.token
+            )
         ) {
             // Outcome was already reported; a failed clear left this
             // record behind. Retry only the discard, never re-report.
@@ -1071,6 +1458,17 @@ fun VaultScreen() {
                 emptyList()
             )
         }
+        // Long source-delete verification: persist an interim outcome
+        // (token tombstone on the final replace) before verifying, so
+        // death during verify cannot lose or duplicate the report.
+        val interimNotice = if (orphan.operation == "source_delete") {
+            "A previous Vault source-delete outcome is being verified. Check Gallery and Vault before trying again."
+        } else null
+        if (interimNotice != null) {
+            appendVaultNotice(
+                interimNotice, orphan.vaultKind, orphan.vaultKindKnown
+            )
+        }
         val notice = verifyVaultPermissionOrphan(orphan)
         val current = VaultPendingPermissionStore(context).readAny()
         if (current == null || current.operation != orphan.operation ||
@@ -1082,7 +1480,17 @@ fun VaultScreen() {
                 emptyList()
             )
         }
-        if (!appendVaultNotice(notice, orphan.vaultKind, orphan.vaultKindKnown)) {
+        val noticeSaved = if (interimNotice != null) {
+            replaceVaultNoticeSegmentOnce(
+                interimNotice, notice, orphan.vaultKind,
+                orphan.vaultKindKnown, orphan.token
+            )
+        } else {
+            appendVaultNoticeOnce(
+                notice, orphan.vaultKind, orphan.vaultKindKnown, orphan.token
+            )
+        }
+        if (!noticeSaved) {
             return VaultOrphanReport(
                 false,
                 joinGalleryMessages(
@@ -1092,17 +1500,20 @@ fun VaultScreen() {
                 emptyList()
             )
         }
+        // Append succeeded: mark reported BEFORE clear as well, so any
+        // death window retries only the discard.
+        VaultPendingPermissionStore(context)
+            .markReported(orphan.operation, orphan.token)
         val cleared = VaultPendingPermissionStore(context)
             .clear(orphan.operation, orphan.token)
-        if (!cleared) {
-            VaultPendingPermissionStore(context)
-                .markReported(orphan.operation, orphan.token)
-        }
         val clearNote = if (cleared) null else {
             "The saved permission record could not be discarded; its outcome has been reported and will not be reported again."
         }
         if (clearNote != null) {
-            appendVaultNotice(clearNote, orphan.vaultKind, orphan.vaultKindKnown)
+            appendVaultNoticeOnce(
+                clearNote, orphan.vaultKind, orphan.vaultKindKnown,
+                orphan.token + ":clear"
+            )
         }
         return VaultOrphanReport(
             cleared,
@@ -1172,6 +1583,8 @@ fun VaultScreen() {
         report: String?,
         vaultKind: VaultKind,
         vaultKindKnown: Boolean = true,
+        token: String? = null,
+        operation: String? = null,
         clear: () -> String?
     ) {
         val text = report?.takeIf { it.isNotBlank() } ?: run {
@@ -1179,11 +1592,19 @@ fun VaultScreen() {
             // notice is saved, so nothing vanishes silently.
             val neutral =
                 "A previous Vault permission request ended without a verified outcome. Check Vault and Gallery before trying again."
-            val saved = appendVaultNotice(neutral, vaultKind, vaultKindKnown)
+            val saved = appendVaultNoticeOnce(neutral, vaultKind, vaultKindKnown, token)
+            if (saved && token != null && operation != null) {
+                VaultPendingPermissionStore(context).markReported(operation, token)
+            }
             val clearNote = if (saved) clear() else {
                 "This outcome could not be saved, so the saved record was kept and will be reported again."
             }
-            if (clearNote != null) appendVaultNotice(clearNote, vaultKind, vaultKindKnown)
+            if (clearNote != null) {
+                appendVaultNoticeOnce(
+                    clearNote, vaultKind, vaultKindKnown,
+                    token?.plus(":clear")
+                )
+            }
             showVaultOutcomeSegments(
                 joinGalleryMessages(neutral, clearNote),
                 listOfNotNull(neutral.takeIf { saved }, clearNote),
@@ -1194,18 +1615,27 @@ fun VaultScreen() {
         }
         // Notice save BEFORE record clear; append failure keeps the
         // record/evidence and shows a neutral warning.
-        val noticeSaved = appendVaultNotice(text, vaultKind, vaultKindKnown)
+        val alreadyReported = vaultNoticeAlreadyReported(vaultKind, vaultKindKnown, token)
+        val noticeSaved = appendVaultNoticeOnce(text, vaultKind, vaultKindKnown, token)
+        if (noticeSaved && token != null && operation != null) {
+            VaultPendingPermissionStore(context).markReported(operation, token)
+        }
         val clearNote = if (noticeSaved) {
             clear()
         } else {
             "This outcome could not be saved, so the saved record was kept and will be reported again."
         }
-        if (clearNote != null) {
-            appendVaultNotice(clearNote, vaultKind, vaultKindKnown)
+        if (clearNote != null && !alreadyReported) {
+            appendVaultNoticeOnce(
+                clearNote, vaultKind, vaultKindKnown, token?.plus(":clear")
+            )
         }
         showVaultOutcomeSegments(
-            joinGalleryMessages(text, clearNote),
-            listOfNotNull(text.takeIf { noticeSaved }, clearNote),
+            joinGalleryMessages(if (alreadyReported) null else text, clearNote),
+            listOfNotNull(
+                text.takeIf { noticeSaved && !alreadyReported },
+                clearNote.takeIf { !alreadyReported }
+            ),
             vaultKind, vaultKindKnown,
             "A previous Vault permission outcome was saved and will be shown when that Vault is unlocked."
         )
@@ -1239,7 +1669,7 @@ fun VaultScreen() {
                 if (mayShow) {
                     error = joinGalleryMessages(error, orphanReport.full)
                     orphanReport.segments.forEach { segment ->
-                        removeVaultNotice(
+                        removeVaultNoticeForDisplay(
                             segment, mismatch.vaultKind, mismatch.vaultKindKnown
                         )
                     }
@@ -1294,8 +1724,15 @@ fun VaultScreen() {
                     reconcileVaultPermissionOrphan(orphan)
                 }
                 if (!orphanReport.cleared) {
+                    // Kind/session gate: a Fake/locked session never sees
+                    // (or consumes) another kind's full report.
+                    val mayShowFull = !isLiveAppLocked() && catalog != null &&
+                        if (orphan.vaultKindKnown) {
+                            sessionVaultKind == orphan.vaultKind
+                        } else sessionVaultKind == VaultKind.ORIGINAL
                     error = joinGalleryMessages(
-                        orphanReport.full,
+                        if (mayShowFull) orphanReport.full else
+                            "A previous Vault permission outcome was saved and will be shown when that Vault is unlocked.",
                         "The new $newOperation permission request was not started."
                     )
                 } else if (orphanReport.full.isNotBlank()) {
@@ -1369,15 +1806,20 @@ fun VaultScreen() {
                         currentVaultScreenOffSignal()
                     // Append the notice first; only then clear, so a
                     // failed notice save cannot silently lose it.
-                    val noticeSaved = appendVaultNotice(
+                    val noticeSaved = appendVaultNoticeOnce(
                         "A previous Vault import was interrupted before files were chosen" +
                             when {
                                 processDeath -> " because the app was restarted"
                                 screenOff -> " after the phone screen was turned off"
+                                VaultSessionSecurityPolicy.hasPickerTimedOut(
+                                    current.startedAtElapsedRealtime,
+                                    android.os.SystemClock.elapsedRealtime()
+                                ) -> " after the ten-minute limit expired"
                                 else -> ""
                             } +
                             ". No files were imported. Unlock Private Vault and choose files again.",
-                        current.vaultKind, current.vaultKindKnown
+                        current.vaultKind, current.vaultKindKnown,
+                        current.operationToken
                     )
                     if (noticeSaved) {
                         if (!vaultImportPendingStore.clear(current.operationToken)) {
@@ -1401,7 +1843,16 @@ fun VaultScreen() {
             val orphanReport = withContext(Dispatchers.IO) {
                 reconcileVaultPermissionOrphan(orphanPermission)
             }
-            if (!orphanReport.cleared) addEntryMessage(orphanReport.full)
+            if (!orphanReport.cleared) {
+                val mayShowFull = !isLiveAppLocked() && catalog != null &&
+                    if (orphanPermission.vaultKindKnown) {
+                        sessionVaultKind == orphanPermission.vaultKind
+                    } else sessionVaultKind == VaultKind.ORIGINAL
+                addEntryMessage(
+                    if (mayShowFull) orphanReport.full else
+                        "A previous Vault permission outcome was saved and will be shown when that Vault is unlocked."
+                )
+            }
         }
     }
 
@@ -1413,7 +1864,7 @@ fun VaultScreen() {
             !isLiveAppLocked()
         ) {
             val store = PendingExpiredNoticeStore(context)
-            store.consumeNotice(PendingExpiredNoticeStore.KEY_PRIVATE_VAULT)
+            store.consumeNoticeForDisplay(PendingExpiredNoticeStore.KEY_PRIVATE_VAULT)
                 ?.let { saved ->
                     message = joinGalleryMessages(
                         message,
@@ -1509,6 +1960,14 @@ fun VaultScreen() {
         pendingRecoveryIsLocalFolder = false
         factory.clearPreviewCache()
         sessionPassphrase = clearVaultSessionPassphrase(sessionPassphrase)
+        // Remember the pre-lock session kind for disposal: after a
+        // manual lock the shown notice was re-appended for the next
+        // unlock, so disposal must re-append again (a no-op when it
+        // already succeeded, a retry when it failed) and must never
+        // acknowledge/eat it or duplicate it.
+        if (sessionVaultKind != null) {
+            noticeSessionKindBeforeLock = sessionVaultKind
+        }
         sessionVaultKind = null
         catalog = null
         connectedCloudAccounts = emptyList()
@@ -1516,7 +1975,16 @@ fun VaultScreen() {
         showRecycleBin = false
         fileToPurge = null
         showEmptyRecycleBinConfirmation = false
-        message = null
+        // Displayed-but-unacknowledged notices survive the lock; a
+        // failed re-append persists a warning and is never silent.
+        val reappended = listOf(
+            pendingUnlockNoticeStore.reappendShownOrWarn(VaultKind.ORIGINAL),
+            pendingUnlockNoticeStore.reappendShownOrWarn(VaultKind.FAKE),
+            PendingExpiredNoticeStore(context)
+                .reappendShownOrWarn(PendingExpiredNoticeStore.KEY_PRIVATE_VAULT)
+        ).all { it }
+        message = if (reappended) null else
+            "A previous Vault outcome could not be saved again after it was shown, so it may be shown again at the next unlock."
         error = null
         showLockConfirmation = false
         fileToDelete = null
@@ -1608,46 +2076,54 @@ fun VaultScreen() {
         return token
     }
 
-    fun finishVaultPermissionDialog(pendingResult: VaultPendingPermissionResult): Boolean {
-        val pickerKind = when (pendingResult.operation) {
-            "copy" -> "private-vault-copy-permission"
-            "move" -> "private-vault-move-permission"
-            else -> "private-vault-source-delete"
-        }
+    private fun vaultPermissionPickerKind(operation: String): String = when (operation) {
+        "copy" -> "private-vault-copy-permission"
+        "move" -> "private-vault-move-permission"
+        else -> "private-vault-source-delete"
+    }
+
+    /**
+     * Peek expiry WITHOUT clearing the picker session or locking, so the
+     * caller persists its outcome notice (token tombstone) first.
+     */
+    fun peekVaultPermissionDialog(pendingResult: VaultPendingPermissionResult): Boolean {
+        val pickerKind = vaultPermissionPickerKind(pendingResult.operation)
         val activity = context as? MainActivity
-        // Fail closed without the owning Activity, and let the shared slot
-        // reject a stale/tokenless callback without consuming a newer token.
         val slotExpired = activity == null ||
-            activity.finishExternalPicker(pickerKind, pendingResult.token)
-        val startedAt = pendingResult.startedAtElapsedRealtime
-        val screenOffAtStart = pendingResult.screenOffGeneration
-        val timedOut = slotExpired || VaultSessionSecurityPolicy.shouldRejectPickerResult(
-            startedAt,
+            activity.peekExternalPickerExpiry(pickerKind, pendingResult.token).expired
+        return slotExpired || VaultSessionSecurityPolicy.shouldRejectPickerResult(
+            pendingResult.startedAtElapsedRealtime,
             android.os.SystemClock.elapsedRealtime(),
-            screenOffAtStart,
+            pendingResult.screenOffGeneration,
             currentVaultScreenOffSignal()
         )
-        // Only this dialog's own deadline evidence may be reset; a stale
-        // callback must not erase a newer dialog's started-at.
-        if (permissionDialogStartedAt == startedAt) permissionDialogStartedAt = 0L
-        if (timedOut) {
-            // No unlock notice is saved here: the caller verifies the
-            // actual Android outcome (source-delete may really have
-            // removed originals) and reports it once. A generic
-            // "not applied" notice would be false and duplicate.
-            // A late Android permission callback belongs to the old Vault session.
-            // If the user has since unlocked successfully, never let that stale
-            // callback erase the newer session.
-            if (shouldLockVaultForExpiredPermissionCallback(
-                    pendingResult.unlockGenerationAtStart,
-                    vaultUnlockGeneration
-                )
-            ) {
-                lockVault()
-                showPasswordDialog = true
-            }
+    }
+
+    /**
+     * Commit after the notice is persisted: clear the exact session and
+     * lock only when this callback's own unlock generation is still
+     * current (a fresh unlock is never locked by a stale callback;
+     * unknown generation 0 never locks either).
+     */
+    fun commitVaultPermissionDialog(
+        pendingResult: VaultPendingPermissionResult,
+        expired: Boolean
+    ) {
+        val pickerKind = vaultPermissionPickerKind(pendingResult.operation)
+        (context as? MainActivity)?.commitFinishExternalPicker(
+            pickerKind, pendingResult.token
+        )
+        if (permissionDialogStartedAt == pendingResult.startedAtElapsedRealtime) {
+            permissionDialogStartedAt = 0L
         }
-        return timedOut
+        if (expired && pendingResult.unlockGenerationAtStart > 0 &&
+            shouldLockVaultForExpiredPermissionCallback(
+                pendingResult.unlockGenerationAtStart, vaultUnlockGeneration
+            )
+        ) {
+            lockVault()
+            showPasswordDialog = true
+        }
     }
 
     fun deleteConfirmationExpired(): Boolean {
@@ -1688,10 +2164,13 @@ fun VaultScreen() {
             // neutral wording, never a guessed cause.
             val expiryMessage = "The delete confirmation expired" +
                 when {
-                    !evidenceBound -> ""
+                    !evidenceBound -> " or was interrupted"
                     processDeath -> " because the app was restarted"
                     screenOff -> " after the phone screen was turned off"
-                    else -> " after ten minutes"
+                    VaultSessionSecurityPolicy.hasPickerTimedOut(
+                        startedAt, android.os.SystemClock.elapsedRealtime()
+                    ) -> " after ten minutes"
+                    else -> " or was interrupted"
                 } +
                 ". Nothing was deleted. Unlock Private Vault again before deleting anything."
             val noticeKind = if (evidenceBound) {
@@ -1699,8 +2178,9 @@ fun VaultScreen() {
                     VaultKind.valueOf(deleteConfirmationVaultKindAtStart)
                 }.getOrNull()
             } else null
-            val noticeSaved = appendVaultNotice(
-                expiryMessage, noticeKind ?: VaultKind.ORIGINAL, noticeKind != null
+            val noticeSaved = appendVaultNoticeOnce(
+                expiryMessage, noticeKind ?: VaultKind.ORIGINAL,
+                noticeKind != null, deleteConfirmationToken
             )
             // Append BEFORE evidence/state clear; a failed append
             // keeps the evidence so the outcome is reported again.
@@ -1711,9 +2191,12 @@ fun VaultScreen() {
                 )
                 return true
             }
-            evidence.clear("vault-delete-confirmation")
+            evidence.clearIfToken(
+                "vault-delete-confirmation", deleteConfirmationToken
+            )
             deleteConfirmationStartedAt = 0L
-            if (shouldLockVaultForExpiredPermissionCallback(
+            if (evidenceBound && deleteConfirmationUnlockGenerationAtStart > 0 &&
+                shouldLockVaultForExpiredPermissionCallback(
                     deleteConfirmationUnlockGenerationAtStart, vaultUnlockGeneration
                 )
             ) {
@@ -1729,6 +2212,44 @@ fun VaultScreen() {
             }
         }
         return timedOut
+    }
+
+    /** Cancel persists its message BEFORE evidence/state clear. */
+    fun cancelVaultDeleteConfirmation(clearState: () -> Unit) {
+        if (deleteConfirmationExpired()) return
+        val token = deleteConfirmationToken
+        val kind = deleteConfirmationVaultKindAtStart.takeIf { it.isNotBlank() }
+            ?.let { runCatching { VaultKind.valueOf(it) }.getOrNull() }
+        val report = "Delete confirmation was cancelled. Nothing was deleted."
+        // Token-less cancel still de-duplicates per confirmation
+        // episode (deterministic marker), never a plain re-append.
+        val episodeToken = token?.let { it + ":cancel" }
+            ?: deterministicNoticeToken(
+                "vault-delete-cancel",
+                deleteConfirmationStartedAt.toString(),
+                deleteConfirmationScreenOffAtStart.toString(),
+                deleteConfirmationVaultKindAtStart,
+                report
+            )
+        val saved = appendVaultNoticeOnce(
+            report, kind ?: VaultKind.ORIGINAL, kind != null, episodeToken
+        )
+        if (!saved) {
+            error = joinGalleryMessages(
+                report,
+                "This outcome could not be saved, so the confirmation was kept open; try cancelling again."
+            )
+            return
+        }
+        if (token != null) {
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("vault-delete-confirmation", token)
+        }
+        clearState()
+        showVaultOutcomeSegments(
+            report, listOf(report), kind ?: VaultKind.ORIGINAL, kind != null,
+            "A previous Vault outcome was saved and will be shown when that Vault is unlocked."
+        )
     }
 
     LaunchedEffect(fileToDelete, fileToPurge, folderToDelete, showEmptyRecycleBinConfirmation) {
@@ -1756,15 +2277,16 @@ fun VaultScreen() {
                 VaultDeleteConfirmationProcessKnowledge.knownToken = identity
                 deleteConfirmationStartedAt = android.os.SystemClock.elapsedRealtime()
                 deleteConfirmationScreenOffAtStart = currentVaultScreenOffSignal()
+                // Session-bound: never guess Original when kind unknown.
                 deleteConfirmationVaultKindAtStart =
-                    (sessionVaultKind ?: VaultKind.ORIGINAL).name
+                    sessionVaultKind?.name ?: ""
                 deleteConfirmationUnlockGenerationAtStart = vaultUnlockGeneration
                 evidence.save(
                     "vault-delete-confirmation",
                     deleteConfirmationScreenOffAtStart,
                     deleteConfirmationStartedAt,
                     token = identity,
-                    vaultKind = deleteConfirmationVaultKindAtStart,
+                    vaultKind = deleteConfirmationVaultKindAtStart.takeIf { it.isNotBlank() },
                     unlockGeneration = deleteConfirmationUnlockGenerationAtStart
                 )
             }
@@ -1787,7 +2309,8 @@ fun VaultScreen() {
         val failure = if (activity != null) {
             activity.launchExternalPickerSafelyWithToken(pickerKind) { token ->
                 launchedToken = token
-                vaultPickerVaultKindAtStart = (sessionVaultKind ?: VaultKind.ORIGINAL).name
+                // Session-bound picker: unknown kind stays unknown.
+                vaultPickerVaultKindAtStart = sessionVaultKind?.name ?: ""
                 vaultPickerUnlockGenerationAtStart = vaultUnlockGeneration
                 vaultPickerStartedAt = android.os.SystemClock.elapsedRealtime()
                 vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
@@ -1799,7 +2322,7 @@ fun VaultScreen() {
                     vaultPickerScreenOffAtStart,
                     vaultPickerStartedAt,
                     token = token,
-                    vaultKind = vaultPickerVaultKindAtStart,
+                    vaultKind = vaultPickerVaultKindAtStart.takeIf { it.isNotBlank() },
                     unlockGeneration = vaultUnlockGeneration
                 )
                 lastVaultPickerScreenOffMessageGeneration = -1
@@ -1810,15 +2333,40 @@ fun VaultScreen() {
             IllegalStateException("The picker needs the main app screen. Nothing was opened.")
         }
         if (failure != null) {
-            // A failed begin must not erase the previous picker's token,
-            // deadline evidence or pending selection.
-            if (launchedToken != null) {
+            // Persist the launch-failure outcome BEFORE clearing the
+            // session/evidence; a failed append keeps the evidence.
+            val report = "$failureMessage: ${failure.message ?: "Unknown error"}"
+            val kind = vaultPickerVaultKindAtStart.takeIf { it.isNotBlank() }
+                ?.let { runCatching { VaultKind.valueOf(it) }.getOrNull() }
+            val noticeSaved = if (launchedToken != null) {
+                appendVaultNoticeOnce(
+                    report, kind ?: VaultKind.ORIGINAL, kind != null, launchedToken
+                )
+            } else false
+            if (launchedToken != null && noticeSaved) {
+                activity?.commitFinishExternalPicker(pickerKind, launchedToken)
+                PendingPickerLaunchEvidenceStore(context)
+                    .clearIfToken(pickerKind, launchedToken)
                 saveToken(null)
                 vaultPickerStartedAt = 0L
                 vaultImportStartedAt = 0L
                 pendingUris = emptyList()
             }
-            error = "$failureMessage: ${failure.message ?: "Unknown error"}"
+            error = joinGalleryMessages(
+                report,
+                if (launchedToken != null && !noticeSaved) {
+                    "This outcome could not be saved, so the saved picker evidence was kept and will be reported again."
+                } else null
+            )
+            if (noticeSaved && kind != null && catalog != null &&
+                sessionVaultKind == kind && !isLiveAppLocked()
+            ) {
+                removeVaultNoticeForDisplay(report, kind, true)
+            } else if (noticeSaved && kind == null && catalog != null &&
+                sessionVaultKind == VaultKind.ORIGINAL && !isLiveAppLocked()
+            ) {
+                removeVaultNoticeForDisplay(report, VaultKind.ORIGINAL, false)
+            }
         }
     }
 
@@ -1833,10 +2381,27 @@ fun VaultScreen() {
             vaultImportPendingStore.read(vaultImportOperationToken)
         } else null
         if (pickerKind == "private-vault-files" && savedImport == null) {
+            // Persist a generic outcome before committing the session;
+            // the documents callback adds corrupt/mismatch detail.
             if (pickerActivity.isExternalPickerTokenCurrent(pickerKind, pickerToken)) {
-                pickerActivity.finishExternalPicker(pickerKind, pickerToken)
+                val generic = "An expired Vault file-picker result was discarded because no matching saved import was found. No files were imported by this callback."
+                val kind = PendingPickerLaunchEvidenceStore(context)
+                    .vaultKind(pickerKind, pickerToken)
+                    ?.let { runCatching { VaultKind.valueOf(it) }.getOrNull() }
+                val savedNotice = appendVaultNoticeOnce(
+                    generic, kind ?: VaultKind.ORIGINAL, kind != null, pickerToken
+                )
+                if (savedNotice) {
+                    pickerActivity.commitFinishExternalPicker(pickerKind, pickerToken)
+                    PendingPickerLaunchEvidenceStore(context)
+                        .clearIfToken(pickerKind, pickerToken)
+                    showVaultOutcomeSegments(
+                        generic, listOf(generic),
+                        kind ?: VaultKind.ORIGINAL, kind != null,
+                        "A previous Vault picker outcome was saved and will be shown when that Vault is unlocked."
+                    )
+                }
             }
-            // The documents callback reports corrupt/mismatch itself.
             return true
         }
         if (!pickerActivity.isExternalPickerTokenCurrent(pickerKind, pickerToken) ||
@@ -1851,8 +2416,8 @@ fun VaultScreen() {
             val kind = PendingPickerLaunchEvidenceStore(context)
                 .vaultKind(pickerKind, pickerToken)
                 ?.let { runCatching { VaultKind.valueOf(it) }.getOrNull() }
-            val savedNotice = appendVaultNotice(
-                generic, kind ?: VaultKind.ORIGINAL, kind != null
+            val savedNotice = appendVaultNoticeOnce(
+                generic, kind ?: VaultKind.ORIGINAL, kind != null, pickerToken
             )
             if (savedNotice) {
                 showVaultOutcomeSegments(
@@ -1879,10 +2444,9 @@ fun VaultScreen() {
         val unlockGenerationAtStart = savedImport?.unlockGenerationAtStart
             ?.takeIf { it > 0 }
             ?: PendingPickerLaunchEvidenceStore(context)
-                .unlockGeneration(pickerKind, pickerToken)
-            // Unknown generation: fail closed (lock) rather than
-            // guessing from the current variable.
-            ?: vaultUnlockGeneration
+                .unlockGeneration(pickerKind, pickerToken)?.takeIf { it > 0 }
+            // Unknown generation: never lock a fresh session on a guess.
+            ?: VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
         val screenWasTurnedOff = VaultSessionSecurityPolicy.shouldLockAfterOperation(
             screenOffGenerationAtStart,
             currentVaultScreenOffSignal()
@@ -1890,23 +2454,28 @@ fun VaultScreen() {
         val processDeath = pickerActivity.externalPickerRestoredAfterProcessDeath(
             pickerKind, pickerToken
         )
-        val appExpired = pickerActivity.finishExternalPicker(pickerKind, pickerToken)
-        when (pickerKind) {
-            "private-vault-files" -> vaultFilesPickerToken = null
-            "private-vault-phone-folder" -> phoneExportFolderPickerToken = null
-            "private-vault-recovery-backup" -> recoveryBackupPickerToken = null
-            "private-vault-recovery-restore" -> recoveryRestorePickerToken = null
-            "private-vault-local-recovery-folder" -> localRecoveryFolderPickerToken = null
-        }
+        // Peek only: session/evidence clear after the outcome persists.
+        val peek = pickerActivity.peekExternalPickerExpiry(pickerKind, pickerToken)
+        val appExpired = peek.expired
         val vaultExpired = VaultSessionSecurityPolicy.shouldRejectPickerResult(
             startedAt,
             android.os.SystemClock.elapsedRealtime(),
             screenOffGenerationAtStart,
             currentVaultScreenOffSignal()
         )
-        vaultPickerStartedAt = 0L
         val expired = appExpired || vaultExpired
         if (!expired) {
+            pickerActivity.commitFinishExternalPicker(pickerKind, pickerToken)
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken(pickerKind, pickerToken)
+            when (pickerKind) {
+                "private-vault-files" -> vaultFilesPickerToken = null
+                "private-vault-phone-folder" -> phoneExportFolderPickerToken = null
+                "private-vault-recovery-backup" -> recoveryBackupPickerToken = null
+                "private-vault-recovery-restore" -> recoveryRestorePickerToken = null
+                "private-vault-local-recovery-folder" -> localRecoveryFolderPickerToken = null
+            }
+            vaultPickerStartedAt = 0L
             if (pickerKind == "private-vault-files") {
                 savedImport?.let { vaultImportPendingStore.clear(it.operationToken) }
                 vaultImportOperationToken = null
@@ -1918,19 +2487,26 @@ fun VaultScreen() {
             lastVaultPickerScreenOffMessageGeneration = currentVaultScreenOffSignal()
         }
         val expiryMessage = vaultPickerExpiryMessage(
-            when {
-                processDeath -> VaultPickerExpiryCause.PROCESS_DEATH
-                screenWasTurnedOff -> VaultPickerExpiryCause.SCREEN_OFF
-                else -> VaultPickerExpiryCause.TIMEOUT
-            },
+            VaultSessionSecurityPolicy.pickerExpiryCause(
+                processDeath = processDeath,
+                screenOff = screenWasTurnedOff,
+                startedAtElapsedRealtime = startedAt,
+                nowElapsedRealtime = android.os.SystemClock.elapsedRealtime(),
+                evidenceKnown = startedAt > 0L || processDeath || screenWasTurnedOff
+            ).toVaultPickerExpiryCause(),
             selectedItemCount,
             selectedItemLabel
         )
         // Notice saved BEFORE the pending record is cleared; a failed
         // save keeps the record for orphan reconciliation.
-        val noticeSaved = appendVaultNotice(
+        val reportToken = savedImport?.operationToken ?: pickerToken
+        val alreadyReported = vaultNoticeAlreadyReported(
+            noticeVaultKind ?: VaultKind.ORIGINAL,
+            noticeVaultKind != null, reportToken, expiryMessage
+        )
+        val noticeSaved = appendVaultNoticeOnce(
             expiryMessage, noticeVaultKind ?: VaultKind.ORIGINAL,
-            noticeVaultKind != null
+            noticeVaultKind != null, reportToken
         )
         var clearNote: String? = null
         if (pickerKind == "private-vault-files" && savedImport != null) {
@@ -1941,29 +2517,55 @@ fun VaultScreen() {
             } else {
                 clearNote = "This outcome could not be saved for the next unlock, so the saved import record was kept and will be reported again."
             }
-            vaultImportOperationToken = null
-            vaultImportStartedAt = 0L
         }
+        // Clear-note segment persists before ANY session/evidence/UI
+        // token state clears; its append failure keeps all of them
+        // (and the record, when its clear failed) for reconciliation.
+        var clearNoteSaved = clearNote == null
         if (clearNote != null) {
-            appendVaultNotice(
+            clearNoteSaved = appendVaultNoticeOnce(
                 clearNote, noticeVaultKind ?: VaultKind.ORIGINAL,
-                noticeVaultKind != null
+                noticeVaultKind != null, reportToken?.plus(":clear")
             )
         }
-        val fullMessage = joinGalleryMessages(expiryMessage, clearNote)
-        if (shouldLockVaultForExpiredPermissionCallback(
+        if (noticeSaved && clearNoteSaved) {
+            pickerActivity.commitFinishExternalPicker(pickerKind, pickerToken)
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken(pickerKind, pickerToken)
+            when (pickerKind) {
+                "private-vault-files" -> vaultFilesPickerToken = null
+                "private-vault-phone-folder" -> phoneExportFolderPickerToken = null
+                "private-vault-recovery-backup" -> recoveryBackupPickerToken = null
+                "private-vault-recovery-restore" -> recoveryRestorePickerToken = null
+                "private-vault-local-recovery-folder" -> localRecoveryFolderPickerToken = null
+            }
+            vaultPickerStartedAt = 0L
+            if (pickerKind == "private-vault-files" && savedImport != null) {
+                vaultImportOperationToken = null
+                vaultImportStartedAt = 0L
+            }
+        }
+        val fullMessage = joinGalleryMessages(
+            if (alreadyReported) null else expiryMessage, clearNote
+        )
+        if (unlockGenerationAtStart > 0 &&
+            shouldLockVaultForExpiredPermissionCallback(
                 unlockGenerationAtStart, vaultUnlockGeneration
             )
         ) {
             lockVault()
             showPasswordDialog = true
             // Saved segments show after unlock; show now only the
-            // part that could not be saved.
-            if (!noticeSaved) message = fullMessage
+            // part that could not be saved (never kind text on the
+            // locked screen when it was saved).
+            if (!noticeSaved || !clearNoteSaved) message = fullMessage
         } else {
             showVaultOutcomeSegments(
                 fullMessage,
-                listOfNotNull(expiryMessage.takeIf { noticeSaved }, clearNote),
+                listOfNotNull(
+                    expiryMessage.takeIf { noticeSaved && !alreadyReported },
+                    clearNote.takeIf { !alreadyReported }
+                ),
                 noticeVaultKind ?: VaultKind.ORIGINAL, noticeVaultKind != null,
                 "A previous Vault picker outcome was saved and will be shown when that Vault is unlocked."
             )
@@ -2029,12 +2631,17 @@ fun VaultScreen() {
                     .read(vaultImportOperationToken)
                     ?.takeIf { it.source == "gallery" }
                 if (galleryRecord != null) {
-                    galleryNoticeSaved = appendVaultNotice(
+                    galleryNoticeSaved = appendVaultNoticeOnce(
                         vaultGalleryCancelMessage(VaultPickerExpiryCause.SCREEN_OFF),
-                        galleryRecord.vaultKind, galleryRecord.vaultKindKnown
+                        galleryRecord.vaultKind, galleryRecord.vaultKindKnown,
+                        galleryRecord.operationToken
                     )
-                    if (galleryNoticeSaved) {
-                        vaultImportPendingStore.clear(galleryRecord.operationToken)
+                    if (galleryNoticeSaved &&
+                        !vaultImportPendingStore.clear(galleryRecord.operationToken)
+                    ) {
+                        // Clear failed: tombstone prevents a duplicate
+                        // report; keep the token so reconcile retries.
+                        galleryNoticeSaved = false
                     }
                 }
                 // Append failure keeps the record (and its token) for
@@ -2062,25 +2669,97 @@ fun VaultScreen() {
     }
 
     DisposableEffect(Unit) {
-        onDispose { clearVaultThumbnails() }
-    }
-
-    /** Stale callback: joined message + persisted generic notice. */
-    fun reportStaleVaultCallback(text: String) {
-        val saved = PendingExpiredNoticeStore(context).appendNotice(
-            PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, text
-        )
-        if (!isLiveAppLocked()) {
-            error = joinGalleryMessages(
-                error, text,
-                if (!saved) "This outcome could not be saved for the next unlock." else null
-            )
-            if (saved) {
-                PendingExpiredNoticeStore(context).removeNotice(
-                    PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, text
-                )
+        onDispose {
+            clearVaultThumbnails()
+            val activity = context as? MainActivity
+            when {
+                activity?.isChangingConfigurations == true -> Unit
+                activity?.isAppUnlockedLive != true -> {
+                    // App Lock disposal: shown notices go back to saved
+                    // (per-slot, no cross-kind consumption).
+                    pendingUnlockNoticeStore.reappendShownOrWarn(VaultKind.ORIGINAL)
+                    pendingUnlockNoticeStore.reappendShownOrWarn(VaultKind.FAKE)
+                    PendingExpiredNoticeStore(context).reappendShownOrWarn(
+                        PendingExpiredNoticeStore.KEY_PRIVATE_VAULT
+                    )
+                }
+                sessionVaultKind != null -> {
+                    // Left normally after seeing them: acknowledge ONLY
+                    // this session's own kind (generic only in an
+                    // Original session) — a Fake session must never
+                    // eat the Original shown notice, or vice versa.
+                    val kind = sessionVaultKind!!
+                    pendingUnlockNoticeStore.acknowledgeShownOrWarn(kind)
+                    if (kind == VaultKind.ORIGINAL) {
+                        PendingExpiredNoticeStore(context)
+                            .acknowledgeShownOrWarn(
+                                PendingExpiredNoticeStore.KEY_PRIVATE_VAULT
+                            )
+                    }
+                }
+                else -> {
+                    // Manual lock already cleared the session: the
+                    // pre-lock kind's shown notice belongs to the next
+                    // unlock. Re-append it (no-op if the lock already
+                    // did, retry if that failed) — never acknowledge
+                    // it here and never duplicate it.
+                    noticeSessionKindBeforeLock?.let { kind ->
+                        pendingUnlockNoticeStore.reappendShownOrWarn(kind)
+                        if (kind == VaultKind.ORIGINAL) {
+                            PendingExpiredNoticeStore(context)
+                                .reappendShownOrWarn(
+                                    PendingExpiredNoticeStore.KEY_PRIVATE_VAULT
+                                )
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /**
+     * Stale callback: persisted generic notice, shown/consumed ONLY in
+     * an Original session (showVaultOutcomeSegments gate); a Fake or
+     * locked session gets a neutral saved note and never eats it.
+     * [extraSegment] is a separate already-persisted segment (e.g. a
+     * corrupt note), never embedded into this report's segment.
+     */
+    fun reportStaleVaultCallback(
+        text: String,
+        token: String? = null,
+        extraSegment: String? = null
+    ): Boolean {
+        val store = PendingExpiredNoticeStore(context)
+        val alreadyReported = store.hasReportedNotice(
+            PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, token, text
+        )
+        val saved = store.appendNoticeOnce(
+            PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, token, text
+        )
+        if (!saved) {
+            if (!isLiveAppLocked()) {
+                val mayShow = catalog != null &&
+                    sessionVaultKind == VaultKind.ORIGINAL
+                error = joinGalleryMessages(
+                    error,
+                    if (mayShow) text else
+                        "A previous Vault operation outcome could not be saved for the next unlock.",
+                    if (mayShow) extraSegment else null,
+                    "This outcome could not be saved for the next unlock."
+                )
+            }
+            return false
+        }
+        showVaultOutcomeSegments(
+            joinGalleryMessages(
+                if (alreadyReported) null else text, extraSegment
+            ),
+            listOfNotNull(text.takeIf { !alreadyReported }),
+            VaultKind.ORIGINAL, false,
+            "A previous Vault operation outcome was saved and will be shown when that Vault is unlocked.",
+            useError = true
+        )
+        return true
     }
 
     /**
@@ -2150,22 +2829,35 @@ fun VaultScreen() {
         report: String,
         isError: Boolean
     ) {
-        val noticeSaved = appendVaultNotice(report, record.vaultKind, record.vaultKindKnown)
+        val alreadyReported = vaultNoticeAlreadyReported(
+            record.vaultKind, record.vaultKindKnown, record.token
+        )
+        val noticeSaved = appendVaultNoticeOnce(
+            report, record.vaultKind, record.vaultKindKnown, record.token
+        )
+        if (noticeSaved) {
+            VaultPendingPermissionStore(context)
+                .markReported(record.operation, record.token)
+        }
         val clearNote = if (!noticeSaved) {
             "This outcome could not be saved, so the saved Vault operation record was kept and will be reported again."
         } else if (!VaultPendingPermissionStore(context)
                 .clear(record.operation, record.token)
         ) {
-            VaultPendingPermissionStore(context)
-                .markReported(record.operation, record.token)
             "The saved Vault operation record could not be discarded; its outcome has been reported and will not be reported again."
         } else null
-        if (clearNote != null) {
-            appendVaultNotice(clearNote, record.vaultKind, record.vaultKindKnown)
+        if (clearNote != null && !alreadyReported) {
+            appendVaultNoticeOnce(
+                clearNote, record.vaultKind, record.vaultKindKnown,
+                record.token + ":clear"
+            )
         }
         showVaultOutcomeSegments(
-            joinGalleryMessages(report, clearNote),
-            listOfNotNull(report.takeIf { noticeSaved }, clearNote),
+            joinGalleryMessages(if (alreadyReported) null else report, clearNote),
+            listOfNotNull(
+                report.takeIf { noticeSaved && !alreadyReported },
+                clearNote.takeIf { !alreadyReported }
+            ),
             record.vaultKind, record.vaultKindKnown,
             "A previous Vault operation outcome was saved and will be shown when that Vault is unlocked.",
             useError = isError
@@ -2177,15 +2869,18 @@ fun VaultScreen() {
         file: VaultCatalogFile,
         existingRecord: VaultPendingPermissionResult? = null
     ) {
-        val activeKind = existingRecord?.vaultKind
-            ?: sessionVaultKind ?: VaultKind.ORIGINAL
+        // Session-bound: unknown kind is never guessed as Original;
+        // the null-credential/session check below rejects it.
+        val activeKind = existingRecord?.vaultKind ?: sessionVaultKind
+            ?: VaultKind.FAKE
         val credential = sessionPassphrase?.copyOf()
         if (credential == null || sessionVaultKind != activeKind) {
             credential?.fill('\u0000')
             if (existingRecord != null) {
                 reportExpiredVaultPermission(
                     "Android granted Gallery write permission, but the Vault session ended before the copy started. The Vault original is unchanged; unlock Private Vault and copy again.",
-                    existingRecord.vaultKind, existingRecord.vaultKindKnown
+                    existingRecord.vaultKind, existingRecord.vaultKindKnown,
+                    token = existingRecord.token, operation = existingRecord.operation
                 ) {
                     clearVaultPermissionRecordAfterReport(
                         existingRecord, "Vault copy permission"
@@ -2259,7 +2954,8 @@ fun VaultScreen() {
                 !activity.isExternalPickerTokenCurrent("private-vault-copy-permission", callbackToken)
             ) {
                 reportStaleVaultCallback(
-                    "An expired Gallery copy permission result was discarded because it no longer matched the current request. The Vault original was not changed."
+                    "An expired Gallery copy permission result was discarded because it no longer matched the current request. The Vault original was not changed.",
+                    token = callbackToken
                 )
                 return@rememberLauncherForActivityResult
             }
@@ -2268,21 +2964,23 @@ fun VaultScreen() {
             val mismatch = if (!hasCorrupt) {
                 VaultPendingPermissionStore(context).readAny()
             } else null
-            activity.finishExternalPicker("private-vault-copy-permission", callbackToken)
-            if (galleryCopyPermissionToken == callbackToken) galleryCopyPermissionToken = null
-            reportStaleVaultCallback(
-                joinGalleryMessages(
+            val noticeSavedMismatch = reportStaleVaultCallback(
                     "The Gallery copy permission result had no matching saved operation. The Vault original was not changed.",
-                    corruptNote
+                    token = callbackToken,
+                    extraSegment = corruptNote
                 )
-            )
+            if (noticeSavedMismatch) {
+                activity.commitFinishExternalPicker("private-vault-copy-permission", callbackToken)
+                if (galleryCopyPermissionToken == callbackToken) galleryCopyPermissionToken = null
+            }
             reportVaultPermissionMismatch(mismatch)
             return@rememberLauncherForActivityResult
         }
         val slotOwner = (context as? MainActivity)?.currentExternalPickerToken("private-vault-copy-permission")
         if (slotOwner != null && slotOwner != pendingResult.token) {
             reportStaleVaultCallback(
-                "An expired Gallery copy permission result was discarded because a newer request owns the current dialog. The Vault original was not changed by this callback."
+                "An expired Gallery copy permission result was discarded because a newer request owns the current dialog. The Vault original was not changed by this callback.",
+                    token = pendingResult.token
             )
             return@rememberLauncherForActivityResult
         }
@@ -2291,8 +2989,7 @@ fun VaultScreen() {
             ?.externalPickerRestoredAfterProcessDeath(
                 "private-vault-copy-permission", pendingResult.token
             ) == true
-        val permissionExpired = finishVaultPermissionDialog(pendingResult)
-        galleryCopyPermissionToken = null
+        val permissionExpired = peekVaultPermissionDialog(pendingResult)
         val selected = pendingGalleryCopyFile ?: pendingResult.fileId?.let { fileId ->
             catalog?.files?.firstOrNull { it.fileId == fileId }
         }
@@ -2309,8 +3006,13 @@ fun VaultScreen() {
             pendingGalleryCopyFile = null
             reportExpiredVaultPermission(
                 permissionMessage, pendingResult.vaultKind,
-                pendingResult.vaultKindKnown
+                pendingResult.vaultKindKnown,
+                token = pendingResult.token, operation = pendingResult.operation
             ) {
+                commitVaultPermissionDialog(pendingResult, permissionExpired)
+                if (galleryCopyPermissionToken == pendingResult.token) {
+                    galleryCopyPermissionToken = null
+                }
                 clearVaultPermissionRecordAfterReport(
                     pendingResult, "Vault copy permission"
                 )
@@ -2318,6 +3020,10 @@ fun VaultScreen() {
         } else if (actuallyGranted && selected != null) {
             // Record transitions to executing; it is NOT cleared
             // before the outcome notice is saved.
+            commitVaultPermissionDialog(pendingResult, permissionExpired)
+            if (galleryCopyPermissionToken == pendingResult.token) {
+                galleryCopyPermissionToken = null
+            }
             runGalleryCopy(selected, pendingResult)
         } else {
             pendingGalleryCopyFile = null
@@ -2327,8 +3033,13 @@ fun VaultScreen() {
                 } else {
                     "Android did not grant Gallery write permission. The Vault original remains unchanged."
                 },
-                pendingResult.vaultKind, pendingResult.vaultKindKnown
+                pendingResult.vaultKind, pendingResult.vaultKindKnown,
+                token = pendingResult.token, operation = pendingResult.operation
             ) {
+                commitVaultPermissionDialog(pendingResult, permissionExpired)
+                if (galleryCopyPermissionToken == pendingResult.token) {
+                    galleryCopyPermissionToken = null
+                }
                 clearVaultPermissionRecordAfterReport(
                     pendingResult, "Vault copy permission"
                 )
@@ -2342,8 +3053,26 @@ fun VaultScreen() {
             PackageManager.PERMISSION_GRANTED
         ) {
             // Guard verification runs on IO; launch only after it passes.
+            val kindAtRequest = sessionVaultKind
             scope.launch {
             if (!guardVaultPermissionLaunch("copy")) return@launch
+            if (kindAtRequest == null || sessionVaultKind != kindAtRequest ||
+                catalog == null || isLiveAppLocked()
+            ) {
+                val report = "The Vault session ended before the Gallery copy permission request could open. The Vault original is unchanged; unlock Private Vault and copy again."
+                val savedNotice = appendVaultNoticeOnce(
+                    report, kindAtRequest ?: VaultKind.ORIGINAL,
+                    kindAtRequest != null,
+                    "launch-cancelled:copy:" + android.os.SystemClock.elapsedRealtime()
+                )
+                showVaultOutcomeSegments(
+                    report, listOfNotNull(report.takeIf { savedNotice }),
+                    kindAtRequest ?: VaultKind.ORIGINAL, kindAtRequest != null,
+                    "A previous Vault permission outcome was saved and will be shown when that Vault is unlocked.",
+                    useError = true
+                )
+                return@launch
+            }
             val permissionToken = beginVaultPermissionDialog("private-vault-copy-permission")
             if (permissionToken == null) {
                 error = "The previous Android picker is still active. Finish it before requesting Gallery write permission."
@@ -2359,25 +3088,51 @@ fun VaultScreen() {
                 screenOffGeneration = permissionDialogScreenOffAtStart,
                 fileId = file.fileId,
                 unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart,
-                vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL
+                vaultKind = kindAtRequest
             ))
                 galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }.onFailure { failure ->
-                permissionDialogStartedAt = 0L
-                (context as? MainActivity)?.finishExternalPicker("private-vault-copy-permission", permissionToken)
-                val clearNote = if (VaultPendingPermissionStore(context)
-                        .read("copy", permissionToken) != null &&
-                    !VaultPendingPermissionStore(context).clear("copy", permissionToken)
-                ) {
+                val report = "Could not request Gallery write permission: ${failure.message ?: "Unknown error"}"
+                val alreadyReported = vaultNoticeAlreadyReported(
+                    kindAtRequest, true, permissionToken, report
+                )
+                val noticeSaved = appendVaultNoticeOnce(
+                    report, kindAtRequest, true, permissionToken
+                )
+                if (noticeSaved) {
                     VaultPendingPermissionStore(context)
                         .markReported("copy", permissionToken)
-                    "The saved Vault copy permission record could not be discarded; its outcome has been reported and will not be reported again."
-                } else null
-                if (galleryCopyPermissionToken == permissionToken) galleryCopyPermissionToken = null
-                pendingGalleryCopyFile = null
-                error = joinGalleryMessages(
-                    "Could not request Gallery write permission: ${failure.message ?: "Unknown error"}",
-                    clearNote
+                }
+                val clearNote = when {
+                    !noticeSaved ->
+                        "This outcome could not be saved, so the saved Vault copy permission record was kept and will be reported again."
+                    VaultPendingPermissionStore(context)
+                        .read("copy", permissionToken) != null &&
+                        !VaultPendingPermissionStore(context).clear("copy", permissionToken) ->
+                        "The saved Vault copy permission record could not be discarded; its outcome has been reported and will not be reported again."
+                    else -> null
+                }
+                val clearNoteSaved = clearNote == null || !noticeSaved ||
+                    appendVaultNoticeOnce(
+                        clearNote, kindAtRequest, true, permissionToken + ":clear"
+                    )
+                if (noticeSaved && clearNoteSaved) {
+                    permissionDialogStartedAt = 0L
+                    (context as? MainActivity)?.commitFinishExternalPicker("private-vault-copy-permission", permissionToken)
+                    if (galleryCopyPermissionToken == permissionToken) galleryCopyPermissionToken = null
+                    pendingGalleryCopyFile = null
+                }
+                showVaultOutcomeSegments(
+                    joinGalleryMessages(
+                        if (alreadyReported) null else report, clearNote
+                    ),
+                    listOfNotNull(
+                        report.takeIf { noticeSaved && !alreadyReported },
+                        clearNote
+                    ),
+                    kindAtRequest, true,
+                    "A previous Vault permission outcome was saved and will be shown when that Vault is unlocked.",
+                    useError = true
                 )
             }
             }
@@ -2390,8 +3145,10 @@ fun VaultScreen() {
         file: VaultCatalogFile,
         existingRecord: VaultPendingPermissionResult? = null
     ) {
-        val activeKind = existingRecord?.vaultKind
-            ?: sessionVaultKind ?: VaultKind.ORIGINAL
+        // Session-bound: unknown kind is never guessed as Original;
+        // the null-credential/session check below rejects it.
+        val activeKind = existingRecord?.vaultKind ?: sessionVaultKind
+            ?: VaultKind.FAKE
         val exportCredential = sessionPassphrase?.copyOf()
         val catalogCredential = sessionPassphrase?.copyOf()
         if (exportCredential == null || catalogCredential == null ||
@@ -2402,7 +3159,8 @@ fun VaultScreen() {
             if (existingRecord != null) {
                 reportExpiredVaultPermission(
                     "Android granted Gallery write permission, but the Vault session ended before the move started. The Vault original is unchanged; unlock Private Vault and move again.",
-                    existingRecord.vaultKind, existingRecord.vaultKindKnown
+                    existingRecord.vaultKind, existingRecord.vaultKindKnown,
+                    token = existingRecord.token, operation = existingRecord.operation
                 ) {
                     clearVaultPermissionRecordAfterReport(
                         existingRecord, "Vault move permission"
@@ -2513,7 +3271,8 @@ fun VaultScreen() {
                 !activity.isExternalPickerTokenCurrent("private-vault-move-permission", callbackToken)
             ) {
                 reportStaleVaultCallback(
-                    "An expired Gallery move permission result was discarded because it no longer matched the current request. The Vault original was not changed."
+                    "An expired Gallery move permission result was discarded because it no longer matched the current request. The Vault original was not changed.",
+                    token = callbackToken
                 )
                 return@rememberLauncherForActivityResult
             }
@@ -2522,21 +3281,23 @@ fun VaultScreen() {
             val mismatch = if (!hasCorrupt) {
                 VaultPendingPermissionStore(context).readAny()
             } else null
-            activity.finishExternalPicker("private-vault-move-permission", callbackToken)
-            if (galleryMovePermissionToken == callbackToken) galleryMovePermissionToken = null
-            reportStaleVaultCallback(
-                joinGalleryMessages(
+            val noticeSavedMismatch = reportStaleVaultCallback(
                     "The Gallery move permission result had no matching saved operation. The Vault original was not changed.",
-                    corruptNote
+                    token = callbackToken,
+                    extraSegment = corruptNote
                 )
-            )
+            if (noticeSavedMismatch) {
+                activity.commitFinishExternalPicker("private-vault-move-permission", callbackToken)
+                if (galleryMovePermissionToken == callbackToken) galleryMovePermissionToken = null
+            }
             reportVaultPermissionMismatch(mismatch)
             return@rememberLauncherForActivityResult
         }
         val slotOwner = (context as? MainActivity)?.currentExternalPickerToken("private-vault-move-permission")
         if (slotOwner != null && slotOwner != pendingResult.token) {
             reportStaleVaultCallback(
-                "An expired Gallery move permission result was discarded because a newer request owns the current dialog. The Vault original was not changed by this callback."
+                "An expired Gallery move permission result was discarded because a newer request owns the current dialog. The Vault original was not changed by this callback.",
+                    token = pendingResult.token
             )
             return@rememberLauncherForActivityResult
         }
@@ -2545,8 +3306,7 @@ fun VaultScreen() {
             ?.externalPickerRestoredAfterProcessDeath(
                 "private-vault-move-permission", pendingResult.token
             ) == true
-        val permissionExpired = finishVaultPermissionDialog(pendingResult)
-        galleryMovePermissionToken = null
+        val permissionExpired = peekVaultPermissionDialog(pendingResult)
         val selected = pendingGalleryMoveFile ?: pendingResult.fileId?.let { fileId ->
             catalog?.files?.firstOrNull { it.fileId == fileId }
         }
@@ -2564,13 +3324,22 @@ fun VaultScreen() {
             fileToMoveToGallery = null
             reportExpiredVaultPermission(
                 permissionMessage, pendingResult.vaultKind,
-                pendingResult.vaultKindKnown
+                pendingResult.vaultKindKnown,
+                token = pendingResult.token, operation = pendingResult.operation
             ) {
+                commitVaultPermissionDialog(pendingResult, permissionExpired)
+                if (galleryMovePermissionToken == pendingResult.token) {
+                    galleryMovePermissionToken = null
+                }
                 clearVaultPermissionRecordAfterReport(
                     pendingResult, "Vault move permission"
                 )
             }
         } else if (actuallyGranted && selected != null) {
+            commitVaultPermissionDialog(pendingResult, permissionExpired)
+            if (galleryMovePermissionToken == pendingResult.token) {
+                galleryMovePermissionToken = null
+            }
             runGalleryMove(selected, pendingResult)
         } else {
             pendingGalleryMoveFile = null
@@ -2581,8 +3350,13 @@ fun VaultScreen() {
                 } else {
                     "Android did not grant Gallery write permission. The Vault original remains unchanged."
                 },
-                pendingResult.vaultKind, pendingResult.vaultKindKnown
+                pendingResult.vaultKind, pendingResult.vaultKindKnown,
+                token = pendingResult.token, operation = pendingResult.operation
             ) {
+                commitVaultPermissionDialog(pendingResult, permissionExpired)
+                if (galleryMovePermissionToken == pendingResult.token) {
+                    galleryMovePermissionToken = null
+                }
                 clearVaultPermissionRecordAfterReport(
                     pendingResult, "Vault move permission"
                 )
@@ -2596,8 +3370,26 @@ fun VaultScreen() {
             PackageManager.PERMISSION_GRANTED
         ) {
             // Guard verification runs on IO; launch only after it passes.
+            val kindAtRequest = sessionVaultKind
             scope.launch {
             if (!guardVaultPermissionLaunch("move")) return@launch
+            if (kindAtRequest == null || sessionVaultKind != kindAtRequest ||
+                catalog == null || isLiveAppLocked()
+            ) {
+                val report = "The Vault session ended before the Gallery move permission request could open. The Vault original is unchanged; unlock Private Vault and move again."
+                val savedNotice = appendVaultNoticeOnce(
+                    report, kindAtRequest ?: VaultKind.ORIGINAL,
+                    kindAtRequest != null,
+                    "launch-cancelled:move:" + android.os.SystemClock.elapsedRealtime()
+                )
+                showVaultOutcomeSegments(
+                    report, listOfNotNull(report.takeIf { savedNotice }),
+                    kindAtRequest ?: VaultKind.ORIGINAL, kindAtRequest != null,
+                    "A previous Vault permission outcome was saved and will be shown when that Vault is unlocked.",
+                    useError = true
+                )
+                return@launch
+            }
             val permissionToken = beginVaultPermissionDialog("private-vault-move-permission")
             if (permissionToken == null) {
                 error = "The previous Android picker is still active. Finish it before requesting Gallery move permission."
@@ -2613,25 +3405,51 @@ fun VaultScreen() {
                 screenOffGeneration = permissionDialogScreenOffAtStart,
                 fileId = file.fileId,
                 unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart,
-                vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL
+                vaultKind = kindAtRequest
             ))
                 galleryMovePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }.onFailure { failure ->
-                permissionDialogStartedAt = 0L
-                (context as? MainActivity)?.finishExternalPicker("private-vault-move-permission", permissionToken)
-                val clearNote = if (VaultPendingPermissionStore(context)
-                        .read("move", permissionToken) != null &&
-                    !VaultPendingPermissionStore(context).clear("move", permissionToken)
-                ) {
+                val report = "Could not request Gallery move permission: ${failure.message ?: "Unknown error"}"
+                val alreadyReported = vaultNoticeAlreadyReported(
+                    kindAtRequest, true, permissionToken, report
+                )
+                val noticeSaved = appendVaultNoticeOnce(
+                    report, kindAtRequest, true, permissionToken
+                )
+                if (noticeSaved) {
                     VaultPendingPermissionStore(context)
                         .markReported("move", permissionToken)
-                    "The saved Vault move permission record could not be discarded; its outcome has been reported and will not be reported again."
-                } else null
-                if (galleryMovePermissionToken == permissionToken) galleryMovePermissionToken = null
-                pendingGalleryMoveFile = null
-                error = joinGalleryMessages(
-                    "Could not request Gallery move permission: ${failure.message ?: "Unknown error"}",
-                    clearNote
+                }
+                val clearNote = when {
+                    !noticeSaved ->
+                        "This outcome could not be saved, so the saved Vault move permission record was kept and will be reported again."
+                    VaultPendingPermissionStore(context)
+                        .read("move", permissionToken) != null &&
+                        !VaultPendingPermissionStore(context).clear("move", permissionToken) ->
+                        "The saved Vault move permission record could not be discarded; its outcome has been reported and will not be reported again."
+                    else -> null
+                }
+                val clearNoteSaved = clearNote == null || !noticeSaved ||
+                    appendVaultNoticeOnce(
+                        clearNote, kindAtRequest, true, permissionToken + ":clear"
+                    )
+                if (noticeSaved && clearNoteSaved) {
+                    permissionDialogStartedAt = 0L
+                    (context as? MainActivity)?.commitFinishExternalPicker("private-vault-move-permission", permissionToken)
+                    if (galleryMovePermissionToken == permissionToken) galleryMovePermissionToken = null
+                    pendingGalleryMoveFile = null
+                }
+                showVaultOutcomeSegments(
+                    joinGalleryMessages(
+                        if (alreadyReported) null else report, clearNote
+                    ),
+                    listOfNotNull(
+                        report.takeIf { noticeSaved && !alreadyReported },
+                        clearNote
+                    ),
+                    kindAtRequest, true,
+                    "A previous Vault permission outcome was saved and will be shown when that Vault is unlocked.",
+                    useError = true
                 )
             }
             }
@@ -2652,7 +3470,8 @@ fun VaultScreen() {
                 !activity.isExternalPickerTokenCurrent("private-vault-source-delete", callbackToken)
             ) {
                 reportStaleVaultCallback(
-                    "An expired Android source-removal result was discarded because it no longer matched the current request. No original file was deleted by this callback."
+                    "An expired Android source-removal result was discarded because it no longer matched the current request. No original file was deleted by this callback.",
+                    token = callbackToken
                 )
                 return@rememberLauncherForActivityResult
             }
@@ -2661,14 +3480,15 @@ fun VaultScreen() {
             val mismatch = if (!hasCorrupt) {
                 VaultPendingPermissionStore(context).readAny()
             } else null
-            activity.finishExternalPicker("private-vault-source-delete", callbackToken)
-            if (sourceDeletePermissionToken == callbackToken) sourceDeletePermissionToken = null
-            reportStaleVaultCallback(
-                joinGalleryMessages(
+            val noticeSavedMismatch = reportStaleVaultCallback(
                     "The Android source-removal result had no matching saved Vault import operation. No original file was deleted by this callback.",
-                    corruptNote
+                    token = callbackToken,
+                    extraSegment = corruptNote
                 )
-            )
+            if (noticeSavedMismatch) {
+                activity.commitFinishExternalPicker("private-vault-source-delete", callbackToken)
+                if (sourceDeletePermissionToken == callbackToken) sourceDeletePermissionToken = null
+            }
             reportVaultPermissionMismatch(mismatch)
             return@rememberLauncherForActivityResult
         }
@@ -2680,13 +3500,14 @@ fun VaultScreen() {
         val slotOwner = (context as? MainActivity)?.currentExternalPickerToken("private-vault-source-delete")
         if (slotOwner != null && slotOwner != pendingResult.token) {
             reportStaleVaultCallback(
-                "An expired Android source-removal result was discarded because a newer request owns the current dialog. No original file was deleted by this callback."
+                "An expired Android source-removal result was discarded because a newer request owns the current dialog. No original file was deleted by this callback.",
+                    token = pendingResult.token
             )
             return@rememberLauncherForActivityResult
         }
         val capturedToken = pendingResult.token
         val screenOffAtStart = pendingResult.screenOffGeneration
-        val permissionExpired = finishVaultPermissionDialog(pendingResult)
+        val permissionExpired = peekVaultPermissionDialog(pendingResult)
         // Record stays saved until verification and proof-clearing are
         // done below; clearing first would lose the outcome on process
         // death and let the orphan path mis-report it.
@@ -2698,6 +3519,13 @@ fun VaultScreen() {
         // verified outcome. The captured token decides at the end whether
         // this report may replace the current message or must be saved as
         // an unlock notice behind a newer operation/session.
+        // Persist an interim outcome before the long verification; the
+        // final report replaces it once (token tombstone).
+        val interimReport =
+            "A previous Vault source-delete outcome is being verified. Check Gallery and Vault before trying again."
+        appendVaultNotice(
+            interimReport, pendingResult.vaultKind, pendingResult.vaultKindKnown
+        )
         activityTaskScope.launch {
             val verifiedReport = if (targets.isNotEmpty()) {
                 val states = withContext(Dispatchers.IO) {
@@ -2739,10 +3567,21 @@ fun VaultScreen() {
             }
             // Notice append BEFORE record clear, kind-bound; append
             // failure keeps the record/evidence.
-            val noticeSaved = appendVaultNotice(
-                verifiedReport, pendingResult.vaultKind,
-                pendingResult.vaultKindKnown
+            val alreadyReported = vaultNoticeAlreadyReported(
+                pendingResult.vaultKind, pendingResult.vaultKindKnown,
+                pendingResult.token
             )
+            val noticeSaved = replaceVaultNoticeSegmentOnce(
+                interimReport, verifiedReport, pendingResult.vaultKind,
+                pendingResult.vaultKindKnown, pendingResult.token
+            )
+            if (noticeSaved) {
+                VaultPendingPermissionStore(context)
+                    .markReported(pendingResult.operation, pendingResult.token)
+            }
+            if (noticeSaved) {
+                commitVaultPermissionDialog(pendingResult, permissionExpired)
+            }
             val clearNote = if (noticeSaved) {
                 withContext(Dispatchers.IO) {
                     clearVaultPermissionRecordAfterReport(
@@ -2753,11 +3592,14 @@ fun VaultScreen() {
                 "This outcome could not be saved, so the saved source-delete record was kept and will be reported again."
             }
             if (clearNote != null) {
-                appendVaultNotice(
-                    clearNote, pendingResult.vaultKind, pendingResult.vaultKindKnown
+                appendVaultNoticeOnce(
+                    clearNote, pendingResult.vaultKind,
+                    pendingResult.vaultKindKnown, pendingResult.token + ":clear"
                 )
             }
-            val report = joinGalleryMessages(verifiedReport, clearNote)
+            val report = joinGalleryMessages(
+                if (alreadyReported) null else verifiedReport, clearNote
+            )
             if (!permissionExpired) lockVaultIfScreenOffDuringOperation(screenOffAtStart)
             val newerToken = sourceDeletePermissionToken
             val newerOperation = newerToken != null && newerToken != capturedToken
@@ -2774,7 +3616,8 @@ fun VaultScreen() {
                         previousError?.takeIf { !report.contains(it) }
                     ),
                     listOfNotNull(
-                        verifiedReport.takeIf { noticeSaved }, clearNote
+                        verifiedReport.takeIf { noticeSaved && !alreadyReported },
+                        clearNote.takeIf { !alreadyReported }
                     ),
                     pendingResult.vaultKind, pendingResult.vaultKindKnown,
                     "A previous Vault source-delete outcome was saved and will be shown when that Vault is unlocked."
@@ -2790,7 +3633,12 @@ fun VaultScreen() {
 
     fun exportLocalVault(uri: Uri) {
         val credential = sessionPassphrase?.copyOf()
-        if (credential == null) { error = "Unlock the Vault before creating a recovery backup."; return }
+        val exportKind = sessionVaultKind
+        if (credential == null || exportKind == null) {
+            credential?.fill('\u0000')
+            error = "Unlock the Vault before creating a recovery backup."
+            return
+        }
         busy = true
         error = null
         val screenOffAtStart = currentVaultScreenOffSignal()
@@ -2800,7 +3648,7 @@ fun VaultScreen() {
                 val result = withContext(Dispatchers.IO) {
                     val output = context.contentResolver.openOutputStream(uri, "w")
                         ?: throw IllegalStateException("Could not open the selected backup location.")
-                    output.use { factory.exportLocalRecovery(it, credential, sessionVaultKind ?: VaultKind.ORIGINAL) }
+                    output.use { factory.exportLocalRecovery(it, credential, exportKind) }
                 }
                 if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) {
                     runCatching { context.contentResolver.delete(uri, null, null) }
@@ -2897,21 +3745,44 @@ fun VaultScreen() {
     fun restoreTelegramVault(candidate: Pair<String, TelegramVaultChannelCandidate>, passphrase: CharArray) {
         busy = true
         error = null
+        val operationStartedAt = android.os.SystemClock.elapsedRealtime()
         val screenOffAtStart = currentVaultScreenOffSignal()
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             var consumedNotice: String? = null
             var consumedNoticeKind: VaultKind? = null
             var restoreWarning: String? = null
+            var restoreWarningSaved = false
+            var manifestRestored = false
             try {
                 withContext(Dispatchers.IO) {
                     factory.restoreTelegramVaultManifest(candidate.first, candidate.second, passphrase.copyOf())
                 }
+                manifestRestored = true
                 val restored = withContext(Dispatchers.IO) {
                     factory.openByPassword(passphrase.copyOf())
                 }
-                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) {
-                    message = "Telegram Vault recovery finished, but the phone screen was turned off. Unlock again to view the restored Vault."
+                // Save the warning to the restored kind BEFORE any
+                // lock/timeout check, so it cannot be lost.
+                restoreWarning = "Telegram Vault recovery completed. The encrypted catalogue was restored. Files remain encrypted in the private Telegram channel until opened in Habib Storage. The previous phone-local backup was disconnected and its files were preserved; choose a new empty folder or restore that backup before enabling automatic backup."
+                restoreWarningSaved = pendingUnlockNoticeStore.appendNotice(
+                    restoreWarning.orEmpty(), restored.kind
+                )
+                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                        operationStartedAt, android.os.SystemClock.elapsedRealtime()
+                    ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
+                        screenOffAtStart, currentVaultScreenOffSignal()
+                    )
+                ) {
+                    lockVault()
+                    showPasswordDialog = true
+                    message = joinGalleryMessages(
+                        if (restoreWarningSaved) null else joinGalleryMessages(
+                            restoreWarning,
+                            "This warning could not be saved for the next unlock."
+                        ),
+                        "Telegram Vault recovery finished, but the session expired or the phone screen was turned off. Unlock again to view the restored Vault."
+                    )
                     return@launch
                 }
                 if (restored.kind == VaultKind.ORIGINAL) {
@@ -2922,6 +3793,7 @@ fun VaultScreen() {
                 sessionPassphrase = passphrase.copyOf()
                 vaultUnlockGeneration = vaultUnlockGenerationStore.advance()
                 sessionVaultKind = restored.kind
+                noticeSessionKindBeforeLock = restored.kind
                 TelegramVaultRecoveryStateStore(context).save(
                     candidate.first,
                     TelegramVaultRecoveryState(searchComplete = true, candidates = emptyList())
@@ -2935,9 +3807,8 @@ fun VaultScreen() {
                 selectedTelegramRecoveryCandidate = null
                 showTelegramRecoveryPassword = false
                 telegramRecoveryPassword = ""
-                restoreWarning = "Telegram Vault recovery completed. The encrypted catalogue was restored. Files remain encrypted in the private Telegram channel until opened in Habib Storage. The previous phone-local backup was disconnected and its files were preserved; choose a new empty folder or restore that backup before enabling automatic backup."
                 consumedNoticeKind = restored.kind
-                consumedNotice = pendingUnlockNoticeStore.consumeNotice(restored.kind)
+                consumedNotice = pendingUnlockNoticeStore.consumeNoticeForDisplay(restored.kind)
                 message = joinGalleryMessages(
                     joinVaultUnlockMessage(consumedNotice, restoreWarning.orEmpty()),
                     if (pendingUnlockNoticeStore.read(restored.kind) != null) {
@@ -2947,26 +3818,40 @@ fun VaultScreen() {
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = failure.message ?: "Telegram Vault recovery failed. Existing local Vault data was not overwritten."
+                // After the manifest restore, never claim the existing
+                // Vault was not overwritten or recovery simply failed.
+                error = telegramRestoreFailureMessage(
+                    manifestRestored, failure.message
+                )
             } finally {
                 activeTask.close()
-                if (VaultSessionSecurityPolicy.shouldLockAfterOperation(
+                if (VaultSessionSecurityPolicy.hasPickerTimedOut(
+                        operationStartedAt, android.os.SystemClock.elapsedRealtime()
+                    ) || VaultSessionSecurityPolicy.shouldLockAfterOperation(
                         screenOffAtStart, currentVaultScreenOffSignal()
                     )
                 ) {
-                    // Locking must not lose the consumed notice or the
-                    // restore warning: notice goes back for next unlock.
-                    val notice = consumedNotice
                     val kind = consumedNoticeKind
-                    if (notice != null && kind != null) {
-                        pendingUnlockNoticeStore.appendNotice(notice, kind)
-                    }
+                    val resaved = kind?.let {
+                        pendingUnlockNoticeStore.reappendShown(it)
+                    } ?: true
                     val previousError = error
                     lockVault()
                     showPasswordDialog = true
                     message = joinGalleryMessages(
-                        restoreWarning, previousError,
-                        "Telegram Vault recovery finished, but the phone screen was turned off. Unlock again to view the restored Vault."
+                        if (restoreWarningSaved) null else restoreWarning,
+                        if (resaved) null else joinGalleryMessages(
+                            consumedNotice,
+                            "This outcome could not be saved for the next unlock."
+                        ),
+                        previousError,
+                        if (previousError != null && manifestRestored) {
+                            "The session expired or the phone screen was turned off. Unlock Private Vault with the recovery password to view the restored Vault."
+                        } else if (previousError != null) {
+                            "Telegram Vault recovery did not finish, and the session expired or the phone screen was turned off. Unlock again and try the recovery again."
+                        } else {
+                            "Telegram Vault recovery finished, but the session expired or the phone screen was turned off. Unlock again to view the restored Vault."
+                        }
                     )
                 }
                 passphrase.fill('\u0000')
@@ -2990,6 +3875,7 @@ fun VaultScreen() {
             var consumedNotice: String? = null
             var consumedNoticeKind: VaultKind? = null
             var restoreWarning: String? = null
+            var restoreWarningSaved = false
             var restoreFromLocalFolder = pendingRecoveryIsLocalFolder
             try {
                 val restored = withContext(Dispatchers.IO) {
@@ -3005,6 +3891,15 @@ fun VaultScreen() {
                 val opened = withContext(Dispatchers.IO) {
                     factory.openByPassword(restored.vaultPassphrase.copyOf())
                 }
+                // Save the warning BEFORE the lock/timeout check.
+                restoreWarning = if (restoreFromLocalFolder) {
+                    "Vault recovery completed. Reconnect the local backup folder before relying on automatic backup."
+                } else {
+                    "Vault recovery completed. All local files passed authentication checks. The previous local backup remains untouched; choose a new empty folder or restore that backup before enabling automatic backup."
+                }
+                restoreWarningSaved = pendingUnlockNoticeStore.appendNotice(
+                    restoreWarning.orEmpty(), opened.kind
+                )
                 if (VaultSessionSecurityPolicy.hasPickerTimedOut(
                         operationStartedAt,
                         android.os.SystemClock.elapsedRealtime()
@@ -3015,7 +3910,13 @@ fun VaultScreen() {
                 ) {
                     lockVault()
                     showPasswordDialog = true
-                    message = if (VaultSessionSecurityPolicy.shouldLockAfterOperation(screenOffAtStart, currentVaultScreenOffSignal())) "Vault recovery finished safely, but the phone screen was turned off during it. Unlock again to view the restored files." else "Vault recovery finished safely, but the ten-minute session limit expired. Unlock again to view the restored files."
+                    message = joinGalleryMessages(
+                        if (restoreWarningSaved) null else joinGalleryMessages(
+                            restoreWarning,
+                            "This warning could not be saved for the next unlock."
+                        ),
+                        if (VaultSessionSecurityPolicy.shouldLockAfterOperation(screenOffAtStart, currentVaultScreenOffSignal())) "Vault recovery finished safely, but the phone screen was turned off during it. Unlock again to view the restored files." else "Vault recovery finished safely, but the ten-minute session limit expired. Unlock again to view the restored files."
+                    )
                     return@launch
                 }
                 if (opened.kind == VaultKind.ORIGINAL) {
@@ -3060,20 +3961,28 @@ fun VaultScreen() {
                     }
                 }
                 sessionVaultKind = opened.kind
+                noticeSessionKindBeforeLock = opened.kind
                 currentFolder = null
                 showRecycleBin = false
                 connectedCloudAccounts = runCatching {
                     SharedPreferencesCloudAccountRepository(context).getAccounts()
                 }.getOrDefault(emptyList())
-                restoreWarning = if (restoreFromLocalFolder && localBackupReconnectUri == null) {
-                    "Local Vault recovery completed. Automatic incremental backup has been reconnected to this phone folder."
-                } else if (restoreFromLocalFolder) {
-                    "Vault recovery completed. Reconnect the local backup folder before relying on automatic backup."
-                } else {
-                    "Vault recovery completed. All local files passed authentication checks. The previous local backup remains untouched; choose a new empty folder or restore that backup before enabling automatic backup."
+                if (restoreFromLocalFolder && localBackupReconnectUri == null) {
+                    val reconnectedWarning =
+                        "Local Vault recovery completed. Automatic incremental backup has been reconnected to this phone folder."
+                    if (restoreWarningSaved && restoreWarning != null) {
+                        restoreWarningSaved = pendingUnlockNoticeStore
+                            .replaceNoticeSegment(
+                                restoreWarning.orEmpty(), reconnectedWarning, opened.kind
+                            )
+                    } else {
+                        restoreWarningSaved = pendingUnlockNoticeStore
+                            .appendNotice(reconnectedWarning, opened.kind)
+                    }
+                    restoreWarning = reconnectedWarning
                 }
                 consumedNoticeKind = opened.kind
-                consumedNotice = pendingUnlockNoticeStore.consumeNotice(opened.kind)
+                consumedNotice = pendingUnlockNoticeStore.consumeNoticeForDisplay(opened.kind)
                 message = joinGalleryMessages(
                     joinVaultUnlockMessage(consumedNotice, restoreWarning.orEmpty()),
                     if (pendingUnlockNoticeStore.read(opened.kind) != null) {
@@ -3098,17 +4007,22 @@ fun VaultScreen() {
                     )
                 ) {
                     val previousError = error
-                    val notice = consumedNotice
                     val kind = consumedNoticeKind
-                    if (notice != null && kind != null) {
-                        pendingUnlockNoticeStore.appendNotice(notice, kind)
-                    }
+                    val resaved = kind?.let {
+                        pendingUnlockNoticeStore.reappendShown(it)
+                    } ?: true
                     lockVault()
                     showPasswordDialog = true
                     val screenOffDuringRecovery = VaultSessionSecurityPolicy.shouldLockAfterOperation(
                         screenOffAtStart, currentVaultScreenOffSignal()
                     )
-                    message = joinGalleryMessages(restoreWarning, previousError?.let {
+                    message = joinGalleryMessages(
+                        if (restoreWarningSaved) null else restoreWarning,
+                        if (resaved) null else joinGalleryMessages(
+                            consumedNotice,
+                            "This outcome could not be saved for the next unlock."
+                        ),
+                        previousError?.let {
                         if (screenOffDuringRecovery) {
                             "Vault recovery was interrupted by the phone screen turning off: $it Unlock again to continue."
                         } else {
@@ -3136,7 +4050,8 @@ fun VaultScreen() {
         imports: List<Uri>,
         targetFolder: String = "Files",
         importStartedAtElapsedRealtime: Long = 0L,
-        importScreenOffGenerationAtStart: Int? = null
+        importScreenOffGenerationAtStart: Int? = null,
+        importEvidenceKnown: Boolean = true
     ) {
         val operationStartedAt = importStartedAtElapsedRealtime.takeIf { it > 0L }
             ?: vaultImportStartedAt.takeIf { it > 0L }
@@ -3150,6 +4065,50 @@ fun VaultScreen() {
             operationStartedAt,
             android.os.SystemClock.elapsedRealtime()
         )
+        if (!importEvidenceKnown && imports.isNotEmpty()) {
+            // Evidence lost: reject the selection neutrally, save the
+            // outcome, and do NOT lock a fresh session for it.
+            passphrase.fill('\u0000')
+            pendingUris = emptyList()
+            vaultImportStartedAt = 0L
+            val report = "The pending Vault import expired or was interrupted, so its selection was discarded. No files were imported. Unlock Private Vault and select files again."
+            // Episode-stable marker: selection identity only, never
+            // the current time/screen-off generation (evidence is
+            // lost, so those would mint a duplicate on every retry).
+            // URIs are hashed into the token, never stored raw.
+            val evidenceLostToken = evidenceLostImportToken(
+                vaultImportOperationToken, targetFolder,
+                imports.map { it.toString() }
+            )
+            val alreadyReported = PendingExpiredNoticeStore(context)
+                .hasReportedNotice(
+                    PendingExpiredNoticeStore.KEY_PRIVATE_VAULT,
+                    evidenceLostToken, report
+                )
+            val savedNotice = PendingExpiredNoticeStore(context).appendNoticeOnce(
+                PendingExpiredNoticeStore.KEY_PRIVATE_VAULT,
+                evidenceLostToken,
+                report
+            )
+            showPasswordDialog = true
+            message = joinGalleryMessages(
+                if (alreadyReported) {
+                    "A previous Vault import outcome was saved and will be shown when that Vault is unlocked."
+                } else if (savedNotice && catalog != null &&
+                    sessionVaultKind == VaultKind.ORIGINAL && !isLiveAppLocked()
+                ) {
+                    PendingExpiredNoticeStore(context).removeNoticeForDisplay(
+                        PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, report
+                    )
+                    report
+                } else if (savedNotice) {
+                    "A previous Vault import outcome was saved and will be shown when that Vault is unlocked."
+                } else report,
+                if (savedNotice) null else
+                    "This outcome could not be saved for the next unlock."
+            )
+            return
+        }
         if (importRejectedForScreenOff || importDeadlineExpired) {
             passphrase.fill('\u0000')
             pendingUris = emptyList()
@@ -3289,6 +4248,7 @@ fun VaultScreen() {
                 sessionPassphrase = passphrase.copyOf()
                 vaultUnlockGeneration = vaultUnlockGenerationStore.advance()
                 sessionVaultKind = opened.kind
+                noticeSessionKindBeforeLock = opened.kind
                 if (isFirstVaultCreation && opened.kind == VaultKind.ORIGINAL &&
                     !LocalVaultBackupConfiguration(context).isConfigured()
                 ) {
@@ -3322,7 +4282,7 @@ fun VaultScreen() {
                     else "Vault unlocked."
                 unlockWarning = unlockMessage
                 consumedNoticeKind = opened.kind
-                consumedNotice = pendingUnlockNoticeStore.consumeNotice(opened.kind)
+                consumedNotice = pendingUnlockNoticeStore.consumeNoticeForDisplay(opened.kind)
                 message = joinGalleryMessages(
                     joinVaultUnlockMessage(consumedNotice, unlockMessage),
                     if (pendingUnlockNoticeStore.read(opened.kind) != null) {
@@ -3388,16 +4348,14 @@ fun VaultScreen() {
                                         sourceUris = verifiedAgain,
                                         importedCount = count,
                                         unsupportedCount = batch.unsupportedMediaSourceCount,
-                                        vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL
+                                        vaultKind = opened.kind
                                     ))
                                     savedRecord = true
                                     sourceDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
                                 }.onFailure { failure ->
                                     var clearNote: String? = null
+                                    var noticeSaved = false
                                     attemptedToken?.let { token ->
-                                        (context as? MainActivity)?.finishExternalPicker(
-                                            "private-vault-source-delete", token
-                                        )
                                         if (savedRecord) {
                                             // Keep the saved record as an orphan:
                                             // reconciliation verifies and reports
@@ -3410,8 +4368,31 @@ fun VaultScreen() {
                                             clearNote =
                                                 "The saved source-delete record could not be discarded; it will be verified and reported again."
                                         }
-                                        if (sourceDeletePermissionToken == token) {
-                                            sourceDeletePermissionToken = null
+                                        // Persist BEFORE committing the picker
+                                        // session / clearing evidence. The
+                                        // tombstone stops orphan reconcile
+                                        // from reporting this token again.
+                                        noticeSaved = appendVaultNoticeOnce(
+                                            joinGalleryMessages(
+                                                "Vault copy is safely encrypted, but Android could not safely request removal: ${failure.message ?: "Unknown error"}",
+                                                accounting, clearNote
+                                            ),
+                                            opened.kind, true, token
+                                        )
+                                        if (noticeSaved) {
+                                            (context as? MainActivity)
+                                                ?.commitFinishExternalPicker(
+                                                    "private-vault-source-delete", token
+                                                )
+                                        }
+                                        if (noticeSaved) {
+                                            if (sourceDeletePermissionToken == token) {
+                                                sourceDeletePermissionToken = null
+                                            }
+                                            PendingPickerLaunchEvidenceStore(context)
+                                                .clearIfToken(
+                                                    "private-vault-source-delete", token
+                                                )
                                         }
                                     }
                                     if (attemptedToken != null &&
@@ -3465,18 +4446,28 @@ fun VaultScreen() {
                     )
                 ) {
                     val previousError = error
-                    val notice = consumedNotice
                     val kind = consumedNoticeKind
-                    if (notice != null && kind != null) {
-                        pendingUnlockNoticeStore.appendNotice(notice, kind)
-                    }
+                    val resaved = kind?.let {
+                        pendingUnlockNoticeStore.reappendShown(it)
+                    } ?: true
+                    // Save the unlock outcome before locking so the
+                    // locked screen shows only neutral text.
+                    val unlockWarningSaved = if (unlockWarning != null && kind != null) {
+                        pendingUnlockNoticeStore.appendNotice(unlockWarning.orEmpty(), kind)
+                    } else true
                     lockVault()
                     showPasswordDialog = true
                     pendingUris = emptyList()
                     val screenOffDuringImport = VaultSessionSecurityPolicy.shouldLockAfterOperation(
                         screenOffAtStart, currentVaultScreenOffSignal()
                     )
-                    message = joinGalleryMessages(unlockWarning, previousError?.let {
+                    message = joinGalleryMessages(
+                        if (unlockWarningSaved) null else unlockWarning,
+                        if (resaved) null else joinGalleryMessages(
+                            consumedNotice,
+                            "This outcome could not be saved for the next unlock."
+                        ),
+                        previousError?.let {
                         if (screenOffDuringImport) {
                             "Vault import was interrupted by the phone screen turning off: $it Unlock again to continue."
                         } else {
@@ -3668,7 +4659,8 @@ fun VaultScreen() {
             // Stale callback: joined + persisted, never silent; a
             // newer import's state stays untouched.
             reportStaleVaultCallback(
-                "An expired Vault file-picker result was discarded because it no longer matched the current request. No files were imported by this callback."
+                "An expired Vault file-picker result was discarded because it no longer matched the current request. No files were imported by this callback.",
+                    token = vaultFilesPickerToken
             )
             return@rememberLauncherForActivityResult
         }
@@ -3775,12 +4767,19 @@ fun VaultScreen() {
                 when {
                     processDeath -> " because the app was restarted"
                     screenOff -> " after the phone screen was turned off"
-                    expired -> " after the ten-minute limit expired"
+                    VaultSessionSecurityPolicy.hasPickerTimedOut(
+                        current.startedAtElapsedRealtime,
+                        android.os.SystemClock.elapsedRealtime()
+                    ) -> " after the ten-minute limit expired"
                     else -> ""
                 } +
                 ". No files were imported. Unlock Private Vault and choose files again."
-            val noticeSaved = appendVaultNotice(
-                report, current.vaultKind, current.vaultKindKnown
+            val alreadyReported = vaultNoticeAlreadyReported(
+                current.vaultKind, current.vaultKindKnown, current.operationToken
+            )
+            val noticeSaved = appendVaultNoticeOnce(
+                report, current.vaultKind, current.vaultKindKnown,
+                current.operationToken
             )
             val cleared = noticeSaved &&
                 vaultImportPendingStore.clear(current.operationToken)
@@ -3798,21 +4797,34 @@ fun VaultScreen() {
                     "The saved import record could not be discarded; it will be reported again without duplicating its notice."
                 else -> null
             }
-            if (clearNote != null) {
-                appendVaultNotice(clearNote, current.vaultKind, current.vaultKindKnown)
+            if (clearNote != null && !alreadyReported) {
+                appendVaultNoticeOnce(
+                    clearNote, current.vaultKind, current.vaultKindKnown,
+                    current.operationToken + ":clear"
+                )
             }
-            val fullReport = joinGalleryMessages(report, clearNote)
-            if (shouldLockVaultForExpiredPermissionCallback(
+            val fullReport = joinGalleryMessages(
+                if (alreadyReported) null else report, clearNote
+            )
+            if (current.unlockGenerationAtStart > 0 &&
+                shouldLockVaultForExpiredPermissionCallback(
                     current.unlockGenerationAtStart, vaultUnlockGeneration
                 ) && (expired || screenOff)
             ) {
                 lockVault()
                 showPasswordDialog = true
                 if (!noticeSaved) message = fullReport
+                else if (fullReport.isNotBlank()) message = joinGalleryMessages(
+                    message,
+                    "A previous Vault import outcome was saved and will be shown when that Vault is unlocked."
+                )
             } else {
                 showVaultOutcomeSegments(
                     fullReport,
-                    listOfNotNull(report.takeIf { noticeSaved }, clearNote),
+                    listOfNotNull(
+                        report.takeIf { noticeSaved && !alreadyReported },
+                        clearNote.takeIf { !alreadyReported }
+                    ),
                     current.vaultKind, current.vaultKindKnown,
                     "A previous Vault import outcome was saved and will be shown when that Vault is unlocked."
                 )
@@ -3834,13 +4846,26 @@ fun VaultScreen() {
         report: String,
         expired: Boolean
     ) {
+        val alreadyReported = saved != null && vaultNoticeAlreadyReported(
+            saved.vaultKind, saved.vaultKindKnown, saved.operationToken
+        )
         val noticeSaved = if (!expired) {
             true
         } else if (saved != null) {
-            appendVaultNotice(report, saved.vaultKind, saved.vaultKindKnown)
+            appendVaultNoticeOnce(
+                report, saved.vaultKind, saved.vaultKindKnown, saved.operationToken
+            )
         } else {
-            PendingExpiredNoticeStore(context).appendNotice(
-                PendingExpiredNoticeStore.KEY_PRIVATE_VAULT, report
+            PendingExpiredNoticeStore(context).appendNoticeOnce(
+                PendingExpiredNoticeStore.KEY_PRIVATE_VAULT,
+                deterministicNoticeToken(
+                    "vault-gallery-picker-expired",
+                    vaultPickerStartedAt.toString(),
+                    vaultPickerScreenOffAtStart.toString(),
+                    vaultUnlockGeneration.toString(),
+                    report
+                ),
+                report
             )
         }
         var clearNote: String? = null
@@ -3851,30 +4876,44 @@ fun VaultScreen() {
                 clearNote = "The saved import record could not be discarded; it will be reported again without duplicating its notice."
             }
         }
-        vaultImportOperationToken = null
-        vaultPickerStartedAt = 0L
-        vaultImportStartedAt = 0L
-        vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
-        showVaultGalleryPicker = false
-        pendingUris = emptyList()
-        if (expired && clearNote != null && saved != null) {
-            appendVaultNotice(clearNote, saved.vaultKind, saved.vaultKindKnown)
+        if (!expired || noticeSaved) {
+            vaultImportOperationToken = null
+            vaultPickerStartedAt = 0L
+            vaultImportStartedAt = 0L
+            vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
+            pendingUris = emptyList()
         }
-        val fullReport = joinGalleryMessages(report, clearNote)
-        val generationAtStart = saved?.unlockGenerationAtStart ?: vaultUnlockGeneration
-        if (expired && shouldLockVaultForExpiredPermissionCallback(
+        showVaultGalleryPicker = false
+        if (expired && clearNote != null && saved != null) {
+            appendVaultNoticeOnce(
+                clearNote, saved.vaultKind, saved.vaultKindKnown,
+                saved.operationToken + ":clear"
+            )
+        }
+        val fullReport = joinGalleryMessages(
+            if (alreadyReported) null else report, clearNote
+        )
+        val generationAtStart = saved?.unlockGenerationAtStart
+            ?: VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
+        if (expired && generationAtStart > 0 &&
+            shouldLockVaultForExpiredPermissionCallback(
                 generationAtStart, vaultUnlockGeneration
             )
         ) {
             lockVault()
             showPasswordDialog = true
             if (!noticeSaved) message = fullReport
+            else if (fullReport.isNotBlank()) message =
+                "A previous Vault picker outcome was saved and will be shown when that Vault is unlocked."
         } else if (!expired) {
             if (!isLiveAppLocked()) message = joinGalleryMessages(message, fullReport)
         } else if (saved != null) {
             showVaultOutcomeSegments(
                 fullReport,
-                listOfNotNull(report.takeIf { noticeSaved }, clearNote),
+                listOfNotNull(
+                    report.takeIf { noticeSaved && !alreadyReported },
+                    clearNote.takeIf { !alreadyReported }
+                ),
                 saved.vaultKind, saved.vaultKindKnown,
                 "A previous Vault picker outcome was saved and will be shown when that Vault is unlocked."
             )
@@ -3904,6 +4943,7 @@ fun VaultScreen() {
             targetFolder = folder,
             source = "gallery",
             vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL,
+            vaultKindKnown = sessionVaultKind != null,
             unlockGenerationAtStart = vaultUnlockGeneration
         )) }
         if (saved.isFailure) {
@@ -3942,6 +4982,7 @@ fun VaultScreen() {
                 targetFolder = folder,
                 source = "documents",
                 vaultKind = sessionVaultKind ?: VaultKind.ORIGINAL,
+                vaultKindKnown = sessionVaultKind != null,
                 unlockGenerationAtStart = vaultUnlockGeneration
             )
         val root = folder.substringBefore('/')
@@ -3980,15 +5021,46 @@ fun VaultScreen() {
             IllegalStateException("The file picker needs the main app screen. Nothing was opened.")
         }
         if (failure != null) {
-            if (launchedToken != null) {
-                vaultImportPendingStore.clear(operationToken)
-                vaultImportOperationToken = null
+            val report = "Could not open the file picker: ${failure.message ?: "Unknown error"}"
+            // A reused live Gallery record is NOT cleared on a documents
+            // launch failure; a fresh record clears only after persist.
+            val alreadyReported = vaultNoticeAlreadyReported(
+                pending.vaultKind, pending.vaultKindKnown,
+                operationToken + ":launch", report
+            )
+            val noticeSaved = if (launchedToken != null) {
+                appendVaultNoticeOnce(
+                    report, pending.vaultKind, pending.vaultKindKnown,
+                    operationToken + ":launch"
+                )
+            } else false
+            if (launchedToken != null && noticeSaved) {
+                activity?.commitFinishExternalPicker(
+                    "private-vault-files", launchedToken
+                )
+                if (existing == null) {
+                    vaultImportPendingStore.clear(operationToken)
+                    vaultImportOperationToken = null
+                }
                 vaultFilesPickerToken = null
                 vaultPickerStartedAt = 0L
                 vaultImportStartedAt = 0L
                 pendingUris = emptyList()
             }
-            error = "Could not open the file picker: ${failure.message ?: "Unknown error"}"
+            showVaultOutcomeSegments(
+                joinGalleryMessages(
+                    if (alreadyReported) null else report,
+                    if (launchedToken != null && !noticeSaved) {
+                        "This outcome could not be saved, so the saved import record was kept and will be reported again."
+                    } else null
+                ),
+                listOfNotNull(
+                    report.takeIf { noticeSaved && !alreadyReported }
+                ),
+                pending.vaultKind, pending.vaultKindKnown,
+                "A previous Vault import outcome was saved and will be shown when that Vault is unlocked.",
+                useError = true
+            )
         }
     }
 
@@ -3998,10 +5070,14 @@ fun VaultScreen() {
         afterSave: (() -> Unit)? = null
     ) {
         val credential = sessionPassphrase?.copyOf()
-        if (credential == null) { error = "Unlock the Vault before changing files."; return }
+        val activeKind = sessionVaultKind
+        if (credential == null || activeKind == null) {
+            credential?.fill('\u0000')
+            error = "Unlock the Vault before changing files."
+            return
+        }
         // The mutation is applied to the latest committed catalogue while the
         // storage lock is held; never persist a stale Compose snapshot.
-        val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
         busy = true
         error = null
         val screenOffAtStart = currentVaultScreenOffSignal()
@@ -4036,6 +5112,7 @@ fun VaultScreen() {
     }
 
     fun purgeRecycleBinEntries(fileIds: Set<String>, successMessage: String) {
+        val purgeKind = sessionVaultKind ?: return
         val current = catalog ?: return
         val objectIds = try {
             VaultCatalogMutations.orphanedLocalEncryptedObjectIdsAfterRecycleBinRemoval(current, fileIds)
@@ -4054,7 +5131,7 @@ fun VaultScreen() {
                 val cleanup = withContext(Dispatchers.IO) {
                     objectIds.mapNotNull { objectId ->
                         runCatching {
-                            factory.deleteLocalEncryptedObject(objectId, sessionVaultKind ?: VaultKind.ORIGINAL)
+                            factory.deleteLocalEncryptedObject(objectId, purgeKind)
                         }.exceptionOrNull()
                     }
                 }
@@ -4119,7 +5196,13 @@ fun VaultScreen() {
                     "Downloading the encrypted backup from Telegram…"
                 } else null
                 val entered = activePassphrase.copyOf()
-                val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
+                val activeKind = sessionVaultKind
+                if (activeKind == null) {
+                    entered.fill('\u0000')
+                    previewError = "Unlock the Vault to preview this file."
+                    previewing = false
+                    return@LaunchedEffect
+                }
                 val screenOffAtStart = currentVaultScreenOffSignal()
                 val activeTask = AppLockActiveTaskTracker.begin()
                 try {
@@ -4325,7 +5408,8 @@ fun VaultScreen() {
                         openVaultAndImport(
                             entered, pendingUris, importTargetFolder,
                             unlockContext.startedAtElapsedRealtime,
-                            unlockContext.screenOffGeneration
+                            unlockContext.screenOffGeneration,
+                            importEvidenceKnown = unlockContext.evidenceKnown
                         )
                     }
                 ) { Text(if (factory.hasVault()) "Unlock & Import" else "Create & Import") }
@@ -4412,6 +5496,13 @@ fun VaultScreen() {
             }
             return
         }
+        val downloadKind = sessionVaultKind
+        if (saveOutsideVault && downloadKind == null) {
+            downloadCredential.fill('\u0000')
+            refreshCredential?.fill('\u0000')
+            error = "Unlock the Vault before downloading this file."
+            return
+        }
         fileToDownload = null
         val screenOffAtStart = currentVaultScreenOffSignal()
         activityTaskScope.launch {
@@ -4424,7 +5515,7 @@ fun VaultScreen() {
                             target,
                             downloadCredential,
                             destination!!.treeUri,
-                            sessionVaultKind ?: VaultKind.ORIGINAL
+                            downloadKind!!
                         )
                     }
                     message = "File saved to ${destination!!.displayName}. The Telegram copy was not changed."
@@ -5506,7 +6597,7 @@ fun VaultScreen() {
 
         fileToDelete?.let { selected ->
             AlertDialog(
-                onDismissRequest = { if (!deleteConfirmationExpired()) fileToDelete = null },
+                onDismissRequest = { cancelVaultDeleteConfirmation { fileToDelete = null } },
                 title = { Text("Move to Recycle Bin?") },
                 text = { Column {
                     Text(if (selected.destinations.isNotEmpty())
@@ -5532,13 +6623,13 @@ fun VaultScreen() {
                         throw cancelled
                     } catch (failure: Exception) { error = failure.message ?: "Could not move file to Recycle Bin." }
                 }) { Text("Move to Recycle Bin") } },
-                dismissButton = { TextButton(onClick = { if (!deleteConfirmationExpired()) fileToDelete = null }) { Text("Cancel") } }
+                dismissButton = { TextButton(onClick = { cancelVaultDeleteConfirmation { fileToDelete = null } }) { Text("Cancel") } }
             )
         }
 
         fileToPurge?.let { selected ->
             AlertDialog(
-                onDismissRequest = { if (!busy && !deleteConfirmationExpired()) fileToPurge = null },
+                onDismissRequest = { if (!busy) cancelVaultDeleteConfirmation { fileToPurge = null } },
                 title = { Text("Permanently delete this Vault item?") },
                 text = {
                     Column {
@@ -5563,14 +6654,14 @@ fun VaultScreen() {
                     ) { Text("Delete permanently", color = MaterialTheme.colorScheme.error) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { if (!deleteConfirmationExpired()) fileToPurge = null }, enabled = !busy) { Text("Cancel") }
+                    TextButton(onClick = { cancelVaultDeleteConfirmation { fileToPurge = null } }, enabled = !busy) { Text("Cancel") }
                 }
             )
         }
 
         if (showEmptyRecycleBinConfirmation && catalog != null) {
             AlertDialog(
-                onDismissRequest = { if (!busy && !deleteConfirmationExpired()) showEmptyRecycleBinConfirmation = false },
+                onDismissRequest = { if (!busy) cancelVaultDeleteConfirmation { showEmptyRecycleBinConfirmation = false } },
                 title = { Text("Empty Local Vault Recycle Bin?") },
                 text = {
                     Column {
@@ -5592,7 +6683,7 @@ fun VaultScreen() {
                     ) { Text("Empty Bin", color = MaterialTheme.colorScheme.error) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { if (!deleteConfirmationExpired()) showEmptyRecycleBinConfirmation = false }, enabled = !busy) { Text("Cancel") }
+                    TextButton(onClick = { cancelVaultDeleteConfirmation { showEmptyRecycleBinConfirmation = false } }, enabled = !busy) { Text("Cancel") }
                 }
             )
         }
@@ -5672,7 +6763,7 @@ fun VaultScreen() {
 
         folderToDelete?.let { selected ->
             AlertDialog(
-                onDismissRequest = { if (!deleteConfirmationExpired()) folderToDelete = null },
+                onDismissRequest = { cancelVaultDeleteConfirmation { folderToDelete = null } },
                 title = { Text("Delete folder tree?") },
                 text = { Column {
                     Text("This removes the selected folder and its empty subfolders only. If any file or Recycle Bin item exists anywhere inside, deletion is blocked and your data stays safe.")
@@ -5692,7 +6783,7 @@ fun VaultScreen() {
                     }
                     folderToDelete = null
                 }) { Text("Delete") } },
-                dismissButton = { TextButton(enabled = !busy, onClick = { if (!deleteConfirmationExpired()) folderToDelete = null }) { Text("Cancel") } }
+                dismissButton = { TextButton(enabled = !busy, onClick = { cancelVaultDeleteConfirmation { folderToDelete = null } }) { Text("Cancel") } }
             )
         }
 
@@ -5782,27 +6873,68 @@ fun VaultScreen() {
                             finishVaultGalleryPicker(
                                 saved,
                                 vaultPickerExpiryMessage(
-                                    when {
-                                        processDeath -> VaultPickerExpiryCause.PROCESS_DEATH
-                                        screenWasTurnedOff -> VaultPickerExpiryCause.SCREEN_OFF
-                                        else -> VaultPickerExpiryCause.TIMEOUT
-                                    },
+                                    VaultSessionSecurityPolicy.pickerExpiryCause(
+                                        processDeath = processDeath,
+                                        screenOff = screenWasTurnedOff,
+                                        startedAtElapsedRealtime = importStartedAt,
+                                        nowElapsedRealtime =
+                                            android.os.SystemClock.elapsedRealtime(),
+                                        evidenceKnown = importStartedAt > 0L ||
+                                            processDeath || screenWasTurnedOff
+                                    ).toVaultPickerExpiryCause(),
                                     uris.size
                                 ),
                                 expired = true
                             )
                         } else if (savedTargetFolder.isNullOrBlank() || savedTargetFolder != targetFolder) {
-                            val cleared = vaultImportPendingStore.clear(saved.operationToken)
-                            vaultImportOperationToken = null
-                            vaultPickerStartedAt = 0L
-                            showVaultGalleryPicker = false
-                            pendingUris = emptyList()
-                            vaultImportStartedAt = 0L
-                            error = joinGalleryMessages(
-                                "The saved Vault import destination does not match the Gallery selection. No files were imported.",
-                                if (!cleared) {
+                            val mismatchReport = "The saved Vault import destination does not match the Gallery selection. No files were imported."
+                            val mismatchAlready = vaultNoticeAlreadyReported(
+                                saved.vaultKind, saved.vaultKindKnown,
+                                saved.operationToken, mismatchReport
+                            )
+                            val mismatchSaved = appendVaultNoticeOnce(
+                                mismatchReport, saved.vaultKind,
+                                saved.vaultKindKnown, saved.operationToken
+                            )
+                            val cleared = mismatchSaved &&
+                                vaultImportPendingStore.clear(saved.operationToken)
+                            val clearNote = when {
+                                !mismatchSaved ->
+                                    "This outcome could not be saved, so the saved import record was kept and will be reported again."
+                                !cleared ->
                                     "The saved import record could not be discarded; it will be reported again when Private Vault is reopened."
-                                } else null
+                                else -> null
+                            }
+                            val clearNoteSaved = clearNote == null ||
+                                appendVaultNoticeOnce(
+                                    clearNote, saved.vaultKind,
+                                    saved.vaultKindKnown,
+                                    saved.operationToken + ":clear"
+                                )
+                            // UI token/state clear only after every
+                            // segment persisted; an append failure
+                            // keeps them for reconciliation.
+                            if (mismatchSaved && clearNoteSaved) {
+                                vaultImportOperationToken = null
+                                vaultPickerStartedAt = 0L
+                                showVaultGalleryPicker = false
+                                pendingUris = emptyList()
+                                vaultImportStartedAt = 0L
+                            }
+                            showVaultOutcomeSegments(
+                                joinGalleryMessages(
+                                    if (mismatchAlready) null else mismatchReport,
+                                    clearNote
+                                ),
+                                listOfNotNull(
+                                    mismatchReport.takeIf {
+                                        mismatchSaved && !mismatchAlready
+                                    },
+                                    clearNote.takeIf { clearNoteSaved }
+                                ),
+                                saved.vaultKind, saved.vaultKindKnown,
+                                "A previous Vault import outcome was saved and will be shown when that Vault is unlocked.",
+                                useError = true
                             )
                         } else {
                             vaultImportPendingStore.clear(saved.operationToken)

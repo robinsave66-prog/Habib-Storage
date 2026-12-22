@@ -36,24 +36,46 @@ internal fun CloudDownloadLocationScreen() {
         mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
     }
     var folderPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
-    fun reportDownloadExpiredNotice(report: String) {
-        val saved = PendingExpiredNoticeStore(context).appendNotice(
-            PendingExpiredNoticeStore.KEY_DOWNLOAD_LOCATION, report
+    fun reportDownloadExpiredNotice(report: String, token: String? = null): Boolean {
+        val store = PendingExpiredNoticeStore(context)
+        val already = store.hasReportedToken(
+            PendingExpiredNoticeStore.KEY_DOWNLOAD_LOCATION, token
         )
-        if ((context as? MainActivity)?.isAppUnlockedLive != true && saved) return
+        val saved = store.appendNoticeOnce(
+            PendingExpiredNoticeStore.KEY_DOWNLOAD_LOCATION, token, report
+        )
+        if ((context as? MainActivity)?.isAppUnlockedLive != true && saved) {
+            return saved
+        }
         error = joinGalleryMessages(
-            error, report,
+            error, if (already) null else report,
             if (!saved) "This outcome could not be saved to show again later." else null
         )
-        if (saved) {
-            PendingExpiredNoticeStore(context).removeNotice(
+        if (saved && !already) {
+            store.removeNoticeForDisplay(
                 PendingExpiredNoticeStore.KEY_DOWNLOAD_LOCATION, report
             )
+        }
+        return saved
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            val store = PendingExpiredNoticeStore(context)
+            val activity = context as? MainActivity
+            when {
+                activity?.isChangingConfigurations == true -> Unit
+                activity?.isAppUnlockedLive != true -> store.reappendShownOrWarn(
+                    PendingExpiredNoticeStore.KEY_DOWNLOAD_LOCATION
+                )
+                else -> store.acknowledgeShownOrWarn(
+                    PendingExpiredNoticeStore.KEY_DOWNLOAD_LOCATION
+                )
+            }
         }
     }
     LaunchedEffect(Unit) {
         val noticeStore = PendingExpiredNoticeStore(context)
-        noticeStore.consumeNotice(PendingExpiredNoticeStore.KEY_DOWNLOAD_LOCATION)
+        noticeStore.consumeNoticeForDisplay(PendingExpiredNoticeStore.KEY_DOWNLOAD_LOCATION)
             ?.let {
                 error = joinGalleryMessages(
                     error, it,
@@ -79,24 +101,23 @@ internal fun CloudDownloadLocationScreen() {
             )
         ) {
             reportDownloadExpiredNotice(
-                "An expired download-folder result was discarded because it no longer matched the current request. The previous location was kept; choose again."
+                "An expired download-folder result was discarded because it no longer matched the current request. The previous location was kept; choose again.",
+                callbackToken
             )
             return@rememberLauncherForActivityResult
         }
         val processDeath = activity.externalPickerRestoredAfterProcessDeath(
             "download-location-folder", callbackToken
         )
-        val pickerExpired = activity.finishExternalPicker(
+        val pickerExpired = activity.peekExternalPickerExpiry(
             "download-location-folder", callbackToken
-        ).also { folderPickerToken = null }
+        ).expired
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
             .screenOffGeneration("download-location-folder", callbackToken)
             ?: pickerScreenOffAtStart
-        PendingPickerLaunchEvidenceStore(context)
-            .clear("download-location-folder")
         val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
-            reportDownloadExpiredNotice(
+            val noticeSaved = reportDownloadExpiredNotice(
                 if (processDeath) {
                     "The app was restarted while choosing the download folder, so the selection was discarded. The previous location was kept; choose it again."
                 } else {
@@ -105,9 +126,31 @@ internal fun CloudDownloadLocationScreen() {
                         screenOff = screenOff,
                         hasSelection = uri != null
                     ) + " The previous location was kept."
-                }
+                },
+                callbackToken
             )
+            if (noticeSaved) {
+                activity.commitFinishExternalPicker(
+                    "download-location-folder", callbackToken
+                )
+                PendingPickerLaunchEvidenceStore(context)
+                    .clearIfToken("download-location-folder", callbackToken)
+                folderPickerToken = null
+            }
+        } else if (uri == null) {
+            activity.commitFinishExternalPicker(
+                "download-location-folder", callbackToken
+            )
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("download-location-folder", callbackToken)
+            folderPickerToken = null
         } else if (uri != null) {
+            activity.commitFinishExternalPicker(
+                "download-location-folder", callbackToken
+            )
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("download-location-folder", callbackToken)
+            folderPickerToken = null
             try {
                 val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 context.contentResolver.takePersistableUriPermission(uri, flags)
@@ -162,8 +205,10 @@ internal fun CloudDownloadLocationScreen() {
                     Button(
                         onClick = {
                             val activity = context as? MainActivity
+                            var launchedToken: String? = null
                             val failure = if (activity != null) {
                                 activity.launchExternalPickerSafelyWithToken("download-location-folder") { token ->
+                                    launchedToken = token
                                     pickerScreenOffAtStart = activity.vaultScreenOffSignal
                                     PendingPickerLaunchEvidenceStore(context).save(
                                         "download-location-folder",
@@ -178,7 +223,22 @@ internal fun CloudDownloadLocationScreen() {
                                 IllegalStateException("The download-folder picker needs the main app screen. Nothing was opened.")
                             }
                             if (failure != null) {
-                                error = "Could not open the download-folder picker: ${failure.message ?: "Unknown error"}"
+                                val noticeSaved = reportDownloadExpiredNotice(
+                                    "Could not open the download-folder picker: ${failure.message ?: "Unknown error"}",
+                                    launchedToken
+                                )
+                                if (launchedToken != null && noticeSaved) {
+                                    activity?.commitFinishExternalPicker(
+                                        "download-location-folder", launchedToken
+                                    )
+                                    PendingPickerLaunchEvidenceStore(context)
+                                        .clearIfToken(
+                                            "download-location-folder", launchedToken
+                                        )
+                                    if (folderPickerToken == launchedToken) {
+                                        folderPickerToken = null
+                                    }
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()

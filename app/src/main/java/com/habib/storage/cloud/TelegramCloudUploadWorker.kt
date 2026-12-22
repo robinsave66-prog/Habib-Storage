@@ -29,6 +29,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 
 /** Resumes one already-encrypted Telegram Cloud upload without needing the user's password. */
@@ -175,11 +177,33 @@ internal class TelegramCloudUploadWorker(
         }
 
         val owner = "worker-" + id.toString()
-        val job = store.claim(jobId, owner)
-            ?: return@withContext Result.success()
+        val job = store.claim(
+            jobId, owner, leaseDurationMillis = LEASE_MILLIS
+        ) ?: return@withContext Result.success()
+        // Heartbeat: a long upload (or a silent Telegram wait with no
+        // progress callbacks) must never lose its lease to recovery.
+        val heartbeat = kotlinx.coroutines.CoroutineScope(
+            currentCoroutineContext()
+        ).launch {
+            while (true) {
+                delay(HEARTBEAT_MILLIS)
+                check(store.renewLease(
+                    jobId, owner, leaseDurationMillis = LEASE_MILLIS
+                ) != null) {
+                    "The upload recovery lease was lost; encrypted staging was retained."
+                }
+            }
+        }
 
         try {
             val inputVerificationFailure = store.verifyClaimedUploadInputs(jobId, owner)
+            // Hashing runs inside the store process lock and can starve
+            // the heartbeat; renew explicitly right after it.
+            check(store.renewLease(
+                jobId, owner, leaseDurationMillis = LEASE_MILLIS
+            ) != null) {
+                "The upload recovery lease was lost; encrypted staging was retained."
+            }
             if (inputVerificationFailure != null) {
                 TelegramCloudUploadNotifications.showResult(
                     applicationContext, "Telegram upload stopped", inputVerificationFailure.take(240)
@@ -249,7 +273,9 @@ internal class TelegramCloudUploadWorker(
                     ))
                 },
                 onProgress = { uploaded, total ->
-                    val current = store.renewLease(jobId, owner)
+                    val current = store.renewLease(
+                        jobId, owner, leaseDurationMillis = LEASE_MILLIS
+                    )
                         ?: error("The upload recovery lease was lost; encrypted staging was retained.")
                     val updated = current.copy(
                         uploadedBytes = uploaded.coerceIn(0L, current.expectedSizeBytes),
@@ -348,6 +374,8 @@ internal class TelegramCloudUploadWorker(
                     else -> Result.retry()
                 }
             }
+        } finally {
+            heartbeat.cancel()
         }
     }
 
@@ -421,6 +449,8 @@ internal class TelegramCloudUploadWorker(
     private fun notificationId(): Int = id.hashCode().and(Int.MAX_VALUE).coerceAtLeast(1)
 
     companion object {
+        const val LEASE_MILLIS = 15L * 60L * 1000L
+        const val HEARTBEAT_MILLIS = 60_000L
         const val KEY_JOB_ID = "telegram_cloud_upload_job_id"
         const val KEY_ERROR = "error"
         private const val NOTIFICATION_CHANNEL_ID = TelegramCloudUploadNotifications.CHANNEL_ID

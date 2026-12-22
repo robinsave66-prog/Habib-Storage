@@ -8,8 +8,15 @@ package com.habib.storage
  */
 internal data class VaultUnlockAttemptContext(
     val startedAtElapsedRealtime: Long,
-    val screenOffGeneration: Int
+    val screenOffGeneration: Int,
+    /** False when pending-import deadline evidence was lost: the
+     * selection is rejected with neutral wording, never a guessed
+     * ten-minute cause, and no fresh session is locked for it. */
+    val evidenceKnown: Boolean = true
 )
+
+/** Truthful picker expiry cause; UNKNOWN when evidence cannot prove one. */
+internal enum class PickerExpiryCause { SCREEN_OFF, TIMEOUT, PROCESS_DEATH, UNKNOWN }
 
 internal object VaultSessionSecurityPolicy {
     const val PICKER_TIMEOUT_MILLIS = 10L * 60L * 1000L
@@ -124,9 +131,12 @@ internal object VaultSessionSecurityPolicy {
     ): VaultUnlockAttemptContext = if (hasPendingImports && pendingImportStartedAt > 0L) {
         VaultUnlockAttemptContext(pendingImportStartedAt, pendingImportScreenOffGeneration)
     } else if (hasPendingImports) {
-        // Fail closed: a pending selection whose original deadline evidence
-        // was lost must never receive a fresh ten-minute window.
-        VaultUnlockAttemptContext(1L, pendingImportScreenOffGeneration)
+        // Fail closed without a sentinel timestamp: a pending selection
+        // whose original deadline evidence was lost must never receive a
+        // fresh ten-minute window, and its cause is explicitly unknown.
+        VaultUnlockAttemptContext(
+            0L, pendingImportScreenOffGeneration, evidenceKnown = false
+        )
     } else {
         VaultUnlockAttemptContext(nowElapsedRealtime, currentScreenOffGeneration)
     }
@@ -180,28 +190,62 @@ internal object VaultSessionSecurityPolicy {
     fun shouldWatchdogLockApp(
         unlockGenerationAtSchedule: Int,
         currentUnlockGeneration: Int
-    ): Boolean = unlockGenerationAtSchedule == currentUnlockGeneration
+    ): Boolean = unlockGenerationAtSchedule != UNKNOWN_UNLOCK_GENERATION &&
+        unlockGenerationAtSchedule == currentUnlockGeneration
 
-    /**
-     * Unlock generation the watchdog compares against at expiry.
-     *
-     * A picker restored in a recreated Activity is scheduled before
-     * that Activity's initial unlock, while the generation is still
-     * its starting value. That initial unlock is the session the
-     * picker belongs to, not a fresh unlock, so the baseline is the
-     * generation the initial unlock will produce (current + 1):
-     * expiry then locks that session, while a later lock + fresh
-     * unlock (generation beyond the baseline) still survives, exactly
-     * as for a picker launched while already unlocked.
-     */
+    /** Generation value meaning "evidence unknown": never locks. */
+    const val UNKNOWN_UNLOCK_GENERATION = -1
+
     fun watchdogUnlockGenerationBaseline(
         currentUnlockGeneration: Int,
         appUnlockedAtSchedule: Boolean,
         restoredPicker: Boolean
-    ): Int = if (restoredPicker && !appUnlockedAtSchedule) {
-        currentUnlockGeneration + 1
+    ): Int = if (restoredPicker) {
+        // A restored picker's watchdog has no trustworthy binding to the
+        // session that launched it: expiry marks the picker expired but
+        // must never lock the fresh unlock that follows recreation.
+        UNKNOWN_UNLOCK_GENERATION
+    } else if (!appUnlockedAtSchedule) {
+        UNKNOWN_UNLOCK_GENERATION
     } else {
         currentUnlockGeneration
+    }
+
+    /**
+     * Watchdog may lock only when BOTH the App and Vault unlock
+     * generations captured at picker launch still match; unknown or
+     * mismatched evidence marks the picker expired without locking a
+     * fresh session.
+     */
+    fun shouldWatchdogLockApp(
+        appGenerationAtLaunch: Int,
+        currentAppGeneration: Int,
+        vaultGenerationAtLaunch: Int,
+        currentVaultGeneration: Int
+    ): Boolean = appGenerationAtLaunch != UNKNOWN_UNLOCK_GENERATION &&
+        vaultGenerationAtLaunch != UNKNOWN_UNLOCK_GENERATION &&
+        appGenerationAtLaunch == currentAppGeneration &&
+        vaultGenerationAtLaunch == currentVaultGeneration
+
+    /**
+     * Cause only from token-bound evidence: TIMEOUT requires a known
+     * started-at that actually timed out; anything unproven is UNKNOWN
+     * (neutral "expired or was interrupted" wording).
+     */
+    fun pickerExpiryCause(
+        processDeath: Boolean,
+        screenOff: Boolean,
+        startedAtElapsedRealtime: Long,
+        nowElapsedRealtime: Long,
+        evidenceKnown: Boolean = true
+    ): PickerExpiryCause = when {
+        !evidenceKnown -> PickerExpiryCause.UNKNOWN
+        processDeath -> PickerExpiryCause.PROCESS_DEATH
+        screenOff -> PickerExpiryCause.SCREEN_OFF
+        startedAtElapsedRealtime > 0L &&
+            hasPickerTimedOut(startedAtElapsedRealtime, nowElapsedRealtime) ->
+            PickerExpiryCause.TIMEOUT
+        else -> PickerExpiryCause.UNKNOWN
     }
 
     /** A long operation must not reopen a Vault after the phone screen was turned off. */

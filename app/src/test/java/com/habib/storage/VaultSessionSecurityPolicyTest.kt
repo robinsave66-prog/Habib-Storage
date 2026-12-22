@@ -311,13 +311,24 @@ class VaultSessionSecurityPolicyTest {
             pendingImportStartedAt = 0L,
             pendingImportScreenOffGeneration = 5
         )
-        assertTrue(VaultSessionSecurityPolicy.hasPickerTimedOut(
+        // Explicit unknown evidence, no sentinel timestamp and no
+        // guessed timeout cause; the import path rejects on
+        // evidenceKnown=false without locking a fresh session.
+        assertEquals(0L, context.startedAtElapsedRealtime)
+        assertFalse(context.evidenceKnown)
+        assertFalse(VaultSessionSecurityPolicy.hasPickerTimedOut(
             context.startedAtElapsedRealtime, 900_000L
         ))
-        assertTrue(VaultSessionSecurityPolicy.shouldRejectPickerResult(
-            context.startedAtElapsedRealtime, 900_000L,
-            context.screenOffGeneration, 5
-        ))
+        assertEquals(
+            PickerExpiryCause.UNKNOWN,
+            VaultSessionSecurityPolicy.pickerExpiryCause(
+                processDeath = false,
+                screenOff = false,
+                startedAtElapsedRealtime = context.startedAtElapsedRealtime,
+                nowElapsedRealtime = 900_000L,
+                evidenceKnown = context.evidenceKnown
+            )
+        )
     }
 
     @Test

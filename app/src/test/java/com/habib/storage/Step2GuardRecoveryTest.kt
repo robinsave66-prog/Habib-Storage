@@ -106,11 +106,11 @@ class Step2GuardRecoveryTest {
         assertEquals(null, galleryCorruptRecordNote("Gallery operation", false, false))
         assertTrue(
             galleryCorruptRecordNote("Gallery operation", true, true)!!
-                .contains("was discarded")
+                .contains("It was discarded. Gallery was refreshed.")
         )
         assertTrue(
             galleryCorruptRecordNote("Gallery operation", true, false)!!
-                .contains("could not be verified or discarded")
+                .contains("It could not be discarded. Restart the app, then try again.")
         )
     }
 

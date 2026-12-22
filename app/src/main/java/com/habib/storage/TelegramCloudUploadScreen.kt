@@ -44,6 +44,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -208,16 +209,19 @@ internal fun TelegramCloudUploadScreen(
         ) {
             // No matching launch: generic expired notice, never silent.
             val generic = "An expired notification-permission result was discarded because it no longer matched the current request. No files were changed."
-            val saved = PendingExpiredNoticeStore(context).appendNotice(
-                PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, generic
+            val already = PendingExpiredNoticeStore(context).hasReportedToken(
+                PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, callbackToken
+            )
+            val saved = PendingExpiredNoticeStore(context).appendNoticeOnce(
+                PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, callbackToken, generic
             )
             if ((context as? MainActivity)?.isAppUnlockedLive == true || !saved) {
                 notificationPermissionStatus = joinGalleryMessages(
-                    notificationPermissionStatus, generic,
+                    notificationPermissionStatus, if (already) null else generic,
                     if (!saved) "This outcome could not be saved to show again later." else null
                 )
-                if (saved) {
-                    PendingExpiredNoticeStore(context).removeNotice(
+                if (saved && !already) {
+                    PendingExpiredNoticeStore(context).removeNoticeForDisplay(
                         PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, generic
                     )
                 }
@@ -227,20 +231,21 @@ internal fun TelegramCloudUploadScreen(
         val processDeath = activity.externalPickerRestoredAfterProcessDeath(
             "telegram-notification-permission", callbackToken
         )
-        val expired = activity.finishExternalPicker(
-            "telegram-notification-permission", callbackToken
-        ).also { notificationPermissionPickerToken = null } ||
-            VaultSessionSecurityPolicy.hasPickerTimedOut(
-                notificationPermissionStartedAt,
-                android.os.SystemClock.elapsedRealtime()
+        val evidenceStartedAt = PendingPickerLaunchEvidenceStore(context)
+            .startedAtElapsedRealtime(
+                "telegram-notification-permission", callbackToken
             )
+        val timedOut = VaultSessionSecurityPolicy.hasPickerTimedOut(
+            evidenceStartedAt.takeIf { it > 0L } ?: notificationPermissionStartedAt,
+            android.os.SystemClock.elapsedRealtime()
+        ) && evidenceStartedAt > 0L
+        val expired = activity.peekExternalPickerExpiry(
+            "telegram-notification-permission", callbackToken
+        ).expired || timedOut
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
             .screenOffGeneration("telegram-notification-permission", callbackToken)
             ?: externalPickerScreenOffAtStart
-        PendingPickerLaunchEvidenceStore(context)
-            .clear("telegram-notification-permission")
         val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
-        notificationPermissionStartedAt = 0L
         val permissionGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val permissionReport = TelegramCloudUploadNotifications.permissionResultMessage(
@@ -248,27 +253,44 @@ internal fun TelegramCloudUploadScreen(
             permissionGranted = permissionGranted,
             expired = expired,
             screenOff = screenOff,
-            processDeath = processDeath
+            processDeath = processDeath,
+            timedOut = timedOut
         )
-        if (expired) {
+        val noticeSaved = if (expired) {
             // Persist first; show+remove only while live-unlocked, so
             // completion during App Lock keeps the notice for entry.
-            val saved = PendingExpiredNoticeStore(context).appendNotice(
-                PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, permissionReport
+            val already = PendingExpiredNoticeStore(context).hasReportedToken(
+                PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, callbackToken
+            )
+            val saved = PendingExpiredNoticeStore(context).appendNoticeOnce(
+                PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD,
+                callbackToken, permissionReport
             )
             if ((context as? MainActivity)?.isAppUnlockedLive == true || !saved) {
                 notificationPermissionStatus = joinGalleryMessages(
-                    permissionReport,
+                    if (already) null else permissionReport,
                     if (!saved) "This outcome could not be saved to show again later." else null
                 )
-                if (saved) {
-                    PendingExpiredNoticeStore(context).removeNotice(
+                if (saved && !already) {
+                    PendingExpiredNoticeStore(context).removeNoticeForDisplay(
                         PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, permissionReport
                     )
                 }
             }
+            saved
         } else {
             notificationPermissionStatus = permissionReport
+            true
+        }
+        // Session/evidence/token clear only when the notice persisted.
+        if (noticeSaved) {
+            notificationPermissionStartedAt = 0L
+            activity.commitFinishExternalPicker(
+                "telegram-notification-permission", callbackToken
+            )
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("telegram-notification-permission", callbackToken)
+            notificationPermissionPickerToken = null
         }
     }
     LaunchedEffect(Unit) {
@@ -296,31 +318,78 @@ internal fun TelegramCloudUploadScreen(
                 IllegalStateException("The notification permission request needs the main app screen. Nothing was opened.")
             }
             if (failure != null) {
-                if (launchedToken != null) notificationPermissionStartedAt = 0L
-                notificationPermissionStatus = "Could not request notification permission: ${failure.message ?: "Unknown error"}"
+                val report =
+                    "Could not request notification permission: ${failure.message ?: "Unknown error"}"
+                val saved = PendingExpiredNoticeStore(context).appendNoticeOnce(
+                    PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD,
+                    launchedToken, report
+                )
+                if (launchedToken != null && saved) {
+                    notificationPermissionStartedAt = 0L
+                    activity?.commitFinishExternalPicker(
+                        "telegram-notification-permission", launchedToken
+                    )
+                    PendingPickerLaunchEvidenceStore(context).clearIfToken(
+                        "telegram-notification-permission", launchedToken
+                    )
+                    if (notificationPermissionPickerToken == launchedToken) {
+                        notificationPermissionPickerToken = null
+                    }
+                }
+                notificationPermissionStatus = joinGalleryMessages(
+                    report,
+                    if (!saved) "This outcome could not be saved to show again later." else null
+                )
+                if (saved) {
+                    PendingExpiredNoticeStore(context).removeNoticeForDisplay(
+                        PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, report
+                    )
+                }
             }
         }
     }
     var progress by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    fun reportTelegramExpiredNotice(report: String) {
-        val saved = PendingExpiredNoticeStore(context).appendNotice(
-            PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, report
+    fun reportTelegramExpiredNotice(report: String, token: String? = null): Boolean {
+        val store = PendingExpiredNoticeStore(context)
+        val already = store.hasReportedToken(
+            PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, token
         )
-        if ((context as? MainActivity)?.isAppUnlockedLive != true && saved) return
+        val saved = store.appendNoticeOnce(
+            PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, token, report
+        )
+        if ((context as? MainActivity)?.isAppUnlockedLive != true && saved) {
+            return saved
+        }
         message = joinGalleryMessages(
-            message, report,
+            message, if (already) null else report,
             if (!saved) "This outcome could not be saved to show again later." else null
         )
-        if (saved) {
-            PendingExpiredNoticeStore(context).removeNotice(
+        if (saved && !already) {
+            store.removeNoticeForDisplay(
                 PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, report
             )
+        }
+        return saved
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            val store = PendingExpiredNoticeStore(context)
+            val activity = context as? MainActivity
+            when {
+                activity?.isChangingConfigurations == true -> Unit
+                activity?.isAppUnlockedLive != true -> store.reappendShownOrWarn(
+                    PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD
+                )
+                else -> store.acknowledgeShownOrWarn(
+                    PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD
+                )
+            }
         }
     }
     LaunchedEffect(Unit) {
         val noticeStore = PendingExpiredNoticeStore(context)
-        noticeStore.consumeNotice(PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD)
+        noticeStore.consumeNoticeForDisplay(PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD)
             ?.let {
                 message = joinGalleryMessages(
                     message, it,
@@ -339,8 +408,10 @@ internal fun TelegramCloudUploadScreen(
         launch: () -> Unit
     ) {
         val activity = context as? MainActivity
+        var launchedToken: String? = null
         val failure = if (activity != null) {
             activity.launchExternalPickerSafelyWithToken(pickerKind) { token ->
+                launchedToken = token
                 externalPickerScreenOffAtStart = activity.vaultScreenOffSignal
                 PendingPickerLaunchEvidenceStore(context).save(
                     pickerKind,
@@ -359,7 +430,29 @@ internal fun TelegramCloudUploadScreen(
             IllegalStateException("The picker needs the main app screen. Nothing was opened.")
         }
         if (failure != null) {
-            message = "$failureLabel: ${failure.message ?: "Unknown error"}"
+            val noticeSaved = reportTelegramExpiredNotice(
+                "$failureLabel: ${failure.message ?: "Unknown error"}",
+                launchedToken
+            )
+            if (launchedToken != null && noticeSaved) {
+                activity?.commitFinishExternalPicker(pickerKind, launchedToken)
+                PendingPickerLaunchEvidenceStore(context)
+                    .clearIfToken(pickerKind, launchedToken)
+                when (pickerKind) {
+                    "telegram-upload-files" ->
+                        if (uploadFilesPickerToken == launchedToken) {
+                            uploadFilesPickerToken = null
+                        }
+                    "telegram-recovery-export" ->
+                        if (recoveryExportPickerToken == launchedToken) {
+                            recoveryExportPickerToken = null
+                        }
+                    "telegram-recovery-import" ->
+                        if (recoveryImportPickerToken == launchedToken) {
+                            recoveryImportPickerToken = null
+                        }
+                }
+            }
         }
     }
     var results by remember { mutableStateOf(emptyList<TelegramCloudUploadResult>()) }
@@ -618,21 +711,28 @@ internal fun TelegramCloudUploadScreen(
             !activity.isExternalPickerTokenCurrent("telegram-upload-files", callbackToken)
         ) {
             reportTelegramExpiredNotice(
-                "An expired picker result was discarded because it no longer matched the current request. Nothing was changed; choose again."
+                "An expired picker result was discarded because it no longer matched the current request. Nothing was changed; choose again.",
+                callbackToken
             )
             return@rememberLauncherForActivityResult
         }
         val processDeath = activity.externalPickerRestoredAfterProcessDeath(
             "telegram-upload-files", callbackToken
         )
-        val pickerExpired = activity.finishExternalPicker("telegram-upload-files", callbackToken)
-            .also { uploadFilesPickerToken = null }
+        val evidenceStartedAt = PendingPickerLaunchEvidenceStore(context)
+            .startedAtElapsedRealtime("telegram-upload-files", callbackToken)
+        val timedOut = evidenceStartedAt > 0L &&
+            VaultSessionSecurityPolicy.hasPickerTimedOut(
+                evidenceStartedAt, android.os.SystemClock.elapsedRealtime()
+            )
+        val pickerExpired = activity.peekExternalPickerExpiry(
+            "telegram-upload-files", callbackToken
+        ).expired || timedOut
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
             .screenOffGeneration("telegram-upload-files", callbackToken) ?: externalPickerScreenOffAtStart
-        PendingPickerLaunchEvidenceStore(context).clear("telegram-upload-files")
         val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
-            reportTelegramExpiredNotice(when {
+            val noticeSaved = reportTelegramExpiredNotice(when {
                 processDeath ->
                     "The app was restarted while the file picker was open. The late selection was discarded; no files were selected."
                 uris.isEmpty() && screenOff ->
@@ -643,10 +743,30 @@ internal fun TelegramCloudUploadScreen(
                     "The phone screen was turned off while the file picker was open. The late selection was discarded."
                 else ->
                     "The file picker expired or was interrupted before its result could be accepted. The late selection was discarded."
-            })
+            }, callbackToken)
+            if (noticeSaved) {
+                activity.commitFinishExternalPicker(
+                    "telegram-upload-files", callbackToken
+                )
+                PendingPickerLaunchEvidenceStore(context)
+                    .clearIfToken("telegram-upload-files", callbackToken)
+                uploadFilesPickerToken = null
+            }
         } else if (uris.isEmpty()) {
+            activity.commitFinishExternalPicker(
+                "telegram-upload-files", callbackToken
+            )
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("telegram-upload-files", callbackToken)
+            uploadFilesPickerToken = null
             message = "File selection was cancelled. No files were added."
         } else {
+            activity.commitFinishExternalPicker(
+                "telegram-upload-files", callbackToken
+            )
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("telegram-upload-files", callbackToken)
+            uploadFilesPickerToken = null
         val newlySelected = uris.map { uri ->
             try {
                 context.contentResolver.takePersistableUriPermission(
@@ -688,32 +808,61 @@ internal fun TelegramCloudUploadScreen(
             !activity.isExternalPickerTokenCurrent("telegram-recovery-export", callbackToken)
         ) {
             reportTelegramExpiredNotice(
-                "An expired picker result was discarded because it no longer matched the current request. Nothing was changed; choose again."
+                "An expired picker result was discarded because it no longer matched the current request. Nothing was changed; choose again.",
+                callbackToken
             )
             return@rememberLauncherForActivityResult
         }
         val processDeath = activity.externalPickerRestoredAfterProcessDeath(
             "telegram-recovery-export", callbackToken
         )
-        val pickerExpired = activity.finishExternalPicker("telegram-recovery-export", callbackToken)
-            .also { recoveryExportPickerToken = null }
+        val evidenceStartedAt = PendingPickerLaunchEvidenceStore(context)
+            .startedAtElapsedRealtime("telegram-recovery-export", callbackToken)
+        val timedOut = evidenceStartedAt > 0L &&
+            VaultSessionSecurityPolicy.hasPickerTimedOut(
+                evidenceStartedAt, android.os.SystemClock.elapsedRealtime()
+            )
+        val pickerExpired = activity.peekExternalPickerExpiry(
+            "telegram-recovery-export", callbackToken
+        ).expired || timedOut
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
             .screenOffGeneration("telegram-recovery-export", callbackToken) ?: externalPickerScreenOffAtStart
-        PendingPickerLaunchEvidenceStore(context).clear("telegram-recovery-export")
         val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
-            reportTelegramExpiredNotice(if (processDeath) {
+            val noticeSaved = reportTelegramExpiredNotice(if (processDeath) {
                 "The app was restarted while choosing the recovery export location. The late selection was rejected; no package was saved."
             } else if (uri == null) {
                 "The recovery export picker expired after cancellation. No package was saved."
             } else if (screenOff) {
                 "The phone screen was turned off while choosing the recovery export location. The late selection was rejected."
-            } else {
+            } else if (timedOut) {
                 "The recovery export picker exceeded ten minutes. The late selection was rejected."
-            })
+            } else {
+                "The recovery export picker expired or was interrupted. The late selection was rejected."
+            }, callbackToken)
+            if (noticeSaved) {
+                activity.commitFinishExternalPicker(
+                    "telegram-recovery-export", callbackToken
+                )
+                PendingPickerLaunchEvidenceStore(context)
+                    .clearIfToken("telegram-recovery-export", callbackToken)
+                recoveryExportPickerToken = null
+            }
         } else if (uri == null) {
+            activity.commitFinishExternalPicker(
+                "telegram-recovery-export", callbackToken
+            )
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("telegram-recovery-export", callbackToken)
+            recoveryExportPickerToken = null
             message = "Recovery package was not saved."
         } else {
+            activity.commitFinishExternalPicker(
+                "telegram-recovery-export", callbackToken
+            )
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("telegram-recovery-export", callbackToken)
+            recoveryExportPickerToken = null
             try {
                 val payload = pendingPasswordSetup?.portablePackage
                     ?: passwordManager.exportRecoveryPackage()
@@ -742,30 +891,53 @@ internal fun TelegramCloudUploadScreen(
             !activity.isExternalPickerTokenCurrent("telegram-recovery-import", callbackToken)
         ) {
             reportTelegramExpiredNotice(
-                "An expired picker result was discarded because it no longer matched the current request. Nothing was changed; choose again."
+                "An expired picker result was discarded because it no longer matched the current request. Nothing was changed; choose again.",
+                callbackToken
             )
             return@rememberLauncherForActivityResult
         }
         val processDeath = activity.externalPickerRestoredAfterProcessDeath(
             "telegram-recovery-import", callbackToken
         )
-        val pickerExpired = activity.finishExternalPicker("telegram-recovery-import", callbackToken)
-            .also { recoveryImportPickerToken = null }
+        val evidenceStartedAt = PendingPickerLaunchEvidenceStore(context)
+            .startedAtElapsedRealtime("telegram-recovery-import", callbackToken)
+        val timedOut = evidenceStartedAt > 0L &&
+            VaultSessionSecurityPolicy.hasPickerTimedOut(
+                evidenceStartedAt, android.os.SystemClock.elapsedRealtime()
+            )
+        val pickerExpired = activity.peekExternalPickerExpiry(
+            "telegram-recovery-import", callbackToken
+        ).expired || timedOut
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
             .screenOffGeneration("telegram-recovery-import", callbackToken) ?: externalPickerScreenOffAtStart
-        PendingPickerLaunchEvidenceStore(context).clear("telegram-recovery-import")
         val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
-            reportTelegramExpiredNotice(if (processDeath) {
+            val noticeSaved = reportTelegramExpiredNotice(if (processDeath) {
                 "The app was restarted while choosing the recovery package. The late selection was rejected; no package was selected."
             } else if (uri == null) {
                 "The recovery import picker expired after cancellation. No package was selected."
             } else if (screenOff) {
                 "The phone screen was turned off while choosing the recovery package. The late selection was rejected."
-            } else {
+            } else if (timedOut) {
                 "The recovery import picker exceeded ten minutes. The late selection was rejected."
-            })
+            } else {
+                "The recovery import picker expired or was interrupted. The late selection was rejected."
+            }, callbackToken)
+            if (noticeSaved) {
+                activity.commitFinishExternalPicker(
+                    "telegram-recovery-import", callbackToken
+                )
+                PendingPickerLaunchEvidenceStore(context)
+                    .clearIfToken("telegram-recovery-import", callbackToken)
+                recoveryImportPickerToken = null
+            }
         } else if (uri != null) {
+            activity.commitFinishExternalPicker(
+                "telegram-recovery-import", callbackToken
+            )
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("telegram-recovery-import", callbackToken)
+            recoveryImportPickerToken = null
             try {
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("Could not read the selected recovery package.")
@@ -784,6 +956,14 @@ internal fun TelegramCloudUploadScreen(
             } catch (error: Exception) {
                 message = error.message ?: "Cloud password recovery failed."
             }
+        } else {
+            activity.commitFinishExternalPicker(
+                "telegram-recovery-import", callbackToken
+            )
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("telegram-recovery-import", callbackToken)
+            recoveryImportPickerToken = null
+            message = "Recovery package selection was cancelled."
         }
     }
 

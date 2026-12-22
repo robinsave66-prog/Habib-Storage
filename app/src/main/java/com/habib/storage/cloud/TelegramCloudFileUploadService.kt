@@ -360,7 +360,7 @@ class TelegramCloudFileUploadService(context: Context) {
                             queuedJob = updated
                         },
                         onProgress = { uploaded, total ->
-                            val current = uploadQueue.renewLease(initialJob.jobId, leaseOwner)
+                            val current = uploadQueue.renewLease(initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L)
                                 ?: error("The upload processing lease was lost; the encrypted staging file was retained.")
                             val safeTotal = total.coerceAtLeast(1L)
                             val updated = current.copy(

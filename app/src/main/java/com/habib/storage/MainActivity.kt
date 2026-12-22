@@ -172,6 +172,17 @@ internal fun externalPickerExpiryMessage(
     }
 }
 
+/** Structured picker-finish evidence: cause only when proven. */
+internal data class ExternalPickerFinishResult(
+    val expired: Boolean,
+    val cause: PickerExpiryCause,
+    val startedAtElapsedRealtime: Long,
+    val screenOffGenerationAtStart: Int,
+    val appUnlockGenerationAtStart: Int,
+    val vaultUnlockGenerationAtStart: Int,
+    val tokenCurrent: Boolean
+)
+
 internal fun launchExternalPickerWithCleanup(
     begin: () -> Unit,
     launch: () -> Unit,
@@ -212,6 +223,11 @@ class MainActivity : FragmentActivity() {
     private var externalPickerKind = ""
     private var externalPickerLauncherId = ""
     private var externalPickerRestoredAfterProcessDeathFlag = false
+    private var externalPickerAppUnlockGenerationAtStart =
+        VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
+    private var externalPickerVaultUnlockGenerationAtStart =
+        VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
+    private var externalPickerExpiryCause: PickerExpiryCause? = null
     private var externalPickerWatchdogJob: Job? = null
     private val externalPickerPreferences by lazy {
         getSharedPreferences("external_picker_session_v2", Context.MODE_PRIVATE)
@@ -239,6 +255,7 @@ class MainActivity : FragmentActivity() {
                 if (externalPickerToken.isNotBlank()) {
                     externalPickerExpired = true
                     externalPickerInProgress = false
+                    externalPickerExpiryCause = PickerExpiryCause.SCREEN_OFF
                     persistExternalPickerSession()
                 }
                 if (AppLockRepository(this@MainActivity).isConfigured()) {
@@ -393,6 +410,9 @@ class MainActivity : FragmentActivity() {
             .putBoolean("expired", externalPickerExpired)
             .putBoolean("restored_after_process_death", externalPickerRestoredAfterProcessDeathFlag)
             .putInt("screen_off_generation", externalPickerScreenOffGeneration)
+            .putInt("app_unlock_generation", externalPickerAppUnlockGenerationAtStart)
+            .putInt("vault_unlock_generation", externalPickerVaultUnlockGenerationAtStart)
+            .putString("expiry_cause", externalPickerExpiryCause?.name)
             .commit()
     }
 
@@ -405,6 +425,11 @@ class MainActivity : FragmentActivity() {
         externalPickerStartedAtElapsedRealtime = 0L
         externalPickerExpired = false
         externalPickerInProgress = false
+        externalPickerAppUnlockGenerationAtStart =
+            VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
+        externalPickerVaultUnlockGenerationAtStart =
+            VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
+        externalPickerExpiryCause = null
         externalPickerWatchdogJob?.cancel()
         externalPickerWatchdogJob = null
     }
@@ -413,15 +438,21 @@ class MainActivity : FragmentActivity() {
         token: String,
         restoredPicker: Boolean = false
     ) {
-        // Restored before this Activity's initial unlock: that unlock
-        // is not a fresh unlock, so expiry must still lock (see
-        // VaultSessionSecurityPolicy.watchdogUnlockGenerationBaseline).
-        val unlockGenerationAtSchedule =
+        // Bind the watchdog to the App AND Vault unlock generations at
+        // launch. A restored picker (or unknown evidence) gets an
+        // unknown baseline: expiry marks it expired but never locks a
+        // fresh unlock.
+        val appGenerationAtSchedule =
             VaultSessionSecurityPolicy.watchdogUnlockGenerationBaseline(
-                currentUnlockGeneration = appUnlockGenerationState,
-                appUnlockedAtSchedule = appUnlocked,
+                currentUnlockGeneration = externalPickerAppUnlockGenerationAtStart,
+                appUnlockedAtSchedule = appUnlocked &&
+                    externalPickerAppUnlockGenerationAtStart !=
+                    VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION,
                 restoredPicker = restoredPicker
             )
+        val vaultGenerationAtSchedule = if (restoredPicker) {
+            VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
+        } else externalPickerVaultUnlockGenerationAtStart
         externalPickerWatchdogJob?.cancel()
         val elapsed = SystemClock.elapsedRealtime()
         val remaining = (externalPickerStartedAtElapsedRealtime +
@@ -431,13 +462,17 @@ class MainActivity : FragmentActivity() {
             if (externalPickerToken == token && externalPickerStartedAtElapsedRealtime > 0L) {
                 externalPickerExpired = true
                 externalPickerInProgress = false
+                externalPickerExpiryCause = PickerExpiryCause.TIMEOUT
                 persistExternalPickerSession()
                 AppLockBackgroundState(this@MainActivity).clear()
                 // Expiry marking above is unconditional; locking is not:
-                // a fresh unlock since scheduling must survive.
+                // a fresh App/Vault unlock since launch must survive, and
+                // unknown/restored evidence never locks.
                 if (AppLockRepository(this@MainActivity).isConfigured() &&
                     VaultSessionSecurityPolicy.shouldWatchdogLockApp(
-                        unlockGenerationAtSchedule, appUnlockGenerationState
+                        appGenerationAtSchedule, appUnlockGenerationState,
+                        vaultGenerationAtSchedule,
+                        VaultUnlockGenerationStore(this@MainActivity).current()
                     )
                 ) lockApp()
             }
@@ -453,6 +488,14 @@ class MainActivity : FragmentActivity() {
         externalPickerStartedAtElapsedRealtime = externalPickerPreferences.getLong("started_at", 0L)
         externalPickerExpired = externalPickerPreferences.getBoolean("expired", false)
         externalPickerScreenOffGeneration = externalPickerPreferences.getInt("screen_off_generation", 0)
+        externalPickerAppUnlockGenerationAtStart = externalPickerPreferences.getInt(
+            "app_unlock_generation", VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
+        )
+        externalPickerVaultUnlockGenerationAtStart = externalPickerPreferences.getInt(
+            "vault_unlock_generation", VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
+        )
+        externalPickerExpiryCause = externalPickerPreferences.getString("expiry_cause", null)
+            ?.let { runCatching { PickerExpiryCause.valueOf(it) }.getOrNull() }
         if (externalPickerToken.isBlank() || externalPickerKind.isBlank() ||
             externalPickerLauncherId.isBlank() ||
             externalPickerLauncherId != VaultSessionSecurityPolicy.externalPickerLauncherId(externalPickerKind) ||
@@ -480,6 +523,14 @@ class MainActivity : FragmentActivity() {
         ) {
             externalPickerExpired = true
             externalPickerInProgress = false
+            if (externalPickerExpiryCause == null) {
+                externalPickerExpiryCause = VaultSessionSecurityPolicy.pickerExpiryCause(
+                    processDeath = externalPickerRestoredAfterProcessDeathFlag,
+                    screenOff = screenOffWhilePickerWasOutstanding,
+                    startedAtElapsedRealtime = externalPickerStartedAtElapsedRealtime,
+                    nowElapsedRealtime = now
+                )
+            }
             persistExternalPickerSession()
         } else if (!externalPickerExpired) {
             externalPickerInProgress = true
@@ -522,15 +573,18 @@ class MainActivity : FragmentActivity() {
         externalPickerToken = java.util.UUID.randomUUID().toString()
         externalPickerRestoredAfterProcessDeathFlag = false
         externalPickerKnownToProcess = true
+        externalPickerAppUnlockGenerationAtStart = if (appUnlocked) {
+            appUnlockGenerationState
+        } else VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION
+        externalPickerVaultUnlockGenerationAtStart =
+            VaultUnlockGenerationStore(this).current()
+        externalPickerExpiryCause = null
         val token = externalPickerToken
         persistExternalPickerSession()
         AppLockBackgroundState(this).clear()
         scheduleExternalPickerWatchdog(token)
         return token
     }
-
-    fun launchExternalPickerSafely(pickerKind: String, launch: () -> Unit): Exception? =
-        launchExternalPickerSafelyWithToken(pickerKind) { _ -> launch() }
 
     /** Pass the exact launch identity to the caller for its eventual result callback. */
     fun launchExternalPickerSafelyWithToken(pickerKind: String, launch: (String) -> Unit): Exception? {
@@ -545,7 +599,8 @@ class MainActivity : FragmentActivity() {
             launch(token)
             null
         } catch (failure: Exception) {
-            runCatching { finishExternalPicker(pickerKind, token) }
+            // Do NOT clear the session here: the caller must persist its
+            // outcome notice first, then commitFinishExternalPicker.
             failure
         }
     }
@@ -576,7 +631,71 @@ class MainActivity : FragmentActivity() {
     ): Boolean = externalPickerRestoredAfterProcessDeathFlag &&
         isExternalPickerTokenCurrent(expectedPickerKind, expectedPickerToken)
 
-    fun finishExternalPicker(expectedPickerKind: String, expectedPickerToken: String?): Boolean {
+    /**
+     * Read expiry/cause/evidence WITHOUT clearing the session, so the
+     * caller can persist its outcome notice before committing. Cause is
+     * TIMEOUT only with token-bound started-at proof; unproven expiry
+     * is UNKNOWN (neutral wording).
+     */
+    fun peekExternalPickerExpiry(
+        expectedPickerKind: String,
+        expectedPickerToken: String?
+    ): ExternalPickerFinishResult {
+        val tokenCurrent = VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            storedToken = externalPickerToken,
+            expectedToken = expectedPickerToken,
+            storedPickerKind = externalPickerKind,
+            expectedPickerKind = expectedPickerKind,
+            storedLauncherId = externalPickerLauncherId,
+            expectedLauncherId = VaultSessionSecurityPolicy.externalPickerLauncherId(expectedPickerKind)
+        )
+        if (!tokenCurrent) {
+            return ExternalPickerFinishResult(
+                expired = true,
+                cause = PickerExpiryCause.UNKNOWN,
+                startedAtElapsedRealtime = 0L,
+                screenOffGenerationAtStart = vaultScreenOffGeneration,
+                appUnlockGenerationAtStart =
+                    VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION,
+                vaultUnlockGenerationAtStart =
+                    VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION,
+                tokenCurrent = false
+            )
+        }
+        val now = SystemClock.elapsedRealtime()
+        val expired = externalPickerStartedAtElapsedRealtime <= 0L ||
+            externalPickerExpired ||
+            VaultSessionSecurityPolicy.shouldRejectExternalPickerResult(
+                startedAtElapsedRealtime = externalPickerStartedAtElapsedRealtime,
+                nowElapsedRealtime = now,
+                expiredByWatchdog = externalPickerExpired,
+                screenOffGenerationAtStart = externalPickerScreenOffGeneration,
+                currentScreenOffGeneration = vaultScreenOffGeneration
+            )
+        val cause = if (!expired) PickerExpiryCause.UNKNOWN else {
+            externalPickerExpiryCause ?: VaultSessionSecurityPolicy.pickerExpiryCause(
+                processDeath = externalPickerRestoredAfterProcessDeathFlag,
+                screenOff = externalPickerScreenOffGeneration != vaultScreenOffGeneration,
+                startedAtElapsedRealtime = externalPickerStartedAtElapsedRealtime,
+                nowElapsedRealtime = now
+            )
+        }
+        return ExternalPickerFinishResult(
+            expired = expired,
+            cause = cause,
+            startedAtElapsedRealtime = externalPickerStartedAtElapsedRealtime,
+            screenOffGenerationAtStart = externalPickerScreenOffGeneration,
+            appUnlockGenerationAtStart = externalPickerAppUnlockGenerationAtStart,
+            vaultUnlockGenerationAtStart = externalPickerVaultUnlockGenerationAtStart,
+            tokenCurrent = true
+        )
+    }
+
+    /** Clear the session only for its exact token, after notice persist. */
+    fun commitFinishExternalPicker(
+        expectedPickerKind: String,
+        expectedPickerToken: String?
+    ): Boolean {
         if (!VaultSessionSecurityPolicy.matchesExternalPickerToken(
                 storedToken = externalPickerToken,
                 expectedToken = expectedPickerToken,
@@ -585,26 +704,25 @@ class MainActivity : FragmentActivity() {
                 storedLauncherId = externalPickerLauncherId,
                 expectedLauncherId = VaultSessionSecurityPolicy.externalPickerLauncherId(expectedPickerKind)
             )
-        ) {
-            // A stale callback or a tokenless result is rejected without consuming a newer token.
-            return true
-        }
-        val pickerStartedAt = externalPickerStartedAtElapsedRealtime
-        val expiredByWatchdog = externalPickerExpired
-        val screenOffGenerationAtStart = externalPickerScreenOffGeneration
-        val timedOut = pickerStartedAt <= 0L || VaultSessionSecurityPolicy.shouldRejectExternalPickerResult(
-            startedAtElapsedRealtime = pickerStartedAt,
-            nowElapsedRealtime = SystemClock.elapsedRealtime(),
-            expiredByWatchdog = expiredByWatchdog,
-            screenOffGenerationAtStart = screenOffGenerationAtStart,
-            currentScreenOffGeneration = vaultScreenOffGeneration
-        )
+        ) return false
         clearExternalPickerSession()
         AppLockBackgroundState(this).clear()
+        return true
+    }
+
+    /**
+     * Legacy one-step finish for cleanup paths with no outcome notice
+     * to persist first. Report paths must peek, persist, then commit.
+     * Returns true when the result must be rejected as expired/stale.
+     */
+    fun finishExternalPicker(expectedPickerKind: String, expectedPickerToken: String?): Boolean {
+        val peek = peekExternalPickerExpiry(expectedPickerKind, expectedPickerToken)
+        if (!peek.tokenCurrent) return true
+        commitFinishExternalPicker(expectedPickerKind, expectedPickerToken)
         // The watchdog already enforced App Lock at the original expiry. A user may
         // have unlocked while Android kept the picker result pending; never re-lock
         // that fresh session when the stale callback finally arrives.
-        return timedOut
+        return peek.expired
     }
 
 }
@@ -1333,34 +1451,54 @@ private fun ManualFoldersScreen() {
         mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
     }
     var folderPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
-    fun reportDeviceFolderExpiredNotice(report: String) {
-        val saved = PendingExpiredNoticeStore(context).appendNotice(
-            PendingExpiredNoticeStore.KEY_DEVICE_FOLDER, report
+    fun reportDeviceFolderExpiredNotice(report: String, token: String? = null): Boolean {
+        val store = PendingExpiredNoticeStore(context)
+        val already = store.hasReportedToken(
+            PendingExpiredNoticeStore.KEY_DEVICE_FOLDER, token
+        )
+        val saved = store.appendNoticeOnce(
+            PendingExpiredNoticeStore.KEY_DEVICE_FOLDER, token, report
         )
         // Live lock state at completion: while locked the saved notice
         // stays for entry after unlock instead of being shown+removed.
         if ((context as? MainActivity)?.isAppUnlockedLive != true) {
             if (!saved) {
                 errorMessage = joinGalleryMessages(
-                    errorMessage, report,
+                    errorMessage, if (already) null else report,
                     "This outcome could not be saved to show again later."
                 )
             }
-            return
+            return saved
         }
         errorMessage = joinGalleryMessages(
-            errorMessage, report,
+            errorMessage, if (already) null else report,
             if (!saved) "This outcome could not be saved to show again later." else null
         )
-        if (saved) {
-            PendingExpiredNoticeStore(context).removeNotice(
+        if (saved && !already) {
+            store.removeNoticeForDisplay(
                 PendingExpiredNoticeStore.KEY_DEVICE_FOLDER, report
             )
+        }
+        return saved
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            val store = PendingExpiredNoticeStore(context)
+            val activity = context as? MainActivity
+            when {
+                activity?.isChangingConfigurations == true -> Unit
+                activity?.isAppUnlockedLive != true -> store.reappendShownOrWarn(
+                    PendingExpiredNoticeStore.KEY_DEVICE_FOLDER
+                )
+                else -> store.acknowledgeShownOrWarn(
+                    PendingExpiredNoticeStore.KEY_DEVICE_FOLDER
+                )
+            }
         }
     }
     LaunchedEffect(Unit) {
         val noticeStore = PendingExpiredNoticeStore(context)
-        noticeStore.consumeNotice(PendingExpiredNoticeStore.KEY_DEVICE_FOLDER)
+        noticeStore.consumeNoticeForDisplay(PendingExpiredNoticeStore.KEY_DEVICE_FOLDER)
             ?.let {
                 errorMessage = joinGalleryMessages(
                     errorMessage, it,
@@ -1384,22 +1522,23 @@ private fun ManualFoldersScreen() {
             // Stale callback: joined message + persisted notice, never
             // silent, and newer state is not touched.
             reportDeviceFolderExpiredNotice(
-                "An expired folder result was discarded because it no longer matched the current request. The previous folder was kept; choose again."
+                "An expired folder result was discarded because it no longer matched the current request. The previous folder was kept; choose again.",
+                callbackToken
             )
             return@rememberLauncherForActivityResult
         }
         val processDeath = activity.externalPickerRestoredAfterProcessDeath(
             "device-folder-browser", callbackToken
         )
-        val pickerExpired = activity.finishExternalPicker("device-folder-browser", callbackToken)
-        folderPickerToken = null
+        val pickerExpired = activity.peekExternalPickerExpiry(
+            "device-folder-browser", callbackToken
+        ).expired
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
             .screenOffGeneration("device-folder-browser", callbackToken)
             ?: folderPickerScreenOffAtStart
-        PendingPickerLaunchEvidenceStore(context).clear("device-folder-browser")
         val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
-            reportDeviceFolderExpiredNotice(
+            val noticeSaved = reportDeviceFolderExpiredNotice(
                 if (processDeath) {
                     "The app was restarted while choosing the folder, so the selection was discarded. Choose it again."
                 } else {
@@ -1408,9 +1547,31 @@ private fun ManualFoldersScreen() {
                         screenOff = screenOff,
                         hasSelection = uri != null
                     ) + " Choose it again."
-                }
+                },
+                callbackToken
             )
+            if (noticeSaved) {
+                activity.commitFinishExternalPicker(
+                    "device-folder-browser", callbackToken
+                )
+                PendingPickerLaunchEvidenceStore(context)
+                    .clearIfToken("device-folder-browser", callbackToken)
+                folderPickerToken = null
+            }
+        } else if (uri == null) {
+            activity.commitFinishExternalPicker(
+                "device-folder-browser", callbackToken
+            )
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("device-folder-browser", callbackToken)
+            folderPickerToken = null
         } else if (uri != null) {
+            activity.commitFinishExternalPicker(
+                "device-folder-browser", callbackToken
+            )
+            PendingPickerLaunchEvidenceStore(context)
+                .clearIfToken("device-folder-browser", callbackToken)
+            folderPickerToken = null
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
@@ -1496,8 +1657,10 @@ private fun ManualFoldersScreen() {
                 Spacer(Modifier.height(14.dp))
                 Button(onClick = {
                     val activity = context as? MainActivity
+                    var launchedToken: String? = null
                     val failure = if (activity != null) {
                         activity.launchExternalPickerSafelyWithToken("device-folder-browser") { token ->
+                            launchedToken = token
                             folderPickerScreenOffAtStart = activity.vaultScreenOffSignal
                             PendingPickerLaunchEvidenceStore(context).save(
                                 "device-folder-browser",
@@ -1512,7 +1675,20 @@ private fun ManualFoldersScreen() {
                         IllegalStateException("The folder picker needs the main app screen. Nothing was opened.")
                     }
                     if (failure != null) {
-                        errorMessage = "Could not open the folder picker: ${failure.message ?: "Unknown error"}"
+                        val noticeSaved = reportDeviceFolderExpiredNotice(
+                            "Could not open the folder picker: ${failure.message ?: "Unknown error"}",
+                            launchedToken
+                        )
+                        if (launchedToken != null && noticeSaved) {
+                            activity?.commitFinishExternalPicker(
+                                "device-folder-browser", launchedToken
+                            )
+                            PendingPickerLaunchEvidenceStore(context)
+                                .clearIfToken("device-folder-browser", launchedToken)
+                            if (folderPickerToken == launchedToken) {
+                                folderPickerToken = null
+                            }
+                        }
                     }
                 }) { Text("Choose Folder") }
             }

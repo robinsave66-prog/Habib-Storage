@@ -256,37 +256,222 @@ class ReviewerRemainingFixesTest {
 
     @Test
     fun corruptReportSequenceTwiceThroughStoreKeepsOneCopy() {
+        // Production path: reportCorruptVaultRecord appends the base,
+        // then replaceCorruptNotice (label-scoped) writes the final.
         val store = PendingExpiredNoticeStore(context)
-        val key = PendingExpiredNoticeStore.KEY_PRIVATE_VAULT
+        val key = "test-corrupt-sequence"
+        store.clear(key)
+        store.acknowledgeShown(key)
         val base =
             "A previous Vault import could not be verified. Check Vault before retrying."
         val report = "$base It was discarded."
         // First corrupt: append base, replace with final report.
         assertTrue(store.appendNotice(key, base))
-        assertTrue(store.replaceNoticeSegment(key, base, report))
+        assertTrue(store.replaceCorruptNotice(key, "Vault import", base, report))
         assertEquals(report, store.read(key))
         // Second corrupt, same label/outcome: append de-duplicates
         // against the final report, replace keeps one copy.
         assertTrue(store.appendNotice(key, base))
-        assertTrue(store.replaceNoticeSegment(key, base, report))
+        assertTrue(store.replaceCorruptNotice(key, "Vault import", base, report))
         assertEquals(report, store.read(key))
+        // Same label, different outcome: stale tail replaced whole.
+        val kept = "$base It could not be discarded. " +
+            "Restart the app, then try again."
+        assertTrue(store.appendNotice(key, base))
+        assertTrue(store.replaceCorruptNotice(key, "Vault import", base, kept))
+        assertEquals(kept, store.read(key))
+    }
+
+    // ---- 6. Shown lifecycle / merge / resurrection guards ----
+
+    @Test
+    fun mergeNoticeTextPartialOverlapNeverDuplicates() {
+        assertEquals(
+            "First outcome. Second outcome.",
+            mergeNoticeText("First outcome.", "First outcome. Second outcome.")
+        )
+        assertEquals(
+            "Second outcome. First outcome.",
+            mergeNoticeText("Second outcome.", "First outcome. Second outcome.")
+        )
+        assertEquals(
+            "First outcome. Third outcome. Second outcome.",
+            mergeNoticeText(
+                "First outcome. Third outcome.",
+                "First outcome. Second outcome. Third outcome."
+            )
+        )
+        assertEquals(
+            "Only outcome.",
+            mergeNoticeText("Only outcome.", "Only outcome.")
+        )
+    }
+
+    @Test
+    fun removeNoticeForDisplayAbsentSegmentIsNotResurrected() {
+        val store = PendingExpiredNoticeStore(context)
+        val key = "test-remove-display"
+        store.clear(key)
+        store.acknowledgeShown(key)
+        assertTrue(store.appendNotice(key, "Saved outcome."))
+        // Absent segment: not inserted into shown.
+        assertFalse(store.removeNoticeForDisplay(key, "Absent outcome."))
+        assertEquals(null, store.shownUnacknowledged(key))
+        assertEquals("Saved outcome.", store.read(key))
+        // Display-remove the saved one, acknowledge, then a repeat
+        // display-remove must not resurrect it into shown/saved.
+        assertTrue(store.removeNoticeForDisplay(key, "Saved outcome."))
+        assertEquals("Saved outcome.", store.shownUnacknowledged(key))
+        assertTrue(store.acknowledgeShown(key))
+        assertFalse(store.removeNoticeForDisplay(key, "Saved outcome."))
+        assertEquals(null, store.shownUnacknowledged(key))
+        assertEquals(null, store.read(key))
+    }
+
+    @Test
+    fun replaceCorruptNoticeClearsShownAndKeepsOtherLabel() {
+        val store = PendingExpiredNoticeStore(context)
+        val key = "test-corrupt-shown"
+        store.clear(key)
+        store.acknowledgeShown(key)
+        val base =
+            "A previous Vault import could not be verified. Check Vault before retrying."
+        val oldFinal = "$base It was discarded."
+        val otherBase = "A previous Vault permission operation could not " +
+            "be verified. Check Vault before retrying."
+        val otherFinal = "$otherBase It was discarded."
+        assertTrue(store.appendNotice(key, otherFinal))
+        assertTrue(store.appendNotice(key, oldFinal))
+        assertTrue(store.markShownUnacknowledged(key, oldFinal))
+        val newFinal = "$base It could not be discarded. " +
+            "Restart the app, then try again."
+        assertTrue(
+            store.replaceCorruptNotice(key, "Vault import", base, newFinal)
+        )
+        // Shown slot no longer carries the old outcome (no re-append
+        // resurrection), other label's segment survives untouched.
+        assertEquals(null, store.shownUnacknowledged(key))
+        assertEquals("$otherFinal $newFinal", store.read(key))
+    }
+
+    @Test
+    fun replaceCorruptSegmentTextNeverRemovesOtherLabel() {
+        val otherBase = "A previous Vault permission operation could not " +
+            "be verified. Check Vault before retrying."
+        val otherFinal = "$otherBase It was discarded."
+        val base =
+            "A previous Vault import could not be verified. Check Vault before retrying."
+        val newFinal = "$base It was discarded."
+        // Even with a wrong/shared base argument, the label scopes
+        // removal: the other label's segment is preserved.
+        assertEquals(
+            "$otherFinal $newFinal",
+            replaceCorruptSegmentText(otherFinal, "Vault import", otherBase, newFinal)
+        )
+    }
+
+    @Test
+    fun reportedTokenTombstoneSurvivesManyInterveningReports() {
+        val store = PendingExpiredNoticeStore(context)
+        val key = "test-tombstone"
+        store.clear(key)
+        store.acknowledgeShown(key)
+        assertTrue(store.appendNoticeOnce(key, "record-token", "First outcome."))
+        repeat(40) { index ->
+            assertTrue(
+                store.appendNoticeOnce(
+                    key, "other-token-$index", "Intervening outcome $index."
+                )
+            )
+        }
+        // The still-uncleared record's tombstone is not evicted by
+        // intervening reports, so reconcile cannot re-report it.
+        assertTrue(store.hasReportedToken(key, "record-token"))
+        assertTrue(
+            store.appendNoticeOnce(key, "record-token", "Regenerated outcome.")
+        )
+        assertFalse(store.read(key)!!.contains("Regenerated outcome."))
+    }
+
+    @Test
+    fun deterministicAndSegmentTokensAreEpisodeStable() {
+        assertEquals(
+            deterministicNoticeToken("episode", "100", "2", "report"),
+            deterministicNoticeToken("episode", "100", "2", "report")
+        )
+        assertFalse(
+            deterministicNoticeToken("episode", "100", "2", "report") ==
+                deterministicNoticeToken("episode", "200", "2", "report")
+        )
+        // Segment token depends on content, not list position.
+        assertEquals(
+            noticeSegmentToken("token", "Clear note."),
+            noticeSegmentToken("token", "Clear note.")
+        )
+        assertFalse(
+            noticeSegmentToken("token", "Clear note.") ==
+                noticeSegmentToken("token", "Other note.")
+        )
+    }
+
+    @Test
+    fun launchAndCallbackCommitsAreGatedOnNoticeSavedInSource() {
+        fun source(name: String): String {
+            val root = generateSequence(File(System.getProperty("user.dir"))) {
+                it.parentFile
+            }.map { File(it, "app/src/main/java/com/habib/storage") }
+                .firstOrNull { it.isDirectory }
+                ?: File("src/main/java/com/habib/storage")
+            return File(root, name).readText()
+        }
+        assertTrue(
+            source("DeviceGallery.kt")
+                .contains("if (noticeSaved && clearNoteSaved) commitSession()")
+        )
+        assertTrue(
+            source("CloudDownloadLocationScreen.kt")
+                .contains("launchedToken != null && noticeSaved")
+        )
+        assertTrue(
+            source("MainActivity.kt")
+                .contains("launchedToken != null && noticeSaved")
+        )
+        assertTrue(
+            source("TelegramCloudUploadScreen.kt")
+                .contains("launchedToken != null && noticeSaved")
+        )
+        assertTrue(
+            source("InstalledAppBackupScreen.kt")
+                .contains("token != null && noticeSaved")
+        )
+        val vault = source("PrivateVaultScreen.kt")
+        assertTrue(vault.contains("launchedToken != null && noticeSaved"))
+        // Disposal acknowledges only the session's own kind.
+        assertTrue(vault.contains("acknowledgeShownOrWarn(kind)"))
+        assertFalse(vault.contains("acknowledgeShown(VaultKind.FAKE)"))
+        // Generic launch helper must not write to the Vault key.
+        assertFalse(
+            source("MainActivity.kt").contains("fun launchExternalPickerSafely(")
+        )
     }
 
     // ---- 4. Restored-picker watchdog generation ----
 
     @Test
     fun restoredPickerWatchdogLocksInitialUnlockButNotFreshUnlock() {
-        // Recreated Activity: scheduled while locked at generation 0,
-        // initial unlock produces generation 1 and must be locked at
-        // expiry; a later lock + fresh unlock (2) must survive.
+        // Restored/unknown evidence: expiry marks the picker expired
+        // but must never lock the fresh unlock after recreation.
         val restoredBaseline = VaultSessionSecurityPolicy
             .watchdogUnlockGenerationBaseline(
                 currentUnlockGeneration = 0,
                 appUnlockedAtSchedule = false,
                 restoredPicker = true
             )
-        assertEquals(1, restoredBaseline)
-        assertTrue(
+        assertEquals(
+            VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION,
+            restoredBaseline
+        )
+        assertFalse(
             VaultSessionSecurityPolicy.shouldWatchdogLockApp(restoredBaseline, 1)
         )
         assertFalse(
@@ -309,9 +494,9 @@ class ReviewerRemainingFixesTest {
             VaultSessionSecurityPolicy.shouldWatchdogLockApp(launchedBaseline, 4)
         )
 
-        // Restored but somehow already unlocked: no +1 shift.
+        // Restored even if already unlocked: still unknown, never locks.
         assertEquals(
-            5,
+            VaultSessionSecurityPolicy.UNKNOWN_UNLOCK_GENERATION,
             VaultSessionSecurityPolicy.watchdogUnlockGenerationBaseline(
                 currentUnlockGeneration = 5,
                 appUnlockedAtSchedule = true,
