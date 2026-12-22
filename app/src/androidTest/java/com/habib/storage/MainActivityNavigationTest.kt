@@ -4,7 +4,6 @@ import android.Manifest
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -68,7 +67,7 @@ class MainActivityNavigationTest {
 
     private fun assertVisible(label: String) {
         composeRule.onAllNodesWithText(label, substring = true, useUnmergedTree = false)[0]
-            .assertExists()
+            .fetchSemanticsNode()
     }
 
     private fun returnToSettings() {
