@@ -10,7 +10,13 @@ internal data class VaultImportPendingOperation(
     val targetFolder: String,
     val source: String,
     val pickerToken: String? = null,
-    val vaultKind: VaultKind = VaultKind.ORIGINAL
+    val vaultKind: VaultKind = VaultKind.ORIGINAL,
+    // False for legacy records written before vaultKind existed:
+    // their notice must go to the generic key, never a guessed Vault.
+    val vaultKindKnown: Boolean = true,
+    // Vault unlock generation at launch: an expired callback must never
+    // lock a newer unlock session than the one that launched the picker.
+    val unlockGenerationAtStart: Int = 0
 )
 
 internal class VaultImportPendingStore(context: Context) {
@@ -33,6 +39,8 @@ internal class VaultImportPendingStore(context: Context) {
             put("source", operation.source)
             put("pickerToken", operation.pickerToken ?: JSONObject.NULL)
             put("vaultKind", operation.vaultKind.name)
+            put("vaultKindKnown", operation.vaultKindKnown)
+            put("unlockGenerationAtStart", operation.unlockGenerationAtStart)
         }.toString()
         // Backstop: only an empty slot or the same operation token
         // (picker-token / Gallery->documents continuity) may be written;
@@ -54,7 +62,10 @@ internal class VaultImportPendingStore(context: Context) {
         val encoded = preferences.getString(KEY_PENDING, null) ?: return null
         return runCatching {
             val payload = JSONObject(encoded)
-            if (payload.getString("operationToken") != expectedOperationToken) return null
+            val storedToken = payload.optString("operationToken")
+            if (storedToken != expectedOperationToken &&
+                !(storedToken.isBlank() && expectedOperationToken == LEGACY_TOKEN)
+            ) return null
             VaultImportPendingOperation(
                 operationToken = expectedOperationToken,
                 startedAtElapsedRealtime = payload.getLong("startedAt"),
@@ -64,7 +75,15 @@ internal class VaultImportPendingStore(context: Context) {
                 pickerToken = payload.optString("pickerToken").takeIf { it.isNotBlank() && it != "null" },
                 // Unknown/corrupt kind fails closed instead of silently
                 // attributing the import (and its notice) to Original.
-                vaultKind = VaultKind.valueOf(payload.getString("vaultKind"))
+                vaultKind = if (payload.has("vaultKind") && !payload.isNull("vaultKind")) {
+                    VaultKind.valueOf(payload.getString("vaultKind"))
+                } else {
+                    VaultKind.ORIGINAL
+                },
+                vaultKindKnown = payload.has("vaultKind") &&
+                    !payload.isNull("vaultKind") &&
+                    payload.optBoolean("vaultKindKnown", true),
+                unlockGenerationAtStart = payload.optInt("unlockGenerationAtStart", 0)
             ).takeIf {
                 it.startedAtElapsedRealtime > 0L &&
                     it.screenOffGeneration >= 0 &&
@@ -88,6 +107,7 @@ internal class VaultImportPendingStore(context: Context) {
     fun readAny(): VaultImportPendingOperation? {
         val encoded = preferences.getString(KEY_PENDING, null) ?: return null
         val token = runCatching { JSONObject(encoded).optString("operationToken") }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: LEGACY_TOKEN
         return read(token)
     }
 
@@ -98,12 +118,20 @@ internal class VaultImportPendingStore(context: Context) {
         val currentToken = runCatching {
             JSONObject(encoded).optString("operationToken")
         }.getOrNull()
-        if (currentToken != expectedOperationToken) {
+        if (currentToken != expectedOperationToken &&
+            !(currentToken.isNullOrBlank() && expectedOperationToken == LEGACY_TOKEN)
+        ) {
             false
         } else {
             preferences.edit().remove(KEY_PENDING).commit()
         }
     }
+
+    fun tryClaimReconcile(operationToken: String): Boolean =
+        com.habib.storage.PendingReconcileClaims.tryClaim("vault-import", operationToken)
+
+    fun releaseReconcileClaim(operationToken: String) =
+        com.habib.storage.PendingReconcileClaims.release("vault-import", operationToken)
 
     fun hasCorruptRecord(): Boolean =
         preferences.getString(KEY_PENDING, null) != null && readAny() == null
@@ -115,6 +143,7 @@ internal class VaultImportPendingStore(context: Context) {
 
     companion object {
         private const val KEY_PENDING = "pending_import"
+        internal const val LEGACY_TOKEN = "legacy-vault-import"
         private val SOURCES = setOf("gallery", "documents")
         // Process-wide: instances are created per call site.
         private val LOCK = Any()

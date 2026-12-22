@@ -78,6 +78,10 @@ import com.habib.storage.cloud.TelegramCloudUploadJob
 import com.habib.storage.cloud.TelegramCloudUploadJobState
 import com.habib.storage.cloud.TelegramCloudUploadScheduler
 import com.habib.storage.cloud.TelegramCloudUploadResult
+import com.habib.storage.cloud.catalogPendingFallbackError
+import com.habib.storage.cloud.hasExpiredLease
+import com.habib.storage.cloud.hasLiveLease
+import com.habib.storage.cloud.uploadLeaseBlockedReason
 import com.habib.storage.cloud.TelegramCloudChannelCache
 import com.habib.storage.TelegramFileLimitPolicy
 import kotlinx.coroutines.delay
@@ -122,9 +126,7 @@ internal suspend fun deleteTelegramCloudUploadJob(
 ) {
     val latest = loadJob(jobId)
         ?: error("This saved upload task is no longer available. Refresh the upload list.")
-    check(latest.leaseOwner == null ||
-        (latest.leaseExpiresAtEpochMillis ?: 0L) <= System.currentTimeMillis()
-    ) {
+    check(!latest.hasLiveLease()) {
         "A catalogue publisher still owns this item. Delete is blocked until its lease expires; the active publisher has not been interrupted."
     }
 
@@ -196,21 +198,65 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
         val activity = context as? MainActivity
-        val expired = (activity == null || activity.finishExternalPicker("telegram-notification-permission", notificationPermissionPickerToken).also { notificationPermissionPickerToken = null }) ||
+        val callbackToken = notificationPermissionPickerToken
+            ?: activity?.currentExternalPickerToken("telegram-notification-permission")
+        if (activity == null ||
+            !activity.isExternalPickerTokenCurrent(
+                "telegram-notification-permission", callbackToken
+            )
+        ) {
+            // No matching launch: generic expired notice, never silent.
+            val generic = "An expired notification-permission result was discarded because it no longer matched the current request. No files were changed."
+            val saved = PendingExpiredNoticeStore(context).appendNotice(
+                PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, generic
+            )
+            notificationPermissionStatus = generic
+            if (saved) {
+                PendingExpiredNoticeStore(context).removeNotice(
+                    PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, generic
+                )
+            }
+            return@rememberLauncherForActivityResult
+        }
+        val processDeath = activity.externalPickerRestoredAfterProcessDeath(
+            "telegram-notification-permission", callbackToken
+        )
+        val expired = activity.finishExternalPicker(
+            "telegram-notification-permission", callbackToken
+        ).also { notificationPermissionPickerToken = null } ||
             VaultSessionSecurityPolicy.hasPickerTimedOut(
                 notificationPermissionStartedAt,
                 android.os.SystemClock.elapsedRealtime()
             )
-        val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
+        val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
+            .screenOffGeneration("telegram-notification-permission")
+            ?: externalPickerScreenOffAtStart
+        PendingPickerLaunchEvidenceStore(context)
+            .clear("telegram-notification-permission")
+        val screenOff = processDeath ||
+            activity.vaultScreenOffSignal != screenOffAtStart
         notificationPermissionStartedAt = 0L
         val permissionGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        notificationPermissionStatus = TelegramCloudUploadNotifications.permissionResultMessage(
+        val permissionReport = TelegramCloudUploadNotifications.permissionResultMessage(
             actualStatus = TelegramCloudUploadNotifications.permissionStatus(context),
             permissionGranted = permissionGranted,
             expired = expired,
             screenOff = screenOff
         )
+        notificationPermissionStatus = permissionReport
+        if (expired) {
+            // Persist (shown once on next entry if this screen goes
+            // away first), then consume because it is shown now.
+            val saved = PendingExpiredNoticeStore(context).appendNotice(
+                PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, permissionReport
+            )
+            if (saved) {
+                PendingExpiredNoticeStore(context).removeNotice(
+                    PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, permissionReport
+                )
+            }
+        }
     }
     LaunchedEffect(Unit) {
         notificationPermissionStatus = TelegramCloudUploadNotifications.permissionStatus(context)
@@ -224,6 +270,11 @@ internal fun TelegramCloudUploadScreen(
                     launchedToken = token
                     notificationPermissionStartedAt = android.os.SystemClock.elapsedRealtime()
                     externalPickerScreenOffAtStart = activity.vaultScreenOffSignal
+                    PendingPickerLaunchEvidenceStore(context).save(
+                        "telegram-notification-permission",
+                        activity.vaultScreenOffSignal,
+                        notificationPermissionStartedAt
+                    )
                     notificationPermissionPickerToken = token
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
@@ -238,6 +289,35 @@ internal fun TelegramCloudUploadScreen(
     }
     var progress by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    fun reportTelegramExpiredNotice(report: String) {
+        val saved = PendingExpiredNoticeStore(context).appendNotice(
+            PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, report
+        )
+        message = joinGalleryMessages(
+            message, report,
+            if (!saved) "This outcome could not be saved to show again later." else null
+        )
+        if (saved) {
+            PendingExpiredNoticeStore(context).removeNotice(
+                PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD, report
+            )
+        }
+    }
+    LaunchedEffect(Unit) {
+        val noticeStore = PendingExpiredNoticeStore(context)
+        noticeStore.consumeNotice(PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD)
+            ?.let {
+                message = joinGalleryMessages(
+                    message, it,
+                    if (noticeStore.read(
+                            PendingExpiredNoticeStore.KEY_TELEGRAM_UPLOAD
+                        ) != null
+                    ) {
+                        "This outcome could not be removed from the saved notices and may be shown again."
+                    } else null
+                )
+            }
+    }
     fun launchUploadExternalPicker(
         failureLabel: String,
         pickerKind: String = "telegram-upload-files",
@@ -247,6 +327,11 @@ internal fun TelegramCloudUploadScreen(
         val failure = if (activity != null) {
             activity.launchExternalPickerSafelyWithToken(pickerKind) { token ->
                 externalPickerScreenOffAtStart = activity.vaultScreenOffSignal
+                PendingPickerLaunchEvidenceStore(context).save(
+                    pickerKind,
+                    activity.vaultScreenOffSignal,
+                    android.os.SystemClock.elapsedRealtime()
+                )
                 when (pickerKind) {
                     "telegram-upload-files" -> uploadFilesPickerToken = token
                     "telegram-recovery-export" -> recoveryExportPickerToken = token
@@ -287,16 +372,40 @@ internal fun TelegramCloudUploadScreen(
                     .forEach { uploadQueue.verifyPendingCatalogMetadata(it.jobId) }
                 uploadQueue.recoverExpiredLeases()
             }
-            recovered.forEach { job ->
-                // A failed restart must become a visible FAILED queue row, not silently
-                // remain queued with no WorkManager task to advance it.
+            recovered.filter {
+                it.state == TelegramCloudUploadJobState.QUEUED
+            }.forEach { job ->
+                // Enqueue failure: stay QUEUED with the reason in
+                // lastError; the next poll retries the enqueue.
                 try {
                     TelegramCloudUploadScheduler.enqueue(context, job.jobId, replaceExisting = true)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
                 } catch (failure: Exception) {
                     withContext(Dispatchers.IO) {
-                        uploadQueue.failAutomaticRekey(
+                        uploadQueue.recordEnqueueFailure(
                             job.jobId,
-                            "Upload worker could not be restarted: ${failure.message ?: "WorkManager enqueue failed."}"
+                            failure.message ?: "WorkManager enqueue failed."
+                        )
+                    }
+                }
+            }
+            // Retry enqueue for QUEUED jobs with no live lease (covers
+            // a previous enqueue failure); unique-work KEEP prevents
+            // duplicate workers.
+            val queuedJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
+            queuedJobs.filter {
+                it.state == TelegramCloudUploadJobState.QUEUED && !it.hasLiveLease()
+            }.forEach { job ->
+                try {
+                    TelegramCloudUploadScheduler.enqueue(context, job.jobId)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    withContext(Dispatchers.IO) {
+                        uploadQueue.recordEnqueueFailure(
+                            job.jobId,
+                            failure.message ?: "WorkManager enqueue failed."
                         )
                     }
                 }
@@ -334,7 +443,7 @@ internal fun TelegramCloudUploadScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        job.lastError ?: "The encrypted file is already in Telegram. Retry publishing its encrypted Gallery entry.",
+                        catalogPendingFallbackError(job),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
@@ -369,17 +478,31 @@ internal fun TelegramCloudUploadScreen(
                                 check(latest.state == TelegramCloudUploadJobState.CATALOG_PENDING) {
                                     "This pending catalogue item is no longer in the catalogue-sync state. Refresh the upload list before retrying."
                                 }
-                                check(latest.leaseOwner == null ||
-                                    (latest.leaseExpiresAtEpochMillis ?: 0L) <= System.currentTimeMillis()
-                                ) {
+                                check(!latest.hasLiveLease()) {
                                     "A catalogue publisher still owns this item. Retry Sync is blocked until its lease expires; the active publisher has not been interrupted."
                                 }
                                 TelegramCloudUploadScheduler.cancelAndAwait(context, selectedJob.jobId)
                                 val leaseReleased = withContext(Dispatchers.IO) {
                                     uploadQueue.releaseCatalogPendingLeaseAfterWorkerStopped(selectedJob.jobId)
                                 }
-                                check(leaseReleased) {
-                                    "The catalogue publisher lease is still active. Retry Sync was stopped; wait until the lease expires."
+                                if (!leaseReleased) {
+                                    // Truth from the re-read job, never a
+                                    // guessed "lease still active".
+                                    val reread = withContext(Dispatchers.IO) {
+                                        uploadQueue.get(selectedJob.jobId)
+                                    }
+                                    error(
+                                        when {
+                                            reread == null ->
+                                                "This pending catalogue item is no longer available. Refresh the upload list before retrying."
+                                            reread.state != TelegramCloudUploadJobState.CATALOG_PENDING ->
+                                                "This item changed to ${reread.state.name} while Retry Sync was preparing, so catalogue sync was not started. Refresh the upload list."
+                                            reread.hasLiveLease() ->
+                                                "A catalogue publisher claimed this item again and is still running. Retry Sync was stopped; wait until it stops or its lease expires."
+                                            else ->
+                                                "The catalogue lease could not be released because the saved record changed. Refresh the upload list and try Retry Sync again."
+                                        }
+                                    )
                                 }
                                 uploadService.resumePendingUploads(selectedJob.accountId, enteredPassword)
                                 val current = withContext(Dispatchers.IO) { uploadQueue.get(selectedJob.jobId) }
@@ -388,8 +511,15 @@ internal fun TelegramCloudUploadScreen(
                                     current == null -> "The pending Cloud catalogue entry was synchronized successfully."
                                     current.state == TelegramCloudUploadJobState.FAILED ->
                                         current.lastError ?: "Catalogue sync stopped because its encrypted metadata could not be verified."
-                                    else -> current.lastError ?: "Catalogue sync is still pending. Check the saved reason and retry when ready."
+                                    current.hasLiveLease() ->
+                                        "A catalogue publisher is still running for this item. Wait for it to finish; Retry Sync and Delete stay disabled until its lease expires."
+                                    current.state == TelegramCloudUploadJobState.CATALOG_PENDING ->
+                                        catalogPendingFallbackError(current)
+                                    else -> current.lastError
+                                        ?: "Catalogue sync is still pending. Check the saved reason and retry when ready."
                                 }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
                             } catch (failure: Exception) {
                                 message = failure.message ?: "Could not retry the pending Cloud catalogue sync."
                             } finally {
@@ -420,7 +550,10 @@ internal fun TelegramCloudUploadScreen(
             title = { Text("Delete failed upload?") },
             text = { Text("This removes the saved upload task and its encrypted temporary copy from this phone. It does not delete the original phone file or anything already stored in Telegram.") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(
+                    enabled = job.jobId !in retryingUploadIds,
+                    onClick = {
+                    if (job.jobId in retryingUploadIds) return@TextButton
                     jobPendingDelete = null
                     scope.launch {
                         try {
@@ -439,11 +572,14 @@ internal fun TelegramCloudUploadScreen(
                             )
                             uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
                             message = "Saved upload task deleted. The original phone file was not changed."
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
                         } catch (error: Exception) {
                             message = error.message ?: "Could not delete the saved upload task."
                         }
                     }
-                }) { Text("Delete") }
+                    }
+                ) { Text("Delete") }
             },
             dismissButton = {
                 TextButton(onClick = { jobPendingDelete = null }) { Text("Cancel") }
@@ -460,10 +596,30 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         val activity = context as? MainActivity
-        val pickerExpired = (activity == null || activity.finishExternalPicker("telegram-upload-files", uploadFilesPickerToken).also { uploadFilesPickerToken = null })
-        val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
+        val callbackToken = uploadFilesPickerToken
+            ?: activity?.currentExternalPickerToken("telegram-upload-files")
+        if (activity == null ||
+            !activity.isExternalPickerTokenCurrent("telegram-upload-files", callbackToken)
+        ) {
+            reportTelegramExpiredNotice(
+                "An expired picker result was discarded because it no longer matched the current request. Nothing was changed; choose again."
+            )
+            return@rememberLauncherForActivityResult
+        }
+        val processDeath = activity.externalPickerRestoredAfterProcessDeath(
+            "telegram-upload-files", callbackToken
+        )
+        val pickerExpired = activity.finishExternalPicker("telegram-upload-files", callbackToken)
+            .also { uploadFilesPickerToken = null }
+        val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
+            .screenOffGeneration("telegram-upload-files") ?: externalPickerScreenOffAtStart
+        PendingPickerLaunchEvidenceStore(context).clear("telegram-upload-files")
+        val screenOff = processDeath ||
+            activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
-            message = when {
+            reportTelegramExpiredNotice(when {
+                processDeath ->
+                    "The app was restarted while the file picker was open. The late selection was discarded; no files were selected."
                 uris.isEmpty() && screenOff ->
                     "The phone screen was turned off after file selection was cancelled. No files were selected."
                 uris.isEmpty() ->
@@ -472,7 +628,7 @@ internal fun TelegramCloudUploadScreen(
                     "The phone screen was turned off while the file picker was open. The late selection was discarded."
                 else ->
                     "The file picker expired or was interrupted before its result could be accepted. The late selection was discarded."
-            }
+            })
         } else if (uris.isEmpty()) {
             message = "File selection was cancelled. No files were added."
         } else {
@@ -511,16 +667,36 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         val activity = context as? MainActivity
-        val pickerExpired = (activity == null || activity.finishExternalPicker("telegram-recovery-export", recoveryExportPickerToken).also { recoveryExportPickerToken = null })
-        val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
+        val callbackToken = recoveryExportPickerToken
+            ?: activity?.currentExternalPickerToken("telegram-recovery-export")
+        if (activity == null ||
+            !activity.isExternalPickerTokenCurrent("telegram-recovery-export", callbackToken)
+        ) {
+            reportTelegramExpiredNotice(
+                "An expired picker result was discarded because it no longer matched the current request. Nothing was changed; choose again."
+            )
+            return@rememberLauncherForActivityResult
+        }
+        val processDeath = activity.externalPickerRestoredAfterProcessDeath(
+            "telegram-recovery-export", callbackToken
+        )
+        val pickerExpired = activity.finishExternalPicker("telegram-recovery-export", callbackToken)
+            .also { recoveryExportPickerToken = null }
+        val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
+            .screenOffGeneration("telegram-recovery-export") ?: externalPickerScreenOffAtStart
+        PendingPickerLaunchEvidenceStore(context).clear("telegram-recovery-export")
+        val screenOff = processDeath ||
+            activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
-            message = if (uri == null) {
+            reportTelegramExpiredNotice(if (processDeath) {
+                "The app was restarted while choosing the recovery export location. The late selection was rejected; no package was saved."
+            } else if (uri == null) {
                 "The recovery export picker expired after cancellation. No package was saved."
             } else if (screenOff) {
                 "The phone screen was turned off while choosing the recovery export location. The late selection was rejected."
             } else {
                 "The recovery export picker exceeded ten minutes. The late selection was rejected."
-            }
+            })
         } else if (uri == null) {
             message = "Recovery package was not saved."
         } else {
@@ -535,6 +711,8 @@ internal fun TelegramCloudUploadScreen(
                 } else {
                     message = "Encrypted Cloud recovery package exported."
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 message = error.message ?: "Could not save the recovery package."
             }
@@ -544,16 +722,36 @@ internal fun TelegramCloudUploadScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         val activity = context as? MainActivity
-        val pickerExpired = (activity == null || activity.finishExternalPicker("telegram-recovery-import", recoveryImportPickerToken).also { recoveryImportPickerToken = null })
-        val screenOff = activity?.vaultScreenOffSignal != externalPickerScreenOffAtStart
+        val callbackToken = recoveryImportPickerToken
+            ?: activity?.currentExternalPickerToken("telegram-recovery-import")
+        if (activity == null ||
+            !activity.isExternalPickerTokenCurrent("telegram-recovery-import", callbackToken)
+        ) {
+            reportTelegramExpiredNotice(
+                "An expired picker result was discarded because it no longer matched the current request. Nothing was changed; choose again."
+            )
+            return@rememberLauncherForActivityResult
+        }
+        val processDeath = activity.externalPickerRestoredAfterProcessDeath(
+            "telegram-recovery-import", callbackToken
+        )
+        val pickerExpired = activity.finishExternalPicker("telegram-recovery-import", callbackToken)
+            .also { recoveryImportPickerToken = null }
+        val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
+            .screenOffGeneration("telegram-recovery-import") ?: externalPickerScreenOffAtStart
+        PendingPickerLaunchEvidenceStore(context).clear("telegram-recovery-import")
+        val screenOff = processDeath ||
+            activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
-            message = if (uri == null) {
+            reportTelegramExpiredNotice(if (processDeath) {
+                "The app was restarted while choosing the recovery package. The late selection was rejected; no package was selected."
+            } else if (uri == null) {
                 "The recovery import picker expired after cancellation. No package was selected."
             } else if (screenOff) {
                 "The phone screen was turned off while choosing the recovery package. The late selection was rejected."
             } else {
                 "The recovery import picker exceeded ten minutes. The late selection was rejected."
-            }
+            })
         } else if (uri != null) {
             try {
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -568,6 +766,8 @@ internal fun TelegramCloudUploadScreen(
                     restored.fill('\u0000')
                     bytes.fill(0)
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 message = error.message ?: "Cloud password recovery failed."
             }
@@ -703,7 +903,7 @@ internal fun TelegramCloudUploadScreen(
                                     TelegramCloudUploadJobState.PAUSED -> "Paused"
                                     TelegramCloudUploadJobState.QUEUED -> "Queued"
                                     TelegramCloudUploadJobState.UPLOADING ->
-                                        if (job.leaseOwner == null) "Interrupted — recovering" else "Uploading — worker still active"
+                                        if (!job.hasLiveLease()) "Interrupted — recovering" else "Uploading — worker still active"
                                     TelegramCloudUploadJobState.CATALOG_PENDING -> "Cloud catalogue sync pending"
                                     else -> job.state.name
                                 },
@@ -712,12 +912,35 @@ internal fun TelegramCloudUploadScreen(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            job.lastError?.takeIf { it.isNotBlank() }?.let {
+                            // CATALOG_PENDING always shows a reason, even
+                            // when lastError is empty.
+                            val rowError = if (job.state ==
+                                TelegramCloudUploadJobState.CATALOG_PENDING
+                            ) {
+                                catalogPendingFallbackError(job)
+                            } else {
+                                job.lastError?.takeIf { it.isNotBlank() }
+                            }
+                            rowError?.let {
                                 Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                             }
-                            if (job.state == TelegramCloudUploadJobState.UPLOADING && job.leaseOwner != null) {
+                            // Disabled-button reason in EVERY state:
+                            // live lease = publisher/worker running,
+                            // expired lease = recovering.
+                            uploadLeaseBlockedReason(job)?.let { reason ->
                                 Text(
-                                    "This worker still owns the upload. Retry and Delete will be enabled after it stops or its lease expires.",
+                                    reason,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            if (uploading || job.jobId in retryingUploadIds) {
+                                Text(
+                                    if (job.jobId in retryingUploadIds) {
+                                        "Retry cleanup is running for this item; Retry and Delete stay disabled until it finishes."
+                                    } else {
+                                        "Another upload is running; Retry and Delete stay disabled until it finishes."
+                                    },
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 10.sp
                                 )
@@ -741,8 +964,8 @@ internal fun TelegramCloudUploadScreen(
                                                 TelegramCloudUploadScheduler.cancelAndAwait(context, job.jobId)
                                                 val current = withContext(Dispatchers.IO) { uploadQueue.get(job.jobId) }
                                                     ?: error("This upload is no longer available to retry.")
-                                                check(current.leaseOwner == null) {
-                                                    "The previous upload is still stopping. Wait a moment, then retry again."
+                                                check(!current.hasLiveLease()) {
+                                                    "The previous upload worker is still running. Wait for it to stop or its lease to expire, then retry again."
                                                 }
                                                 val account = withContext(Dispatchers.IO) {
                                                     accountRepository.getAccounts().firstOrNull { it.id == current.accountId }
@@ -776,6 +999,8 @@ internal fun TelegramCloudUploadScreen(
                                                 TelegramCloudUploadScheduler.enqueue(context, current.jobId, replaceExisting = true)
                                                 uploadJobs = withContext(Dispatchers.IO) { uploadQueue.getAll() }
                                                 message = "Old Telegram upload removed and a fresh encrypted filename queued for retry."
+                                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                    throw cancelled
                                                 } catch (error: Exception) {
                                                     message = error.message ?: "Could not safely re-key and retry this upload."
                                                 } finally {
@@ -784,7 +1009,7 @@ internal fun TelegramCloudUploadScreen(
                                             }
                                         }
                                     },
-                                    enabled = !uploading && job.jobId !in retryingUploadIds && job.leaseOwner == null,
+                                    enabled = !uploading && job.jobId !in retryingUploadIds && !job.hasLiveLease(),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
@@ -799,7 +1024,9 @@ internal fun TelegramCloudUploadScreen(
                                 }
                                 OutlinedButton(
                                     onClick = { jobPendingDelete = job },
-                                    enabled = !uploading && job.leaseOwner == null,
+                                    enabled = !uploading &&
+                                        job.jobId !in retryingUploadIds &&
+                                        !job.hasLiveLease(),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(16.dp))
@@ -947,6 +1174,8 @@ internal fun TelegramCloudUploadScreen(
                                     } else {
                                         "Found ${found.size} possible Cloud channel(s) in ${account.displayName}. Verify the password before using one."
                                     }
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
                                 } catch (error: Exception) {
                                     verifierStatus = error.message ?: "Could not scan ${account.displayName}."
                                 } finally {
@@ -1039,6 +1268,8 @@ internal fun TelegramCloudUploadScreen(
                                             } else {
                                                 "Cloud password verified and channel linked. This device still needs a local Cloud password setup or the matching recovery package plus recovery code before uploads can start."
                                             }
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
                                         } catch (error: Exception) {
                                             verifierStatus = error.message ?: "Cloud password verification failed."
                                         } finally {
@@ -1076,6 +1307,8 @@ internal fun TelegramCloudUploadScreen(
                             recoveryCodeConfirmed = false
                             recoveryCodeInput = ""
                             message = "Save the encrypted recovery package and recovery code before activation."
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
                         } catch (error: Exception) {
                             message = error.message ?: "Could not prepare Cloud password protection."
                         }
@@ -1136,6 +1369,8 @@ internal fun TelegramCloudUploadScreen(
                                     pendingPasswordSetup = null
                                     recoveryCodeConfirmed = false
                                     message = "Cloud password protection activated. Verify the password before uploading."
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
                                 } catch (error: Exception) {
                                     message = error.message ?: "Could not activate Cloud password protection."
                                 }
@@ -1176,6 +1411,8 @@ internal fun TelegramCloudUploadScreen(
                             recovered.fill('\u0000')
                             recoveryCodeInput = ""
                             message = "Cloud password recovered on this device."
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
                         } catch (error: Exception) {
                             message = error.message ?: "Cloud password recovery failed."
                         }

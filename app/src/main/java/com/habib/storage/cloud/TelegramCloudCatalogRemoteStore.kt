@@ -193,7 +193,11 @@ class TelegramCloudCatalogRemoteStore(
         channelId: Long,
         accountId: String,
         entry: TelegramCloudCatalogEntry,
-        password: CharArray
+        password: CharArray,
+        // Re-checked inside the account lock immediately before the
+        // remote publish; false means the publisher lost its lease
+        // and nothing may be published.
+        beforePublish: (() -> Boolean)? = null
     ): TelegramCloudCatalogSnapshot {
         require(channelId != 0L && accountId.isNotBlank())
         try {
@@ -211,7 +215,15 @@ class TelegramCloudCatalogRemoteStore(
                     if (duplicate.messageId == entry.messageId &&
                         duplicate.opaqueFileName == entry.opaqueFileName &&
                         duplicate.remoteFileId == entry.remoteFileId
-                    ) return@withLock current ?: error("The Telegram Cloud catalogue state is unavailable.")
+                    ) {
+                        // Duplicate path is still a publish decision:
+                        // a lost lease must not be reported as success.
+                        check(beforePublish?.invoke() != false) {
+                            "Catalogue publication lost its processing lease immediately before publishing; nothing was published and the pending record was retained."
+                        }
+                        return@withLock current
+                            ?: error("The Telegram Cloud catalogue state is unavailable.")
+                    }
                 }
 
                 check((current?.revision ?: 0L) < Long.MAX_VALUE) {
@@ -225,6 +237,9 @@ class TelegramCloudCatalogRemoteStore(
                     incoming = entry,
                     updatedAtEpochMillis = maxOf(System.currentTimeMillis(), entry.uploadedAtEpochMillis)
                 )
+                check(beforePublish?.invoke() != false) {
+                    "Catalogue publication lost its processing lease immediately before publishing; nothing was published and the pending record was retained."
+                }
                 publishSnapshot(client, channelId, updated, password.copyOf())
                 updated
             }

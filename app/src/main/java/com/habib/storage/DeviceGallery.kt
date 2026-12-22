@@ -102,6 +102,7 @@ import coil.request.videoFrameMillis
 import androidx.core.content.ContextCompat
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -202,10 +203,19 @@ internal class GalleryPendingConsentStore(context: Context) {
             }
         }.getOrNull() ?: return null
         if (uris.isEmpty()) return null
+        // Legacy consent records predate token: migrate with a stable
+        // legacy token so they are verified/reported, not discarded
+        // as corrupt with their action/URIs lost.
         val token = payload.optString("token").takeIf { it.isNotBlank() }
-            ?: return null
+            ?: LEGACY_CONSENT_TOKEN
         return GalleryConsentRequest(uris, action, token)
     }
+
+    fun tryClaimReconcile(token: String): Boolean =
+        PendingReconcileClaims.tryClaim("gallery-consent", token)
+
+    fun releaseReconcileClaim(token: String) =
+        PendingReconcileClaims.release("gallery-consent", token)
 
     fun hasCorruptRecord(): Boolean =
         preferences.getString("pending_consent", null) != null && read() == null
@@ -231,6 +241,7 @@ internal class GalleryPendingConsentStore(context: Context) {
     companion object {
         // Process-wide: instances are created per call site.
         private val LOCK = Any()
+        internal const val LEGACY_CONSENT_TOKEN = "legacy-gallery-consent"
     }
 }
 
@@ -348,6 +359,14 @@ internal fun galleryCorruptRecordNote(
 internal fun joinGalleryMessages(vararg messages: String?): String =
     messages.mapNotNull { it?.takeIf(String::isNotBlank) }.distinct().joinToString(" ")
 
+internal enum class GalleryExpiryCause { SCREEN_OFF, TIMEOUT, PROCESS_DEATH }
+
+internal fun galleryExpiryCauseText(cause: GalleryExpiryCause): String = when (cause) {
+    GalleryExpiryCause.SCREEN_OFF -> " after the phone screen was turned off"
+    GalleryExpiryCause.TIMEOUT -> " after the ten-minute limit expired"
+    GalleryExpiryCause.PROCESS_DEATH -> " because the app was restarted"
+}
+
 internal enum class GalleryExecutingEntryDecision {
     WAIT_FOR_TOKEN, RECONCILE, SKIP_LIVE_PICKER
 }
@@ -431,14 +450,15 @@ internal fun galleryMediaPermissionResultMessage(
     expired: Boolean,
     screenOff: Boolean,
     hasAnyMediaAccess: Boolean,
-    hasFullMediaAccess: Boolean
+    hasFullMediaAccess: Boolean,
+    processDeath: Boolean = false
 ): String = when {
     expired && hasFullMediaAccess ->
-        "Android granted full Device Gallery media access after the request expired${if (screenOff) " and the phone screen was turned off" else ""}. The expired action was not resumed; Gallery was refreshed. You can continue with the granted access."
+        "Android granted full Device Gallery media access after the request expired${if (processDeath) " because the app was restarted" else if (screenOff) " and the phone screen was turned off" else ""}. The expired action was not resumed; Gallery was refreshed. You can continue with the granted access."
     expired && hasAnyMediaAccess ->
-        "Android granted limited Device Gallery media access after the request expired${if (screenOff) " and the phone screen was turned off" else ""}. The expired action was not resumed; Gallery was refreshed. You can continue with the available media."
+        "Android granted limited Device Gallery media access after the request expired${if (processDeath) " because the app was restarted" else if (screenOff) " and the phone screen was turned off" else ""}. The expired action was not resumed; Gallery was refreshed. You can continue with the available media."
     expired ->
-        "The Device Gallery media-permission request expired${if (screenOff) " after the phone screen was turned off" else ""}, and Android has not granted media access. Gallery was refreshed; request access again before continuing."
+        "The Device Gallery media-permission request expired${if (processDeath) " because the app was restarted" else if (screenOff) " after the phone screen was turned off" else ""}, and Android has not granted media access. Gallery was refreshed; request access again before continuing."
     hasFullMediaAccess ->
         "Android granted full Device Gallery media access. Gallery was refreshed."
     hasAnyMediaAccess ->
@@ -575,6 +595,15 @@ internal fun DeviceGalleryScreen(
     var galleryRenamePickerToken by rememberSaveable { mutableStateOf<String?>(null) }
     var galleryVaultMovePickerToken by rememberSaveable { mutableStateOf<String?>(null) }
     var galleryConsentCallbackStale by remember { mutableStateOf(false) }
+    var galleryLastExpiryCause by remember {
+        mutableStateOf(GalleryExpiryCause.TIMEOUT)
+    }
+    var galleryDeleteConfirmationStartedAt by remember { mutableStateOf(0L) }
+    var galleryDeleteConfirmationScreenOffAtStart by remember { mutableIntStateOf(0) }
+    var galleryDeleteConfirmationToken by rememberSaveable { mutableStateOf<String?>(null) }
+    // Async verification outlives this screen's disposal (App Lock).
+    val galleryActivityTaskScope =
+        (context as? MainActivity)?.lifecycleScope ?: scope
     var folderPickerScreenOffAtStart by remember {
         mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
     }
@@ -642,7 +671,16 @@ internal fun DeviceGalleryScreen(
             .remove("${GALLERY_DIALOG_STARTED_AT}_$pickerKind")
             .remove("${GALLERY_DIALOG_SCREEN_OFF}_$pickerKind")
             .commit()
+        val processDeath = activity.externalPickerRestoredAfterProcessDeath(
+            pickerKind, pickerToken
+        )
         val activityExpired = activity.finishExternalPicker(pickerKind, pickerToken)
+        galleryLastExpiryCause = when {
+            processDeath -> GalleryExpiryCause.PROCESS_DEATH
+            screenOffAtStart != activity.vaultScreenOffSignal ->
+                GalleryExpiryCause.SCREEN_OFF
+            else -> GalleryExpiryCause.TIMEOUT
+        }
         when (pickerKind) {
             "device-gallery-permission" -> galleryPermissionPickerToken = null
             "device-gallery-trash" -> galleryTrashPickerToken = null
@@ -655,6 +693,114 @@ internal fun DeviceGalleryScreen(
             screenOffAtStart,
             activity.vaultScreenOffSignal
         )
+    }
+
+    /** Append an expired/orphan Gallery report before its record clears. */
+    fun appendGalleryExpiredNotice(report: String): Boolean =
+        PendingExpiredNoticeStore(context).appendNotice(
+            PendingExpiredNoticeStore.KEY_GALLERY, report
+        )
+
+    /**
+     * Show a persisted Gallery report exactly once: while App Lock is
+     * engaged it stays saved for entry after unlock; otherwise it is
+     * consumed atomically and joined into the current message.
+     */
+    fun showGalleryExpiredNotice(
+        report: String,
+        noticeSaved: Boolean,
+        appendedSegment: String = report
+    ) {
+        if (isAppLocked && noticeSaved) return
+        // Assign (show) first; only then remove exactly the segment
+        // that was appended. Locked/disposed keeps the saved notice.
+        galleryActionMessage = joinGalleryMessages(
+            galleryActionMessage, report,
+            if (!noticeSaved) {
+                "This outcome could not be saved to show again after unlock."
+            } else null
+        )
+        if (noticeSaved) {
+            PendingExpiredNoticeStore(context).removeNotice(
+                PendingExpiredNoticeStore.KEY_GALLERY, appendedSegment
+            )
+        }
+    }
+
+    /**
+     * Corrupt record: save the report BEFORE clearing; a failed save
+     * keeps the record. The final segment replaces the neutral one in
+     * the store, is shown, and only then removed.
+     */
+    fun reportCorruptGalleryRecord(label: String, clear: () -> Boolean) {
+        val base = "A previous $label could not be verified; check the file(s) before retrying."
+        if (!appendGalleryExpiredNotice(base)) {
+            galleryActionMessage = joinGalleryMessages(
+                galleryActionMessage, base,
+                "This outcome could not be saved, so the saved record was kept and will be reported again."
+            )
+            return
+        }
+        val cleared = clear()
+        if (cleared) refreshKey++
+        val report = joinGalleryMessages(
+            base,
+            if (cleared) {
+                "It was discarded. Gallery was refreshed."
+            } else {
+                "It could not be discarded. Restart the app, then try again."
+            }
+        )
+        val finalSaved = appendGalleryExpiredNotice(report)
+        if (finalSaved) {
+            PendingExpiredNoticeStore(context).removeNotice(
+                PendingExpiredNoticeStore.KEY_GALLERY, base
+            )
+        }
+        showGalleryExpiredNotice(report, finalSaved, report)
+    }
+
+    /** Callback corrupt note: report saved before clear; save failure keeps record. */
+    fun corruptGalleryNote(label: String, hasCorrupt: Boolean, clear: () -> Boolean): String? {
+        if (!hasCorrupt) return null
+        val base = "A previous $label could not be verified; check the file(s) before retrying."
+        if (!appendGalleryExpiredNotice(base)) {
+            return joinGalleryMessages(
+                base,
+                "This outcome could not be saved, so the saved record was kept and will be reported again."
+            )
+        }
+        val cleared = clear()
+        val note = galleryCorruptRecordNote(label, true, cleared)
+        if (note != null && appendGalleryExpiredNotice(note)) {
+            PendingExpiredNoticeStore(context).removeNotice(
+                PendingExpiredNoticeStore.KEY_GALLERY, base
+            )
+        }
+        return note
+    }
+
+    fun reportGalleryExpiredNotice(report: String) {
+        showGalleryExpiredNotice(report, appendGalleryExpiredNotice(report))
+    }
+
+    // Saved expired/orphan reports show once on entry / after App unlock.
+    LaunchedEffect(isAppLocked) {
+        if (!isAppLocked) {
+            val noticeStore = PendingExpiredNoticeStore(context)
+            noticeStore.consumeNotice(PendingExpiredNoticeStore.KEY_GALLERY)
+                ?.let { saved ->
+                    galleryActionMessage = joinGalleryMessages(
+                        galleryActionMessage, saved,
+                        if (noticeStore.read(
+                                PendingExpiredNoticeStore.KEY_GALLERY
+                            ) != null
+                        ) {
+                            "This outcome could not be removed from the saved notices and may be shown again."
+                        } else null
+                    )
+                }
+        }
     }
 
     val permissions = remember { galleryPermissions() }
@@ -680,9 +826,15 @@ internal fun DeviceGalleryScreen(
         val hasFullMediaAccess = hasFullGalleryAccess(context)
         refreshKey++
         selectedMediaKeys = emptySet()
-        galleryActionMessage = galleryMediaPermissionResultMessage(
-            expired, screenOff, hasAnyMediaAccess, hasFullMediaAccess
+        val permissionReport = galleryMediaPermissionResultMessage(
+            expired, screenOff, hasAnyMediaAccess, hasFullMediaAccess,
+            processDeath = galleryLastExpiryCause == GalleryExpiryCause.PROCESS_DEATH
         )
+        if (expired) {
+            reportGalleryExpiredNotice(permissionReport)
+        } else {
+            galleryActionMessage = permissionReport
+        }
     }
     val trashActionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -708,42 +860,44 @@ internal fun DeviceGalleryScreen(
         // the same message as the callback outcome, never silently.
         val corruptNote = if (restoredPending == null) {
             val hasCorrupt = GalleryPendingConsentStore(context).hasCorruptRecord()
-            galleryCorruptRecordNote(
-                "Gallery permission request", hasCorrupt,
-                hasCorrupt && GalleryPendingConsentStore(context).clearCorruptRecord()
-            )
+            corruptGalleryNote("Gallery permission request", hasCorrupt) { GalleryPendingConsentStore(context).clearCorruptRecord() }
         } else null
         val targets = restoredPending?.uris?.map { uri ->
             DeviceMediaItem(-1L, uri, uri.lastPathSegment.orEmpty(), "", 0L, 0L, false)
         }?.takeIf { it.isNotEmpty() } ?: pendingTrashTargets
-        var clearNote: String? = null
-        if (restoredPending != null &&
-            !GalleryPendingConsentStore(context).clear(consentToken)
-        ) {
-            clearNote = "The saved Gallery permission request could not be discarded; " +
-                "it will be verified and reported again when Gallery is reopened."
-        }
-        if (action == "folder_move") {
-            // The Move record lived through copy + removal confirmation;
-            // its outcome is now being reported, so it can be cleared.
-            val moveRecord = GalleryPendingOperationStore(context).readAny()
-            if (moveRecord != null && moveRecord.operation == "folder" &&
-                moveRecord.phase == GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL &&
-                targets.any { it.uri == moveRecord.mediaUri }
+        // Records clear only after verification and (when expired)
+        // after the report notice is saved, so process death during
+        // verification is reconciled instead of losing the outcome.
+        fun clearConsentRecords(): String? {
+            var note: String? = null
+            if (restoredPending != null &&
+                !GalleryPendingConsentStore(context).clear(consentToken)
             ) {
-                if (!GalleryPendingOperationStore(context).clear("folder", moveRecord.token)) {
-                    clearNote = joinGalleryMessages(
-                        clearNote,
-                        "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
-                    )
-                }
-                GalleryActivePendingTokens.unmark(moveRecord.token)
+                note = "The saved Gallery permission request could not be discarded; " +
+                    "it will be verified and reported again when Gallery is reopened."
             }
+            if (action == "folder_move") {
+                val moveRecord = GalleryPendingOperationStore(context).readAny()
+                if (moveRecord != null && moveRecord.operation == "folder" &&
+                    moveRecord.phase == GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL &&
+                    targets.any { it.uri == moveRecord.mediaUri }
+                ) {
+                    if (!GalleryPendingOperationStore(context).clear("folder", moveRecord.token)) {
+                        note = joinGalleryMessages(
+                            note,
+                            "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                        )
+                    }
+                    GalleryActivePendingTokens.unmark(moveRecord.token)
+                }
+            }
+            return note
         }
+        val expiryCause = galleryLastExpiryCause
         pendingTrashTargets = emptyList()
         pendingTrashAction = null
         if (expired) {
-            scope.launch {
+            galleryActivityTaskScope.launch {
                 val observedStates = withContext(Dispatchers.IO) {
                     queryGalleryConsentStates(context, targets.map { it.uri })
                 }
@@ -784,15 +938,24 @@ internal fun DeviceGalleryScreen(
                         }
                     }
                 }
-                galleryActionMessage = joinGalleryMessages(
-                    "The Gallery request expired. " +
+                val report = joinGalleryMessages(
+                    "The Gallery request expired" +
+                        galleryExpiryCauseText(expiryCause) + ". " +
                         galleryConsentOutcomeMessage(action, observedStates.values) +
                         " Gallery was refreshed.",
                     if (proofClearFailed > 0) {
                         "Gallery proof for $proofClearFailed removed file(s) could not be cleared; re-import before deleting anything at those locations."
                     } else null,
-                    corruptNote,
-                    clearNote
+                    corruptNote
+                )
+                val noticeSaved = appendGalleryExpiredNotice(report)
+                val clearNote = if (noticeSaved) {
+                    clearConsentRecords()
+                } else {
+                    "This outcome could not be saved, so the saved Gallery permission request was kept and will be verified again when Gallery is reopened."
+                }
+                showGalleryExpiredNotice(
+                    joinGalleryMessages(report, clearNote), noticeSaved
                 )
             }
         } else if (targets.isNotEmpty() && action != null) {
@@ -800,7 +963,7 @@ internal fun DeviceGalleryScreen(
             // result alone is not enough. Counts split every state, so
             // UNKNOWN is never claimed as remaining or removed. Provider
             // queries run on IO, not the main thread.
-            scope.launch {
+            galleryActivityTaskScope.launch {
             val observedStates = withContext(Dispatchers.IO) {
                 queryGalleryConsentStates(context, targets.map { it.uri })
             }
@@ -835,6 +998,7 @@ internal fun DeviceGalleryScreen(
                     ?: remainingPreviewItems.lastOrNull()
             }
             val outcome = galleryConsentOutcomeMessage(action, observedStates.values)
+            val clearNote = clearConsentRecords()
             // Keep the preview open on the next item after a successful
             // single-item action; only stay silent when nothing else
             // (corrupt/clear/proof) needs reporting.
@@ -868,7 +1032,7 @@ internal fun DeviceGalleryScreen(
             }
             }
         } else if (targets.isNotEmpty()) {
-            scope.launch {
+            galleryActivityTaskScope.launch {
                 val observedStates = withContext(Dispatchers.IO) {
                     queryGalleryConsentStates(context, targets.map { it.uri })
                 }
@@ -876,18 +1040,29 @@ internal fun DeviceGalleryScreen(
                     "The Gallery result had no saved action, so no further action was taken. " +
                         galleryConsentOutcomeMessage(action, observedStates.values),
                     corruptNote,
-                    clearNote
+                    clearConsentRecords()
                 )
             }
         } else {
             // Empty targets: still report, never a silent callback.
             refreshKey++
-            galleryActionMessage = joinGalleryMessages(
+            val emptyReport = joinGalleryMessages(
                 "Android returned a Gallery result, but no saved files were attached to it, " +
                     "so nothing was verified or changed by this callback. Gallery was refreshed; check the files before retrying.",
-                corruptNote,
-                clearNote
+                corruptNote
             )
+            if (expired) {
+                val noticeSaved = appendGalleryExpiredNotice(emptyReport)
+                val clearNote = if (noticeSaved) clearConsentRecords() else
+                    "This outcome could not be saved, so the saved Gallery permission request was kept and will be verified again when Gallery is reopened."
+                showGalleryExpiredNotice(
+                    joinGalleryMessages(emptyReport, clearNote), noticeSaved
+                )
+            } else {
+                galleryActionMessage = joinGalleryMessages(
+                    emptyReport, clearConsentRecords()
+                )
+            }
         }
     }
     /** Clear a copy-done Move record when removal will not be requested. */
@@ -930,40 +1105,82 @@ internal fun DeviceGalleryScreen(
      * originals) before the consent record; a blocked new folder_move
      * keeps its copy-done Move record ([clearCopyDone] false).
      */
-    fun verifyAndClearGalleryConsentOrphan(
+    suspend fun verifyAndClearGalleryConsentOrphan(
         consent: GalleryConsentRequest,
         clearCopyDone: Boolean,
         refresh: Boolean = true
     ): String {
-        val states = queryGalleryConsentStates(context, consent.uris)
-        var proofClearFailed = 0
-        if (consent.action == "vault_move") {
-            proofClearFailed = states.filterValues {
-                it == GalleryConsentFileState.MISSING
-            }.keys.count { uri ->
-                runCatching { vaultImportFactory.markGallerySourceRemoved(uri) }.isFailure
+        val consentToken = consent.token.orEmpty()
+        // Process-wide claim + re-read: entry and a launch guard must
+        // not both verify/report the same orphan.
+        if (!GalleryPendingConsentStore(context).tryClaimReconcile(consentToken)) {
+            return "A previous Gallery ${consent.action.replace('_', ' ')} request is already being verified; its outcome will be reported once. Try again in a moment."
+        }
+        try {
+            val current = GalleryPendingConsentStore(context).read()
+            if (current == null || current.token != consent.token ||
+                current.action != consent.action
+            ) {
+                return "A previous Gallery permission record changed before it could be reported, so it was not cleared or reported twice. Reopen Gallery so the current record can be verified."
             }
+            // Provider verification on IO, never the main thread.
+            val (states, proofClearFailed) = withContext(Dispatchers.IO) {
+                val queried = queryGalleryConsentStates(context, current.uris)
+                val failed = if (current.action == "vault_move") {
+                    queried.filterValues {
+                        it == GalleryConsentFileState.MISSING
+                    }.keys.count { uri ->
+                        runCatching {
+                            vaultImportFactory.markGallerySourceRemoved(uri)
+                        }.isFailure
+                    }
+                } else 0
+                queried to failed
+            }
+            val report = joinGalleryMessages(
+                "A previous Gallery ${current.action.replace('_', ' ')} request was interrupted. " +
+                    galleryConsentOutcomeMessage(current.action, states.values) +
+                    " Gallery was refreshed; no further action was taken.",
+                if (proofClearFailed > 0) {
+                    "Gallery proof for $proofClearFailed removed file(s) could not be cleared; re-import before deleting anything at those locations."
+                } else null
+            )
+            // Notice saved BEFORE either record clears; a failed save
+            // keeps both records for the next reconciliation.
+            val noticeSaved = appendGalleryExpiredNotice(report)
+            if (!noticeSaved) {
+                if (refresh) refreshKey++
+                return joinGalleryMessages(
+                    report,
+                    "This outcome could not be saved, so the saved Gallery permission request was kept and will be verified again when Gallery is reopened."
+                )
+            }
+            val consentCleared = GalleryPendingConsentStore(context).clear(current.token)
+            var copyDoneCleared = true
+            if (current.action == "folder_move" && clearCopyDone) {
+                copyDoneCleared = clearCopyDoneMoveRecord()
+            }
+            if (refresh) refreshKey++
+            val fullReport = joinGalleryMessages(
+                report,
+                if (!consentCleared) {
+                    "The previous Gallery permission request could not be discarded; restart the app, then try again."
+                } else null,
+                if (!copyDoneCleared) {
+                    "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                } else null
+            )
+            if (fullReport != report) {
+                // Persist only the extra clear-failure segment, never
+                // fullReport (which would duplicate the report segment
+                // already appended above).
+                val extra = fullReport.removePrefix(report).trim()
+                if (extra.isNotBlank()) appendGalleryExpiredNotice(extra)
+            }
+            return fullReport
+        } finally {
+            GalleryPendingConsentStore(context).releaseReconcileClaim(consentToken)
         }
-        val consentCleared = GalleryPendingConsentStore(context).clear(consent.token)
-        var copyDoneCleared = true
-        if (consent.action == "folder_move" && clearCopyDone) {
-            copyDoneCleared = clearCopyDoneMoveRecord()
-        }
-        if (refresh) refreshKey++
-        return joinGalleryMessages(
-            "A previous Gallery ${consent.action.replace('_', ' ')} request was interrupted. " +
-                galleryConsentOutcomeMessage(consent.action, states.values) +
-                " Gallery was refreshed; no further action was taken.",
-            if (proofClearFailed > 0) {
-                "Gallery proof for $proofClearFailed removed file(s) could not be cleared; re-import before deleting anything at those locations."
-            } else null,
-            if (!consentCleared) {
-                "The previous Gallery permission request could not be discarded; restart the app, then try again."
-            } else null,
-            if (!copyDoneCleared) {
-                "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
-            } else null
-        )
     }
 
     /**
@@ -975,7 +1192,7 @@ internal fun DeviceGalleryScreen(
      * message; the caller must not begin, save, clear a copy-done Move
      * record, or touch Vault proof for the new action.
      */
-    fun guardGalleryConsentLaunch(newAction: String): Boolean {
+    suspend fun guardGalleryConsentLaunch(newAction: String): Boolean {
         val store = GalleryPendingConsentStore(context)
         val existing = store.read()
         return when (
@@ -987,11 +1204,8 @@ internal fun DeviceGalleryScreen(
         ) {
             GalleryConsentLaunchDecision.PROCEED -> true
             GalleryConsentLaunchDecision.BLOCK_CORRUPT -> {
-                galleryActionMessage = if (store.clearCorruptRecord()) {
-                    refreshKey++
-                    "A previous Gallery permission request could not be verified and was discarded. Gallery was refreshed; check the files, then try again."
-                } else {
-                    "A previous Gallery permission request could not be verified or discarded. Restart the app, then try again."
+                reportCorruptGalleryRecord("Gallery permission request") {
+                    store.clearCorruptRecord()
                 }
                 false
             }
@@ -1001,21 +1215,130 @@ internal fun DeviceGalleryScreen(
                 false
             }
             GalleryConsentLaunchDecision.BLOCK_ORPHAN_REPORT -> {
-                galleryActionMessage = verifyAndClearGalleryConsentOrphan(
+                val baseReport = verifyAndClearGalleryConsentOrphan(
                     existing!!,
                     clearCopyDone = newAction != "folder_move"
-                ) + " Try the action again."
+                )
+                // Already persisted by the orphan verify; consume the
+                // saved segment and show once here (or keep it saved
+                // while App Lock is engaged).
+                if (!isAppLocked) {
+                    galleryActionMessage = joinGalleryMessages(
+                        galleryActionMessage, baseReport, "Try the action again."
+                    )
+                    // baseReport may be report+clear-notes; the store
+                    // holds those exact segments (see verify), remove
+                    // the whole shown text only if present as segment,
+                    // otherwise segments stay for entry (no loss).
+                    PendingExpiredNoticeStore(context).removeNotice(
+                        PendingExpiredNoticeStore.KEY_GALLERY, baseReport
+                    )
+                }
                 false
             }
         }
     }
 
-    fun requestTrash(targets: List<DeviceMediaItem>, afterCopy: Boolean = false) {
-        if (afterCopy) {
+    LaunchedEffect(
+        pendingDeleteConfirmationAction,
+        pendingDeleteConfirmationTargets.map { it.uri.toString() }
+    ) {
+        val action = pendingDeleteConfirmationAction
+        if (action != null) {
+            val identity = action + "|" +
+                pendingDeleteConfirmationTargets.joinToString(",") { it.uri.toString() }
+            val evidence = PendingPickerLaunchEvidenceStore(context)
+            if (galleryDeleteConfirmationToken == identity &&
+                evidence.token("gallery-delete-confirmation") == identity
+            ) {
+                // Same confirmation after rotation: original deadline.
+                galleryDeleteConfirmationStartedAt =
+                    evidence.startedAtElapsedRealtime("gallery-delete-confirmation")
+                galleryDeleteConfirmationScreenOffAtStart =
+                    evidence.screenOffGeneration("gallery-delete-confirmation")
+                        ?: galleryDeleteConfirmationScreenOffAtStart
+            } else {
+                galleryDeleteConfirmationToken = identity
+                galleryDeleteConfirmationStartedAt =
+                    android.os.SystemClock.elapsedRealtime()
+                galleryDeleteConfirmationScreenOffAtStart =
+                    (context as? MainActivity)?.vaultScreenOffSignal ?: 0
+                evidence.save(
+                    "gallery-delete-confirmation",
+                    galleryDeleteConfirmationScreenOffAtStart,
+                    galleryDeleteConfirmationStartedAt,
+                    token = identity
+                )
+            }
+        } else {
+            galleryDeleteConfirmationStartedAt = 0L
+            galleryDeleteConfirmationToken = null
+            PendingPickerLaunchEvidenceStore(context)
+                .clear("gallery-delete-confirmation")
+        }
+    }
+
+    /**
+     * Delete confirmation has the same ten-minute/screen-off deadline
+     * as every other dialog: expired means no consent launch, the
+     * confirmation is discarded, and the outcome is persisted+shown.
+     */
+    fun galleryDeleteConfirmationExpired(): Boolean {
+        if (pendingDeleteConfirmationAction == null) return false
+        val evidence = PendingPickerLaunchEvidenceStore(context)
+        val evidenceBound = galleryDeleteConfirmationToken != null &&
+            evidence.token("gallery-delete-confirmation") ==
+                galleryDeleteConfirmationToken
+        val startedAt = galleryDeleteConfirmationStartedAt.takeIf { it > 0L }
+            ?: evidence.startedAtElapsedRealtime("gallery-delete-confirmation")
+        val currentScreenOff = (context as? MainActivity)?.vaultScreenOffSignal
+            ?: galleryDeleteConfirmationScreenOffAtStart
+        // Missing/mismatched evidence fails closed.
+        if (evidenceBound && !VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                startedAt,
+                android.os.SystemClock.elapsedRealtime(),
+                galleryDeleteConfirmationScreenOffAtStart,
+                currentScreenOff
+            )
+        ) return false
+        val action = pendingDeleteConfirmationAction
+        val cause = if (currentScreenOff != galleryDeleteConfirmationScreenOffAtStart) {
+            GalleryExpiryCause.SCREEN_OFF
+        } else {
+            GalleryExpiryCause.TIMEOUT
+        }
+        pendingDeleteConfirmationTargets = emptyList()
+        pendingDeleteConfirmationAction = null
+        galleryDeleteConfirmationStartedAt = 0L
+        val copyDoneCleared = if (action == "folder_move") {
+            clearCopyDoneMoveRecord()
+        } else true
+        reportGalleryExpiredNotice(
+            joinGalleryMessages(
+                "The Gallery delete confirmation expired" +
+                    galleryExpiryCauseText(cause) +
+                    ". No removal was requested" +
+                    if (action == "folder_move") {
+                        "; the destination copy is retained and the original was not removed."
+                    } else {
+                        "; your files were not changed by this confirmation."
+                    },
+                if (!copyDoneCleared) {
+                    "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                } else null
+            )
+        )
+        return true
+    }
+
+    suspend fun requestTrashAfterCopy(targets: List<DeviceMediaItem>) {
+        run {
             // Eligibility and the message come from the queried provider
-            // state, not the stale snapshot. UNKNOWN is never treated as
-            // remaining or removable: removal is not requested for it.
-            val states = queryGalleryConsentStates(context, targets.map { it.uri })
+            // state (IO, never main), not the stale snapshot. UNKNOWN is
+            // never treated as remaining or removable.
+            val states = withContext(Dispatchers.IO) {
+                queryGalleryConsentStates(context, targets.map { it.uri })
+            }
             val unknownCount = states.values.count { it == GalleryConsentFileState.UNKNOWN }
             if (unknownCount > 0) {
                 val cleared = clearCopyDoneMoveRecord()
@@ -1060,6 +1383,13 @@ internal fun DeviceGalleryScreen(
             }
             return
         }
+    }
+
+    fun requestTrash(targets: List<DeviceMediaItem>, afterCopy: Boolean = false) {
+        if (afterCopy) {
+            galleryActivityTaskScope.launch { requestTrashAfterCopy(targets) }
+            return
+        }
         val eligible = targets.filterNot { it.isTrashed }
         if (eligible.isNotEmpty()) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1080,7 +1410,8 @@ internal fun DeviceGalleryScreen(
             // Nothing to restore.
         } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             galleryActionMessage = "Restore requires Android 11 or newer. Your files remain unchanged."
-        } else if (guardGalleryConsentLaunch("restore")) {
+        } else scope.launch {
+            if (guardGalleryConsentLaunch("restore")) {
             var attemptedToken: String? = null
             val previousTargets = pendingTrashTargets
             val previousAction = pendingTrashAction
@@ -1122,6 +1453,7 @@ internal fun DeviceGalleryScreen(
                     clearNote
                 )
             }
+            }
         }
         // Guard-blocked: guardGalleryConsentLaunch already set the message.
     }
@@ -1135,6 +1467,8 @@ internal fun DeviceGalleryScreen(
         }
     }
     val confirmDeleteAction: () -> Unit = {
+        // Expired confirmation never launches consent.
+        if (!galleryDeleteConfirmationExpired()) scope.launch {
         val targets = pendingDeleteConfirmationTargets
         val action = pendingDeleteConfirmationAction
         // Guard first: a block keeps the confirmation state for retry and
@@ -1207,6 +1541,7 @@ internal fun DeviceGalleryScreen(
                 galleryActionMessage = "This Gallery action requires Android 11 or newer. Your files remain unchanged."
             }
         }
+        }
     }
 
     val renamePermissionLauncher = rememberLauncherForActivityResult(
@@ -1228,21 +1563,27 @@ internal fun DeviceGalleryScreen(
         // reported differently) is handled on both expired and live paths.
         val corruptNote = if (pendingOperation == null) {
             val hasCorrupt = GalleryPendingOperationStore(context).hasCorruptRecord()
-            galleryCorruptRecordNote(
-                "Gallery operation", hasCorrupt,
-                hasCorrupt && GalleryPendingOperationStore(context).clearCorruptRecord()
-            )
+            corruptGalleryNote("Gallery operation", hasCorrupt) { GalleryPendingOperationStore(context).clearCorruptRecord() }
         } else null
         if (expired) {
-            var clearNote: String? = null
-            if (pendingOperation != null &&
-                !GalleryPendingOperationStore(context).clear("rename", pendingOperation.token)
-            ) {
-                clearNote = "The saved rename record could not be discarded; it will be reported again when Gallery is reopened."
+            val report = joinGalleryMessages(
+                "The rename permission request expired" +
+                    galleryExpiryCauseText(galleryLastExpiryCause) +
+                    ". The original file name is unchanged.",
+                corruptNote
+            )
+            val noticeSaved = appendGalleryExpiredNotice(report)
+            val clearNote = when {
+                pendingOperation == null -> null
+                !noticeSaved ->
+                    "This outcome could not be saved, so the saved rename record was kept and will be reported again when Gallery is reopened."
+                !GalleryPendingOperationStore(context)
+                    .clear("rename", pendingOperation.token) ->
+                    "The saved rename record could not be discarded; it will be reported again when Gallery is reopened."
+                else -> null
             }
-            galleryActionMessage = joinGalleryMessages(
-                "The rename permission request expired. The original file name is unchanged.",
-                corruptNote, clearNote
+            showGalleryExpiredNotice(
+                joinGalleryMessages(report, clearNote), noticeSaved
             )
         } else if (galleryRenameCallbackMayApply(
                 pendingOperation, callbackToken, result.resultCode, expired
@@ -1268,7 +1609,7 @@ internal fun DeviceGalleryScreen(
                 return@rememberLauncherForActivityResult
             }
             GalleryActivePendingTokens.mark(pendingOperation.token)
-            scope.launch {
+            galleryActivityTaskScope.launch {
                 val renamed = withContext(Dispatchers.IO) {
                     runCatching { renameGalleryMediaItem(context, item, newName) }
                 }
@@ -1354,10 +1695,7 @@ internal fun DeviceGalleryScreen(
         )
         if (pendingOperation == null) {
             val hasCorrupt = GalleryPendingOperationStore(context).hasCorruptRecord()
-            val corruptNote = galleryCorruptRecordNote(
-                "Gallery operation", hasCorrupt,
-                hasCorrupt && GalleryPendingOperationStore(context).clearCorruptRecord()
-            )
+            val corruptNote = corruptGalleryNote("Gallery operation", hasCorrupt) { GalleryPendingOperationStore(context).clearCorruptRecord() }
             val mismatchNote = if (!hasCorrupt &&
                 GalleryPendingOperationStore(context).readAny() != null
             ) {
@@ -1387,10 +1725,7 @@ internal fun DeviceGalleryScreen(
         pendingFolderItem = null
         pendingFolderAction = null
         if (pickerExpired) {
-            val cleared = GalleryPendingOperationStore(context)
-                .clear("folder", pendingOperation.token)
-            galleryActionMessage = joinGalleryMessages(
-                if (processDeath) {
+            val report = if (processDeath) {
                 "The app was restarted while the destination-folder picker was open, so the selection was discarded. The copy/move did not start; choose the folder again."
             } else {
                 externalPickerExpiryMessage(
@@ -1398,10 +1733,18 @@ internal fun DeviceGalleryScreen(
                     screenOff = screenOff,
                     hasSelection = treeUri != null
                 ) + " The copy/move did not start."
-                },
-                if (!cleared) {
+            }
+            val noticeSaved = appendGalleryExpiredNotice(report)
+            val clearNote = when {
+                !noticeSaved ->
+                    "This outcome could not be saved, so the saved copy/move record was kept and will be reported again when Gallery is reopened."
+                !GalleryPendingOperationStore(context)
+                    .clear("folder", pendingOperation.token) ->
                     "The saved copy/move record could not be discarded; it will be reported again when Gallery is reopened."
-                } else null
+                else -> null
+            }
+            showGalleryExpiredNotice(
+                joinGalleryMessages(report, clearNote), noticeSaved
             )
         } else if (treeUri == null) {
             val cleared = GalleryPendingOperationStore(context)
@@ -1432,7 +1775,7 @@ internal fun DeviceGalleryScreen(
                 return@rememberLauncherForActivityResult
             }
             GalleryActivePendingTokens.mark(pendingOperation.token)
-            scope.launch {
+            galleryActivityTaskScope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         copyGalleryItemToFolder(context, item, treeUri) { createdTarget ->
@@ -1509,11 +1852,8 @@ internal fun DeviceGalleryScreen(
     }
     fun launchGalleryFolderPicker(item: DeviceMediaItem, action: String) {
         if (GalleryPendingOperationStore(context).hasCorruptRecord()) {
-            galleryActionMessage = if (GalleryPendingOperationStore(context).clearCorruptRecord()) {
-                refreshKey++
-                "A previous Gallery operation could not be verified and was discarded. Gallery was refreshed; check the file, then try again."
-            } else {
-                "A previous Gallery operation could not be verified or discarded. Restart the app, then try again."
+            reportCorruptGalleryRecord("Gallery operation") {
+                GalleryPendingOperationStore(context).clearCorruptRecord()
             }
             return
         }
@@ -1592,21 +1932,27 @@ internal fun DeviceGalleryScreen(
             if (!text.isNullOrBlank()) notices.add(text)
             publishNotices()
         }
+        // Persist first, then show+consume once (kept saved while locked).
+        fun addPersistedNotice(text: String?) {
+            if (text.isNullOrBlank()) return
+            val saved = appendGalleryExpiredNotice(text)
+            if (isAppLocked && saved) return
+            addNotice(text)
+            if (saved) {
+                PendingExpiredNoticeStore(context).removeNotice(
+                    PendingExpiredNoticeStore.KEY_GALLERY, text
+                )
+            }
+        }
         if (GalleryPendingOperationStore(context).hasCorruptRecord()) {
-            val cleared = GalleryPendingOperationStore(context).clearCorruptRecord()
-            if (cleared) refreshKey++
-            addNotice(
-                galleryCorruptRecordNote("Gallery operation", true, cleared)
-                    ?.plus(" Gallery was refreshed.")
-            )
+            reportCorruptGalleryRecord("Gallery operation") {
+                GalleryPendingOperationStore(context).clearCorruptRecord()
+            }
         }
         if (GalleryPendingConsentStore(context).hasCorruptRecord()) {
-            val cleared = GalleryPendingConsentStore(context).clearCorruptRecord()
-            if (cleared) refreshKey++
-            addNotice(
-                galleryCorruptRecordNote("Gallery permission request", true, cleared)
-                    ?.plus(" Gallery was refreshed.")
-            )
+            reportCorruptGalleryRecord("Gallery permission request") {
+                GalleryPendingConsentStore(context).clearCorruptRecord()
+            }
         }
 
         fun operationExpired(orphan: GalleryPendingOperation): Boolean {
@@ -1626,10 +1972,27 @@ internal fun DeviceGalleryScreen(
             )
         }
 
-        suspend fun reconcileOperation(
+        fun liveFolderMoveConsentFor(orphan: GalleryPendingOperation): Boolean {
+            val consent = GalleryPendingConsentStore(context).read()
+                ?: return false
+            return consent.action == "folder_move" &&
+                galleryConsentSlotAlive(consent) &&
+                consent.uris.any { it == orphan.mediaUri }
+        }
+
+        suspend fun reconcileOperationClaimed(
             orphan: GalleryPendingOperation,
             resumeCopyDone: Boolean = false
         ) {
+            val currentRecord = GalleryPendingOperationStore(context).readAny()
+            if (currentRecord == null || currentRecord.token != orphan.token ||
+                currentRecord.operation != orphan.operation
+            ) {
+                addPersistedNotice(
+                    "A previous Gallery operation record changed before it could be reported, so it was not cleared or reported twice. Reopen Gallery so the current record can be verified."
+                )
+                return
+            }
             val kind = if (orphan.operation == "rename") {
                 "device-gallery-rename"
             } else {
@@ -1659,9 +2022,9 @@ internal fun DeviceGalleryScreen(
                     targetUri = orphan.targetUri
                 )
                 if (phaseSaved) {
-                    addNotice(outcome.message)
+                    addPersistedNotice(outcome.message)
                     val before = galleryActionMessage
-                    requestTrash(listOf(orphan.toDeviceMediaItem()), afterCopy = true)
+                    requestTrashAfterCopy(listOf(orphan.toDeviceMediaItem()))
                     if (galleryActionMessage != before && before != null) {
                         galleryActionMessage = joinGalleryMessages(
                             before, galleryActionMessage
@@ -1669,31 +2032,72 @@ internal fun DeviceGalleryScreen(
                     }
                     return
                 }
-                val cleared = GalleryPendingOperationStore(context)
+                val phaseReport = joinGalleryMessages(
+                    outcome.message,
+                    "Removal could not resume because the pending move could not be preserved; check Gallery for the original's current state before deleting anything manually."
+                )
+                val phaseNoticeSaved = appendGalleryExpiredNotice(phaseReport)
+                val cleared = phaseNoticeSaved && GalleryPendingOperationStore(context)
                     .clear(orphan.operation, orphan.token)
                 GalleryActivePendingTokens.unmark(orphan.token)
-                addNotice(
+                addPersistedNotice(
                     joinGalleryMessages(
-                        outcome.message,
-                        "Removal could not resume because the pending move could not be preserved; check Gallery for the original's current state before deleting anything manually.",
-                        if (!cleared) {
-                            "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
-                        } else null
+                        phaseReport,
+                        when {
+                            !phaseNoticeSaved ->
+                                "This outcome could not be saved, so the saved Move record was kept and will be reported again when Gallery is reopened."
+                            !cleared ->
+                                "The saved Move record could not be discarded; it will be reported again when Gallery is reopened."
+                            else -> null
+                        }
                     )
                 )
                 return
             }
-            val cleared = GalleryPendingOperationStore(context)
+            // Notice saved BEFORE the record clears.
+            val noticeSaved = appendGalleryExpiredNotice(outcome.message)
+            val cleared = noticeSaved && GalleryPendingOperationStore(context)
                 .clear(orphan.operation, orphan.token)
             GalleryActivePendingTokens.unmark(orphan.token)
-            addNotice(
+            addPersistedNotice(
                 joinGalleryMessages(
                     outcome.message,
-                    if (!cleared) {
-                        "The saved Gallery operation record could not be discarded; it will be reported again when Gallery is reopened."
-                    } else null
+                    when {
+                        !noticeSaved ->
+                            "This outcome could not be saved, so the saved Gallery operation record was kept and will be reported again when Gallery is reopened."
+                        !cleared ->
+                            "The saved Gallery operation record could not be discarded; it will be reported again when Gallery is reopened."
+                        else -> null
+                    }
                 )
             )
+        }
+
+        suspend fun reconcileOperation(
+            orphan: GalleryPendingOperation,
+            resumeCopyDone: Boolean = false
+        ) {
+            // Rotation/re-entry with a live folder_move consent: the
+            // consent callback owns removal; defer instead of resuming
+            // a duplicate removal confirmation or clearing its record.
+            if (orphan.phase ==
+                GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL &&
+                liveFolderMoveConsentFor(orphan)
+            ) return
+            if (!GalleryPendingOperationStore(context)
+                    .tryClaimReconcile(orphan.token)
+            ) {
+                addNotice(
+                    "A previous Gallery ${orphan.operation} is already being verified; its outcome will be reported once."
+                )
+                return
+            }
+            try {
+                reconcileOperationClaimed(orphan, resumeCopyDone)
+            } finally {
+                GalleryPendingOperationStore(context)
+                    .releaseReconcileClaim(orphan.token)
+            }
         }
 
         val orphan = GalleryPendingOperationStore(context).readAny()
@@ -1725,15 +2129,33 @@ internal fun DeviceGalleryScreen(
                     // expiry under a live writer is reported once without
                     // freeing/unmarking the record (no duplicate race);
                     // release happens only when the writer finishes.
-                    scope.launch {
+                    galleryActivityTaskScope.launch {
                         var leaseReported = false
                         while (true) {
                             val current = GalleryPendingOperationStore(context).readAny()
                             if (current == null || current.token != orphan.token) {
                                 refreshKey++
-                                addNotice(
-                                    "A previous Gallery ${orphan.operation} finished and its saved record was cleared. Gallery was refreshed; check the file before retrying anything."
-                                )
+                                // A corrupt record is NOT a finished/cleared
+                                // operation: report it truthfully.
+                                if (current == null &&
+                                    GalleryPendingOperationStore(context).hasCorruptRecord()
+                                ) {
+                                    reportCorruptGalleryRecord("Gallery operation") {
+                                        GalleryPendingOperationStore(context)
+                                            .clearCorruptRecord()
+                                    }
+                                } else {
+                                    addPersistedNotice(
+                                        "A previous Gallery ${orphan.operation} finished and its saved record was cleared. Gallery was refreshed; check the file before retrying anything."
+                                    )
+                                }
+                                break
+                            }
+                            if (current.phase ==
+                                GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL &&
+                                liveFolderMoveConsentFor(current)
+                            ) {
+                                // Live consent owns removal; defer.
                                 break
                             }
                             val stillActive =
@@ -1754,7 +2176,7 @@ internal fun DeviceGalleryScreen(
                                     android.os.SystemClock.elapsedRealtime()
                                 ) -> {
                                     leaseReported = true
-                                    addNotice(
+                                    addPersistedNotice(
                                         "A previous Gallery ${current.operation} is still running after its time limit, so its outcome could not be verified yet. Its saved record was kept and no duplicate operation was started; it will be reported when it finishes. No file was deleted by this check."
                                     )
                                 }
@@ -1779,13 +2201,17 @@ internal fun DeviceGalleryScreen(
             ) {
                 activity.finishExternalPicker(consentKind, consent.token)
             }
-            val report = withContext(Dispatchers.IO) {
-                verifyAndClearGalleryConsentOrphan(
-                    consent, clearCopyDone = true, refresh = false
-                )
-            }
+            val report = verifyAndClearGalleryConsentOrphan(
+                consent, clearCopyDone = true, refresh = false
+            )
             refreshKey++
-            addNotice(report)
+            // Already persisted by the verify; show+consume once.
+            if (!isAppLocked) {
+                PendingExpiredNoticeStore(context).removeNotice(
+                    PendingExpiredNoticeStore.KEY_GALLERY, report
+                )
+                addNotice(report)
+            }
         }
     }
 
@@ -2577,10 +3003,16 @@ internal fun DeviceGalleryScreen(
                                 renameError = "Renaming media requires Android 11 or newer."
                             } else {
                                 var attemptedToken: String? = null
-                                runCatching {
-                                    check(!GalleryPendingOperationStore(context).hasCorruptRecord()) {
-                                        "A previous Gallery operation could not be verified. Reopen Gallery so it can be reported and discarded before renaming."
+                                // Corrupt record: clear + report here
+                                // instead of wedging every rename.
+                                if (GalleryPendingOperationStore(context).hasCorruptRecord()) {
+                                    reportCorruptGalleryRecord("Gallery operation") {
+                                        GalleryPendingOperationStore(context)
+                                            .clearCorruptRecord()
                                     }
+                                    renameError =
+                                        "A previous Gallery operation could not be verified. Tap Continue again to rename."
+                                } else runCatching {
                                     check(GalleryPendingOperationStore(context).readAny() == null) {
                                         "A previous Gallery operation is still pending. Wait for its result before renaming."
                                     }
@@ -2640,7 +3072,9 @@ internal fun DeviceGalleryScreen(
         val isPermanent = pendingDeleteConfirmationAction == "permanent"
         AlertDialog(
             onDismissRequest = {
-                if (pendingDeleteConfirmationAction == "folder_move") {
+                if (galleryDeleteConfirmationExpired()) {
+                    // Expired: notice already persisted+shown.
+                } else if (pendingDeleteConfirmationAction == "folder_move") {
                     val cleared = clearCopyDoneMoveRecord()
                     galleryActionMessage = joinGalleryMessages(
                         "Removal cancelled, so no removal was requested. The destination copy is retained; check Gallery for the original's current state.",
@@ -2679,6 +3113,7 @@ internal fun DeviceGalleryScreen(
             },
             dismissButton = {
                 TextButton(onClick = {
+                    if (galleryDeleteConfirmationExpired()) return@TextButton
                     val wasFolderMove = pendingDeleteConfirmationAction == "folder_move"
                     val cleared = if (wasFolderMove) clearCopyDoneMoveRecord() else true
                     pendingDeleteConfirmationTargets = emptyList()
@@ -3069,6 +3504,8 @@ private fun reconcileGalleryPendingOperation(
         }
     } catch (failure: java.io.FileNotFoundException) {
         GalleryTargetInfo(null, null, missing = true)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (failure: Exception) {
         GalleryTargetInfo(null, null, missing = false)
     }
@@ -3256,6 +3693,8 @@ private fun copyGalleryItemToFolder(
             throw IllegalStateException("The copied file could not be verified at the destination.")
         }
         return target
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (failure: Exception) {
         val deleted = runCatching {
             DocumentsContract.deleteDocument(resolver, target)

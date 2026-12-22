@@ -29,6 +29,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 /** Resumes one already-encrypted Telegram Cloud upload without needing the user's password. */
 internal class TelegramCloudUploadWorker(
@@ -40,6 +41,29 @@ internal class TelegramCloudUploadWorker(
         val jobId = inputData.getString(KEY_JOB_ID)?.takeIf { it.isNotBlank() }
             ?: return@withContext Result.failure(workDataOf(KEY_ERROR to "Upload job identifier is missing."))
         val store = TelegramCloudUploadQueueStore(applicationContext)
+        // Expiry-aware from the start: recover expired leases (this
+        // job included) and re-enqueue other recovered QUEUED jobs.
+        runCatching {
+            store.recoverExpiredLeases()
+                .filter {
+                    it.jobId != jobId &&
+                        it.state == TelegramCloudUploadJobState.QUEUED
+                }
+                .forEach { recovered ->
+                    runCatching {
+                        TelegramCloudUploadScheduler.enqueue(
+                            applicationContext, recovered.jobId,
+                            replaceExisting = true
+                        )
+                    }.onFailure { failure ->
+                        if (failure is CancellationException) throw failure
+                        store.recordEnqueueFailure(
+                            recovered.jobId,
+                            failure.message ?: "WorkManager enqueue failed."
+                        )
+                    }
+                }
+        }
         var queued = try {
             store.get(jobId)
         } catch (failure: Exception) {
@@ -50,7 +74,7 @@ internal class TelegramCloudUploadWorker(
             if (queued.state !in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING)) {
                 return@withContext Result.success()
             }
-            if (queued.leaseOwner != null) return@withContext Result.retry()
+            if (queued.hasLiveLease()) return@withContext Result.retry()
             if (TelegramAccountDeletionGate.isDeleting(applicationContext, queued.accountId)) {
                 return@withContext Result.success()
             }
@@ -124,6 +148,13 @@ internal class TelegramCloudUploadWorker(
             // The remote file is complete. Only an unlocked foreground session can publish
             // its encrypted catalogue entry using the Cloud password.
             return@withContext Result.success()
+        }
+        if (queued.state == TelegramCloudUploadJobState.VERIFIED &&
+            queued.hasLiveLease()
+        ) {
+            // Live owner may still be finalizing: never remove (which
+            // would throw on the live lease) or fail it underneath.
+            return@withContext Result.retry()
         }
         if (queued.state == TelegramCloudUploadJobState.VERIFIED) {
             val legacyFailure = store.failVerifiedJobsMissingCatalogMetadata()
@@ -208,7 +239,7 @@ internal class TelegramCloudUploadWorker(
                 onMessageQueued = { messageId ->
                     val current = store.get(jobId)
                         ?: error("Upload job disappeared while Telegram was processing it.")
-                    check(current.leaseOwner == owner) {
+                    check(current.leaseOwner == owner && current.hasLiveLease()) {
                         "The upload recovery lease was lost; encrypted staging was retained."
                     }
                     store.save(current.copy(
@@ -240,7 +271,9 @@ internal class TelegramCloudUploadWorker(
             }
             val current = store.get(jobId)
                 ?: error("Upload job disappeared before completion could be saved.")
-            check(current.leaseOwner == owner) { "The upload recovery lease was lost before verification." }
+            check(current.leaseOwner == owner && current.hasLiveLease()) {
+                "The upload recovery lease was lost before verification."
+            }
             val uploadedAt = System.currentTimeMillis()
             if (current.catalogMetadataPath != null) {
                 store.save(current.copy(
@@ -327,7 +360,7 @@ internal class TelegramCloudUploadWorker(
     ) {
         runCatching {
             val current = store.get(jobId) ?: return
-            if (current.leaseOwner != owner) return
+            if (current.leaseOwner != owner || !current.hasLiveLease()) return
             store.save(current.copy(
                 state = state,
                 requiresRekeyBeforeUpload = current.requiresRekeyBeforeUpload ||
@@ -399,10 +432,25 @@ internal object TelegramCloudUploadScheduler {
     fun enqueue(context: Context, jobId: String, replaceExisting: Boolean = false) {
         require(jobId.isNotBlank())
         val app = context.applicationContext
-        val queued = runCatching { TelegramCloudUploadQueueStore(app).get(jobId) }.getOrNull()
-        if (queued == null || queued.state !in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) ||
-            queued.retryCount >= TelegramCloudUploadQueueStore.MAX_RETRIES ||
-            TelegramAccountDeletionGate.isDeleting(app, queued.accountId)) return
+        val store = TelegramCloudUploadQueueStore(app)
+        val queued = runCatching { store.get(jobId) }.getOrNull()
+            ?: return
+        val blockedReason = when {
+            queued.state !in setOf(
+                TelegramCloudUploadJobState.QUEUED,
+                TelegramCloudUploadJobState.UPLOADING
+            ) -> "upload is ${queued.state.name.lowercase()}, not queued"
+            queued.retryCount >= TelegramCloudUploadQueueStore.MAX_RETRIES ->
+                "automatic retry limit (${TelegramCloudUploadQueueStore.MAX_RETRIES}) reached"
+            TelegramAccountDeletionGate.isDeleting(app, queued.accountId) ->
+                "Telegram account deletion is in progress"
+            else -> null
+        }
+        if (blockedReason != null) {
+            // Never silent: the reason lands in lastError (de-duplicated).
+            runCatching { store.recordEnqueueFailure(jobId, blockedReason) }
+            return
+        }
         val request = OneTimeWorkRequestBuilder<TelegramCloudUploadWorker>()
             .setInputData(workDataOf(TelegramCloudUploadWorker.KEY_JOB_ID to jobId))
             .setConstraints(
@@ -428,6 +476,7 @@ internal object TelegramCloudUploadScheduler {
         require(jobId.isNotBlank())
         val workManager = WorkManager.getInstance(context.applicationContext)
         val name = UNIQUE_PREFIX + jobId
+        try {
         withTimeout(30_000L) {
             withContext(Dispatchers.IO) {
                 workManager.cancelUniqueWork(name).result.get()
@@ -440,6 +489,12 @@ internal object TelegramCloudUploadScheduler {
                 delay(100L)
             }
         }
+        } catch (timeout: TimeoutCancellationException) {
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw timeout
+            throw UploadWorkerStopTimeoutException(
+                "The upload worker did not stop within 30 seconds, so this action was not continued. The saved upload and its encrypted copy were kept; wait for the worker to stop or its lease to expire, then try again."
+            )
+        }
     }
 
     fun reconcile(context: Context) {
@@ -450,6 +505,14 @@ internal object TelegramCloudUploadScheduler {
             val recoveredIds = recovered.mapTo(mutableSetOf()) { it.jobId }
             recovered.forEach { job ->
                 runCatching { enqueue(app, job.jobId, replaceExisting = true) }
+                    .onFailure { failure ->
+                        if (job.state == TelegramCloudUploadJobState.QUEUED) {
+                            store.recordEnqueueFailure(
+                                job.jobId,
+                                failure.message ?: "WorkManager enqueue failed."
+                            )
+                        }
+                    }
             }
             store.getAll()
                 .filter {
@@ -457,9 +520,24 @@ internal object TelegramCloudUploadScheduler {
                         it.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) &&
                         it.retryCount < TelegramCloudUploadQueueStore.MAX_RETRIES
                 }
-                .forEach { job -> runCatching { enqueue(app, job.jobId) } }
+                .forEach { job ->
+                    runCatching { enqueue(app, job.jobId) }
+                        .onFailure { failure ->
+                            if (job.state == TelegramCloudUploadJobState.QUEUED) {
+                                store.recordEnqueueFailure(
+                                    job.jobId,
+                                    failure.message ?: "WorkManager enqueue failed."
+                                )
+                            }
+                        }
+                }
         }
     }
 
     private const val UNIQUE_PREFIX = "habib_storage_telegram_cloud_upload_"
 }
+
+
+/** cancelAndAwait timed out: distinct from a lease/state failure. */
+internal class UploadWorkerStopTimeoutException(message: String) :
+    IllegalStateException(message)

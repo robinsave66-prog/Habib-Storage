@@ -337,6 +337,13 @@ class TelegramCloudFileUploadService(context: Context) {
                     // The worker is durable recovery; the foreground upload keeps the lease.
                     // If the process dies, the worker resumes after the lease expires.
                     runCatching { TelegramCloudUploadScheduler.enqueue(appContext, initialJob.jobId) }
+                        .onFailure { failure ->
+                            if (failure is CancellationException) throw failure
+                            uploadQueue.recordEnqueueFailure(
+                                initialJob.jobId,
+                                failure.message ?: "WorkManager enqueue failed."
+                            )
+                        }
                     reportProgress("Uploading encrypted copy to " + account.displayName + "…")
                     val remote = client.uploadEncryptedDocument(
                         channelId,
@@ -404,7 +411,10 @@ class TelegramCloudFileUploadService(context: Context) {
                         channelId = channelId,
                         accountId = account.id,
                         entry = catalogEntry,
-                        password = password.copyOf()
+                        password = password.copyOf(),
+                        beforePublish = {
+                            uploadQueue.isLeaseOwned(initialJob.jobId, leaseOwner)
+                        }
                     )
                     check(uploadQueue.renewLease(
                         initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
@@ -471,6 +481,13 @@ class TelegramCloudFileUploadService(context: Context) {
                         val failed = uploadQueue.recordFailure(job.jobId, leaseOwner, failureReason)
                         if (failed?.state == TelegramCloudUploadJobState.QUEUED) {
                             runCatching { TelegramCloudUploadScheduler.enqueue(appContext, job.jobId) }
+                                .onFailure { failure ->
+                                    if (failure is CancellationException) throw failure
+                                    uploadQueue.recordEnqueueFailure(
+                                        job.jobId,
+                                        failure.message ?: "WorkManager enqueue failed."
+                                    )
+                                }
                         } else if (failed?.state == TelegramCloudUploadJobState.FAILED) {
                             TelegramCloudUploadNotifications.showResult(
                                 appContext, "Telegram upload stopped",
@@ -607,6 +624,12 @@ class TelegramCloudFileUploadService(context: Context) {
             recoveredJobs.forEach { job ->
                 runCatching {
                     TelegramCloudUploadScheduler.enqueue(appContext, job.jobId, replaceExisting = true)
+                }.onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    uploadQueue.recordEnqueueFailure(
+                        job.jobId,
+                        failure.message ?: "WorkManager enqueue failed."
+                    )
                 }
             }
             uploadQueue.getAll().filter {
@@ -616,6 +639,13 @@ class TelegramCloudFileUploadService(context: Context) {
                 ) && it.jobId !in recoveredJobs.map { recovered -> recovered.jobId }.toSet()
             }.forEach { job ->
                 runCatching { TelegramCloudUploadScheduler.enqueue(appContext, job.jobId) }
+                    .onFailure { failure ->
+                        if (failure is CancellationException) throw failure
+                        uploadQueue.recordEnqueueFailure(
+                            job.jobId,
+                            failure.message ?: "WorkManager enqueue failed."
+                        )
+                    }
             }
             val remoteVerifier = passwordManager.exportRemoteVerifier()
             try {
@@ -712,7 +742,12 @@ class TelegramCloudFileUploadService(context: Context) {
                     "Catalogue publication lost its processing lease; the pending record was retained."
                 }
                 catalogStore.appendEntry(
-                    client, pendingJob.channelId, account.id, entry, password.copyOf()
+                    client, pendingJob.channelId, account.id, entry, password.copyOf(),
+                    beforePublish = {
+                        uploadQueue.isCatalogPendingLeaseOwned(
+                            pendingJob.jobId, leaseOwner
+                        )
+                    }
                 )
                 check(uploadQueue.isCatalogPendingLeaseOwned(pendingJob.jobId, leaseOwner)) {
                     "Catalogue publication completed after its lease was lost; retry will reconcile the same entry."

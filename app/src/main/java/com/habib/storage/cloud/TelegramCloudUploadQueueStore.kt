@@ -70,6 +70,47 @@ data class TelegramCloudUploadJob(
     }
 }
 
+internal fun TelegramCloudUploadJob.hasLiveLease(
+    nowEpochMillis: Long = System.currentTimeMillis()
+): Boolean = leaseOwner != null &&
+    (leaseExpiresAtEpochMillis ?: 0L) > nowEpochMillis
+
+internal fun TelegramCloudUploadJob.hasExpiredLease(
+    nowEpochMillis: Long = System.currentTimeMillis()
+): Boolean = leaseOwner != null &&
+    (leaseExpiresAtEpochMillis ?: 0L) <= nowEpochMillis
+
+/** Append a note without overwriting the real saved reason (240 cap). */
+internal fun appendUploadLastErrorNote(existing: String?, note: String): String {
+    val current = existing?.takeIf { it.isNotBlank() } ?: return note.take(240)
+    if (current.contains(note)) return current.take(240)
+    // Cause first and never squeezed out by a long note: the note is
+    // shortened to at most 100 chars, the real cause keeps the rest.
+    val shortNote = note.take(100)
+    val room = (240 - shortNote.length - 1).coerceAtLeast(0)
+    return (current.take(room) + " " + shortNote).take(240)
+}
+
+internal fun catalogPendingFallbackError(job: TelegramCloudUploadJob): String =
+    job.lastError?.takeIf { it.isNotBlank() }
+        ?: "The encrypted file is already in Telegram, but its Cloud catalogue entry has not been published yet. Retry Sync to publish it, or Delete to discard this saved task."
+
+/** Why Retry/Delete is blocked (live) or recovering (expired), any state. */
+internal fun uploadLeaseBlockedReason(
+    job: TelegramCloudUploadJob,
+    nowEpochMillis: Long = System.currentTimeMillis()
+): String? = when {
+    job.hasLiveLease(nowEpochMillis) ->
+        if (job.state == TelegramCloudUploadJobState.CATALOG_PENDING) {
+            "A catalogue publisher is still running for this item. Retry Sync and Delete stay disabled until it stops or its lease expires."
+        } else {
+            "An upload worker is still running for this item. Retry and Delete stay disabled until it stops or its lease expires."
+        }
+    job.hasExpiredLease(nowEpochMillis) ->
+        "The previous worker/publisher lease expired and this item is recovering. Retry and Delete are available again."
+    else -> null
+}
+
 /**
  * Separate persistent queue for ordinary Telegram Cloud Storage uploads.
  * It deliberately does not read or write Private Vault catalogs or credentials.
@@ -139,7 +180,9 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val index = jobs.indexOfFirst { it.jobId == jobId }
         if (index < 0) return@synchronized "The saved upload disappeared before integrity verification."
         val current = jobs[index]
-        check(current.leaseOwner == owner) { "The upload recovery lease was lost before integrity verification." }
+        check(current.leaseOwner == owner && current.hasLiveLease()) {
+            "The upload recovery lease was lost before integrity verification."
+        }
         val failure = runCatching {
             val metadataPath = current.catalogMetadataPath
                 ?: error("Encrypted catalogue metadata path is missing.")
@@ -234,7 +277,14 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     job.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) -> previous.copy(
                         uploadedBytes = maxOf(previous.uploadedBytes, job.uploadedBytes),
                         retryCount = maxOf(previous.retryCount, job.retryCount),
-                        lastError = job.lastError ?: previous.lastError,
+                        // A newer snapshot that explicitly cleared the
+                        // error/lease wins; an equal/older one does not
+                        // resurrect or erase the persisted values.
+                        lastError = if (job.updatedAtEpochMillis > previous.updatedAtEpochMillis) {
+                            job.lastError
+                        } else {
+                            job.lastError ?: previous.lastError
+                        },
                         requiresRekeyBeforeUpload = previous.requiresRekeyBeforeUpload || job.requiresRekeyBeforeUpload,
                         updatedAtEpochMillis = maxOf(previous.updatedAtEpochMillis, job.updatedAtEpochMillis)
                     )
@@ -249,8 +299,19 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     uploadedAtEpochMillis = job.uploadedAtEpochMillis ?: previous.uploadedAtEpochMillis,
                     requiresRekeyBeforeUpload = previous.requiresRekeyBeforeUpload || job.requiresRekeyBeforeUpload,
                     catalogMetadataSha256 = previous.catalogMetadataSha256,
-                    leaseOwner = previous.leaseOwner ?: job.leaseOwner,
-                    leaseExpiresAtEpochMillis = previous.leaseExpiresAtEpochMillis ?: job.leaseExpiresAtEpochMillis
+                    // Explicit clear by the newer owner snapshot stays
+                    // cleared; only an equal-timestamp snapshot (which
+                    // may predate the claim) inherits the live lease.
+                    leaseOwner = if (job.updatedAtEpochMillis > previous.updatedAtEpochMillis) {
+                        job.leaseOwner
+                    } else {
+                        previous.leaseOwner ?: job.leaseOwner
+                    },
+                    leaseExpiresAtEpochMillis = if (job.updatedAtEpochMillis > previous.updatedAtEpochMillis) {
+                        job.leaseExpiresAtEpochMillis
+                    } else {
+                        previous.leaseExpiresAtEpochMillis ?: job.leaseExpiresAtEpochMillis
+                    }
                 )
             }
             jobs[index] = merged
@@ -274,7 +335,9 @@ class TelegramCloudUploadQueueStore(context: Context) {
                 val updated = current.copy(
                     state = TelegramCloudUploadJobState.PAUSED,
                     requiresRekeyBeforeUpload = true,
-                    lastError = "Paused by the user.",
+                    lastError = appendUploadLastErrorNote(
+                        current.lastError, "Paused by the user."
+                    ),
                     updatedAtEpochMillis = now
                 )
                 jobs[index] = updated
@@ -298,7 +361,9 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     state = TelegramCloudUploadJobState.QUEUED,
                     retryCount = 0,
                     requiresRekeyBeforeUpload = true,
-                    lastError = null,
+                    // Keep the real failure cause visible after resume
+                    // until a later outcome replaces it.
+                    lastError = current.lastError,
                     updatedAtEpochMillis = now
                 )
                 jobs[index] = updated
@@ -314,7 +379,12 @@ class TelegramCloudUploadQueueStore(context: Context) {
         synchronized(processLock) {
             val jobs = readAll().toMutableList()
             val index = jobs.indexOfFirst { it.jobId == jobId }
-            if (index < 0 || jobs[index].leaseOwner != owner) return@synchronized null
+            // Owner match is enough even if the lease just expired:
+            // the real cause must land in lastError instead of being
+            // dropped. A different (live) owner still blocks.
+            if (index < 0 || jobs[index].leaseOwner != owner) {
+                return@synchronized null
+            }
             val current = jobs[index]
             val attempts = current.retryCount + 1
             val exhausted = attempts >= MAX_RETRIES
@@ -431,14 +501,17 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val jobs = readAll().toMutableList()
         val index = jobs.indexOfFirst { it.jobId == jobId }
         if (index < 0) return@synchronized false
-        val current = jobs[index]
+        var current = jobs[index]
         check(current.state in setOf(
             TelegramCloudUploadJobState.FAILED,
             TelegramCloudUploadJobState.CANCELLED,
             TelegramCloudUploadJobState.PAUSED,
             TelegramCloudUploadJobState.QUEUED
         )) { "This upload is not in a retryable state." }
-        check(current.leaseOwner == null) { "This upload is still being processed and cannot be retried yet." }
+        // Expiry-aware: a live lease blocks, an expired lease is
+        // cleared (persisted) and verification proceeds.
+        current = clearExpiredLeaseForUserAction(current)
+        jobs[index] = current
         try {
             check(!current.catalogMetadataPath.isNullOrBlank()) {
                 "Encrypted catalogue metadata is missing for this older upload. It cannot be safely retried or listed in Gallery; Telegram channel files were left untouched. Select the original file and upload it again."
@@ -465,7 +538,9 @@ class TelegramCloudUploadQueueStore(context: Context) {
                 }
                 metadataDigest = actualMetadataDigest
             }
-            if (current.stagingSha256 == null || current.catalogMetadataSha256 != metadataDigest) {
+            if (current.stagingSha256 == null || current.catalogMetadataSha256 != metadataDigest ||
+                jobs[index].leaseOwner != current.leaseOwner
+            ) {
                 jobs[index] = current.copy(
                     stagingSha256 = current.stagingSha256 ?: stagedDigest,
                     catalogMetadataSha256 = metadataDigest,
@@ -478,7 +553,11 @@ class TelegramCloudUploadQueueStore(context: Context) {
             val reason = failure.message ?: "Encrypted retry data could not be verified."
             jobs[index] = current.copy(
                 state = TelegramCloudUploadJobState.FAILED,
-                lastError = "Manual re-key stopped: $reason".take(240),
+                leaseOwner = null,
+                leaseExpiresAtEpochMillis = null,
+                lastError = appendUploadLastErrorNote(
+                    current.lastError, "Manual re-key stopped: $reason"
+                ),
                 updatedAtEpochMillis = System.currentTimeMillis()
             )
             persist(jobs)
@@ -491,10 +570,19 @@ class TelegramCloudUploadQueueStore(context: Context) {
 
     /** Validate the app-private encrypted copy before any stale Telegram message is deleted. */
     fun verifyStagingCopyForAutomaticRetry(jobId: String): Boolean = synchronized(processLock) {
-        val current = readAll().firstOrNull { it.jobId == jobId } ?: return@synchronized false
-        if (current.state !in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) ||
-            !current.requiresRekeyBeforeUpload || current.leaseOwner != null
+        val found = readAll().firstOrNull { it.jobId == jobId } ?: return@synchronized false
+        if (found.state !in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) ||
+            !found.requiresRekeyBeforeUpload || found.hasLiveLease()
         ) return@synchronized false
+        val current = clearExpiredLeaseForUserAction(found)
+        if (current.leaseOwner != found.leaseOwner) {
+            val jobs = readAll().toMutableList()
+            val index = jobs.indexOfFirst { it.jobId == jobId }
+            if (index >= 0) {
+                jobs[index] = current
+                persist(jobs)
+            }
+        }
         try {
             check(!current.catalogMetadataPath.isNullOrBlank()) {
                 "Encrypted catalogue metadata is missing for this older upload. Telegram channel files were left untouched; select the original file and upload it again."
@@ -537,10 +625,14 @@ class TelegramCloudUploadQueueStore(context: Context) {
             val reason = failure.message ?: "Encrypted upload retry data could not be verified."
             val jobs = readAll().toMutableList()
             val index = jobs.indexOfFirst { it.jobId == jobId }
-            if (index >= 0 && jobs[index].leaseOwner == null) {
+            if (index >= 0 && !jobs[index].hasLiveLease()) {
                 jobs[index] = jobs[index].copy(
                     state = TelegramCloudUploadJobState.FAILED,
-                    lastError = "Automatic re-key stopped: $reason".take(240),
+                    leaseOwner = null,
+                    leaseExpiresAtEpochMillis = null,
+                    lastError = appendUploadLastErrorNote(
+                        jobs[index].lastError, "Automatic re-key stopped: $reason"
+                    ),
                     updatedAtEpochMillis = System.currentTimeMillis()
                 )
                 persist(jobs)
@@ -557,10 +649,11 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val current = jobs[index]
         if (current.state != TelegramCloudUploadJobState.CATALOG_PENDING) return@synchronized false
         val now = System.currentTimeMillis()
-        if (owner != null) {
-            if (current.leaseOwner != owner || (current.leaseExpiresAtEpochMillis ?: 0L) <= now) {
-                return@synchronized false
-            }
+        if (owner != null && current.leaseOwner != owner &&
+            current.hasLiveLease(now)
+        ) {
+            // Another live publisher owns it; do not mutate.
+            return@synchronized false
         } else if (current.leaseOwner != null &&
             (current.leaseExpiresAtEpochMillis ?: 0L) > now
         ) {
@@ -584,13 +677,31 @@ class TelegramCloudUploadQueueStore(context: Context) {
             check(actualDigest == trustedBaseline) {
                 "Encrypted catalogue metadata failed its SHA-256 integrity check. Telegram channel files were left untouched."
             }
+            if (owner != null && !current.hasLiveLease(now)) {
+                // Lease expired during verification: keep the reason
+                // visible instead of silently returning success.
+                jobs[index] = current.copy(
+                    lastError = appendUploadLastErrorNote(
+                        current.lastError,
+                        "Catalogue publisher lease expired during metadata verification; Retry Sync is available."
+                    ),
+                    leaseOwner = null,
+                    leaseExpiresAtEpochMillis = null,
+                    updatedAtEpochMillis = System.currentTimeMillis()
+                )
+                persist(jobs)
+                return@synchronized false
+            }
             true
         } catch (failure: Exception) {
             jobs[index] = current.copy(
                 state = TelegramCloudUploadJobState.FAILED,
                 requiresRekeyBeforeUpload = false,
-                lastError = ("Catalogue recovery stopped: " +
-                    (failure.message ?: "Encrypted catalogue metadata is corrupt.")).take(240),
+                lastError = appendUploadLastErrorNote(
+                    current.lastError,
+                    "Catalogue recovery stopped: " +
+                        (failure.message ?: "Encrypted catalogue metadata is corrupt.")
+                ),
                 leaseOwner = null,
                 leaseExpiresAtEpochMillis = null,
                 updatedAtEpochMillis = System.currentTimeMillis()
@@ -613,7 +724,10 @@ class TelegramCloudUploadQueueStore(context: Context) {
         if (current.state !in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) ||
             !current.requiresRekeyBeforeUpload
         ) return@synchronized null
-        check(current.leaseOwner == null) { "This upload is still being processed and cannot be re-keyed yet." }
+        // Live lease blocks; expired lease is cleared by the re-key copy.
+        check(!current.hasLiveLease()) {
+            "This upload is still being processed and cannot be re-keyed yet."
+        }
         validateStagingPath(current.stagingPath)
         validateCatalogMetadataPath(current.catalogMetadataPath, current.jobId)
         val stagedFile = File(current.stagingPath).canonicalFile
@@ -674,10 +788,14 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val index = jobs.indexOfFirst { it.jobId == jobId }
         if (index < 0) return@synchronized false
         val current = jobs[index]
-        if (!current.requiresRekeyBeforeUpload || current.leaseOwner != null) return@synchronized false
+        if (!current.requiresRekeyBeforeUpload || current.hasLiveLease()) {
+            return@synchronized false
+        }
         jobs[index] = current.copy(
             state = TelegramCloudUploadJobState.FAILED,
-            lastError = reason.take(240),
+            leaseOwner = null,
+            leaseExpiresAtEpochMillis = null,
+            lastError = appendUploadLastErrorNote(current.lastError, reason),
             updatedAtEpochMillis = System.currentTimeMillis()
         )
         persist(jobs)
@@ -700,7 +818,10 @@ class TelegramCloudUploadQueueStore(context: Context) {
         jobs[index] = current.copy(
             leaseOwner = null,
             leaseExpiresAtEpochMillis = null,
-            lastError = "The previous catalogue publication lease expired. Retry Sync and Delete are available.",
+            lastError = appendUploadLastErrorNote(
+                current.lastError,
+                "The previous catalogue publication lease expired. Retry Sync and Delete are available."
+            ),
             updatedAtEpochMillis = now
         )
         persist(jobs)
@@ -789,11 +910,14 @@ class TelegramCloudUploadQueueStore(context: Context) {
                         leaseOwner = null,
                         leaseExpiresAtEpochMillis = null,
                         requiresRekeyBeforeUpload = if (expiredUploadLease) true else current.requiresRekeyBeforeUpload,
-                        lastError = when (current.state) {
-                            TelegramCloudUploadJobState.UPLOADING -> "Previous upload worker stopped responding. The encrypted copy was retained and safely re-queued."
-                            TelegramCloudUploadJobState.CATALOG_PENDING -> "Previous catalogue publication lease expired. The encrypted upload and Telegram copy were retained; Retry Sync and Delete are available again."
-                            else -> current.lastError ?: "An expired processing lease was released. Retry and Delete are available again."
-                        },
+                        lastError = appendUploadLastErrorNote(
+                            current.lastError,
+                            when (current.state) {
+                                TelegramCloudUploadJobState.UPLOADING -> "Previous upload worker stopped responding. The encrypted copy was retained and safely re-queued."
+                                TelegramCloudUploadJobState.CATALOG_PENDING -> "Previous catalogue publication lease expired. The encrypted upload and Telegram copy were retained; Retry Sync and Delete are available again."
+                                else -> "An expired processing lease was released. Retry and Delete are available again."
+                            }
+                        ),
                         updatedAtEpochMillis = nowEpochMillis
                     )
                     jobs[index] = updated
@@ -816,7 +940,11 @@ class TelegramCloudUploadQueueStore(context: Context) {
         val failed = mutableListOf<TelegramCloudUploadJob>()
         jobs.indices.forEach { index ->
             val current = jobs[index]
-            if (current.state == TelegramCloudUploadJobState.VERIFIED) {
+            // A live lease owner may still be finalizing this row;
+            // never fail it underneath the owner.
+            if (current.state == TelegramCloudUploadJobState.VERIFIED &&
+                !current.hasLiveLease(nowEpochMillis)
+            ) {
                 val metadataFailure = runCatching {
                     val path = current.catalogMetadataPath
                         ?: error("Encrypted catalogue metadata path is missing.")
@@ -834,9 +962,12 @@ class TelegramCloudUploadQueueStore(context: Context) {
                     val updated = current.copy(
                         state = TelegramCloudUploadJobState.FAILED,
                         requiresRekeyBeforeUpload = false,
-                        lastError = ("An older app version marked this Telegram upload complete, but its encrypted catalogue metadata is unavailable or invalid: " +
-                            (metadataFailure.message ?: "metadata verification failed") +
-                            " The Telegram file was retained and cannot appear in Gallery. Select the original file and upload it again.").take(240),
+                        lastError = appendUploadLastErrorNote(
+                            current.lastError,
+                            "An older app version marked this Telegram upload complete, but its encrypted catalogue metadata is unavailable or invalid: " +
+                                (metadataFailure.message ?: "metadata verification failed") +
+                                " The Telegram file was retained and cannot appear in Gallery. Select the original file and upload it again."
+                        ),
                         leaseOwner = null,
                         leaseExpiresAtEpochMillis = null,
                         updatedAtEpochMillis = nowEpochMillis
@@ -899,7 +1030,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
                 current.leaseOwner != owner
             ) return@synchronized false
             jobs[index] = current.copy(
-                lastError = reason.take(240),
+                lastError = appendUploadLastErrorNote(current.lastError, reason),
                 leaseOwner = null,
                 leaseExpiresAtEpochMillis = null,
                 updatedAtEpochMillis = System.currentTimeMillis()
@@ -968,6 +1099,49 @@ class TelegramCloudUploadQueueStore(context: Context) {
             jobs[index] = renewed
             persist(jobs)
             renewed
+        }
+
+    fun isLeaseOwned(
+        jobId: String,
+        owner: String,
+        nowEpochMillis: Long = System.currentTimeMillis()
+    ): Boolean = synchronized(processLock) {
+        val current = readAll().firstOrNull { it.jobId == jobId }
+            ?: return@synchronized false
+        current.leaseOwner == owner && current.hasLiveLease(nowEpochMillis)
+    }
+
+    /**
+     * A recovered QUEUED job whose WorkManager enqueue failed stays
+     * QUEUED (next poll retries the enqueue) with the failure visible
+     * in lastError instead of silently stalling.
+     */
+    fun recordEnqueueFailure(jobId: String, reason: String): Boolean =
+        synchronized(processLock) {
+            val jobs = readAll().toMutableList()
+            val index = jobs.indexOfFirst { it.jobId == jobId }
+            if (index < 0) return@synchronized false
+            val current = jobs[index]
+            if (current.state !in setOf(
+                    TelegramCloudUploadJobState.QUEUED,
+                    TelegramCloudUploadJobState.UPLOADING,
+                    TelegramCloudUploadJobState.FAILED,
+                    TelegramCloudUploadJobState.PAUSED
+                )
+            ) {
+                return@synchronized false
+            }
+            val note = "Upload worker could not be restarted: $reason " +
+                "It will be retried automatically."
+            if (current.lastError?.contains(note) == true) {
+                return@synchronized true
+            }
+            jobs[index] = current.copy(
+                lastError = appendUploadLastErrorNote(current.lastError, note),
+                updatedAtEpochMillis = System.currentTimeMillis()
+            )
+            persist(jobs)
+            true
         }
 
     fun release(jobId: String, owner: String): Boolean = synchronized(processLock) {

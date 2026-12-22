@@ -103,7 +103,9 @@ internal class GalleryPendingOperationStore(context: Context) {
     fun readAny(): GalleryPendingOperation? {
         val encoded = preferences.getString(KEY_PENDING, null) ?: return null
         val payload = runCatching { JSONObject(encoded) }.getOrNull() ?: return null
-        return read(payload.optString("operation"), payload.optString("token"))
+        val token = payload.optString("token").takeIf { it.isNotBlank() }
+            ?: LEGACY_TOKEN
+        return read(payload.optString("operation"), token)
     }
 
     fun read(expectedOperation: String, expectedToken: String?): GalleryPendingOperation? {
@@ -111,8 +113,10 @@ internal class GalleryPendingOperationStore(context: Context) {
         val encoded = preferences.getString(KEY_PENDING, null) ?: return null
         return runCatching {
             val payload = JSONObject(encoded)
+            val storedToken = payload.optString("token")
             if (payload.optString("operation") != expectedOperation ||
-                payload.optString("token") != expectedToken
+                (storedToken != expectedToken &&
+                    !(storedToken.isBlank() && expectedToken == LEGACY_TOKEN))
             ) return null
             val action = payload.optString("action").takeIf { it.isNotBlank() && it != "null" }
             val newName = payload.optString("newName").takeIf { it.isNotBlank() && it != "null" }
@@ -141,13 +145,17 @@ internal class GalleryPendingOperationStore(context: Context) {
                 newName = newName,
                 // Unknown phase is corrupt, not "not started": fail closed
                 // so reconciliation reports it instead of misreporting.
+                // Legacy records predate phase: they were awaiting
+                // their callback, so migrate instead of discarding.
                 phase = payload.optString("phase").takeIf {
                     it in setOf(
                         GalleryPendingOperation.PHASE_AWAITING_CALLBACK,
                         GalleryPendingOperation.PHASE_EXECUTING,
                         GalleryPendingOperation.PHASE_COPY_DONE_AWAITING_REMOVAL
                     )
-                } ?: return null,
+                } ?: if (!payload.has("phase") || payload.isNull("phase")) {
+                    GalleryPendingOperation.PHASE_AWAITING_CALLBACK
+                } else return null,
                 treeUri = payload.optString("treeUri").takeIf { it.isNotBlank() && it != "null" },
                 targetUri = payload.optString("targetUri").takeIf { it.isNotBlank() && it != "null" },
                 executingStartedAtElapsedRealtime =
@@ -193,11 +201,19 @@ internal class GalleryPendingOperationStore(context: Context) {
         // so it cannot wedge every later operation.
         val encoded = preferences.getString(KEY_PENDING, null) ?: return false
         val payload = runCatching { JSONObject(encoded) }.getOrNull() ?: return false
+        val storedToken = payload.optString("token")
         if (payload.optString("operation") != expectedOperation ||
-            payload.optString("token") != expectedToken
+            (storedToken != expectedToken &&
+                !(storedToken.isBlank() && expectedToken == LEGACY_TOKEN))
         ) return false
         return preferences.edit().remove(KEY_PENDING).commit()
     }
+
+    fun tryClaimReconcile(token: String): Boolean =
+        PendingReconcileClaims.tryClaim("gallery-operation", token)
+
+    fun releaseReconcileClaim(token: String) =
+        PendingReconcileClaims.release("gallery-operation", token)
 
     /** Raw record present but unreadable/invalid — distinct from absent. */
     fun hasCorruptRecord(): Boolean =
@@ -211,6 +227,7 @@ internal class GalleryPendingOperationStore(context: Context) {
 
     companion object {
         private const val KEY_PENDING = "pending_operation"
+        internal const val LEGACY_TOKEN = "legacy-gallery-operation"
         // Process-wide: store instances are created per call site, so an
         // instance lock would not serialize anything.
         private val LOCK = Any()

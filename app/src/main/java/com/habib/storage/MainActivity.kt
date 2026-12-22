@@ -1299,25 +1299,70 @@ private fun ManualFoldersScreen() {
         mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
     }
     var folderPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
+    fun reportDeviceFolderExpiredNotice(report: String) {
+        val saved = PendingExpiredNoticeStore(context).appendNotice(
+            PendingExpiredNoticeStore.KEY_DEVICE_FOLDER, report
+        )
+        errorMessage = joinGalleryMessages(
+            errorMessage, report,
+            if (!saved) "This outcome could not be saved to show again later." else null
+        )
+        if (saved) {
+            PendingExpiredNoticeStore(context).removeNotice(
+                PendingExpiredNoticeStore.KEY_DEVICE_FOLDER, report
+            )
+        }
+    }
+    LaunchedEffect(Unit) {
+        val noticeStore = PendingExpiredNoticeStore(context)
+        noticeStore.consumeNotice(PendingExpiredNoticeStore.KEY_DEVICE_FOLDER)
+            ?.let {
+                errorMessage = joinGalleryMessages(
+                    errorMessage, it,
+                    if (noticeStore.read(
+                            PendingExpiredNoticeStore.KEY_DEVICE_FOLDER
+                        ) != null
+                    ) {
+                        "This outcome could not be removed from the saved notices and may be shown again."
+                    } else null
+                )
+            }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val activity = context as? MainActivity
+        val callbackToken = folderPickerToken
+            ?: activity?.currentExternalPickerToken("device-folder-browser")
         if (activity == null ||
-            !activity.isExternalPickerTokenCurrent("device-folder-browser", folderPickerToken)
+            !activity.isExternalPickerTokenCurrent("device-folder-browser", callbackToken)
         ) {
-            errorMessage = "A stale folder-picker result was ignored. Open the folder picker again."
+            // Stale callback: complete no-op, newer state untouched.
             return@rememberLauncherForActivityResult
         }
-        val pickerExpired = activity.finishExternalPicker("device-folder-browser", folderPickerToken)
+        val processDeath = activity.externalPickerRestoredAfterProcessDeath(
+            "device-folder-browser", callbackToken
+        )
+        val pickerExpired = activity.finishExternalPicker("device-folder-browser", callbackToken)
         folderPickerToken = null
-        val screenOff = activity?.vaultScreenOffSignal != folderPickerScreenOffAtStart
+        val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
+            .screenOffGeneration("device-folder-browser")
+            ?: folderPickerScreenOffAtStart
+        PendingPickerLaunchEvidenceStore(context).clear("device-folder-browser")
+        val screenOff = processDeath ||
+            activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
-            errorMessage = externalPickerExpiryMessage(
-                itemDescription = "folder",
-                screenOff = screenOff,
-                hasSelection = uri != null
-            ) + " Choose it again."
-        } else if (!pickerExpired && uri != null) {
+            reportDeviceFolderExpiredNotice(
+                if (processDeath) {
+                    "The app was restarted while choosing the folder, so the selection was discarded. Choose it again."
+                } else {
+                    externalPickerExpiryMessage(
+                        itemDescription = "folder",
+                        screenOff = screenOff,
+                        hasSelection = uri != null
+                    ) + " Choose it again."
+                }
+            )
+        } else if (uri != null) {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
@@ -1406,6 +1451,11 @@ private fun ManualFoldersScreen() {
                     val failure = if (activity != null) {
                         activity.launchExternalPickerSafelyWithToken("device-folder-browser") { token ->
                             folderPickerScreenOffAtStart = activity.vaultScreenOffSignal
+                            PendingPickerLaunchEvidenceStore(context).save(
+                                "device-folder-browser",
+                                activity.vaultScreenOffSignal,
+                                android.os.SystemClock.elapsedRealtime()
+                            )
                             folderPickerToken = token
                             folderPicker.launch(null)
                         }

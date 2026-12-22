@@ -146,7 +146,13 @@ class ExternalPickerLaunchPolicyTest {
         val usedKinds = sourceRoot.walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .flatMap { file -> kindLiteral.findAll(file.readText()).map { it.groupValues[1] } }
-            .toSet() - setOf("telegram-key-material", "device-gallery-consent")
+            .toSet() - setOf(
+                "telegram-key-material", "device-gallery-consent",
+                // PendingExpiredNoticeStore screen keys, not picker kinds:
+                // they must never be added to the picker registry.
+                "device-folder", "download-location", "installed-export",
+                "private-vault", "telegram-upload"
+            )
         assertEquals(VaultSessionSecurityPolicy.externalPickerKinds, usedKinds)
     }
 }

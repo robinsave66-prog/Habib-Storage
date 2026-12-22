@@ -12,7 +12,9 @@ internal data class InstalledAppExportPendingOperation(
     // awaiting_callback -> executing (destination chosen, archive being
     // written). Cleared only after the verified outcome is reported.
     val phase: String = PHASE_AWAITING_CALLBACK,
-    val destinationUri: String? = null
+    val destinationUri: String? = null,
+    // Execution start (elapsedRealtime); lease measured from here.
+    val executingStartedAtElapsedRealtime: Long = 0L
 ) {
     companion object {
         const val PHASE_AWAITING_CALLBACK = "awaiting_callback"
@@ -60,6 +62,7 @@ internal class InstalledAppExportPendingStore(context: Context) {
                 })
                 put("phase", operation.phase)
                 put("destinationUri", operation.destinationUri ?: JSONObject.NULL)
+                put("executingStartedAt", operation.executingStartedAtElapsedRealtime)
             }.toString()
             // Backstop: only an empty slot or the same token (the
             // markExecuting phase update) may be written; a different or
@@ -81,7 +84,10 @@ internal class InstalledAppExportPendingStore(context: Context) {
         val encoded = preferences.getString(KEY_PENDING, null) ?: return null
         return runCatching {
             val payload = JSONObject(encoded)
-            if (payload.getString("token") != expectedToken) return null
+            val storedToken = payload.optString("token")
+            if (storedToken != expectedToken &&
+                !(storedToken.isBlank() && expectedToken == LEGACY_TOKEN)
+            ) return null
             val packages = payload.getJSONArray("selectedPackages")
             InstalledAppExportPendingOperation(
                 token = expectedToken,
@@ -90,14 +96,19 @@ internal class InstalledAppExportPendingStore(context: Context) {
                 selectedPackages = buildSet {
                     for (index in 0 until packages.length()) add(packages.getString(index))
                 },
+                // Legacy records predate phase: awaiting callback.
                 phase = payload.optString("phase").takeIf {
                     it in setOf(
                         InstalledAppExportPendingOperation.PHASE_AWAITING_CALLBACK,
                         InstalledAppExportPendingOperation.PHASE_EXECUTING
                     )
-                } ?: return null,
+                } ?: if (!payload.has("phase") || payload.isNull("phase")) {
+                    InstalledAppExportPendingOperation.PHASE_AWAITING_CALLBACK
+                } else return null,
                 destinationUri = payload.optString("destinationUri")
-                    .takeIf { it.isNotBlank() && it != "null" }
+                    .takeIf { it.isNotBlank() && it != "null" },
+                executingStartedAtElapsedRealtime =
+                    payload.optLong("executingStartedAt", 0L).coerceAtLeast(0L)
             ).takeIf { it.startedAtElapsedRealtime > 0L && it.selectedPackages.isNotEmpty() }
         }.getOrNull()
     }
@@ -106,6 +117,7 @@ internal class InstalledAppExportPendingStore(context: Context) {
     fun readAnyPending(): InstalledAppExportPendingOperation? {
         val encoded = preferences.getString(KEY_PENDING, null) ?: return null
         val token = runCatching { JSONObject(encoded).optString("token") }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: LEGACY_TOKEN
         return readPending(token)
     }
 
@@ -118,7 +130,13 @@ internal class InstalledAppExportPendingStore(context: Context) {
                 // synchronized(LOCK) is reentrant on this thread.
                 savePending(current.copy(
                     phase = InstalledAppExportPendingOperation.PHASE_EXECUTING,
-                    destinationUri = destinationUri
+                    destinationUri = destinationUri,
+                    executingStartedAtElapsedRealtime =
+                        if (current.executingStartedAtElapsedRealtime > 0L) {
+                            current.executingStartedAtElapsedRealtime
+                        } else {
+                            android.os.SystemClock.elapsedRealtime()
+                        }
                 ))
                 true
             }.getOrDefault(false)
@@ -129,12 +147,20 @@ internal class InstalledAppExportPendingStore(context: Context) {
         val current = preferences.getString(KEY_PENDING, null)
             ?: return@synchronized false
         val currentToken = runCatching { JSONObject(current).optString("token") }.getOrNull()
-        if (currentToken != expectedToken) {
+        if (currentToken != expectedToken &&
+            !(currentToken.isNullOrBlank() && expectedToken == LEGACY_TOKEN)
+        ) {
             false
         } else {
             preferences.edit().remove(KEY_PENDING).commit()
         }
     }
+
+    fun tryClaimReconcile(token: String): Boolean =
+        PendingReconcileClaims.tryClaim("installed-export", token)
+
+    fun releaseReconcileClaim(token: String) =
+        PendingReconcileClaims.release("installed-export", token)
 
     fun hasCorruptRecord(): Boolean =
         preferences.getString(KEY_PENDING, null) != null && readAnyPending() == null
@@ -150,6 +176,7 @@ internal class InstalledAppExportPendingStore(context: Context) {
     companion object {
         private const val KEY_SELECTION = "selected_packages"
         private const val KEY_PENDING = "pending_export"
+        internal const val LEGACY_TOKEN = "legacy-installed-export"
         // Process-wide: store instances are created per call site.
         private val LOCK = Any()
     }
