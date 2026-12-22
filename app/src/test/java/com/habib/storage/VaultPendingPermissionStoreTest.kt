@@ -131,6 +131,7 @@ class VaultPendingPermissionStoreTest {
     fun explicitlyDismissedShownNoticeIsAcknowledgedAndDoesNotReturn() {
         val kind = com.habib.storage.vault.VaultKind.ORIGINAL
         val store = VaultPendingUnlockNoticeStore(context)
+        assertTrue(store.acknowledgeShownOrWarn(kind))
         store.clear(kind)
         val notice = "A long Vault outcome that must remain available until explicitly dismissed."
         store.save(notice, kind)
@@ -145,6 +146,7 @@ class VaultPendingPermissionStoreTest {
     fun shownNoticeIsReappendedAfterLockWhenItWasNotDismissed() {
         val kind = com.habib.storage.vault.VaultKind.ORIGINAL
         val store = VaultPendingUnlockNoticeStore(context)
+        assertTrue(store.acknowledgeShownOrWarn(kind))
         store.clear(kind)
         val notice = "This notice must return after lock unless the user dismisses it."
         store.save(notice, kind)
