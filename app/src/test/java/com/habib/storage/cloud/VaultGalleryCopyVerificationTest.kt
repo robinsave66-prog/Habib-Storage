@@ -59,7 +59,7 @@ class VaultGalleryCopyVerificationTest {
 
         assertFalse(published)
         assertTrue(deleted)
-        assertArrayEquals("The Vault original must remain untouched.".toByteArray(), vaultOriginal)
+        assertArrayEquals(expectedPlaintext, vaultOriginal)
     }
 
     @Test
@@ -86,6 +86,6 @@ class VaultGalleryCopyVerificationTest {
 
         assertTrue(published)
         assertTrue(deleted)
-        assertArrayEquals("The Vault original must remain untouched.".toByteArray(), vaultOriginal)
+        assertArrayEquals(plaintext, vaultOriginal)
     }
 }
