@@ -673,11 +673,15 @@ fun VaultScreen() {
         vaultPickerScreenOffAtStart = currentVaultScreenOffSignal()
         lastVaultPickerScreenOffMessageGeneration = -1
         val activity = context as? MainActivity
-        val token = activity?.beginExternalPicker(pickerKind)
-        saveToken(token)
-        val failure = runCatching(launch).exceptionOrNull()
+        val failure = if (activity != null) {
+            activity.launchExternalPickerSafelyWithToken(pickerKind) { token ->
+                saveToken(token)
+                launch()
+            }
+        } else {
+            runCatching(launch).exceptionOrNull()
+        }
         if (failure != null) {
-            activity?.finishExternalPicker(pickerKind, token)
             saveToken(null)
             vaultPickerStartedAt = 0L
             vaultImportStartedAt = 0L
