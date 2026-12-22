@@ -110,6 +110,24 @@ internal fun shouldLockVaultForExpiredPermissionCallback(
     currentUnlockGeneration: Int
 ): Boolean = currentUnlockGeneration <= unlockGenerationAtStart
 
+internal class VaultUnlockGenerationStore(context: android.content.Context) {
+    private val preferences = context.applicationContext.getSharedPreferences(
+        "vault_unlock_generation_v1", android.content.Context.MODE_PRIVATE
+    )
+
+    fun current(): Int = preferences.getInt("generation", 0)
+
+    @Synchronized
+    fun advance(): Int {
+        val next = if (current() == Int.MAX_VALUE) 1 else current() + 1
+        check(preferences.edit().putInt("generation", next).commit()) {
+            "Could not persist the Vault unlock generation."
+        }
+        return next
+    }
+}
+
+
 internal data class VaultPendingPermissionResult(
     val operation: String,
     val token: String,
@@ -325,7 +343,8 @@ fun VaultScreen() {
     var fileToMoveToGallery by remember { mutableStateOf<VaultCatalogFile?>(null) }
     // The Vault credential exists only in memory for the current unlocked session.
     var sessionPassphrase by remember { mutableStateOf<CharArray?>(null) }
-    var vaultUnlockGeneration by remember { mutableIntStateOf(0) }
+    val vaultUnlockGenerationStore = remember(context) { VaultUnlockGenerationStore(context) }
+    var vaultUnlockGeneration by remember(context) { mutableIntStateOf(vaultUnlockGenerationStore.current()) }
     var sessionVaultKind by remember { mutableStateOf<VaultKind?>(null) }
     var showLockConfirmation by remember { mutableStateOf(false) }
     var permissionDialogStartedAt by remember { mutableStateOf(0L) }
@@ -1182,7 +1201,7 @@ fun VaultScreen() {
                 catalog = restored.catalog
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
-                vaultUnlockGeneration++
+                vaultUnlockGeneration = vaultUnlockGenerationStore.advance()
                 sessionVaultKind = restored.kind
                 TelegramVaultRecoveryStateStore(context).save(
                     candidate.first,
