@@ -383,7 +383,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
             TelegramCloudAccountCatalog(
                 accountId = account.id,
                 accountName = account.displayName,
-                snapshot = updated
+                snapshot = updated,
+                channelId = selected.chatId
             )
         } finally {
             password.fill('\u0000')
