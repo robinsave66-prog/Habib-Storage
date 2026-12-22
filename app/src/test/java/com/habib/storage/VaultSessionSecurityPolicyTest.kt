@@ -360,7 +360,9 @@ class VaultSessionSecurityPolicyTest {
             storedToken = "launch-new",
             expectedToken = null,
             storedPickerKind = "private-vault-files",
-            expectedPickerKind = "private-vault-files"
+            expectedPickerKind = "private-vault-files",
+            storedLauncherId = "launcher:private-vault-documents",
+            expectedLauncherId = "launcher:private-vault-documents"
         ))
     }
 
