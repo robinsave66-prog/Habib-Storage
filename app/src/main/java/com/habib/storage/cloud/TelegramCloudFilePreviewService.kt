@@ -83,11 +83,27 @@ class TelegramCloudFilePreviewService(context: Context) {
             authenticatedSessions.remove(catalog.accountId)
             return
         }
+        val previous = authenticatedSessions[catalog.accountId]
+        val nextEntries = snapshot.entries.associateBy { it.entryId }
+        if (previous != null && (
+                previous.generation != generation || previous.channelId != channelId
+            )
+        ) {
+            // A new lock generation or verified Telegram channel cannot inherit old plaintext.
+            sessionCache.clear()
+        } else if (previous != null) {
+            previous.entries.forEach { (entryId, oldEntry) ->
+                if (nextEntries[entryId] != oldEntry) {
+                    sessionCache.invalidate(catalog.accountId, entryId)
+                }
+            }
+        }
         authenticatedSessions[catalog.accountId] = TelegramCloudAuthenticatedPreviewSession(
             accountId = catalog.accountId,
             channelId = channelId,
             generation = generation,
-            snapshot = snapshot
+            snapshot = snapshot,
+            entries = nextEntries
         )
     }
 
