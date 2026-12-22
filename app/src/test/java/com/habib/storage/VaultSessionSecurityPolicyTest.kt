@@ -336,19 +336,25 @@ class VaultSessionSecurityPolicyTest {
             storedToken = "launch-new",
             expectedToken = "launch-new",
             storedPickerKind = "private-vault-files",
-            expectedPickerKind = "private-vault-files"
+            expectedPickerKind = "private-vault-files",
+            storedLauncherId = "launcher:private-vault-documents",
+            expectedLauncherId = "launcher:private-vault-documents"
         ))
         assertFalse(VaultSessionSecurityPolicy.matchesExternalPickerToken(
             storedToken = "launch-new",
             expectedToken = "launch-old",
             storedPickerKind = "private-vault-files",
-            expectedPickerKind = "private-vault-files"
+            expectedPickerKind = "private-vault-files",
+            storedLauncherId = "launcher:private-vault-documents",
+            expectedLauncherId = "launcher:private-vault-documents"
         ))
         assertFalse(VaultSessionSecurityPolicy.matchesExternalPickerToken(
             storedToken = "launch-new",
             expectedToken = "launch-new",
             storedPickerKind = "private-vault-files",
-            expectedPickerKind = "private-vault-recovery-restore"
+            expectedPickerKind = "private-vault-recovery-restore",
+            storedLauncherId = "launcher:private-vault-documents",
+            expectedLauncherId = "launcher:private-vault-recovery-restore"
         ))
         assertFalse(VaultSessionSecurityPolicy.matchesExternalPickerToken(
             storedToken = "launch-new",
@@ -364,16 +370,20 @@ class VaultSessionSecurityPolicyTest {
         val staleCallbackMatches = VaultSessionSecurityPolicy.matchesExternalPickerToken(
             storedToken = replacementToken,
             expectedToken = "previous-launch",
-            storedPickerKind = "device-gallery-folder",
-            expectedPickerKind = "device-gallery-folder"
+            storedPickerKind = "device-folder-browser",
+            expectedPickerKind = "device-folder-browser",
+            storedLauncherId = "launcher:device-folder-browser",
+            expectedLauncherId = "launcher:device-folder-browser"
         )
         assertFalse(staleCallbackMatches)
         // The currently stored replacement identity remains authoritative for its own callback.
         assertTrue(VaultSessionSecurityPolicy.matchesExternalPickerToken(
             storedToken = replacementToken,
             expectedToken = replacementToken,
-            storedPickerKind = "device-gallery-folder",
-            expectedPickerKind = "device-gallery-folder"
+            storedPickerKind = "device-folder-browser",
+            expectedPickerKind = "device-folder-browser",
+            storedLauncherId = "launcher:device-folder-browser",
+            expectedLauncherId = "launcher:device-folder-browser"
         ))
     }
 
