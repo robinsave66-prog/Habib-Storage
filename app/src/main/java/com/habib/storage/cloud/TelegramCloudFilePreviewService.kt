@@ -25,6 +25,39 @@ internal fun ensureTelegramCloudPreviewDirectory(directory: File) {
     }
 }
 
+internal enum class TelegramCloudPreviewSessionDecision {
+    FULL_AUTHENTICATION,
+    AUTHENTICATED_CACHE_HIT,
+    AUTHENTICATED_CACHE_MISS,
+    REJECT_ENTRY
+}
+
+internal data class TelegramCloudAuthenticatedPreviewSession(
+    val accountId: String,
+    val channelId: Long,
+    val generation: Int,
+    val snapshot: TelegramCloudCatalogSnapshot
+) {
+    val entries: Map<String, TelegramCloudCatalogEntry>
+        get() = snapshot.entries.associateBy { it.entryId }
+
+    fun decide(
+        requestedAccountId: String,
+        requestedEntry: TelegramCloudCatalogEntry,
+        requestedGeneration: Int,
+        cacheHit: Boolean
+    ): TelegramCloudPreviewSessionDecision {
+        if (requestedAccountId != accountId || requestedGeneration != generation) {
+            return TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION
+        }
+        val authenticatedEntry = entries[requestedEntry.entryId]
+            ?: return TelegramCloudPreviewSessionDecision.REJECT_ENTRY
+        if (authenticatedEntry != requestedEntry) return TelegramCloudPreviewSessionDecision.REJECT_ENTRY
+        return if (cacheHit) TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_HIT
+        else TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS
+    }
+}
+
 class TelegramCloudFilePreviewService(context: Context) {
     private val appContext = context.applicationContext
     private val accounts = SharedPreferencesCloudAccountRepository(appContext)
@@ -39,15 +72,8 @@ class TelegramCloudFilePreviewService(context: Context) {
     private val sessionCache = TelegramCloudPreviewSessionCache(
         File(appContext.cacheDir, "telegram_cloud_previews")
     )
-    private val authenticatedSessions = ConcurrentHashMap<String, AuthenticatedPreviewSession>()
+    private val authenticatedSessions = ConcurrentHashMap<String, TelegramCloudAuthenticatedPreviewSession>()
 
-    private data class AuthenticatedPreviewSession(
-        val accountId: String,
-        val channelId: Long,
-        val generation: Int,
-        val snapshot: TelegramCloudCatalogSnapshot,
-        val entries: Map<String, TelegramCloudCatalogEntry>
-    )
 
     fun establishAuthenticatedSession(catalog: TelegramCloudAccountCatalog, generation: Int) {
         val snapshot = catalog.snapshot ?: run {
@@ -58,12 +84,12 @@ class TelegramCloudFilePreviewService(context: Context) {
             authenticatedSessions.remove(catalog.accountId)
             return
         }
-        authenticatedSessions[catalog.accountId] = AuthenticatedPreviewSession(
+        authenticatedSessions[catalog.accountId] = TelegramCloudAuthenticatedPreviewSession(
             accountId = catalog.accountId,
             channelId = channelId,
             generation = generation,
             snapshot = snapshot,
-            entries = snapshot.entries.associateBy { it.entryId }
+            snapshot = snapshot
         )
     }
 
@@ -113,21 +139,23 @@ class TelegramCloudFilePreviewService(context: Context) {
 
             // A session cache hit is usable only after this exact account/entry was
             // authenticated in the current Gallery lock generation.
-            var authenticated = authenticatedSessions[account.id]?.takeIf {
-                it.accountId == account.id && it.generation == sessionGeneration
+            var authenticated = authenticatedSessions[account.id]
+            val cachedPreview = authenticated?.let {
+                sessionCache.getIfPresent(account.id, entry.entryId, entry.originalSizeBytes)
             }
-            if (authenticated != null) {
-                val sessionEntry = authenticated.entries[entry.entryId]
-                    ?: error("This file is not part of the authenticated Cloud Gallery session. Refresh and try again.")
-                check(sessionEntry == entry) {
-                    "This Cloud file changed after the gallery was loaded. Refresh before previewing it."
-                }
-                sessionCache.getIfPresent(account.id, entry.entryId, entry.originalSizeBytes)?.let {
+            when (authenticated?.decide(account.id, entry, sessionGeneration, cachedPreview != null)
+                ?: TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION) {
+                TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_HIT -> {
                     password.fill('\u0000')
-                    return@withContext it
+                    return@withContext checkNotNull(cachedPreview)
                 }
-            } else {
-                authenticatedSessions.remove(account.id)
+                TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS -> Unit
+                TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION -> {
+                    authenticatedSessions.remove(account.id)
+                    authenticated = null
+                }
+                TelegramCloudPreviewSessionDecision.REJECT_ENTRY ->
+                    error("This Cloud file does not match the authenticated Gallery catalogue. Refresh and try again.")
             }
 
             // TDLib is started only for a cache miss. An authenticated cache hit above
@@ -196,7 +224,7 @@ class TelegramCloudFilePreviewService(context: Context) {
                     channelId = channelId,
                     generation = sessionGeneration,
                     snapshot = latest,
-                    entries = latest.entries.associateBy { it.entryId }
+                    snapshot = latest
                 )
                 authenticatedSessions[account.id] = authenticated
             } else {
