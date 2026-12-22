@@ -1278,4 +1278,61 @@ class TelegramCloudUploadQueueStoreTest {
         assertEquals("publishing-worker", store.get(active.jobId)?.leaseOwner)
     }
 
+    @Test
+    fun deleteRemovesEveryInactiveRecoverableUploadStateAndItsEncryptedCopy() {
+        val states = listOf(
+            TelegramCloudUploadJobState.QUEUED,
+            TelegramCloudUploadJobState.PAUSED,
+            TelegramCloudUploadJobState.FAILED,
+            TelegramCloudUploadJobState.CANCELLED,
+            TelegramCloudUploadJobState.UPLOADING,
+            TelegramCloudUploadJobState.CATALOG_PENDING
+        )
+        val store = TelegramCloudUploadQueueStore(context)
+        states.forEachIndexed { index, state ->
+            val name = "%032x.hsv".format(index + 100)
+            val file = stagedFile(name)
+            val queued = job(file).copy(
+                jobId = "delete-inactive-$state",
+                state = state,
+                leaseOwner = null,
+                leaseExpiresAtEpochMillis = null
+            )
+            store.save(queued)
+            assertTrue("Delete should succeed for $state", store.removeAndDelete(queued.jobId))
+            assertNull("Queue row should be removed for $state", store.get(queued.jobId))
+            assertFalse("Encrypted staging copy should be removed for $state", file.exists())
+        }
+    }
+
+    @Test
+    fun deleteNeverRemovesAnyRecoverableUploadWhileItsPublisherLeaseIsLive() {
+        val states = listOf(
+            TelegramCloudUploadJobState.QUEUED,
+            TelegramCloudUploadJobState.PAUSED,
+            TelegramCloudUploadJobState.FAILED,
+            TelegramCloudUploadJobState.CANCELLED,
+            TelegramCloudUploadJobState.UPLOADING,
+            TelegramCloudUploadJobState.CATALOG_PENDING
+        )
+        val store = TelegramCloudUploadQueueStore(context)
+        states.forEachIndexed { index, state ->
+            val name = "%032x.hsv".format(index + 200)
+            val file = stagedFile(name)
+            val queued = job(file).copy(
+                jobId = "delete-live-$state",
+                state = state,
+                leaseOwner = "publisher-$state",
+                leaseExpiresAtEpochMillis = System.currentTimeMillis() + 60_000L
+            )
+            store.save(queued)
+            val failure = assertThrows(IllegalStateException::class.java) {
+                store.removeAndDelete(queued.jobId)
+            }
+            assertTrue(failure.message!!.contains("still active"))
+            assertEquals("publisher-$state", store.get(queued.jobId)?.leaseOwner)
+            assertTrue("Encrypted staging copy must remain for $state", file.exists())
+        }
+    }
+
 }
