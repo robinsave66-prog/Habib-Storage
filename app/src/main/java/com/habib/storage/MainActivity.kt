@@ -637,7 +637,7 @@ class MainActivity : FragmentActivity() {
      * TIMEOUT only with token-bound started-at proof; unproven expiry
      * is UNKNOWN (neutral wording).
      */
-    fun peekExternalPickerExpiry(
+    internal fun peekExternalPickerExpiry(
         expectedPickerKind: String,
         expectedPickerToken: String?
     ): ExternalPickerFinishResult {
