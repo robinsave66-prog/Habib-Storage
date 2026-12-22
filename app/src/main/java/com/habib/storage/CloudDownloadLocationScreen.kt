@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,12 +35,13 @@ internal fun CloudDownloadLocationScreen() {
     var pickerScreenOffAtStart by remember {
         mutableIntStateOf((context as? MainActivity)?.vaultScreenOffSignal ?: 0)
     }
+    var folderPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         val activity = context as? MainActivity
-        val pickerExpired = activity?.finishExternalPicker("download-location-folder", activity?.currentExternalPickerToken("download-location-folder")) == true
+        val pickerExpired = activity?.finishExternalPicker("download-location-folder", folderPickerToken).also { folderPickerToken = null } == true
         val screenOff = activity?.vaultScreenOffSignal != pickerScreenOffAtStart
         if (pickerExpired) {
             error = externalPickerExpiryMessage(
@@ -104,7 +106,10 @@ internal fun CloudDownloadLocationScreen() {
                             val activity = context as? MainActivity
                             pickerScreenOffAtStart = activity?.vaultScreenOffSignal ?: 0
                             val failure = if (activity != null) {
-                                activity.launchExternalPickerSafely("download-location-folder") { folderPicker.launch(location?.treeUri) }
+                                activity.launchExternalPickerSafelyWithToken("download-location-folder") { token ->
+                                    folderPickerToken = token
+                                    folderPicker.launch(location?.treeUri)
+                                }
                             } else {
                                 runCatching { folderPicker.launch(location?.treeUri) }.exceptionOrNull()
                             }
