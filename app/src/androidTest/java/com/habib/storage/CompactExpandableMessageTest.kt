@@ -3,6 +3,7 @@ package com.habib.storage
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
@@ -35,7 +36,7 @@ class CompactExpandableMessageTest {
         composeRule.onNodeWithText("Close").performClick()
         assertEquals(0, dismissCount)
 
-        composeRule.onNodeWithText("Dismiss").performClick()
+        composeRule.onNodeWithContentDescription("Dismiss").performClick()
         assertEquals(1, dismissCount)
     }
 }
