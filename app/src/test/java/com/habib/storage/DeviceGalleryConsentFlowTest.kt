@@ -200,6 +200,15 @@ class DeviceGalleryConsentFlowTest {
         )
 
         store.save(rename("rename-old", "old-name.jpg"))
+        // Backstop: a different pending rename is never silently
+        // overwritten; the previous record stays intact.
+        val overwrite = runCatching { store.save(rename("rename-current", "new-name.jpg")) }
+        assertTrue(overwrite.isFailure)
+        assertTrue(overwrite.exceptionOrNull() is IllegalStateException)
+        assertEquals("old-name.jpg", store.read("rename", "rename-old")?.newName)
+        assertEquals(null, store.read("rename", "rename-current"))
+
+        assertTrue(store.clear("rename", "rename-old"))
         store.save(rename("rename-current", "new-name.jpg"))
 
         assertEquals(null, store.read("rename", "rename-old"))

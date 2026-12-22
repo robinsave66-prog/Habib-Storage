@@ -173,10 +173,11 @@ internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
 
     /**
      * Append a notice without overwriting an earlier one; duplicates are
-     * dropped only on an exact or space-boundary match, never because the
-     * notice happens to be a substring of a longer sentence. Returns false
-     * when it could not be saved, so callers keep the pending record
-     * instead of losing the outcome.
+     * dropped only on a sentence-boundary match (the whole string, the
+     * first segment, or a segment after ". "), never because the notice
+     * happens to be words inside a longer sentence. Returns false when
+     * it could not be saved, so callers keep the pending record instead
+     * of losing the outcome.
      */
     fun appendNotice(notice: String, vaultKind: VaultKind): Boolean =
         synchronized(LOCK) {
@@ -194,9 +195,9 @@ internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
         }
 
     /**
-     * Remove one already-shown notice segment (exact/boundary match) so it
-     * is not shown again at the next unlock. False when it was absent or
-     * could not be rewritten.
+     * Remove one already-shown notice segment (same sentence-boundary
+     * match as [containsNoticeSegment]) so it is not shown again at the
+     * next unlock. False when it was absent or could not be rewritten.
      */
     fun removeNotice(notice: String, vaultKind: VaultKind): Boolean =
         synchronized(LOCK) {
@@ -205,10 +206,10 @@ internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
                 existing == notice -> null
                 existing.startsWith("$notice ") ->
                     existing.removePrefix("$notice ")
-                existing.endsWith(" $notice") ->
+                existing.endsWith(". $notice") ->
                     existing.removeSuffix(" $notice")
-                existing.contains(" $notice ") ->
-                    existing.replaceFirst(" $notice ", " ")
+                existing.contains(". $notice ") ->
+                    existing.replaceFirst(". $notice ", ". ")
                 else -> return@synchronized false
             }
             if (remaining.isNullOrBlank()) {
@@ -222,11 +223,18 @@ internal class VaultPendingUnlockNoticeStore(context: android.content.Context) {
         // Process-wide: instances are created per call site.
         private val LOCK = Any()
 
+        /**
+         * Sentence-boundary match only: the notice is the whole string,
+         * the first segment, or a segment following ". " (at the end or
+         * before a further segment). Words inside a longer sentence do
+         * not count, so a distinct notice is never swallowed. Notices
+         * stay joined in one string exactly as before.
+         */
         internal fun containsNoticeSegment(existing: String, notice: String): Boolean =
             existing == notice ||
                 existing.startsWith("$notice ") ||
-                existing.endsWith(" $notice") ||
-                existing.contains(" $notice ")
+                existing.endsWith(". $notice") ||
+                existing.contains(". $notice ")
     }
 }
 
