@@ -1380,8 +1380,8 @@ fun VaultScreen() {
                 } else {
                     "Vault recovery completed. All local files passed authentication checks. The previous local backup remains untouched; choose a new empty folder or restore that backup before enabling automatic backup."
                 }
-                message = pendingUnlockNoticeStore.read(restored.kind) ?: restoreMessage
-                pendingUnlockNoticeStore.clear(restored.kind)
+                message = pendingUnlockNoticeStore.read(opened.kind) ?: restoreMessage
+                pendingUnlockNoticeStore.clear(opened.kind)
                 pendingRecoveryUri = null
                 pendingRecoveryIsLocalFolder = false
                 recoveryPassword = ""
