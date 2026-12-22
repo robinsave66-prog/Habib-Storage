@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Compact, lossless message presentation. Expanding never acknowledges or dismisses a notice. */
@@ -34,7 +35,7 @@ internal fun CompactExpandableMessage(
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(androidx.compose.ui.unit.Dp(2f))
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = text,
