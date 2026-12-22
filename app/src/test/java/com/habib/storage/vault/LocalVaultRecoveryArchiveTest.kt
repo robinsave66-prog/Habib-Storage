@@ -10,6 +10,11 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 class LocalVaultRecoveryArchiveTest {
     @Test
@@ -132,6 +137,105 @@ class LocalVaultRecoveryArchiveTest {
         assertFalse(File(target, "catalog.enc").exists())
         assertFalse(File(target, "staged").exists())
         root.deleteRecursively()
+    }
+
+    @Test
+    fun legacyVersionOneZipWithoutRecoveryAuthRestoresWithTheOriginalVaultPassword() {
+        val root = Files.createTempDirectory("vault-legacy-zip-test").toFile()
+        val source = File(root, "source")
+        val target = File(root, "target")
+        val password = "legacy-correct-password".toCharArray()
+        val content = "legacy ZIP encrypted object".toByteArray()
+        val stored = VaultEncryptedStagedFileStore(File(source, "staged"))
+            .store(ByteArrayInputStream(content), password.copyOf())
+        val catalog = VaultCatalog(
+            files = listOf(
+                VaultCatalogFile(
+                    encryptedName = "legacy.txt",
+                    encryptedFolder = "Files",
+                    encryptedMimeType = "text/plain",
+                    createdAtEpochMillis = 40L,
+                    originalSizeBytes = content.size.toLong(),
+                    encryptedObjectSizeBytes = stored.encryptedSizeBytes,
+                    localEncryptedObjectId = stored.objectId
+                )
+            )
+        )
+        EncryptedVaultCatalogStore(File(source, "catalog.enc")).save(catalog, password.copyOf())
+        val currentArchive = ByteArrayOutputStream()
+        LocalVaultRecoveryArchive(source, VaultKind.ORIGINAL).export(currentArchive, password.copyOf())
+        val legacyArchive = removeRecoveryAuthEntry(currentArchive.toByteArray())
+
+        val restored = LocalVaultRecoveryArchive(target, VaultKind.ORIGINAL)
+            .restore(ByteArrayInputStream(legacyArchive), password.copyOf())
+
+        assertFalse(restored.usedRecoveryCode)
+        val restoredCatalog = EncryptedVaultCatalogStore(File(target, "catalog.enc"))
+            .load(restored.vaultPassphrase.copyOf())
+        assertEquals("legacy.txt", restoredCatalog.files.single().encryptedName)
+        val plaintext = ByteArrayOutputStream()
+        VaultEncryptedStagedFileStore(File(target, "staged"))
+            .openEncrypted(restoredCatalog.files.single().localEncryptedObjectId!!).use { encrypted ->
+                VaultFileCrypto().decrypt(encrypted, plaintext, restored.vaultPassphrase.copyOf())
+            }
+        assertArrayEquals(content, plaintext.toByteArray())
+        restored.vaultPassphrase.fill('\u0000')
+        root.deleteRecursively()
+    }
+
+    private fun removeRecoveryAuthEntry(archive: ByteArray): ByteArray {
+        data class ManifestItem(val path: String, val size: Long, val digest: ByteArray)
+        val items = mutableListOf<ManifestItem>()
+        val contents = linkedMapOf<String, ByteArray>()
+        var magic = ByteArray(0)
+        var version = 0
+        var kind = 0
+        ZipInputStream(ByteArrayInputStream(archive)).use { zip ->
+            check(zip.nextEntry?.name == "manifest.bin")
+            val manifest = DataInputStream(zip)
+            magic = ByteArray("HABIBVAULTRECOVERY".length).also(manifest::readFully)
+            version = manifest.readInt()
+            kind = manifest.readInt()
+            val count = manifest.readInt()
+            repeat(count) {
+                val path = manifest.readUTF()
+                val size = manifest.readLong()
+                val digestLength = manifest.readInt()
+                val digest = ByteArray(digestLength).also(manifest::readFully)
+                if (path != "recovery-auth.enc") items += ManifestItem(path, size, digest)
+            }
+            zip.closeEntry()
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (entry.name != "recovery-auth.enc") contents[entry.name] = zip.readBytes()
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        return ByteArrayOutputStream().use { output ->
+            ZipOutputStream(output).use { zip ->
+                zip.putNextEntry(ZipEntry("manifest.bin"))
+                val manifest = DataOutputStream(zip)
+                manifest.write(magic)
+                manifest.writeInt(version)
+                manifest.writeInt(kind)
+                manifest.writeInt(items.size)
+                items.forEach { item ->
+                    manifest.writeUTF(item.path)
+                    manifest.writeLong(item.size)
+                    manifest.writeInt(item.digest.size)
+                    manifest.write(item.digest)
+                }
+                manifest.flush()
+                zip.closeEntry()
+                items.forEach { item ->
+                    zip.putNextEntry(ZipEntry(item.path))
+                    zip.write(contents.getValue(item.path))
+                    zip.closeEntry()
+                }
+            }
+            output.toByteArray()
+        }
     }
 
     @Test

@@ -30,6 +30,35 @@ internal object TelegramCloudUploadNotifications {
         return "Upload progress notifications are enabled."
     }
 
+    internal fun permissionResultMessage(
+        actualStatus: String,
+        permissionGranted: Boolean,
+        expired: Boolean,
+        screenOff: Boolean,
+        processDeath: Boolean = false,
+        timedOut: Boolean = false
+    ): String {
+        if (!expired) return actualStatus
+        // True cause, in priority order: process death is never
+        // misreported as screen-off or timeout.
+        val cause = when {
+            processDeath ->
+                "The app was restarted while the permission dialog was open."
+            screenOff ->
+                "The phone screen was turned off while the permission dialog was open."
+            timedOut ->
+                "The permission dialog remained open for more than ten minutes."
+            else ->
+                "The permission dialog expired or was interrupted."
+        }
+        val outcome = if (permissionGranted) {
+            "Android granted notification permission. The grant remains active; if you do not want notifications, turn them off in Android Settings."
+        } else {
+            "Android did not grant notification permission. You can change this later in Android Settings."
+        }
+        return "$cause $outcome $actualStatus"
+    }
+
     @SuppressLint("MissingPermission")
     fun showProgress(context: Context, message: String) {
         ensureChannel(context)

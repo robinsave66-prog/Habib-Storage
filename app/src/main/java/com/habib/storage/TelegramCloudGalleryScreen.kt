@@ -105,7 +105,9 @@ internal fun telegramCloudPreviewUnsupportedReason(displayName: String, mimeType
 @Composable
 internal fun TelegramCloudGalleryScreen(
     accountId: String? = null,
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    screenOffSignal: () -> Int = { 0 },
+    onScreenOffDuringOperation: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -204,15 +206,22 @@ internal fun TelegramCloudGalleryScreen(
             previewOperationLabel = "Downloading for preview"
             previewSuccess = null
             previewError = null
+            val screenOffAtStart = screenOffSignal()
             previewJob = scope.launch {
                 try {
-                    previewFile = withTimeout(180_000L) {
+                    val decryptedPreview = withTimeout(180_000L) {
                         previewService.downloadForPreview(selectedAccountId, entry, secret) { downloaded, total ->
                             withContext(Dispatchers.Main.immediate) {
                                 previewDownloadPercent = if (total > 0L) ((downloaded.coerceIn(0L, total) * 100L) / total).toInt() else null
                             }
                         }
                     }
+                    if (screenOffSignal() != screenOffAtStart) {
+                        decryptedPreview.delete()
+                        onScreenOffDuringOperation(screenOffAtStart)
+                        return@launch
+                    }
+                    previewFile = decryptedPreview
                     previewEntry = null
                 } catch (timeout: TimeoutCancellationException) {
                     previewError = "Cloud file preview timed out while downloading or decrypting. Check your connection and try again."
@@ -221,6 +230,7 @@ internal fun TelegramCloudGalleryScreen(
                 } catch (failure: Exception) {
                     previewError = failure.message ?: "Could not securely preview this Cloud file."
                 } finally {
+                    if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
                     secret.fill('\u0000')
                     previewBusy = false
                     previewJob = null
@@ -237,6 +247,7 @@ internal fun TelegramCloudGalleryScreen(
         previewOperationLabel = "Saving to phone"
         previewSuccess = null
         previewError = null
+        val screenOffAtStart = screenOffSignal()
         previewJob = scope.launch {
             var plaintextFile: File? = null
             try {
@@ -256,6 +267,10 @@ internal fun TelegramCloudGalleryScreen(
                     }
                     }
                 }
+                if (screenOffSignal() != screenOffAtStart) {
+                    onScreenOffDuringOperation(screenOffAtStart)
+                    return@launch
+                }
                 withContext(Dispatchers.IO) {
                     downloadExportService.export(
                         treeUri = location.treeUri,
@@ -264,6 +279,10 @@ internal fun TelegramCloudGalleryScreen(
                         mimeType = entry.mimeType,
                         expectedSizeBytes = entry.originalSizeBytes
                     )
+                }
+                if (screenOffSignal() != screenOffAtStart) {
+                    onScreenOffDuringOperation(screenOffAtStart)
+                    return@launch
                 }
                 previewDownloadPercent = 100
                 previewSuccess = "Saved ${entry.displayName} to ${location.displayName}. The encrypted Telegram Cloud original was not changed."
@@ -274,6 +293,7 @@ internal fun TelegramCloudGalleryScreen(
             } catch (failure: Exception) {
                 previewError = failure.message ?: "Could not securely save this Cloud file to your phone."
             } finally {
+                if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
                 plaintextFile?.delete()
                 secret.fill('\u0000')
                 previewBusy = false
@@ -451,6 +471,7 @@ internal fun TelegramCloudGalleryScreen(
                                 unlockProgress = "Connecting to Telegram…"
                                 error = null
                                 val unlockAccountId = selectedAccountId
+                                val screenOffAtStart = screenOffSignal()
                                 val secret = password.toCharArray()
                                 val sessionSecret = secret.copyOf()
                                 var keepSessionSecret = false
@@ -464,6 +485,10 @@ internal fun TelegramCloudGalleryScreen(
                                                 secret,
                                                 onProgress = { stage -> unlockProgress = stage }
                                             )
+                                        }
+                                        if (screenOffSignal() != screenOffAtStart) {
+                                            onScreenOffDuringOperation(screenOffAtStart)
+                                            return@launch
                                         }
                                         if (selectedAccountId == unlockAccountId) {
                                             catalog = unlockedCatalog
@@ -492,6 +517,7 @@ internal fun TelegramCloudGalleryScreen(
                                             error = failure.message ?: "Could not load this Telegram Cloud catalogue."
                                         }
                                     } finally {
+                                        if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
                                         if (!keepSessionSecret) sessionSecret.fill('\u0000')
                                         unlockProgress = null
                                         busy = false
@@ -587,6 +613,7 @@ internal fun TelegramCloudGalleryScreen(
                                 selectionMode = false
                             } else {
                                 val refreshAccountId = selectedAccountId
+                                val screenOffAtStart = screenOffSignal()
                                 val secret = sessionSecret.copyOf()
                                 busy = true
                                 unlockProgress = "Refreshing Telegram Cloud catalogue…"
@@ -601,6 +628,10 @@ internal fun TelegramCloudGalleryScreen(
                                                 secret,
                                                 onProgress = { stage -> unlockProgress = stage }
                                             )
+                                        }
+                                        if (screenOffSignal() != screenOffAtStart) {
+                                            onScreenOffDuringOperation(screenOffAtStart)
+                                            return@launch
                                         }
                                         if (selectedAccountId == refreshAccountId) {
                                             catalog = refreshedCatalog
@@ -624,6 +655,7 @@ internal fun TelegramCloudGalleryScreen(
                                             error = failure.message ?: "Could not refresh this Telegram Cloud catalogue."
                                         }
                                     } finally {
+                                        if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
                                         secret.fill('\u0000')
                                         unlockProgress = null
                                         busy = false
@@ -828,6 +860,7 @@ internal fun TelegramCloudGalleryScreen(
                     enabled = !batchDeleteBusy && (sessionSecret != null || batchDeletePassword.isNotBlank()) && selectedEntries.isNotEmpty(),
                     onClick = {
                         val activeCatalog = catalog
+                        val screenOffAtStart = screenOffSignal()
                         val visibleEntryIds = visibleEntries.map { it.entryId }.toSet()
                         val targets = activeCatalog?.snapshot?.entries.orEmpty().filter {
                             it.entryId in selectedEntryIds && it.entryId in visibleEntryIds
@@ -849,6 +882,10 @@ internal fun TelegramCloudGalleryScreen(
                                             shouldContinue = { !batchDeleteCancelSignal.get() }
                                         )
                                     }
+                                    if (screenOffSignal() != screenOffAtStart) {
+                                        onScreenOffDuringOperation(screenOffAtStart)
+                                        return@launch
+                                    }
                                     catalog = result.catalog
                                     selectedEntryIds = selectedEntryIds - result.deletedEntryIds
                                     if (result.wasCancelled) {
@@ -868,6 +905,8 @@ internal fun TelegramCloudGalleryScreen(
                                 } catch (failure: Exception) {
                                     batchDeleteError = failure.message ?: "Could not delete the selected Cloud files."
                                 } finally {
+                                    if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
+                                    secret.fill('\u0000')
                                     batchDeleteBusy = false
                                     batchDeleteCancelSignal.set(false)
                                 }
@@ -1022,6 +1061,7 @@ internal fun TelegramCloudGalleryScreen(
                     enabled = !renameBusy && renameName.isNotBlank() && (sessionSecret != null || renamePassword.isNotBlank()),
                     onClick = {
                         renameBusy = true
+                        val screenOffAtStart = screenOffSignal()
                         val secret = sessionSecret?.copyOf() ?: renamePassword.toCharArray()
                         renamePassword = ""
                         renameCancelRequested = false
@@ -1035,6 +1075,10 @@ internal fun TelegramCloudGalleryScreen(
                                         password = secret
                                     )
                                 }
+                                if (screenOffSignal() != screenOffAtStart) {
+                                    onScreenOffDuringOperation(screenOffAtStart)
+                                    return@launch
+                                }
                                 catalog = result
                                 renameEntry = null
                                 renameName = ""
@@ -1047,6 +1091,8 @@ internal fun TelegramCloudGalleryScreen(
                             } catch (failure: Exception) {
                                 renameError = failure.message ?: "Could not rename this Telegram Cloud file."
                             } finally {
+                                if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
+                                secret.fill('\u0000')
                                 renameBusy = false
                                 renameJob = null
                                 renameCancelRequested = false
@@ -1109,18 +1155,24 @@ internal fun TelegramCloudGalleryScreen(
                     enabled = !deleteBusy && (sessionSecret != null || deletePassword.isNotBlank()),
                     onClick = {
                         deleteBusy = true
+                        val screenOffAtStart = screenOffSignal()
                         val secret = sessionSecret?.copyOf() ?: deletePassword.toCharArray()
                         deletePassword = ""
                         deleteCancelRequested = false
                         deleteJob = scope.launch {
                             try {
-                                catalog = withTimeout(120_000L) {
+                                val deletedCatalog = withTimeout(120_000L) {
                                     accessService.deleteAccountFile(
                                         accountId = selectedAccountId,
                                         expectedEntry = selected,
                                         password = secret
                                     )
                                 }
+                                if (screenOffSignal() != screenOffAtStart) {
+                                    onScreenOffDuringOperation(screenOffAtStart)
+                                    return@launch
+                                }
+                                catalog = deletedCatalog
                                 deleteEntry = null
                                 deleteError = null
                             } catch (timeout: TimeoutCancellationException) {
@@ -1132,6 +1184,8 @@ internal fun TelegramCloudGalleryScreen(
                             } catch (failure: Exception) {
                                 deleteError = failure.message ?: "Could not delete this Telegram Cloud file."
                             } finally {
+                                if (screenOffSignal() != screenOffAtStart) onScreenOffDuringOperation(screenOffAtStart)
+                                secret.fill('\u0000')
                                 deleteBusy = false
                                 deleteJob = null
                                 deleteCancelRequested = false

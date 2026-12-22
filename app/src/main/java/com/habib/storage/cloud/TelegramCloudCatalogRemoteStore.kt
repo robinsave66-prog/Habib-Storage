@@ -193,7 +193,11 @@ class TelegramCloudCatalogRemoteStore(
         channelId: Long,
         accountId: String,
         entry: TelegramCloudCatalogEntry,
-        password: CharArray
+        password: CharArray,
+        // Re-checked inside the account lock immediately before the
+        // remote publish; false means the publisher lost its lease
+        // and nothing may be published.
+        beforePublish: (() -> Boolean)? = null
     ): TelegramCloudCatalogSnapshot {
         require(channelId != 0L && accountId.isNotBlank())
         try {
@@ -204,10 +208,22 @@ class TelegramCloudCatalogRemoteStore(
                     it.messageId == entry.messageId || it.opaqueFileName == entry.opaqueFileName
                 }
                 if (duplicate != null) {
-                    check(duplicate.copy(uploadedAtEpochMillis = entry.uploadedAtEpochMillis) == entry) {
+                    check(duplicate.contentFingerprint == entry.contentFingerprint ||
+                        duplicate.entryId == entry.entryId) {
                         "The Telegram Cloud catalogue already contains a conflicting reference for this uploaded file."
                     }
-                    return@withLock current ?: error("The Telegram Cloud catalogue state is unavailable.")
+                    if (duplicate.messageId == entry.messageId &&
+                        duplicate.opaqueFileName == entry.opaqueFileName &&
+                        duplicate.remoteFileId == entry.remoteFileId
+                    ) {
+                        // Duplicate path is still a publish decision:
+                        // a lost lease must not be reported as success.
+                        check(beforePublish?.invoke() != false) {
+                            "Catalogue publication lost its processing lease immediately before publishing; nothing was published and the pending record was retained."
+                        }
+                        return@withLock current
+                            ?: error("The Telegram Cloud catalogue state is unavailable.")
+                    }
                 }
 
                 check((current?.revision ?: 0L) < Long.MAX_VALUE) {
@@ -216,16 +232,14 @@ class TelegramCloudCatalogRemoteStore(
                 check((current?.updatedAtEpochMillis ?: 0L) < Long.MAX_VALUE) {
                     "Telegram Cloud catalogue timestamp is exhausted."
                 }
-                val updated = TelegramCloudCatalogSnapshot(
-                    revision = (current?.revision ?: 0L) + 1L,
-                    updatedAtEpochMillis = maxOf(
-                        System.currentTimeMillis(),
-                        entry.uploadedAtEpochMillis,
-                        (current?.updatedAtEpochMillis ?: 0L) + 1L
-                    ),
-                    entries = current?.entries.orEmpty() + entry,
-                    deletedEntries = current?.deletedEntries.orEmpty()
+                val updated = TelegramCloudCatalogMutations.upsertUploadedEntry(
+                    snapshot = current,
+                    incoming = entry,
+                    updatedAtEpochMillis = maxOf(System.currentTimeMillis(), entry.uploadedAtEpochMillis)
                 )
+                check(beforePublish?.invoke() != false) {
+                    "Catalogue publication lost its processing lease immediately before publishing; nothing was published and the pending record was retained."
+                }
                 publishSnapshot(client, channelId, updated, password.copyOf())
                 updated
             }

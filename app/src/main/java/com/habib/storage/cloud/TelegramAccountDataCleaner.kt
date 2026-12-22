@@ -109,6 +109,19 @@ class TelegramAccountDataCleaner(context: Context) {
         // current batch, then reconciliation after destination removal will resume
         // work for every other account that remains selected.
         VaultCloudBackupScheduler.cancelAndAwait(app)
+        // Cancellation was awaited, but a worker/publisher may still
+        // hold a live lease (e.g. catalogue publish outside WorkManager).
+        // Never forcibly release it and never delete under it: fail
+        // with the true reason so delete/logout/identity can retry
+        // after the lease stops or expires. Renewal is not blocked.
+        queue.getAll().filter { it.accountId == accountId }
+            .firstOrNull { it.hasLiveLease() }?.let { live ->
+                throw IllegalStateException(
+                    (uploadLeaseBlockedReason(live)
+                        ?: "An upload worker is still running for this account.") +
+                        " Account cleanup was stopped before anything was removed; try again after it stops or its lease expires."
+                )
+            }
     }
 
     suspend fun logoutAccount(accountId: String) {
@@ -150,11 +163,20 @@ class TelegramAccountDataCleaner(context: Context) {
         pendingJobs.forEach { job ->
             attempt("Upload work cancellation") { TelegramCloudUploadScheduler.cancel(app, job.jobId) }
         }
+        // A live lease blocks staging/metadata/queue removal entirely:
+        // deleting files under a running worker/publisher would corrupt
+        // its work, and the lease must never be forcibly released.
+        val liveLeaseJob = pendingJobs.firstOrNull { it.hasLiveLease() }
+        if (liveLeaseJob != null) {
+            failures += "Upload queue: " +
+                (uploadLeaseBlockedReason(liveLeaseJob)
+                    ?: "An upload worker is still running for this account.")
+        }
         // Keep queue records until their local staging files and metadata have
         // been removed. If any file operation fails, a later retry can still find
         // the remaining work instead of leaving untracked encrypted staging files.
         var queueCleanupSucceeded = failures.isEmpty()
-        pendingJobs.forEach { job ->
+        (if (liveLeaseJob == null) pendingJobs else emptyList()).forEach { job ->
             if (!attempt("Encrypted upload staging") {
                 val stagingRoot = File(app.filesDir, "telegram_cloud_upload_staging").canonicalFile
                 val staged = File(job.stagingPath).canonicalFile

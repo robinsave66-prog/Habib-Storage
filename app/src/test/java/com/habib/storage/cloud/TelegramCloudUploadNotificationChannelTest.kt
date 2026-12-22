@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -24,5 +26,27 @@ class TelegramCloudUploadNotificationChannelTest {
         assertNotNull(channel)
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel!!.importance)
         assertNotNull(channel.sound)
+    }
+
+@Test
+    fun lateNotificationPermissionResultReportsAndroidGrantInsteadOfPretendingToRejectIt() {
+        val granted = TelegramCloudUploadNotifications.permissionResultMessage(
+            actualStatus = "Upload progress notifications are enabled.",
+            permissionGranted = true,
+            expired = true,
+            screenOff = false
+        )
+        assertTrue(granted.contains("Android granted notification permission"))
+        assertTrue(granted.contains("turn them off in Android Settings"))
+        assertFalse(granted.contains("not accepted"))
+
+        val denied = TelegramCloudUploadNotifications.permissionResultMessage(
+            actualStatus = "Notifications are not permitted.",
+            permissionGranted = false,
+            expired = true,
+            screenOff = true
+        )
+        assertTrue(denied.contains("screen was turned off"))
+        assertTrue(denied.contains("Android did not grant notification permission"))
     }
 }

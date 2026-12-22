@@ -6,6 +6,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkQuery
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Persists only the monotonic time at which the unlocked app entered the background.
@@ -21,10 +22,13 @@ internal class AppLockBackgroundState(context: Context) {
             .commit()
     }
 
+    fun getBackgroundedAt(): Long? =
+        preferences.getLong(KEY_BACKGROUNDED_AT, 0L).takeIf { it > 0L }
+
     fun takeBackgroundedAt(): Long? {
-        val value = preferences.getLong(KEY_BACKGROUNDED_AT, 0L)
-        preferences.edit().remove(KEY_BACKGROUNDED_AT).commit()
-        return value.takeIf { it > 0L }
+        val value = getBackgroundedAt()
+        clear()
+        return value
     }
 
     fun clear() {
@@ -42,13 +46,22 @@ internal class AppLockBackgroundState(context: Context) {
  */
 internal object AppLockActiveTaskTracker {
     private val activeTaskCount = AtomicInteger(0)
+    private val idleListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    fun addOnIdleListener(listener: () -> Unit): AutoCloseable {
+        idleListeners += listener
+        return AutoCloseable { idleListeners.remove(listener) }
+    }
 
     fun begin(): AutoCloseable {
         activeTaskCount.incrementAndGet()
         val closed = AtomicBoolean(false)
         return AutoCloseable {
             if (closed.compareAndSet(false, true)) {
-                activeTaskCount.updateAndGet { count -> (count - 1).coerceAtLeast(0) }
+                val remaining = activeTaskCount.updateAndGet { count -> (count - 1).coerceAtLeast(0) }
+                if (remaining == 0) {
+                    idleListeners.forEach { listener -> runCatching { listener() } }
+                }
             }
         }
     }
@@ -64,6 +77,13 @@ internal object AppLockBackgroundPolicy {
         startedAtElapsedRealtime > 0L &&
             (nowElapsedRealtime < startedAtElapsedRealtime ||
                 nowElapsedRealtime - startedAtElapsedRealtime >= TIMEOUT_MILLIS)
+
+    /** Lock only after the background grace period has expired and every active task has ended. */
+    fun shouldLockAfterWork(
+        backgroundedAtElapsedRealtime: Long,
+        nowElapsedRealtime: Long,
+        hasActiveWork: Boolean
+    ): Boolean = !hasActiveWork && hasTimedOut(backgroundedAtElapsedRealtime, nowElapsedRealtime)
 
     fun hasActiveWork(context: Context): Boolean {
         if (AppLockActiveTaskTracker.hasActiveTasks()) return true

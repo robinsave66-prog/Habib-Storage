@@ -36,7 +36,9 @@ internal fun OriginalVaultPasswordSection(
     onBusyChange: (Boolean) -> Unit,
     onPasswordChanged: (CharArray) -> Unit,
     onMessage: (String) -> Unit,
-    onError: (String) -> Unit
+    onError: (String) -> Unit,
+    screenOffSignal: () -> Int,
+    onScreenOffDuringOperation: (Int) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var showDialog by remember { mutableStateOf(false) }
@@ -80,10 +82,18 @@ internal fun OriginalVaultPasswordSection(
                         val oldCredential = currentPassword.toCharArray()
                         val newCredentialForSession = next.toCharArray()
                         val newCredentialForMigration = next.toCharArray()
+                        val screenOffAtStart = screenOffSignal()
                         onBusyChange(true)
                         scope.launch {
                             val result = withContext(Dispatchers.IO) {
                                 runCatching { factory.changeOriginalVaultPassword(oldCredential, newCredentialForMigration) }
+                            }
+                            if (screenOffSignal() != screenOffAtStart) {
+                                oldCredential.fill('\u0000')
+                                newCredentialForSession.fill('\u0000')
+                                onScreenOffDuringOperation(screenOffAtStart)
+                                onBusyChange(false)
+                                return@launch
                             }
                             onBusyChange(false)
                             result.onSuccess { backupWarning ->

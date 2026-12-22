@@ -94,6 +94,68 @@ object TelegramCloudCatalogMutations {
         listOf(entry.displayName, entry.mimeType, entry.folderPath, entry.contentFingerprint.orEmpty())
             .joinToString("\u0000")
 
+    /**
+     * Replace an existing logical file after a retry/re-key instead of appending a
+     * second catalogue row. The stable entry ID and user-facing metadata are retained.
+     * A tombstoned entry is never recreated by an upload retry.
+     */
+    fun upsertUploadedEntry(
+        snapshot: TelegramCloudCatalogSnapshot?,
+        incoming: TelegramCloudCatalogEntry,
+        updatedAtEpochMillis: Long
+    ): TelegramCloudCatalogSnapshot {
+        val current = snapshot ?: TelegramCloudCatalogSnapshot(
+            revision = 0L,
+            updatedAtEpochMillis = 0L,
+            entries = emptyList(),
+            deletedEntries = emptyList()
+        )
+        val existing = current.entries.firstOrNull { candidate ->
+            candidate.entryId == incoming.entryId ||
+                candidate.opaqueFileName == incoming.opaqueFileName ||
+                candidate.messageId == incoming.messageId ||
+                (incoming.contentFingerprint != null &&
+                    candidate.contentFingerprint == incoming.contentFingerprint)
+        }
+        val stableEntryId = existing?.entryId ?: incoming.entryId
+        require(current.deletedEntries.none { it.entryId == stableEntryId }) {
+            "This Cloud catalogue entry was deleted and cannot be restored by an upload retry."
+        }
+        if (existing != null &&
+            existing.opaqueFileName == incoming.opaqueFileName &&
+            existing.messageId == incoming.messageId &&
+            existing.remoteFileId == incoming.remoteFileId
+        ) return current
+
+        val updatedAt = maxOf(
+            updatedAtEpochMillis,
+            current.updatedAtEpochMillis + 1L,
+            (existing?.modifiedAtEpochMillis ?: 0L) + 1L
+        )
+        val replacement = incoming.copy(
+            entryId = stableEntryId,
+            displayName = existing?.displayName ?: incoming.displayName,
+            mimeType = existing?.mimeType ?: incoming.mimeType,
+            folderPath = existing?.folderPath ?: incoming.folderPath,
+            originalSizeBytes = existing?.originalSizeBytes ?: incoming.originalSizeBytes,
+            contentFingerprint = existing?.contentFingerprint ?: incoming.contentFingerprint,
+            modifiedAtEpochMillis = updatedAt
+        )
+        val entries = current.entries.filterNot { candidate ->
+            candidate.entryId == stableEntryId ||
+                candidate.opaqueFileName == incoming.opaqueFileName ||
+                candidate.messageId == incoming.messageId ||
+                (incoming.contentFingerprint != null &&
+                    candidate.contentFingerprint == incoming.contentFingerprint)
+        } + replacement
+        return current.copy(
+            revision = Math.addExact(current.revision, 1L),
+            updatedAtEpochMillis = updatedAt,
+            entries = entries,
+            deletedEntries = current.deletedEntries
+        )
+    }
+
     fun renameFile(
         snapshot: TelegramCloudCatalogSnapshot,
         entryId: String,

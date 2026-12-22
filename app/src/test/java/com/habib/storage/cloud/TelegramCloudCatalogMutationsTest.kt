@@ -198,6 +198,35 @@ class TelegramCloudCatalogMutationsTest {
     }
 
     @Test
+    fun reuploadAfterDeleteUsesNewEntryIdWithoutResurrectingTombstone() {
+        val base = snapshot()
+        val deletedEntry = base.entries.first()
+        val deleted = TelegramCloudCatalogMutations.removeDeletedFile(
+            base,
+            deletedEntry.entryId,
+            base.updatedAtEpochMillis + 1L
+        )
+        val reuploaded = deletedEntry.copy(
+            entryId = "52345678-1234-1234-1234-123456789abc",
+            opaqueFileName = "ffffffff-ffff-ffff-ffff-ffffffffffff.hsv",
+            messageId = 1001L,
+            remoteFileId = "new-upload-after-delete",
+            uploadedAtEpochMillis = deleted.updatedAtEpochMillis + 1L
+        )
+
+        val updated = TelegramCloudCatalogMutations.upsertUploadedEntry(
+            deleted,
+            reuploaded,
+            deleted.updatedAtEpochMillis + 1L
+        )
+
+        assertTrue(updated.entries.any { it.entryId == reuploaded.entryId })
+        assertFalse(updated.entries.any { it.entryId == deletedEntry.entryId })
+        assertTrue(updated.deletedEntries.any { it.entryId == deletedEntry.entryId })
+        assertEquals(2, updated.entries.size)
+    }
+
+    @Test
     fun newerPerEntryRenameWinsOverStaleDeviceSnapshot() {
         val base = snapshot()
         val entryId = base.entries.first().entryId
@@ -217,6 +246,47 @@ class TelegramCloudCatalogMutationsTest {
             "renamed-on-device-one.jpg",
             merged.entries.single { it.entryId == entryId }.displayName
         )
+    }
+
+    @Test
+    fun retryUploadReplacesLogicalEntryInsteadOfCreatingDuplicate() {
+        val base = snapshot()
+        val original = base.entries.first()
+        val replacement = original.copy(
+            opaqueFileName = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee.hsv",
+            messageId = 999L,
+            remoteFileId = "new-remote-reference",
+            uploadedAtEpochMillis = base.updatedAtEpochMillis + 20L
+        )
+        val updated = TelegramCloudCatalogMutations.upsertUploadedEntry(
+            base, replacement, base.updatedAtEpochMillis + 20L
+        )
+        assertEquals(base.entries.size, updated.entries.size)
+        val logical = updated.entries.single { it.entryId == original.entryId }
+        assertEquals(replacement.opaqueFileName, logical.opaqueFileName)
+        assertEquals(replacement.messageId, logical.messageId)
+        assertEquals(replacement.remoteFileId, logical.remoteFileId)
+        assertEquals(original.displayName, logical.displayName)
+        assertEquals(original.folderPath, logical.folderPath)
+    }
+
+    @Test
+    fun uploadRetryCannotResurrectTombstonedCatalogueEntry() {
+        val base = snapshot()
+        val original = base.entries.first()
+        val deleted = TelegramCloudCatalogMutations.removeDeletedFile(
+            base, original.entryId, base.updatedAtEpochMillis + 10L
+        )
+        val replacement = original.copy(
+            opaqueFileName = "ffffffff-ffff-ffff-ffff-ffffffffffff.hsv",
+            messageId = 1001L,
+            remoteFileId = "new-after-delete"
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            TelegramCloudCatalogMutations.upsertUploadedEntry(
+                deleted, replacement, deleted.updatedAtEpochMillis + 1L
+            )
+        }
     }
 
     @Test

@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.habib.storage.VaultSessionSecurityPolicy
 import com.habib.storage.vault.EncryptedVaultCatalogStore
 import com.habib.storage.vault.VaultFileCrypto
 import com.habib.storage.vault.LocalVaultRecoveryArchive
@@ -112,6 +113,51 @@ class AndroidVaultImportServiceFactoryTest {
             // Expected: authenticated encryption rejects the wrong password.
         }
     }
+    @Test
+    fun correctPasswordOpensExistingVaultOnFirstAttemptAfterScreenOff() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("habib_storage_vault_unlock", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val factory = AndroidVaultImportServiceFactory(context)
+        val password = "correct horse battery"
+        factory.openByPassword(password.toCharArray())
+
+        // Simulate a locked Vault that still has a stale Gallery selection when
+        // Activity.ACTION_SCREEN_OFF is observed. The same invalidation decision used
+        // by PrivateVaultScreen must clear the selection before the first password press.
+        var pendingUris = listOf(Uri.parse("content://media/external/images/media/123"))
+        var pendingImportStartedAt = 1_000L
+        var pendingImportScreenOffGeneration = 0
+        val currentScreenOffGeneration = 1
+        assertTrue(
+            VaultSessionSecurityPolicy.shouldInvalidatePendingImportAfterScreenOff(
+                hasPendingImports = pendingUris.isNotEmpty(),
+                pendingScreenOffGeneration = pendingImportScreenOffGeneration,
+                currentScreenOffGeneration = currentScreenOffGeneration
+            )
+        )
+        pendingUris = emptyList()
+        pendingImportStartedAt = 0L
+        pendingImportScreenOffGeneration = currentScreenOffGeneration
+
+        // The first correct password now follows the real factory open path with a
+        // fresh context; it must not inherit the old Gallery deadline or generation.
+        val unlockContext = VaultSessionSecurityPolicy.createUnlockAttemptContext(
+            nowElapsedRealtime = 5_000_000L,
+            currentScreenOffGeneration = currentScreenOffGeneration,
+            hasPendingImports = pendingUris.isNotEmpty(),
+            pendingImportStartedAt = pendingImportStartedAt,
+            pendingImportScreenOffGeneration = pendingImportScreenOffGeneration
+        )
+        assertTrue(pendingUris.isEmpty())
+        assertEquals(5_000_000L, unlockContext.startedAtElapsedRealtime)
+        assertEquals(currentScreenOffGeneration, unlockContext.screenOffGeneration)
+
+        val opened = factory.openByPassword(password.toCharArray())
+        assertTrue(opened.kind == VaultKind.ORIGINAL)
+        assertTrue(factory.hasVault())
+    }
+
     @Test
     fun imagePreviewDecryptsOnlyIntoPrivateCacheAndCanBeDeleted() {
         val context = ApplicationProvider.getApplicationContext<Context>()

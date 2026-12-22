@@ -48,11 +48,9 @@ class MainActivityNavigationTest {
             .fetchSemanticsNodes()
             .isNotEmpty()
         if (needsSetup) {
-            composeRule.onAllNodesWithText("Create password", substring = false, useUnmergedTree = false)
-                [0]
+            composeRule.onAllNodesWithText("Create password", substring = false, useUnmergedTree = false)[0]
                 .performTextInput("StorageTest!23")
-            composeRule.onAllNodesWithText("Confirm password", substring = false, useUnmergedTree = false)
-                [0]
+            composeRule.onAllNodesWithText("Confirm password", substring = false, useUnmergedTree = false)[0]
                 .performTextInput("StorageTest!23")
             tap("Create App Lock")
             composeRule.waitUntil(60_000L) {
@@ -68,9 +66,8 @@ class MainActivityNavigationTest {
     }
 
     private fun assertVisible(label: String) {
-        composeRule.onAllNodesWithText(label, substring = true, useUnmergedTree = false)
-            [0]
-            .assertExists()
+        composeRule.onAllNodesWithText(label, substring = true, useUnmergedTree = false)[0]
+            .fetchSemanticsNode()
     }
 
     private fun returnToSettings() {
