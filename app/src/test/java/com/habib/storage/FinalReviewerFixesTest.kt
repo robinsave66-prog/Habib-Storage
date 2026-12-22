@@ -227,8 +227,15 @@ class FinalReviewerFixesTest {
         assertEquals(other, store.shownUnacknowledged(key))
         assertTrue(store.reappendShown(key))
         val saved = store.read(key)!!
-        assertTrue(saved.contains(newFinal))
-        assertTrue(saved.contains(other))
+        // Sentence-level dedup stores the shared "Check Vault before
+        // retrying." sentence once (inside newFinal), so the other
+        // label survives as its two unique sentences beside newFinal
+        // rather than as one contiguous copy of `other`.
+        assertEquals(
+            "$newFinal A previous Vault permission operation could " +
+                "not be verified. It was discarded.",
+            saved
+        )
         assertFalse(saved.contains("It has been removed"))
         assertFalse(saved.contains("Please try again"))
     }
