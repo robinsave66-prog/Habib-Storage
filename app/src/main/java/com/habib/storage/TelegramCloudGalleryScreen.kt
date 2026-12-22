@@ -462,6 +462,9 @@ internal fun TelegramCloudGalleryScreen(
                         ) {
                             RadioButton(selected = selectedAccountId == account.id, enabled = !busy, onClick = {
                                 if (selectedAccountId != account.id) {
+                                    previewService.clearPreviewCache()
+                                    previewFile = null
+                                    previewEntry = null
                                     previewSessionPassword?.fill('\u0000')
                                     previewSessionPassword = null
                                 }

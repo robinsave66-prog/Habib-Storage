@@ -41,7 +41,7 @@ class TelegramCloudFilePreviewService(context: Context) {
 
     /**
      * The supplied Cloud password is consumed and wiped. The returned plaintext file is
-     * caller-owned, resides under cacheDir, and must be deleted when preview ends.
+     * owned by the app-private Gallery session cache and is cleared when that session ends.
      */
     suspend fun downloadForPreview(
         accountId: String,
