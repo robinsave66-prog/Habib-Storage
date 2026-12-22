@@ -972,7 +972,8 @@ fun VaultScreen() {
                 token = permissionToken,
                 startedAtElapsedRealtime = permissionDialogStartedAt,
                 screenOffGeneration = permissionDialogScreenOffAtStart,
-                fileId = file.fileId
+                fileId = file.fileId,
+                unlockGenerationAtStart = permissionDialogUnlockGenerationAtStart
             ))
             runCatching {
                 galleryMovePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
