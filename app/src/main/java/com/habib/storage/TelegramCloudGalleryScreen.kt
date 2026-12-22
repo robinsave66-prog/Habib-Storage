@@ -452,7 +452,7 @@ internal fun TelegramCloudGalleryScreen(
                     }
                 }
                     IconButton(
-                        enabled = !busy,
+                        enabled = !cloudGalleryBusy,
                         onClick = {
                             if (catalog == null) {
                                 accounts = repository.getAccounts()
@@ -496,7 +496,7 @@ internal fun TelegramCloudGalleryScreen(
                     Text("Telegram account", fontWeight = FontWeight.SemiBold, color = CloudGalleryInk)
                     connectedAccounts.forEach { account ->
                         Row(
-                            Modifier.fillMaxWidth().clickable(enabled = !busy) {
+                            Modifier.fillMaxWidth().clickable(enabled = !cloudGalleryBusy) {
                                 if (selectedAccountId != account.id) {
                                     previewService.clearPreviewCache()
                                     previewFile = null
@@ -515,7 +515,7 @@ internal fun TelegramCloudGalleryScreen(
                             }.padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = selectedAccountId == account.id, enabled = !busy, onClick = {
+                            RadioButton(selected = selectedAccountId == account.id, enabled = !cloudGalleryBusy, onClick = {
                                 if (selectedAccountId != account.id) {
                                     previewService.clearPreviewCache()
                                     previewFile = null
