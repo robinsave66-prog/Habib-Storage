@@ -457,7 +457,7 @@ internal fun TelegramCloudGalleryScreen(
                                     previewService.clearPreviewCache()
                                     previewFile = null
                                     previewEntry = null
-                                    previewSessionPassword?.fill('\\u0000')
+                                    previewSessionPassword?.fill('\u0000')
                                     previewSessionPassword = null
                                     selectedAccountId = accountId ?: accounts.firstOrNull {
                                         it.provider == CloudProvider.TELEGRAM && it.enabled &&
@@ -517,7 +517,7 @@ internal fun TelegramCloudGalleryScreen(
                                             }
                                         } finally {
                                             if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
-                                            secret.fill('\\u0000')
+                                            secret.fill('\u0000')
                                             unlockProgress = null
                                             busy = false
                                             isRefreshing = false
