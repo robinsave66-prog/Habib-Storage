@@ -14,16 +14,37 @@ internal data class VaultUnlockAttemptContext(
 internal object VaultSessionSecurityPolicy {
     const val PICKER_TIMEOUT_MILLIS = 10L * 60L * 1000L
 
-    /** Only the exact outstanding picker token and its originating picker may consume a result. */
+    /** Stable identity for each distinct Android ActivityResult launcher. */
+    fun externalPickerLauncherId(pickerKind: String): String? = when (pickerKind) {
+        "device-folder-browser" -> "launcher:device-folder-browser"
+        "private-vault-files" -> "launcher:private-vault-documents"
+        "private-vault-phone-folder" -> "launcher:private-vault-phone-folder"
+        "private-vault-recovery-backup" -> "launcher:private-vault-recovery-backup"
+        "private-vault-recovery-restore" -> "launcher:private-vault-recovery-restore"
+        "private-vault-local-recovery-folder" -> "launcher:private-vault-local-recovery-folder"
+        else -> null
+    }
+
+    /** Only the exact token, launcher identity and picker kind may consume a result. */
     fun matchesExternalPickerToken(
         storedToken: String?,
         expectedToken: String?,
         storedPickerKind: String?,
-        expectedPickerKind: String
+        expectedPickerKind: String,
+        storedLauncherId: String?,
+        expectedLauncherId: String?
     ): Boolean = !storedToken.isNullOrBlank() &&
         storedToken == expectedToken &&
         !expectedPickerKind.isBlank() &&
-        storedPickerKind == expectedPickerKind
+        storedPickerKind == expectedPickerKind &&
+        !expectedLauncherId.isNullOrBlank() &&
+        storedLauncherId == expectedLauncherId
+
+    /** A live picker owns the single ActivityResult slot until its own callback arrives. */
+    fun shouldRejectNewExternalPicker(
+        hasOutstandingPicker: Boolean,
+        previousSessionExpired: Boolean
+    ): Boolean = hasOutstandingPicker && !previousSessionExpired
 
     fun hasPickerTimedOut(startedAtElapsedRealtime: Long, nowElapsedRealtime: Long): Boolean =
         startedAtElapsedRealtime > 0L &&

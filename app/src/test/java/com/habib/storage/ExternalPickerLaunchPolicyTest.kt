@@ -32,44 +32,51 @@ class ExternalPickerLaunchPolicyTest {
         assertEquals(1, began)
         assertEquals(0, finished)
     }
+
     @Test
-    fun pickerResultRequiresTheExactPersistedTokenAndPickerKind() {
-        assertEquals(
-            true,
-            VaultSessionSecurityPolicy.matchesExternalPickerToken(
-                storedToken = "token-current",
-                expectedToken = "token-current",
-                storedPickerKind = "vault-document",
-                expectedPickerKind = "vault-document"
-            )
-        )
-        assertEquals(
-            false,
-            VaultSessionSecurityPolicy.matchesExternalPickerToken(
-                storedToken = "token-current",
-                expectedToken = "token-old",
-                storedPickerKind = "vault-document",
-                expectedPickerKind = "vault-document"
-            )
-        )
-        assertEquals(
-            false,
-            VaultSessionSecurityPolicy.matchesExternalPickerToken(
-                storedToken = "token-current",
-                expectedToken = null,
-                storedPickerKind = "vault-document",
-                expectedPickerKind = "vault-document"
-            )
-        )
-        assertEquals(
-            false,
-            VaultSessionSecurityPolicy.matchesExternalPickerToken(
-                storedToken = "token-current",
-                expectedToken = "token-current",
-                storedPickerKind = "vault-document",
-                expectedPickerKind = "device-gallery"
-            )
-        )
+    fun pickerResultRequiresExactTokenPickerKindAndLauncherIdentity() {
+        assertEquals(true, VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            "token-current", "token-current", "private-vault-files", "private-vault-files",
+            "launcher:private-vault-documents", "launcher:private-vault-documents"
+        ))
+        assertEquals(false, VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            "token-current", "token-old", "private-vault-files", "private-vault-files",
+            "launcher:private-vault-documents", "launcher:private-vault-documents"
+        ))
+        assertEquals(false, VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            "token-current", null, "private-vault-files", "private-vault-files",
+            "launcher:private-vault-documents", "launcher:private-vault-documents"
+        ))
+        assertEquals(false, VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            "token-current", "token-current", "private-vault-files", "device-folder-browser",
+            "launcher:private-vault-documents", "launcher:device-folder-browser"
+        ))
+        assertEquals(false, VaultSessionSecurityPolicy.matchesExternalPickerToken(
+            "token-current", "token-current", "private-vault-files", "private-vault-files",
+            "launcher:private-vault-phone-folder", "launcher:private-vault-documents"
+        ))
     }
 
+    @Test
+    fun everyRegisteredPickerLauncherHasItsOwnStableIdentity() {
+        val launcherIds = listOf(
+            "device-folder-browser",
+            "private-vault-files",
+            "private-vault-phone-folder",
+            "private-vault-recovery-backup",
+            "private-vault-recovery-restore",
+            "private-vault-local-recovery-folder"
+        ).map { VaultSessionSecurityPolicy.externalPickerLauncherId(it) }
+
+        assertEquals(6, launcherIds.filterNotNull().size)
+        assertEquals(launcherIds.size, launcherIds.toSet().size)
+        assertNull(VaultSessionSecurityPolicy.externalPickerLauncherId("unknown-picker"))
+    }
+
+    @Test
+    fun concurrentPickerCannotReplaceAnUnexpiredOutstandingPicker() {
+        assertEquals(true, VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(true, false))
+        assertEquals(false, VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(true, true))
+        assertEquals(false, VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(false, false))
+    }
 }

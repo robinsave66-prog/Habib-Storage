@@ -34,4 +34,24 @@ class VaultScreenOffGenerationStoreTest {
         assertEquals(9, store.incrementAndGet(8))
         assertEquals(9, VaultScreenOffGenerationStore(context).read())
     }
+
+    @Test
+    fun persistedScreenOffGenerationRejectsPickerStartedBeforeActivityRecreation() {
+        val store = VaultScreenOffGenerationStore(context)
+        val generationAtPickerLaunch = store.read()
+        val pickerStartedAt = 30_000L
+
+        val generationAfterScreenOff = store.incrementAndGet(generationAtPickerLaunch)
+
+        assertEquals(generationAtPickerLaunch + 1, generationAfterScreenOff)
+        assertEquals(
+            true,
+            VaultSessionSecurityPolicy.shouldRejectPickerResult(
+                startedAtElapsedRealtime = pickerStartedAt,
+                nowElapsedRealtime = pickerStartedAt + 1_000L,
+                screenOffGenerationAtStart = generationAtPickerLaunch,
+                currentScreenOffGeneration = VaultScreenOffGenerationStore(context).read()
+            )
+        )
+    }
 }

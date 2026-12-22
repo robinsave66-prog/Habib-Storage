@@ -181,6 +181,7 @@ class MainActivity : FragmentActivity() {
     private var externalPickerScreenOffGeneration = 0
     private var externalPickerToken = ""
     private var externalPickerKind = ""
+    private var externalPickerLauncherId = ""
     private var externalPickerWatchdogJob: Job? = null
     private val externalPickerPreferences by lazy {
         getSharedPreferences("external_picker_session_v2", Context.MODE_PRIVATE)
@@ -357,6 +358,7 @@ class MainActivity : FragmentActivity() {
         externalPickerPreferences.edit()
             .putString("token", externalPickerToken)
             .putString("kind", externalPickerKind)
+            .putString("launcher_id", externalPickerLauncherId)
             .putLong("started_at", externalPickerStartedAtElapsedRealtime)
             .putBoolean("expired", externalPickerExpired)
             .putInt("screen_off_generation", externalPickerScreenOffGeneration)
@@ -367,6 +369,7 @@ class MainActivity : FragmentActivity() {
         externalPickerPreferences.edit().clear().commit()
         externalPickerToken = ""
         externalPickerKind = ""
+        externalPickerLauncherId = ""
         externalPickerStartedAtElapsedRealtime = 0L
         externalPickerExpired = false
         externalPickerInProgress = false
@@ -396,10 +399,13 @@ class MainActivity : FragmentActivity() {
         vaultScreenOffGeneration = VaultScreenOffGenerationStore(this).read()
         externalPickerToken = externalPickerPreferences.getString("token", "").orEmpty()
         externalPickerKind = externalPickerPreferences.getString("kind", "").orEmpty()
+        externalPickerLauncherId = externalPickerPreferences.getString("launcher_id", "").orEmpty()
         externalPickerStartedAtElapsedRealtime = externalPickerPreferences.getLong("started_at", 0L)
         externalPickerExpired = externalPickerPreferences.getBoolean("expired", false)
         externalPickerScreenOffGeneration = externalPickerPreferences.getInt("screen_off_generation", 0)
         if (externalPickerToken.isBlank() || externalPickerKind.isBlank() ||
+            externalPickerLauncherId.isBlank() ||
+            externalPickerLauncherId != VaultSessionSecurityPolicy.externalPickerLauncherId(externalPickerKind) ||
             externalPickerStartedAtElapsedRealtime <= 0L
         ) {
             clearExternalPickerSession()
@@ -423,6 +429,8 @@ class MainActivity : FragmentActivity() {
     /** Keep the active app session while one named Android system picker is open. */
     fun beginExternalPicker(pickerKind: String): String {
         require(pickerKind.isNotBlank())
+        val launcherId = VaultSessionSecurityPolicy.externalPickerLauncherId(pickerKind)
+            ?: throw IllegalArgumentException("Unknown Android picker launcher: $pickerKind")
         if (externalPickerToken.isNotBlank()) {
             val previousSessionExpired = externalPickerExpired ||
                 externalPickerScreenOffGeneration != vaultScreenOffGeneration ||
@@ -430,7 +438,7 @@ class MainActivity : FragmentActivity() {
                     externalPickerStartedAtElapsedRealtime,
                     SystemClock.elapsedRealtime()
                 )
-            check(previousSessionExpired) {
+            check(!VaultSessionSecurityPolicy.shouldRejectNewExternalPicker(true, previousSessionExpired)) {
                 "The previous Android picker is still active. Its result must finish before another picker can open."
             }
             // Reclaim only an expired slot. A late callback carries the old token and
@@ -442,6 +450,7 @@ class MainActivity : FragmentActivity() {
         externalPickerStartedAtElapsedRealtime = SystemClock.elapsedRealtime()
         externalPickerScreenOffGeneration = vaultScreenOffGeneration
         externalPickerKind = pickerKind
+        externalPickerLauncherId = launcherId
         externalPickerToken = java.util.UUID.randomUUID().toString()
         val token = externalPickerToken
         persistExternalPickerSession()
@@ -474,18 +483,30 @@ class MainActivity : FragmentActivity() {
     /** The callback must present the persisted token and the picker kind that launched it. */
     fun currentExternalPickerToken(expectedPickerKind: String): String? =
         externalPickerToken.takeIf {
-            it.isNotBlank() && externalPickerKind == expectedPickerKind
+            it.isNotBlank() &&
+                externalPickerKind == expectedPickerKind &&
+                externalPickerLauncherId == VaultSessionSecurityPolicy.externalPickerLauncherId(expectedPickerKind)
         }
 
-    /** A callback may consume state only when it presents the exact launch token. */
+    /** A callback may consume state only when it presents the exact launch token and launcher identity. */
     fun isExternalPickerTokenCurrent(expectedPickerKind: String, expectedPickerToken: String?): Boolean =
         VaultSessionSecurityPolicy.matchesExternalPickerToken(
-            externalPickerToken, expectedPickerToken, externalPickerKind, expectedPickerKind
+            storedToken = externalPickerToken,
+            expectedToken = expectedPickerToken,
+            storedPickerKind = externalPickerKind,
+            expectedPickerKind = expectedPickerKind,
+            storedLauncherId = externalPickerLauncherId,
+            expectedLauncherId = VaultSessionSecurityPolicy.externalPickerLauncherId(expectedPickerKind)
         )
 
     fun finishExternalPicker(expectedPickerKind: String, expectedPickerToken: String?): Boolean {
         if (!VaultSessionSecurityPolicy.matchesExternalPickerToken(
-                externalPickerToken, expectedPickerToken, externalPickerKind, expectedPickerKind
+                storedToken = externalPickerToken,
+                expectedToken = expectedPickerToken,
+                storedPickerKind = externalPickerKind,
+                expectedPickerKind = expectedPickerKind,
+                storedLauncherId = externalPickerLauncherId,
+                expectedLauncherId = VaultSessionSecurityPolicy.externalPickerLauncherId(expectedPickerKind)
             )
         ) {
             // A stale callback or a tokenless result is rejected without consuming a newer token.
