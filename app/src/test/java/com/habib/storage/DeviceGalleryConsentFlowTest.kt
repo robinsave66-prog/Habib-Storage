@@ -1,5 +1,6 @@
 package com.habib.storage
 
+import android.app.Activity
 import android.database.MatrixCursor
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
@@ -113,6 +114,58 @@ class DeviceGalleryConsentFlowTest {
         assertEquals(folder, GalleryPendingOperationStore(context).read("folder", "folder-launch-1"))
         assertTrue(GalleryPendingOperationStore(context).clear("folder", "folder-launch-1"))
         assertEquals(null, GalleryPendingOperationStore(context).read("folder", "folder-launch-1"))
+    }
+
+    @Test
+    fun renameCallbackRequiresRestoredOperationAndExactNonExpiredToken() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val token = "rename-flow-token-${System.nanoTime()}"
+        val pending = GalleryPendingOperation(
+            operation = "rename",
+            token = token,
+            startedAtElapsedRealtime = 31_000L,
+            screenOffGeneration = 5,
+            mediaUri = Uri.parse("content://media/external/images/media/889"),
+            mediaId = 889L,
+            mediaName = "before.jpg",
+            album = "Camera",
+            sizeBytes = 1024L,
+            dateAdded = 789L,
+            isVideo = false,
+            isAudio = false,
+            isTrashed = false,
+            durationMs = null,
+            newName = "after.jpg"
+        )
+        GalleryPendingOperationStore(context).save(pending)
+
+        val restoredAfterActivityRecreation =
+            GalleryPendingOperationStore(context).read("rename", token)
+        assertEquals(pending, restoredAfterActivityRecreation)
+        assertTrue(
+            galleryRenameCallbackMayApply(
+                restoredAfterActivityRecreation, token, Activity.RESULT_OK, expired = false
+            )
+        )
+        assertFalse(
+            galleryRenameCallbackMayApply(
+                restoredAfterActivityRecreation, "stale-token", Activity.RESULT_OK, expired = false
+            )
+        )
+        assertFalse(
+            galleryRenameCallbackMayApply(
+                GalleryPendingOperationStore(context).read("rename", null),
+                null,
+                Activity.RESULT_OK,
+                expired = false
+            )
+        )
+        assertFalse(
+            galleryRenameCallbackMayApply(
+                restoredAfterActivityRecreation, token, Activity.RESULT_OK, expired = true
+            )
+        )
+        GalleryPendingOperationStore(context).clear("rename", token)
     }
 
     @Test
