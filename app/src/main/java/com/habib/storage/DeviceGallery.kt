@@ -227,6 +227,20 @@ internal fun galleryConsentActionConfirmed(
     else -> null
 }
 
+internal fun galleryRenameCallbackMayApply(
+    pendingOperation: GalleryPendingOperation?,
+    callbackToken: String?,
+    resultCode: Int,
+    expired: Boolean
+): Boolean = !expired &&
+    resultCode == Activity.RESULT_OK &&
+    pendingOperation?.let {
+        it.operation == "rename" &&
+            !callbackToken.isNullOrBlank() &&
+            it.token == callbackToken &&
+            !it.newName.isNullOrBlank()
+    } == true
+
 internal fun galleryMediaPermissionResultMessage(
     expired: Boolean,
     screenOff: Boolean,
@@ -707,8 +721,11 @@ internal fun DeviceGalleryScreen(
         }
         if (expired) {
             galleryActionMessage = "The rename permission request expired. The original file name is unchanged."
-        } else if (pendingOperation != null && result.resultCode == Activity.RESULT_OK) {
-            val item = pendingOperation.toDeviceMediaItem()
+        } else if (galleryRenameCallbackMayApply(
+                pendingOperation, callbackToken, result.resultCode, expired
+            )
+        ) {
+            val item = pendingOperation!!.toDeviceMediaItem()
             val newName = pendingOperation.newName.orEmpty()
             scope.launch {
                 val renamed = withContext(Dispatchers.IO) {
