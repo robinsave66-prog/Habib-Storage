@@ -25,7 +25,8 @@ class VaultImportPendingStoreTest {
             screenOffGeneration = 14,
             targetFolder = "Pictures/Family",
             source = "gallery",
-            pickerToken = "android-picker-1"
+            pickerToken = "android-picker-1",
+            vaultKind = VaultKind.FAKE
         )
         VaultImportPendingStore(context).save(pending)
 
