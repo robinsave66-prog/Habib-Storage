@@ -1,0 +1,102 @@
+package com.habib.storage.cloud
+
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * App-private plaintext preview cache for one Gallery session.
+ *
+ * Entries are keyed by account + authenticated catalogue entry ID, touched in LRU order,
+ * and bounded by [maxBytes]. A new instance starts a new session and wipes stale files.
+ */
+internal class TelegramCloudPreviewSessionCache(
+    private val directory: File,
+    private val maxBytes: Long = DEFAULT_MAX_BYTES
+) {
+    private val entries = LinkedHashMap<String, File>(16, 0.75f, true)
+
+    init {
+        require(maxBytes > 0L)
+        check(directory.mkdirs() || directory.isDirectory) {
+            "Could not create private Telegram Cloud preview cache."
+        }
+        directory.listFiles()?.forEach { if (it.isFile) it.delete() }
+    }
+
+    suspend fun getOrCreate(
+        accountId: String,
+        entryId: String,
+        expectedSizeBytes: Long,
+        extension: String,
+        loader: suspend (File) -> Unit
+    ): File {
+        require(accountId.isNotBlank() && entryId.isNotBlank() && expectedSizeBytes > 0L)
+        val key = keyFor(accountId, entryId)
+        synchronized(entries) {
+            entries[key]?.let { cached ->
+                if (cached.isFile && cached.length() == expectedSizeBytes) return cached
+                entries.remove(key)
+                cached.delete()
+            }
+        }
+
+        val safeExtension = extension.takeIf { it.matches(Regex("^\\.[a-z0-9]{1,12}$")) }.orEmpty()
+        val target = File(directory, key + safeExtension)
+        target.delete()
+        try {
+            loader(target)
+            check(target.isFile && target.length() == expectedSizeBytes) {
+                "Decrypted Telegram Cloud preview failed its authenticated size check."
+            }
+            synchronized(entries) {
+                if (target.length() <= maxBytes) {
+                    entries[key] = target
+                    evictOldestUntilWithinLimit()
+                }
+            }
+            return target
+        } catch (failure: Exception) {
+            target.delete()
+            throw failure
+        }
+    }
+
+    fun invalidate(accountId: String, entryId: String) {
+        val key = keyFor(accountId, entryId)
+        synchronized(entries) {
+            entries.remove(key)?.delete()
+            File(directory, key).delete()
+            directory.listFiles()?.filter { it.isFile && it.name.startsWith(key + ".") }
+                ?.forEach { it.delete() }
+        }
+    }
+
+    fun clear() {
+        synchronized(entries) {
+            entries.values.forEach { it.delete() }
+            entries.clear()
+            directory.listFiles()?.forEach { if (it.isFile) it.delete() }
+        }
+    }
+
+    private fun evictOldestUntilWithinLimit() {
+        var totalBytes = entries.values.sumOf { if (it.isFile) it.length() else 0L }
+        val iterator = entries.entries.iterator()
+        while (totalBytes > maxBytes && iterator.hasNext()) {
+            val eldest = iterator.next()
+            totalBytes -= if (eldest.value.isFile) eldest.value.length() else 0L
+            eldest.value.delete()
+            iterator.remove()
+        }
+    }
+
+    private fun keyFor(accountId: String, entryId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$accountId\\u0000$entryId".toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { byte -> "%02x".format(byte) }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_BYTES = 200L * 1024L * 1024L
+    }
+}

@@ -14,7 +14,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Downloads and decrypts one authenticated ordinary Telegram Cloud entry for in-app preview.
- * Plaintext is written only to app-private cache and must be deleted by the caller on dismissal.
+ * Plaintext is written only to the bounded app-private session cache and is cleared when
+ * the Gallery session ends, the account changes, or the app is locked.
  * No Private Vault, Fake Vault, MediaStore, or external-storage path is used.
  */
 internal fun ensureTelegramCloudPreviewDirectory(directory: File) {
@@ -34,6 +35,9 @@ class TelegramCloudFilePreviewService(context: Context) {
     )
     private val crypto = TelegramCloudFileCrypto()
     private val channelCache = TelegramCloudChannelCache(appContext)
+    private val sessionCache = TelegramCloudPreviewSessionCache(
+        File(appContext.cacheDir, "telegram_cloud_previews")
+    )
 
     /**
      * The supplied Cloud password is consumed and wiped. The returned plaintext file is
@@ -46,8 +50,6 @@ class TelegramCloudFilePreviewService(context: Context) {
         allowLargeFiles: Boolean = false,
         onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
-        var encryptedFile: File? = null
-        var plaintextFile: File? = null
         try {
             require(accountId.isNotBlank()) { "Select a Telegram account." }
             require(entry.originalSizeBytes > 0L && (allowLargeFiles || entry.originalSizeBytes <= MAX_PREVIEW_BYTES)) {
@@ -60,115 +62,128 @@ class TelegramCloudFilePreviewService(context: Context) {
                 "Connect and enable this Telegram account before previewing Cloud files."
             }
 
-            val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
-            client.start(
-                TelegramApiCredentials.fromBuildConfig(),
-                TelegramSessionLocation.forAccount(account.id)
-            )
-            client.awaitReady()
-
-            ensureTelegramCloudPreviewDirectory(stagingDirectory)
-            val cachedChannelId = channelCache.load(account.id, password.copyOf())
-            val candidates = client.discoverPrivateCloudPasswordVerifierChannels(
-                preferredChatId = cachedChannelId
-            )
-            channelCache.invalidateIfMissing(account.id, cachedChannelId, candidates.map { it.chatId })
-            check(candidates.isNotEmpty()) { "No Habib Storage Cloud channel was found in this Telegram account." }
-            val matching = mutableListOf<com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate>()
-            candidates.forEach { candidate ->
-                client.verifyPrivateCloudPasswordVerifierCandidate(candidate)
-                val marker = File(stagingDirectory, "verifier-" + UUID.randomUUID() + ".tmp")
-                try {
-                    val size = client.downloadEncryptedDocument(
-                        candidate.chatId,
-                        candidate.verifierMessageId,
-                        marker,
-                        cancelRemoteDownloadOnCancellation = true
-                    )
-                    check(size == candidate.encryptedVerifierSizeBytes &&
-                        marker.length() == candidate.encryptedVerifierSizeBytes &&
-                        size in 1L..(128L * 1024L)) {
-                        "Telegram Cloud password marker failed its size verification."
-                    }
-                    val verifier = marker.readBytes()
-                    try {
-                        if (passwordManager.verifyRemoteVerifier(verifier, password.copyOf())) {
-                            matching += candidate
-                        }
-                    } finally {
-                        verifier.fill(0)
-                    }
-                } finally {
-                    marker.delete()
-                }
-            }
-            check(matching.isNotEmpty()) { "The Cloud password is incorrect, or no matching Cloud Storage channel exists." }
-            check(matching.size == 1) {
-                "More than one Cloud Storage channel matches this password. Resolve the duplicate channels before continuing."
-            }
-
-            val channelId = matching.single().chatId
-            runCatching { channelCache.save(account.id, channelId, password.copyOf()) }
-            val latest = catalogStore.loadSnapshot(client, channelId, account.id, password.copyOf())
-                ?: error("The Telegram Cloud catalogue is empty.")
-            val authenticatedEntry = latest.entries.singleOrNull { it.entryId == entry.entryId }
-                ?: error("This file is no longer present in the latest Cloud catalogue. Refresh and try again.")
-            check(authenticatedEntry == entry) {
-                "This Cloud file changed after the gallery was loaded. Refresh before previewing it."
-            }
-
-            encryptedFile = File(stagingDirectory, "encrypted-" + UUID.randomUUID() + ".tmp")
-            val downloaded = client.downloadVerifiedCloudDocument(
-                channelId = channelId,
-                messageId = authenticatedEntry.messageId,
-                expectedOpaqueFileName = authenticatedEntry.opaqueFileName,
-                expectedRemoteFileId = authenticatedEntry.remoteFileId,
-                expectedEncryptedSizeBytes = authenticatedEntry.encryptedSizeBytes,
-                destination = encryptedFile!!,
-                onProgress = onProgress,
-                cancelRemoteDownloadOnCancellation = true
-            )
-            check(downloaded == authenticatedEntry.encryptedSizeBytes &&
-                encryptedFile!!.length() == authenticatedEntry.encryptedSizeBytes) {
-                "Downloaded Telegram Cloud file failed its encrypted size check."
-            }
-
-            ensureTelegramCloudPreviewDirectory(previewDirectory)
-            val safeExtension = authenticatedEntry.displayName.substringAfterLast('.', "")
+            val safeExtension = entry.displayName.substringAfterLast('.', "")
                 .lowercase()
                 .takeIf { it.matches(Regex("^[a-z0-9]{1,12}$")) }
                 ?.let { ".$it" }.orEmpty()
-            plaintextFile = File(previewDirectory, "preview-" + UUID.randomUUID() + safeExtension)
-            FileOutputStream(plaintextFile!!).use { raw ->
-                val bounded = BoundedOutputStream(raw, authenticatedEntry.originalSizeBytes)
-                encryptedFile!!.inputStream().use { input ->
-                    crypto.decrypt(input, bounded, password.copyOf())
-                }
-                raw.fd.sync()
-                check(bounded.bytesWritten == authenticatedEntry.originalSizeBytes) {
-                    "Decrypted Telegram Cloud file size does not match its authenticated catalogue entry."
+
+            // The cache is bound to the already-authenticated Gallery session and entry ID.
+            // A hit returns the same app-private plaintext without any Telegram file download
+            // or second decryption. Rename/delete explicitly invalidate the entry.
+            sessionCache.getOrCreate(
+                accountId = account.id,
+                entryId = entry.entryId,
+                expectedSizeBytes = entry.originalSizeBytes,
+                extension = safeExtension
+            ) { plaintextFile ->
+                var encryptedFile: File? = null
+                try {
+                    val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
+                    client.start(
+                        TelegramApiCredentials.fromBuildConfig(),
+                        TelegramSessionLocation.forAccount(account.id)
+                    )
+                    client.awaitReady()
+
+                    ensureTelegramCloudPreviewDirectory(stagingDirectory)
+                    val cachedChannelId = channelCache.load(account.id, password.copyOf())
+                    val candidates = client.discoverPrivateCloudPasswordVerifierChannels(
+                        preferredChatId = cachedChannelId
+                    )
+                    channelCache.invalidateIfMissing(account.id, cachedChannelId, candidates.map { it.chatId })
+                    check(candidates.isNotEmpty()) { "No Habib Storage Cloud channel was found in this Telegram account." }
+                    val matching = mutableListOf<com.habib.storage.telegram.TelegramCloudPasswordVerifierCandidate>()
+                    candidates.forEach { candidate ->
+                        client.verifyPrivateCloudPasswordVerifierCandidate(candidate)
+                        val marker = File(stagingDirectory, "verifier-" + UUID.randomUUID() + ".tmp")
+                        try {
+                            val size = client.downloadEncryptedDocument(
+                                candidate.chatId,
+                                candidate.verifierMessageId,
+                                marker,
+                                cancelRemoteDownloadOnCancellation = true
+                            )
+                            check(size == candidate.encryptedVerifierSizeBytes &&
+                                marker.length() == candidate.encryptedVerifierSizeBytes &&
+                                size in 1L..(128L * 1024L)) {
+                                "Telegram Cloud password marker failed its size verification."
+                            }
+                            val verifier = marker.readBytes()
+                            try {
+                                if (passwordManager.verifyRemoteVerifier(verifier, password.copyOf())) {
+                                    matching += candidate
+                                }
+                            } finally {
+                                verifier.fill(0)
+                            }
+                        } finally {
+                            marker.delete()
+                        }
+                    }
+                    check(matching.isNotEmpty()) { "The Cloud password is incorrect, or no matching Cloud Storage channel exists." }
+                    check(matching.size == 1) {
+                        "More than one Cloud Storage channel matches this password. Resolve the duplicate channels before continuing."
+                    }
+
+                    val channelId = matching.single().chatId
+                    runCatching { channelCache.save(account.id, channelId, password.copyOf()) }
+                    val latest = catalogStore.loadSnapshot(client, channelId, account.id, password.copyOf())
+                        ?: error("The Telegram Cloud catalogue is empty.")
+                    val authenticatedEntry = latest.entries.singleOrNull { it.entryId == entry.entryId }
+                        ?: error("This file is no longer present in the latest Cloud catalogue. Refresh and try again.")
+                    check(authenticatedEntry == entry) {
+                        "This Cloud file changed after the gallery was loaded. Refresh before previewing it."
+                    }
+
+                    encryptedFile = File(stagingDirectory, "encrypted-" + UUID.randomUUID() + ".tmp")
+                    val downloaded = client.downloadVerifiedCloudDocument(
+                        channelId = channelId,
+                        messageId = authenticatedEntry.messageId,
+                        expectedOpaqueFileName = authenticatedEntry.opaqueFileName,
+                        expectedRemoteFileId = authenticatedEntry.remoteFileId,
+                        expectedEncryptedSizeBytes = authenticatedEntry.encryptedSizeBytes,
+                        destination = encryptedFile!!,
+                        onProgress = onProgress,
+                        cancelRemoteDownloadOnCancellation = true
+                    )
+                    check(downloaded == authenticatedEntry.encryptedSizeBytes &&
+                        encryptedFile!!.length() == authenticatedEntry.encryptedSizeBytes) {
+                        "Downloaded Telegram Cloud file failed its encrypted size check."
+                    }
+
+                    ensureTelegramCloudPreviewDirectory(previewDirectory)
+                    FileOutputStream(plaintextFile).use { raw ->
+                        val bounded = BoundedOutputStream(raw, authenticatedEntry.originalSizeBytes)
+                        encryptedFile!!.inputStream().use { input ->
+                            crypto.decrypt(input, bounded, password.copyOf())
+                        }
+                        raw.fd.sync()
+                        check(bounded.bytesWritten == authenticatedEntry.originalSizeBytes) {
+                            "Decrypted Telegram Cloud file size does not match its authenticated catalogue entry."
+                        }
+                    }
+                    check(plaintextFile.isFile && plaintextFile.length() == authenticatedEntry.originalSizeBytes) {
+                        "Decrypted Telegram Cloud preview failed its final size verification."
+                    }
+                } finally {
+                    encryptedFile?.delete()
                 }
             }
-            check(plaintextFile!!.isFile && plaintextFile!!.length() == authenticatedEntry.originalSizeBytes) {
-                "Decrypted Telegram Cloud preview failed its final size verification."
-            }
-            plaintextFile!!
-        } catch (failure: Exception) {
-            plaintextFile?.delete()
-            throw failure
         } finally {
-            encryptedFile?.delete()
             password.fill('\u0000')
         }
     }
 
     /** Wipes cached preview plaintext when the gallery/session is closed. */
     fun clearPreviewCache() {
-        previewDirectory.listFiles()?.forEach { file ->
-            if (file.isFile) file.delete()
-        }
+        sessionCache.clear()
         stagingDirectory.listFiles()?.filter { it.name.startsWith("verifier-") || it.name.startsWith("encrypted-") }
             ?.forEach { it.delete() }
+    }
+
+    /** Remove one entry's decrypted preview after a confirmed rename or delete. */
+    fun invalidatePreviewCache(accountId: String, entryId: String) {
+        sessionCache.invalidate(accountId, entryId)
     }
 
     private val stagingDirectory: File
