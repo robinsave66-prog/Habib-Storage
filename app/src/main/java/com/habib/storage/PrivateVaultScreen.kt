@@ -5201,6 +5201,57 @@ fun VaultScreen() {
         }
     }
 
+    fun prefetchAdjacentVaultPreviews(
+        selected: VaultCatalogFile,
+        kind: VaultKind,
+        passphrase: CharArray
+    ) {
+        val folder = currentFolder ?: selected.encryptedFolder ?: return
+        val neighbors = listOf(-1, 1).mapNotNull { direction ->
+            VaultPreviewNavigation.adjacent(
+                files = catalog?.files.orEmpty(),
+                currentFileId = selected.fileId,
+                folder = folder,
+                direction = direction
+            )
+        }.filter { !it.localEncryptedObjectId.isNullOrBlank() }
+        if (neighbors.isEmpty()) return
+        previewPrefetchJob?.cancel()
+        val credential = passphrase.copyOf()
+        val screenOffAtStart = currentVaultScreenOffSignal()
+        previewPrefetchJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    for (neighbor in neighbors) {
+                        if (currentVaultScreenOffSignal() != screenOffAtStart) break
+                        val extension = vaultPreviewCacheExtension(neighbor) ?: continue
+                        if (factory.findCachedPreview(kind, neighbor.fileId, extension) != null) continue
+                        val objectId = neighbor.localEncryptedObjectId ?: continue
+                        val fileCredential = credential.copyOf()
+                        try {
+                            val decrypted = when {
+                                extension == "pdf" ->
+                                    factory.decryptPdfPreview(objectId, fileCredential, kind, neighbor.fileId)
+                                extension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov") ->
+                                    factory.decryptVideoPreview(objectId, extension, fileCredential, kind, neighbor.fileId)
+                                extension in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr") ->
+                                    factory.decryptAudioPreview(objectId, extension, fileCredential, kind, neighbor.fileId)
+                                else ->
+                                    factory.decryptImagePreview(objectId, extension, fileCredential, kind, neighbor.fileId)
+                            }
+                            // Cached entries are retained; oversized one-off files are discarded.
+                            factory.releasePreviewFile(decrypted)
+                        } finally {
+                            fileCredential.fill('\\u0000')
+                        }
+                    }
+                }
+            } finally {
+                credential.fill('\\u0000')
+            }
+        }
+    }
+
     fun navigateVaultPreview(step: Int) {
         val selected = previewFile ?: return
         val activeFolder = currentFolder ?: selected.encryptedFolder ?: return
@@ -5210,10 +5261,15 @@ fun VaultScreen() {
             folder = activeFolder,
             direction = step
         )?.let { adjacent ->
-            // Releasing the old decrypted preview is handled by DisposableEffect(previewContentFile).
-            // The selected encrypted Vault object is decrypted afresh before the next preview appears.
+            // Resolve cache synchronously so a cache hit never flashes the Secure Preview dialog.
+            val kind = sessionVaultKind
+            val cached = kind?.let { activeKind ->
+                vaultPreviewCacheExtension(adjacent)?.let { extension ->
+                    factory.findCachedPreview(activeKind, adjacent.fileId, extension)
+                }
+            }
             previewError = null
-            previewContentFile = null
+            previewContentFile = cached
             previewFile = adjacent
         }
     }
@@ -5259,6 +5315,7 @@ fun VaultScreen() {
                     factory.findCachedPreview(cacheKind, selected.fileId, cacheExtension)?.let { cached ->
                         previewContentFile = cached
                         previewError = null
+                        activePassphrase?.let { prefetchAdjacentVaultPreviews(selected, cacheKind, it) }
                         return@LaunchedEffect
                     }
                 }
@@ -5332,6 +5389,7 @@ fun VaultScreen() {
                             previewFile = readyFile
                             previewContentFile = preview
                             previewError = null
+                            prefetchAdjacentVaultPreviews(readyFile, activeKind, activePassphrase)
                         }
                     }.onFailure {
                         previewError = it.message ?: "Unable to download or decrypt this file preview."
@@ -6588,7 +6646,14 @@ fun VaultScreen() {
                             },
                             screenOffSignal = ::currentVaultScreenOffSignal,
                             onScreenOffDuringOperation = { lockVaultIfScreenOffDuringOperation(it) },
-                            onPreview = { previewFile = file; previewError = null; previewContentFile = null },
+                            onPreview = {
+                                val activeKind = sessionVaultKind ?: VaultKind.ORIGINAL
+                                previewContentFile = vaultPreviewCacheExtension(file)?.let { extension ->
+                                    factory.findCachedPreview(activeKind, file.fileId, extension)
+                                }
+                                previewFile = file
+                                previewError = null
+                            },
                             onMove = { selectedFileForAction = file; folderAction = "Move"; showDestinationDialog = true },
                             onCopy = { selectedFileForAction = file; folderAction = "Copy"; showDestinationDialog = true },
                             onMoveToGallery = { fileToMoveToGallery = file },
@@ -7413,6 +7478,21 @@ private fun previewAudioExtensionForMime(mimeType: String?, displayName: String)
         "audio/opus" -> "opus"
         "audio/amr" -> "amr"
         else -> throw IllegalArgumentException("This audio format cannot be previewed in Private Vault.")
+    }
+}
+
+private fun vaultPreviewCacheExtension(file: VaultCatalogFile): String? {
+    val extension = file.encryptedName.substringAfterLast('.', "").lowercase()
+    val mime = file.encryptedMimeType?.substringBefore(';')?.trim()?.lowercase()
+    return when {
+        mime == "application/pdf" || extension == "pdf" -> "pdf"
+        mime?.startsWith("video/") == true || extension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov") ->
+            previewVideoExtensionForMime(mime, file.encryptedName)
+        mime?.startsWith("audio/") == true || extension in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr") ->
+            previewAudioExtensionForMime(mime, file.encryptedName)
+        mime?.startsWith("image/") == true || extension in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif") ->
+            previewExtensionForMime(mime, file.encryptedName)
+        else -> null
     }
 }
 
