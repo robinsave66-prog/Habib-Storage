@@ -106,7 +106,7 @@ private class VaultPreviewBitmapMemoryCache(maxBytes: Int) :
 
     fun clearKind(kind: VaultKind) {
         val prefix = "vault-preview-${kind.name.lowercase()}-"
-        snapshot().keys.filter { it.startsWith(prefix) }.forEach(::remove)
+        snapshot().keys.filter { it.startsWith(prefix) }.forEach { key -> remove(key) }
     }
 
     fun clearOtherKind(keep: VaultKind) {
@@ -5273,6 +5273,9 @@ fun VaultScreen() {
             previewError = null
             previewContentFile = cached
             previewFile = adjacent
+            if (cached != null) {
+                sessionPassphrase?.let { prefetchAdjacentVaultPreviews(adjacent, kind ?: return@let, it) }
+            }
         }
     }
 
@@ -6675,6 +6678,9 @@ fun VaultScreen() {
                                 }
                                 previewFile = file
                                 previewError = null
+                                if (previewContentFile != null) {
+                                    sessionPassphrase?.let { prefetchAdjacentVaultPreviews(file, activeKind, it) }
+                                }
                             },
                             onMove = { selectedFileForAction = file; folderAction = "Move"; showDestinationDialog = true },
                             onCopy = { selectedFileForAction = file; folderAction = "Copy"; showDestinationDialog = true },
