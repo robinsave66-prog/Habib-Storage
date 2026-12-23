@@ -71,12 +71,14 @@ object HomeHeaderImageStore {
     fun existingFile(context: Context): File? = runCatching {
         val file = File(context.noBackupFilesDir, FILE_NAME)
         if (!file.isFile || file.length() <= 0L) return@runCatching null
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, options)
-        if (options.outWidth <= 0 || options.outHeight <= 0) {
+        val decoded = BitmapFactory.decodeFile(file.absolutePath)
+        if (decoded == null) {
             file.delete()
             null
-        } else file
+        } else {
+            decoded.recycle()
+            file
+        }
     }.getOrNull()
 
     fun remove(context: Context) {
@@ -163,6 +165,9 @@ private fun HomeHeaderCropDialog(
         value = false to decoded
     }
     val bitmap = loadState.second
+    DisposableEffect(bitmap) {
+        onDispose { bitmap?.recycle() }
+    }
     var zoom by remember(uri) { mutableFloatStateOf(1f) }
     var offsetX by remember(uri) { mutableFloatStateOf(0f) }
     var offsetY by remember(uri) { mutableFloatStateOf(0f) }
