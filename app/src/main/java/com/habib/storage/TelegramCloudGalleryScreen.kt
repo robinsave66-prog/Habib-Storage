@@ -832,14 +832,16 @@ internal fun TelegramCloudGalleryScreen(
                 singleLine = true
             )
             if (isRootBrowse) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CloudGalleryCategoryCard("Photos", photoEntries.size, false, Modifier.weight(1f),
-                        onClick = { currentFolder = ""; recentOnly = false; search = ""; mediaCategory = "Photos"; selectedEntryIds = emptySet() })
-                    CloudGalleryCategoryCard("Videos", videoEntries.size, true, Modifier.weight(1f),
-                        onClick = { currentFolder = ""; recentOnly = false; search = ""; mediaCategory = "Videos"; selectedEntryIds = emptySet() })
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CloudGalleryCategoryCard("Photos", photoEntries.size, false, Modifier.weight(1f),
+                            onClick = { currentFolder = ""; recentOnly = false; search = ""; mediaCategory = "Photos"; selectedEntryIds = emptySet() })
+                        CloudGalleryCategoryCard("Videos", videoEntries.size, true, Modifier.weight(1f),
+                            onClick = { currentFolder = ""; recentOnly = false; search = ""; mediaCategory = "Videos"; selectedEntryIds = emptySet() })
+                    }
                     if (telegramCloudOtherCategoryVisible(otherEntries.size)) {
-                        CloudGalleryCategoryCard("Other files", otherEntries.size, false, Modifier.weight(1f), isOther = true,
+                        CloudGalleryCategoryCard("Other files", otherEntries.size, false, Modifier.fillMaxWidth(), isOther = true,
                             onClick = { currentFolder = ""; recentOnly = false; search = ""; mediaCategory = "Other"; selectedEntryIds = emptySet() })
                     }
                 }
