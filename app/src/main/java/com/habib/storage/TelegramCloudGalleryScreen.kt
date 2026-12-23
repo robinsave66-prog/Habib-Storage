@@ -3,9 +3,12 @@ package com.habib.storage
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,8 +16,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +32,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -38,6 +46,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -47,12 +57,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -74,9 +87,18 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.snapshotFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import java.util.concurrent.atomic.AtomicBoolean
 import java.text.DateFormat
 import java.util.Date
@@ -365,12 +387,15 @@ internal fun TelegramCloudGalleryScreen(
     val normalizedSearch = search.trim().lowercase()
     val photoEntries = entries.filter { isCloudPhotoEntry(it) }
     val videoEntries = entries.filter { isCloudVideoEntry(it) }
+    val otherEntries = entries.filter { !isCloudPhotoEntry(it) && !isCloudVideoEntry(it) }
     val categoryEntries = when (mediaCategory) {
         "Photos" -> photoEntries
         "Videos" -> videoEntries
+        "Other" -> otherEntries
         else -> entries
     }
-    val visibleEntries = categoryEntries.filter { entry ->
+    val isRootBrowse = mediaCategory == null && !recentOnly && normalizedSearch.isEmpty() && currentFolder.isBlank()
+    val visibleEntries = if (isRootBrowse) emptyList() else categoryEntries.filter { entry ->
         val inFolder = mediaCategory != null || recentOnly || normalizedSearch.isNotEmpty() || entry.folderPath == currentFolder
         val matchesSearch = normalizedSearch.isEmpty() ||
             entry.displayName.lowercase().contains(normalizedSearch) ||
@@ -382,11 +407,71 @@ internal fun TelegramCloudGalleryScreen(
     }
     val selectedEntries = visibleEntries.filter { it.entryId in selectedEntryIds }
     val childFolders = if (mediaCategory != null || recentOnly || normalizedSearch.isNotEmpty()) emptyList() else {
-        categoryEntries.mapNotNull { entry ->
+        entries.mapNotNull { entry ->
             val prefix = if (currentFolder.isEmpty()) "" else "$currentFolder/"
             if (!entry.folderPath.startsWith(prefix) || entry.folderPath == currentFolder) null
             else entry.folderPath.removePrefix(prefix).substringBefore('/').takeIf { it.isNotBlank() }
         }.distinct().sorted()
+    }
+    val gridState = rememberLazyGridState()
+    var thumbnailRevision by remember { mutableStateOf(0) }
+    val thumbnailAttempts = remember { mutableSetOf<String>() }
+    val thumbnailDurations = remember { mutableStateMapOf<String, String>() }
+    LaunchedEffect(selectedAccountId, currentScreenOffGeneration, sessionPasswordAvailable, visibleEntries) {
+        if (!telegramCloudThumbnailShouldGenerate(sessionPasswordAvailable)) return@LaunchedEffect
+        val semaphore = Semaphore(2)
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
+            .filter { it.startsWith("entry:") }.map { it.removePrefix("entry:") } }
+            .distinctUntilChanged()
+            .collectLatest { visibleIds ->
+                coroutineScope {
+                    visibleIds.mapNotNull { id -> visibleEntries.firstOrNull { it.entryId == id } }
+                        .filter { isCloudPhotoEntry(it) || isCloudVideoEntry(it) }
+                        .forEach { entry ->
+                            launch {
+                                semaphore.withPermit {
+                                    val attemptKey = "$selectedAccountId:${entry.entryId}"
+                                    if (attemptKey in thumbnailAttempts) return@withPermit
+                                    val cachedBitmap = if (isCloudVideoEntry(entry))
+                                        TelegramCloudGallerySessionHolder.videoPoster(selectedAccountId, entry.entryId)
+                                    else TelegramCloudGallerySessionHolder.imageBitmap(selectedAccountId, entry.entryId)
+                                    if (cachedBitmap != null) {
+                                        thumbnailAttempts.add(attemptKey)
+                                        return@withPermit
+                                    }
+                                    var secret: CharArray? = null
+                                    try {
+                                        val file = previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
+                                            ?: run {
+                                                secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
+                                                    ?: return@withPermit
+                                                previewService.downloadForPreview(
+                                                    accountId = selectedAccountId, entry = entry, password = secret!!,
+                                                    sessionGeneration = currentScreenOffGeneration
+                                                )
+                                            }
+                                        val decoded = withContext(Dispatchers.IO) { createCloudGalleryThumbnail(file, isCloudVideoEntry(entry)) }
+                                        if (decoded != null && TelegramCloudGallerySessionHolder.hasPassword(selectedAccountId, currentScreenOffGeneration)) {
+                                            if (isCloudVideoEntry(entry)) TelegramCloudGallerySessionHolder.putVideoPoster(selectedAccountId, entry.entryId, decoded.first)
+                                            else TelegramCloudGallerySessionHolder.putImageBitmap(selectedAccountId, entry.entryId, decoded.first)
+                                            decoded.second?.let { thumbnailDurations[entry.entryId] = it }
+                                            thumbnailRevision++
+                                        }
+                                        thumbnailAttempts.add(attemptKey)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        thumbnailAttempts.add(attemptKey)
+                                    } catch (_: OutOfMemoryError) {
+                                        thumbnailAttempts.add(attemptKey)
+                                    } finally {
+                                        secret?.fill(Char.MIN_VALUE)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
     }
 
     // One shared action keeps the header arrow and system Back in sync.
@@ -737,46 +822,30 @@ internal fun TelegramCloudGalleryScreen(
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true
             )
-            if (mediaCategory == null && currentFolder.isBlank() && !recentOnly && normalizedSearch.isEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CloudGalleryCategoryCard(
-                        title = "Photos",
-                        count = photoEntries.size,
-                        isVideo = false,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            currentFolder = ""
-                            recentOnly = false
-                            search = ""
-                            mediaCategory = "Photos"
-                            selectedEntryIds = emptySet()
-                        }
-                    )
-                    CloudGalleryCategoryCard(
-                        title = "Videos",
-                        count = videoEntries.size,
-                        isVideo = true,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            currentFolder = ""
-                            recentOnly = false
-                            search = ""
-                            mediaCategory = "Videos"
-                            selectedEntryIds = emptySet()
-                        }
-                    )
+            if (isRootBrowse) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CloudGalleryCategoryCard("Photos", photoEntries.size, false, Modifier.weight(1f),
+                        onClick = { currentFolder = ""; recentOnly = false; search = ""; mediaCategory = "Photos"; selectedEntryIds = emptySet() })
+                    CloudGalleryCategoryCard("Videos", videoEntries.size, true, Modifier.weight(1f),
+                        onClick = { currentFolder = ""; recentOnly = false; search = ""; mediaCategory = "Videos"; selectedEntryIds = emptySet() })
+                    if (telegramCloudOtherCategoryVisible(otherEntries.size)) {
+                        CloudGalleryCategoryCard("Other files", otherEntries.size, false, Modifier.weight(1f), isOther = true,
+                            onClick = { currentFolder = ""; recentOnly = false; search = ""; mediaCategory = "Other"; selectedEntryIds = emptySet() })
+                    }
                 }
             }
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 110.dp),
+                state = gridState,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp),
+                contentPadding = PaddingValues(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(childFolders, key = { "folder:$it" }) { folder ->
                     Card(
-                        modifier = Modifier.fillMaxWidth().clickable {
+                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clickable {
                             currentFolder = if (currentFolder.isBlank()) folder else "$currentFolder/$folder"
                             search = ""
                             recentOnly = false
@@ -784,28 +853,27 @@ internal fun TelegramCloudGalleryScreen(
                         colors = CardDefaults.cardColors(containerColor = Color.White),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
-                            Text(folder, Modifier.padding(start = 12.dp), color = CloudGalleryInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center) {
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(38.dp))
+                            Text(folder, color = CloudGalleryInk, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
-                items(visibleEntries, key = { it.entryId }) { entry ->
-                    CloudGalleryFileRow(
-                        entry = entry,
-                        selectionMode = selectionMode,
-                        selected = entry.entryId in selectedEntryIds,
+                items(visibleEntries, key = { "entry:${it.entryId}" }) { entry ->
+                    val thumbnail = if (isCloudVideoEntry(entry))
+                        TelegramCloudGallerySessionHolder.videoPoster(selectedAccountId, entry.entryId)
+                    else TelegramCloudGallerySessionHolder.imageBitmap(selectedAccountId, entry.entryId)
+                    @Suppress("UNUSED_EXPRESSION")
+                    thumbnailRevision
+                    CloudGalleryGridCell(
+                        entry = entry, thumbnail = thumbnail, videoDuration = thumbnailDurations[entry.entryId],
+                        selectionMode = selectionMode, selected = entry.entryId in selectedEntryIds,
                         onClick = {
                             if (selectionMode) {
-                                selectedEntryIds = if (entry.entryId in selectedEntryIds) selectedEntryIds - entry.entryId
-                                else selectedEntryIds + entry.entryId
+                                selectedEntryIds = if (entry.entryId in selectedEntryIds) selectedEntryIds - entry.entryId else selectedEntryIds + entry.entryId
                             } else {
-                                val cachedFile = previewService.getCachedPreviewFile(
-                                    selectedAccountId, entry, currentScreenOffGeneration
-                                )
+                                val cachedFile = previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
                                 previewDisplayName = entry.displayName
                                 previewDisplayMimeType = entry.mimeType
                                 previewCacheEntryId = entry.entryId
@@ -817,17 +885,16 @@ internal fun TelegramCloudGalleryScreen(
                                 } else {
                                     previewFile = null
                                     previewEntry = entry
-                                    if (sessionPasswordAvailable &&
-                                        telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType) == null
-                                    ) {
-                                        startPreview(entry, charArrayOf())
-                                    }
+                                    if (sessionPasswordAvailable && telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType) == null) startPreview(entry, charArrayOf())
                                 }
                             }
                         },
+                        onLongPress = {
+                            if (!selectionMode) { selectionMode = true; selectedEntryIds = setOf(entry.entryId) }
+                            else selectedEntryIds = selectedEntryIds + entry.entryId
+                        },
                         onToggleSelection = { checked ->
-                            selectedEntryIds = if (checked) selectedEntryIds + entry.entryId
-                            else selectedEntryIds - entry.entryId
+                            selectedEntryIds = if (checked) selectedEntryIds + entry.entryId else selectedEntryIds - entry.entryId
                         },
                         onRename = { renameEntry = entry; renameName = entry.displayName; renamePassword = ""; renameError = null },
                         onDelete = { deleteEntry = entry; deletePassword = ""; deleteError = null }
@@ -1347,6 +1414,7 @@ private fun CloudGalleryCategoryCard(
     count: Int,
     isVideo: Boolean,
     modifier: Modifier = Modifier,
+    isOther: Boolean = false,
     onClick: () -> Unit
 ) {
     Card(
@@ -1360,68 +1428,94 @@ private fun CloudGalleryCategoryCard(
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Icon(
-                if (isVideo) Icons.Default.VideoLibrary else Icons.Default.Image,
+                when { isOther -> Icons.Default.InsertDriveFile; isVideo -> Icons.Default.VideoLibrary; else -> Icons.Default.Image },
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp)
             )
             Text(title, color = CloudGalleryInk, fontWeight = FontWeight.SemiBold)
-            Text("$count items across folders", color = CloudGalleryMuted, fontSize = 11.sp)
+            Text("$count items", color = CloudGalleryMuted, fontSize = 11.sp)
         }
     }
 }
 
 @Composable
-private fun CloudGalleryFileRow(
-    entry: TelegramCloudCatalogEntry,
-    selectionMode: Boolean,
-    selected: Boolean,
-    onClick: () -> Unit,
-    onToggleSelection: (Boolean) -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit
+private fun CloudGalleryGridCell(
+    entry: TelegramCloudCatalogEntry, thumbnail: Bitmap?, videoDuration: String?,
+    selectionMode: Boolean, selected: Boolean, onClick: () -> Unit, onLongPress: () -> Unit,
+    onToggleSelection: (Boolean) -> Unit, onRename: () -> Unit, onDelete: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (selectionMode) {
-                Checkbox(checked = selected, onCheckedChange = onToggleSelection)
+    var menuExpanded by remember(entry.entryId) { mutableStateOf(false) }
+    Card(modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongPress),
+        colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE8EEF7))) {
+            if (thumbnail != null) {
+                androidx.compose.foundation.Image(bitmap = thumbnail.asImageBitmap(), contentDescription = entry.displayName,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
-                Icon(
-                    when {
-                        isCloudPhotoEntry(entry) -> Icons.Default.Image
-                        isCloudVideoEntry(entry) -> Icons.Default.VideoLibrary
-                        else -> Icons.Default.InsertDriveFile
-                    },
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
-                )
+                Icon(when { isCloudPhotoEntry(entry) -> Icons.Default.Image; isCloudVideoEntry(entry) -> Icons.Default.VideoLibrary
+                    else -> Icons.Default.InsertDriveFile }, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.Center).size(34.dp))
             }
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(entry.displayName, color = CloudGalleryInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${entry.mimeType} • ${formatCloudBytes(entry.originalSizeBytes)} • ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.uploadedAtEpochMillis))}",
-                    color = CloudGalleryMuted,
-                    fontSize = 10.sp
-                )
-                if (entry.folderPath.isNotBlank()) {
-                    Text(entry.folderPath, color = CloudGalleryMuted, fontSize = 10.sp)
+            if (isCloudVideoEntry(entry)) {
+                Icon(Icons.Default.PlayArrow, contentDescription = "Video", tint = Color.White,
+                    modifier = Modifier.align(Alignment.Center).size(32.dp).background(Color(0x77000000), RoundedCornerShape(50)).padding(5.dp))
+                videoDuration?.let { duration ->
+                    Text(duration, color = Color.White, fontSize = 10.sp,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 2.dp))
                 }
             }
-            if (!selectionMode) {
-                IconButton(onClick = onRename) {
-                    Icon(Icons.Default.Edit, contentDescription = "Rename Cloud file", tint = MaterialTheme.colorScheme.primary)
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete Cloud file", tint = MaterialTheme.colorScheme.error)
+            if (selectionMode) {
+                Checkbox(checked = selected, onCheckedChange = onToggleSelection,
+                    modifier = Modifier.align(Alignment.TopStart).background(Color(0xAAFFFFFF), RoundedCornerShape(50)))
+            } else {
+                Box(Modifier.align(Alignment.TopEnd)) {
+                    IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "File actions", tint = Color.White,
+                            modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(50)).padding(4.dp))
+                    }
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(text = { Text("Rename") }, onClick = { menuExpanded = false; onRename() },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) })
+                        DropdownMenuItem(text = { Text("Delete") }, onClick = { menuExpanded = false; onDelete() },
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) })
+                    }
                 }
             }
+            Text(entry.displayName, color = Color.White, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xAA17243A)).padding(horizontal = 5.dp, vertical = 4.dp))
         }
     }
+}
+internal fun telegramCloudOtherCategoryVisible(otherFileCount: Int): Boolean = otherFileCount > 0
+internal fun telegramCloudRootVisibleEntries(isRoot: Boolean, entries: List<TelegramCloudCatalogEntry>): List<TelegramCloudCatalogEntry> =
+    if (isRoot) emptyList() else entries
+internal fun telegramCloudThumbnailShouldGenerate(hasSessionPassword: Boolean): Boolean = hasSessionPassword
+
+private fun createCloudGalleryThumbnail(file: File, video: Boolean): Pair<Bitmap, String?>? {
+    if (!file.isFile || file.length() <= 0L) return null
+    if (video) {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            val duration = durationMs?.takeIf { it > 0L }?.let { val seconds = it / 1000L; "%d:%02d".format(java.util.Locale.US, seconds / 60L, seconds % 60L) }
+            val scaled = Bitmap.createScaledBitmap(frame, 256, (frame.height * (256f / frame.width)).toInt().coerceAtLeast(1), true)
+            if (scaled !== frame) frame.recycle()
+            scaled to duration
+        } finally { retriever.release() }
+    }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) sample *= 2
+    val bitmap = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }) ?: return null
+    val scale = minOf(256f / bitmap.width, 256f / bitmap.height, 1f)
+    val scaled = if (scale < 1f) Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1),
+        (bitmap.height * scale).toInt().coerceAtLeast(1), true).also { bitmap.recycle() } else bitmap
+    return scaled to null
 }
 
 private fun isCloudPhotoEntry(entry: TelegramCloudCatalogEntry): Boolean {
