@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,12 +16,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -157,7 +162,7 @@ object HomeHeaderImageStore {
 }
 
 @Composable
-private fun HomeHeaderCropDialog(
+internal fun HomeHeaderCropDialog(
     uri: Uri, errorMessage: String?, onCancel: () -> Unit,
     onSave: (HomeHeaderCropRect) -> Unit
 ) {
@@ -182,11 +187,11 @@ private fun HomeHeaderCropDialog(
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth().padding(20.dp), shape = RoundedCornerShape(20.dp), color = Color.White) {
             Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Crop Home header image", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Crop Home header image", color = Color(0xFF17243A), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(14.dp))
                 if (bitmap == null && loadState.first) {
                     CircularProgressIndicator()
-                    Text("Loading photo…", color = Muted, fontSize = 12.sp)
+                    Text("Loading photo…", color = Color(0xFF5B6B82), fontSize = 12.sp)
                 } else if (bitmap == null) {
                     Text("This photo could not be opened. Choose another image.", color = MaterialTheme.colorScheme.error)
                 } else {
@@ -199,7 +204,7 @@ private fun HomeHeaderCropDialog(
                                     val nextZoom = (latestZoom * gestureZoom).coerceIn(1f, 4f)
                                     val safe = HomeHeaderCropPolicy.clampOffset(
                                         bitmap.width.toFloat(), bitmap.height.toFloat(),
-                                        size.minDimension.toFloat(), nextZoom,
+                                        minOf(size.width, size.height).toFloat(), nextZoom,
                                         latestOffsetX + pan.x, latestOffsetY + pan.y
                                     )
                                     zoom = nextZoom
@@ -225,7 +230,7 @@ private fun HomeHeaderCropDialog(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text("Drag to position • Pinch or use the slider to zoom", color = Muted, fontSize = 12.sp)
+                    Text("Drag to position • Pinch or use the slider to zoom", color = Color(0xFF5B6B82), fontSize = 12.sp)
                     Slider(
                         value = zoom, onValueChange = { next ->
                             zoom = next.coerceIn(1f, 4f)
