@@ -1240,72 +1240,161 @@ private fun HomeScreen(navigate: (String) -> Unit) {
         phoneStorage = snapshot.third
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Blue, DeepBlue))).padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Column {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(color = Color.White, shape = RoundedCornerShape(14.dp)) {
-                            Icon(Icons.Default.Cloud, null, tint = Blue, modifier = Modifier.size(36.dp).padding(8.dp))
-                        }
-                        Spacer(Modifier.width(11.dp))
-                        Column {
-                            Text("Habib Storage", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Your Data, Always Safe", color = Color.White.copy(alpha = .85f), fontSize = 12.sp)
-                        }
+    val pageBackground = Color(0xFFF4F8FE)
+    val borderColor = Color(0xFFE3EDFB)
+    val secondaryLine = Color(0xFFE8EEF7)
+    val cyanAccent = Color(0xFF22C3EE)
+    val greenAccent = Color(0xFF22C55E)
+    val darkNavy = Color(DeepBlue.red * 0.30f, DeepBlue.green * 0.30f, DeepBlue.blue * 0.30f)
+    val headerBright = Color(
+        Blue.red + (1f - Blue.red) * 0.12f,
+        Blue.green + (1f - Blue.green) * 0.12f,
+        Blue.blue + (1f - Blue.blue) * 0.12f
+    )
+    val progressBrush = Brush.horizontalGradient(listOf(Blue, cyanAccent))
+
+    Column(Modifier.fillMaxSize().background(pageBackground).verticalScroll(rememberScrollState())) {
+        Box(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+                .background(Brush.verticalGradient(listOf(darkNavy, DeepBlue, headerBright)))
+                .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 28.dp)
+        ) {
+            Box(Modifier.align(Alignment.TopEnd).offset(x = 46.dp, y = 8.dp).size(176.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.055f)))
+            Box(Modifier.align(Alignment.BottomEnd).offset(x = 12.dp, y = 50.dp).size(112.dp).clip(CircleShape).background(cyanAccent.copy(alpha = 0.10f)))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(Color.White), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Cloud, contentDescription = null, tint = Blue, modifier = Modifier.size(29.dp))
+                }
+                Spacer(Modifier.width(13.dp))
+                Column {
+                    Text("Habib Storage", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Your Data, Always Safe", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                }
+            }
+        }
+
+        Card(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).offset(y = (-12).dp),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+            elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Pale), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Smartphone, null, tint = Blue, modifier = Modifier.size(23.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text("Phone Storage", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    Row(Modifier.clip(CircleShape).background(Pale).padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.VerifiedUser, null, tint = Blue, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("On Device", color = Blue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Smartphone, null, tint = Blue, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Phone Storage", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        val storage = phoneStorage
-                        if (storage == null) {
-                            Text("Checking phone storage…", color = Muted, fontSize = 12.sp)
-                        } else {
-                            Text("${formatFileSize(storage.usedBytes)} used of ${formatFileSize(storage.totalBytes)}",
-                                color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(7.dp))
-                            LinearProgressIndicator(
-                                progress = { storage.usedBytes.toFloat() / storage.totalBytes.coerceAtLeast(1L).toFloat() },
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(8.dp)),
-                                color = Blue,
-                                trackColor = Pale
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text("${formatFileSize(storage.freeBytes)} available",
-                                color = Muted, fontSize = 11.sp)
-                            Spacer(Modifier.height(8.dp))
-                            Text("Media on this phone", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(5.dp))
-                            StorageCategoryRow("Photos", storage.photoBytes)
-                            StorageCategoryRow("Videos", storage.videoBytes)
-                            StorageCategoryRow("Audio", storage.audioBytes)
-                            if (!storage.hasFullMediaAccess) {
-                                Spacer(Modifier.height(5.dp))
-                                Text("Media totals may be incomplete. Allow full access in Gallery.",
-                                    color = Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+                val storage = phoneStorage
+                if (storage == null) {
+                    Spacer(Modifier.height(16.dp))
+                    Text("Checking phone storage…", color = Muted, fontSize = 13.sp)
+                } else {
+                    val total = storage.totalBytes.coerceAtLeast(0L)
+                    val used = storage.usedBytes.coerceAtLeast(0L)
+                    val progress = if (total > 0L) (used.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
+                    val percent = if (total > 0L) ((used.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100) else 0
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+                        val stackRing = maxWidth < 360.dp || density.fontScale > 1.15f
+                        @Composable
+                        fun StorageSummary() {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(formatFileSize(storage.usedBytes), color = Ink, fontSize = 32.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("used of " + formatFileSize(storage.totalBytes), color = Muted, fontSize = 13.sp)
+                                Spacer(Modifier.height(8.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(greenAccent))
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(Icons.Default.Check, null, tint = greenAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(formatFileSize(storage.freeBytes) + " available", color = Ink, fontSize = 13.sp)
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Pale)) {
+                                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(CircleShape).background(progressBrush))
+                                }
                             }
                         }
-                        Spacer(Modifier.height(5.dp))
-                        Text("Device figures exclude cloud storage.",
-                            color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(5.dp))
-                        Button(onClick = { navigate("Cloud Accounts") }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
-                            Text("Manage Accounts", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.width(4.dp)); Icon(Icons.Default.ArrowForward, null, modifier = Modifier.size(14.dp))
+                        @Composable
+                        fun StorageRing() {
+                            Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
+                                Canvas(Modifier.fillMaxSize()) {
+                                    val stroke = 14.dp.toPx()
+                                    drawArc(color = Color(0xFFE8F1FE), startAngle = -90f, sweepAngle = 360f, useCenter = false,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                                    if (progress > 0f) {
+                                        drawArc(brush = Brush.sweepGradient(listOf(Blue, cyanAccent, Blue)), startAngle = -90f, sweepAngle = 360f * progress, useCenter = false,
+                                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("$percent%", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                                    Text("Used", color = Muted, fontSize = 12.sp)
+                                }
+                            }
                         }
+                        if (stackRing) {
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                StorageSummary()
+                                Spacer(Modifier.height(18.dp))
+                                StorageRing()
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) { StorageSummary() }
+                                Spacer(Modifier.width(12.dp))
+                                StorageRing()
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(secondaryLine))
+                    Spacer(Modifier.height(16.dp))
+                    Text("Media on this phone", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(5.dp))
+                    StorageCategoryRow("Photos", storage.photoBytes, Icons.Default.Photo, Color(0xFF2F7CF6), Color(0xFFE3EEFF))
+                    StorageCategoryRow("Videos", storage.videoBytes, Icons.Default.PlayCircle, Color(0xFFF43F5E), Color(0xFFFFE7EC))
+                    StorageCategoryRow("Audio", storage.audioBytes, Icons.Default.MusicNote, Color(0xFF8B5CF6), Color(0xFFEFE7FF))
+                    if (!storage.hasFullMediaAccess) {
+                        Spacer(Modifier.height(5.dp))
+                        Text("Media totals may be incomplete. Allow full access in Gallery.", color = Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Device figures exclude cloud storage.", color = Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Icon(Icons.Default.CloudUpload, null, tint = Muted, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.height(16.dp))
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(CircleShape)
+                        .background(Brush.horizontalGradient(listOf(headerBright, DeepBlue)))
+                        .clickable { navigate("Cloud Accounts") }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Manage Accounts", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Box(Modifier.align(Alignment.CenterEnd).size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.20f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.ArrowForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                 }
             }
         }
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            Spacer(Modifier.height(15.dp))
+
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(2.dp))
             val shortcuts = listOf(
                 Triple("Gallery", "Browse device media", Icons.Default.Photo),
                 Triple("Folders", "Browse local files", Icons.Default.Folder),
@@ -1313,68 +1402,96 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                 Triple("Private Vault", vaultStatus, Icons.Default.Lock)
             )
             shortcuts.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     pair.forEach { item ->
-                        Card(Modifier.weight(1f).height(116.dp).clickable { navigate(item.first) }, shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                            Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                Icon(item.third, null, tint = if (item.first == "Private Vault") Color(0xFFFF9C25) else Blue, modifier = Modifier.size(26.dp))
-                                Spacer(Modifier.height(6.dp))
-                                Text(item.first, color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(item.second, color = Muted, fontSize = 11.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val iconBackground = when (item.first) {
+                            "Gallery" -> Color(0xFFE3EEFF)
+                            "Folders" -> Color(0xFFE0F2FE)
+                            "Backup" -> Color(0xFFE6F7EE)
+                            else -> Color(0xFFFFF1E0)
+                        }
+                        val iconTint = when (item.first) {
+                            "Gallery" -> Blue
+                            "Folders" -> Color(0xFF0284C7)
+                            "Backup" -> Color(0xFF16A34A)
+                            else -> Color(0xFFF97316)
+                        }
+                        Card(
+                            Modifier.weight(1f).heightIn(min = 104.dp).clickable { navigate(item.first) },
+                            shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.Start) {
+                                Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
+                                    Icon(item.third, null, tint = iconTint, modifier = Modifier.size(25.dp))
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Text(item.first, color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(item.second, color = Muted, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
+            Card(
+                Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Cloud Accounts", color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        TextButton(onClick = { navigate("Cloud Accounts") }) { Text("Manage", color = Blue, fontSize = 12.sp) }
+                    }
+                    if (accounts.isEmpty()) {
+                        Text("No accounts added yet", color = Muted, fontSize = 13.sp)
+                    } else {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            accounts.forEach { account ->
+                                val brand = when (account.provider) {
+                                    CloudProvider.TELEGRAM -> "telegram"
+                                    CloudProvider.GOOGLE_DRIVE -> "drive"
+                                    CloudProvider.DROPBOX -> "dropbox"
+                                    CloudProvider.ONE_DRIVE -> "onedrive"
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(84.dp)) {
+                                    BrandIcon(brand, Modifier.size(36.dp))
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(account.displayName, fontSize = 11.sp, color = Ink, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        when (account.connectionState) {
+                                            CloudConnectionState.CONNECTED -> "Connected"
+                                            CloudConnectionState.NEEDS_REAUTHENTICATION -> "Sign-in needed"
+                                            CloudConnectionState.ERROR -> "Error"
+                                            CloudConnectionState.DISCONNECTED -> "Not connected"
+                                        },
+                                        fontSize = 11.sp, color = if (account.connectionState == CloudConnectionState.CONNECTED) Green else Muted,
+                                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Cloud Accounts", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                TextButton(onClick = { navigate("Cloud Accounts") }) { Text("Manage") }
-            }
-            if (accounts.isEmpty()) {
-                Text("No accounts added yet", color = Muted, fontSize = 12.sp)
-            } else {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    accounts.forEach { account ->
-                        val brand = when (account.provider) {
-                            CloudProvider.TELEGRAM -> "telegram"
-                            CloudProvider.GOOGLE_DRIVE -> "drive"
-                            CloudProvider.DROPBOX -> "dropbox"
-                            CloudProvider.ONE_DRIVE -> "onedrive"
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(76.dp)) {
-                            BrandIcon(brand, Modifier.size(34.dp))
-                            Spacer(Modifier.height(5.dp))
-                            Text(account.displayName, fontSize = 11.sp, color = Ink, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                when (account.connectionState) {
-                                    CloudConnectionState.CONNECTED -> "Connected"
-                                    CloudConnectionState.NEEDS_REAUTHENTICATION -> "Sign-in needed"
-                                    CloudConnectionState.ERROR -> "Error"
-                                    CloudConnectionState.DISCONNECTED -> "Not connected"
-                                },
-                                fontSize = 9.sp,
-                                color = if (account.connectionState == CloudConnectionState.CONNECTED) Green else Muted,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(112.dp))
         }
     }
 }
 
 @Composable
-private fun StorageCategoryRow(label: String, bytes: Long) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = Muted, fontSize = 11.sp)
-        Text(formatFileSize(bytes), color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+private fun StorageCategoryRow(label: String, bytes: Long, icon: ImageVector, accentColor: Color, iconBackground: Color) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(24.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(label, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        Text(formatFileSize(bytes), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End)
     }
 }
 
