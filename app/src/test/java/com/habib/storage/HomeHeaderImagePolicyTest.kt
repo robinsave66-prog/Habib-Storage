@@ -9,6 +9,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import java.io.File
 
 class HomeHeaderImagePolicyTest {
@@ -42,15 +44,30 @@ class HomeHeaderImageStoreStateTest {
         get() = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun imagePresenceAndVersionChangeAfterSaveAndRemoveStateUpdates() {
+    fun savedImageIsPrivateJpegAtMost512AndRemoveResetsPresenceVersion() {
         val preferences = AppUserPreferences(context)
-        assertFalse(preferences.hasHomeHeaderImage())
+        val source = Bitmap.createBitmap(800, 800, Bitmap.Config.ARGB_8888)
+        try {
+            HomeHeaderImageStore.saveCroppedBitmap(context, source, HomeHeaderCropRect(0, 0, 800))
+        } finally {
+            source.recycle()
+        }
+        val saved = HomeHeaderImageStore.existingFile(context)
+        assertTrue(saved != null)
+        assertTrue(saved!!.parentFile == context.noBackupFilesDir)
+        val decoded = BitmapFactory.decodeFile(saved.absolutePath)
+        assertTrue(decoded != null)
+        assertTrue(decoded!!.width <= 512 && decoded.height <= 512)
+        decoded.recycle()
         val savedVersion = preferences.setHomeHeaderImagePresent(true)
         assertTrue(preferences.hasHomeHeaderImage())
         assertEquals(1, savedVersion)
+
+        HomeHeaderImageStore.remove(context)
         val removedVersion = preferences.setHomeHeaderImagePresent(false)
         assertFalse(preferences.hasHomeHeaderImage())
         assertEquals(2, removedVersion)
+        assertNull(HomeHeaderImageStore.existingFile(context))
     }
 
     @Test
