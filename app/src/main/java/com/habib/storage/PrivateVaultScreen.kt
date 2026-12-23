@@ -6556,6 +6556,10 @@ fun VaultScreen() {
                         originalPassphrase = sessionPassphrase,
                         enabled = !busy,
                         onBusyChange = { busy = it },
+                        onPasswordChanged = {
+                            previewBitmapCache.clearKind(VaultKind.FAKE)
+                            videoPosterCache.clearKind(VaultKind.FAKE)
+                        },
                         onMessage = { message = it },
                         onError = { error = it },
                         screenOffSignal = ::currentVaultScreenOffSignal,
