@@ -1163,7 +1163,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                             navigateTo("Upload Manager")
                         }
                     )
-                    page == "Documents" -> DocumentsScreen(),
+                    page == "Documents" -> DocumentsScreen()
                     page == "Folders" -> FoldersScreen(
                         isAppLocked = isAppLocked,
                         onUploadSelected = { uris ->
