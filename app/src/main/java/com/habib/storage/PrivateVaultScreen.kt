@@ -3972,7 +3972,6 @@ fun VaultScreen() {
                     }
                 }
                 factory.clearOtherKindPreviewCache(opened.kind)
-                factory.clearOtherKindPreviewCache(opened.kind)
                 sessionVaultKind = opened.kind
                 noticeSessionKindBeforeLock = opened.kind
                 currentFolder = null
@@ -4260,6 +4259,7 @@ fun VaultScreen() {
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 vaultUnlockGeneration = vaultUnlockGenerationStore.advance()
+                factory.clearOtherKindPreviewCache(opened.kind)
                 sessionVaultKind = opened.kind
                 noticeSessionKindBeforeLock = opened.kind
                 if (isFirstVaultCreation && opened.kind == VaultKind.ORIGINAL &&
