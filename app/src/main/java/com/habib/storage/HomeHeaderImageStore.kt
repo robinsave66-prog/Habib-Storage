@@ -172,6 +172,9 @@ private fun HomeHeaderCropDialog(
     var offsetX by remember(uri) { mutableFloatStateOf(0f) }
     var offsetY by remember(uri) { mutableFloatStateOf(0f) }
     var frameSizePx by remember(uri) { mutableFloatStateOf(1f) }
+    val latestZoom by rememberUpdatedState(zoom)
+    val latestOffsetX by rememberUpdatedState(offsetX)
+    val latestOffsetY by rememberUpdatedState(offsetY)
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth().padding(20.dp), shape = RoundedCornerShape(20.dp), color = Color.White) {
             Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -189,11 +192,11 @@ private fun HomeHeaderCropDialog(
                             .onSizeChanged { frameSizePx = it.width.toFloat() }
                             .pointerInput(bitmap) {
                                 detectTransformGestures { _, pan, gestureZoom, _ ->
-                                    val nextZoom = (zoom * gestureZoom).coerceIn(1f, 4f)
+                                    val nextZoom = (latestZoom * gestureZoom).coerceIn(1f, 4f)
                                     val safe = HomeHeaderCropPolicy.clampOffset(
                                         bitmap.width.toFloat(), bitmap.height.toFloat(),
                                         size.minDimension.toFloat(), nextZoom,
-                                        offsetX + pan.x, offsetY + pan.y
+                                        latestOffsetX + pan.x, latestOffsetY + pan.y
                                     )
                                     zoom = nextZoom
                                     offsetX = safe.x
