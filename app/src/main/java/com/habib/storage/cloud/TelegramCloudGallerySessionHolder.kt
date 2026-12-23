@@ -2,15 +2,47 @@ package com.habib.storage.cloud
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.util.LruCache
+import java.util.LinkedHashMap
 
 /** Process-local Cloud Gallery state retained for the unlocked Private Vault session. */
 internal object TelegramCloudGallerySessionHolder {
     private var service: TelegramCloudFilePreviewService? = null
     private val catalogues = LinkedHashMap<String, TelegramCloudAccountCatalog>()
-    private val media = object : LruCache<String, Bitmap>(64 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+    private class BitmapMemoryLruCache(private val maxBytes: Long) {
+        private val values = LinkedHashMap<String, Bitmap>(16, 0.75f, true)
+        private var currentBytes = 0L
+
+        @Synchronized
+        fun get(key: String): Bitmap? = values[key]
+
+        @Synchronized
+        fun put(key: String, bitmap: Bitmap) {
+            val size = bitmap.allocationByteCount.toLong().coerceAtLeast(1L)
+            values.remove(key)?.let { currentBytes -= it.allocationByteCount.toLong().coerceAtLeast(1L) }
+            if (size > maxBytes) return
+            values[key] = bitmap
+            currentBytes += size
+            val iterator = values.entries.iterator()
+            while (currentBytes > maxBytes && iterator.hasNext()) {
+                val eldest = iterator.next()
+                currentBytes -= eldest.value.allocationByteCount.toLong().coerceAtLeast(1L)
+                iterator.remove()
+            }
+        }
+
+        @Synchronized
+        fun remove(key: String) {
+            values.remove(key)?.let { currentBytes -= it.allocationByteCount.toLong().coerceAtLeast(1L) }
+        }
+
+        @Synchronized
+        fun clear() {
+            values.clear()
+            currentBytes = 0L
+        }
     }
+
+    private val media = BitmapMemoryLruCache(64L * 1024L * 1024L)
 
     @Synchronized
     fun previewService(context: Context): TelegramCloudFilePreviewService =
@@ -36,10 +68,10 @@ internal object TelegramCloudGallerySessionHolder {
     }
 
     fun imageBitmap(accountId: String, entryId: String): Bitmap? =
-        synchronized(media) { media.get(cacheKey("image", accountId, entryId)) }
+        media.get(cacheKey("image", accountId, entryId))
 
     fun videoPoster(accountId: String, entryId: String): Bitmap? =
-        synchronized(media) { media.get(cacheKey("video", accountId, entryId)) }
+        media.get(cacheKey("video", accountId, entryId))
 
     fun putImageBitmap(accountId: String, entryId: String, bitmap: Bitmap) =
         putMedia("image", accountId, entryId, bitmap)
@@ -48,8 +80,8 @@ internal object TelegramCloudGallerySessionHolder {
         putMedia("video", accountId, entryId, bitmap)
 
     private fun putMedia(kind: String, accountId: String, entryId: String, bitmap: Bitmap) {
-        if (accountId.isBlank() || entryId.isBlank() || bitmap.isRecycled) return
-        synchronized(media) { media.put(cacheKey(kind, accountId, entryId), bitmap) }
+        if (accountId.isBlank() || entryId.isBlank()) return
+        media.put(cacheKey(kind, accountId, entryId), bitmap)
     }
 
     @Synchronized
@@ -65,14 +97,12 @@ internal object TelegramCloudGallerySessionHolder {
         // Keep the now-empty service instance so a still-composed Gallery can
         // continue using the same object after an account switch or a new unlock.
         catalogues.clear()
-        synchronized(media) { media.evictAll() }
+        media.clear()
     }
 
     private fun invalidateMediaLocked(accountId: String, entryId: String) {
-        synchronized(media) {
-            media.remove(cacheKey("image", accountId, entryId))
-            media.remove(cacheKey("video", accountId, entryId))
-        }
+        media.remove(cacheKey("image", accountId, entryId))
+        media.remove(cacheKey("video", accountId, entryId))
     }
 
     private fun cacheKey(kind: String, accountId: String, entryId: String): String =
