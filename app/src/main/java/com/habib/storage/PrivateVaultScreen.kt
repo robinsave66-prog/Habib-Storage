@@ -69,6 +69,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
+import com.habib.storage.cloud.TelegramCloudGallerySessionHolder
 import com.habib.storage.cloud.CloudDownloadLocationRepository
 import com.habib.storage.cloud.BackupSettingsRepository
 import com.habib.storage.cloud.VaultCloudBackupCredentialStore
@@ -1970,6 +1971,7 @@ fun VaultScreen() {
         pendingRecoveryUri = null
         pendingRecoveryIsLocalFolder = false
         factory.clearPreviewCache()
+        TelegramCloudGallerySessionHolder.clear(context)
         sessionPassphrase = clearVaultSessionPassphrase(sessionPassphrase)
         // Remember the pre-lock session kind for disposal: after a
         // manual lock the shown notice was re-appended for the next

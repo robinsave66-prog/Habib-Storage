@@ -1,6 +1,8 @@
 package com.habib.storage
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -13,6 +15,7 @@ import android.widget.MediaController
 import android.widget.TextView
 import android.widget.VideoView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -58,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +73,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 sealed interface PreviewMediaSource {
     data class UriSource(val uri: Uri) : PreviewMediaSource
@@ -101,7 +107,11 @@ fun SharedMediaPreviewDialog(
     onRecycleBin: (() -> Unit)? = null,
     isHideInProgress: Boolean = false,
     sourceMimeType: String? = null,
-    imageCacheKey: String? = null
+    imageCacheKey: String? = null,
+    cachedImageBitmap: Bitmap? = null,
+    onImageBitmapReady: ((Bitmap) -> Unit)? = null,
+    cachedVideoPoster: Bitmap? = null,
+    onVideoPosterReady: ((Bitmap) -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
@@ -176,6 +186,8 @@ fun SharedMediaPreviewDialog(
                     var videoRotation by remember(source) { mutableFloatStateOf(0f) }
                     var isFullscreen by remember(source) { mutableStateOf(false) }
                     var playbackError by remember(source) { mutableStateOf<String?>(null) }
+                    var videoPrepared by remember(source) { mutableStateOf(false) }
+                    var videoPoster by remember(source, cachedVideoPoster) { mutableStateOf(cachedVideoPoster) }
                     var speedMenuExpanded by remember(source) { mutableStateOf(false) }
                     var seekText by remember(source) { mutableStateOf<String?>(null) }
                     var seekLeft by remember(source) { mutableStateOf(false) }
@@ -194,6 +206,25 @@ fun SharedMediaPreviewDialog(
                         }
                     }
 
+                    LaunchedEffect(source, imageCacheKey) {
+                        if (videoPoster == null && imageCacheKey != null && source is PreviewMediaSource.FileSource) {
+                            val poster = withContext(Dispatchers.IO) {
+                                val retriever = MediaMetadataRetriever()
+                                try {
+                                    retriever.setDataSource(source.file.absolutePath)
+                                    retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                } catch (_: Exception) {
+                                    null
+                                } finally {
+                                    runCatching { retriever.release() }
+                                }
+                            }
+                            if (poster != null) {
+                                videoPoster = poster
+                                onVideoPosterReady?.invoke(poster)
+                            }
+                        }
+                    }
                     LaunchedEffect(player) {
                         while (player != null) {
                             player?.let { view ->
@@ -250,6 +281,7 @@ fun SharedMediaPreviewDialog(
                                     }
                                     setOnPreparedListener { prepared ->
                                         mediaPlayer = prepared
+                                        videoPrepared = true
                                         durationMs = prepared.duration.coerceAtLeast(0)
                                         prepared.isLooping = isLooping
                                         prepared.setVolume(if (isMuted) 0f else 1f, if (isMuted) 0f else 1f)
@@ -281,6 +313,14 @@ fun SharedMediaPreviewDialog(
                                 if (isFullscreen) (context as? android.app.Activity)?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                             }
                         )
+                        }
+                        if (!videoPrepared && videoPoster != null) {
+                            Image(
+                                bitmap = videoPoster!!.asImageBitmap(),
+                                contentDescription = "$displayName poster",
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                         if (playbackError != null) {
                             Text(playbackError!!, color = Color.White, modifier = Modifier.align(Alignment.Center)
@@ -491,6 +531,32 @@ fun SharedMediaPreviewDialog(
                     var swipeOffset by remember(source) { mutableFloatStateOf(0f) }
                     val swipeScope = rememberCoroutineScope()
                     val model: Any = previewSourceModel(source)
+                    var decodedBitmap by remember(source, imageCacheKey, cachedImageBitmap) {
+                        mutableStateOf(cachedImageBitmap)
+                    }
+                    LaunchedEffect(source, imageCacheKey) {
+                        if (decodedBitmap == null && imageCacheKey != null && source is PreviewMediaSource.FileSource) {
+                            val decoded = withContext(Dispatchers.IO) {
+                                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                BitmapFactory.decodeFile(source.file.absolutePath, bounds)
+                                val maxWidth = context.resources.displayMetrics.widthPixels.coerceAtLeast(1)
+                                val maxHeight = context.resources.displayMetrics.heightPixels.coerceAtLeast(1)
+                                var sample = 1
+                                while (bounds.outWidth / (sample * 2) >= maxWidth ||
+                                    bounds.outHeight / (sample * 2) >= maxHeight
+                                ) sample *= 2
+                                val options = BitmapFactory.Options().apply {
+                                    inSampleSize = sample
+                                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                                }
+                                BitmapFactory.decodeFile(source.file.absolutePath, options)
+                            }
+                            if (decoded != null) {
+                                decodedBitmap = decoded
+                                onImageBitmapReady?.invoke(decoded)
+                            }
+                        }
+                    }
                     val imageRequest = remember(model, imageCacheKey, context) {
                         ImageRequest.Builder(context)
                             .data(model)
@@ -613,17 +679,32 @@ fun SharedMediaPreviewDialog(
                                 }
                             )
                         }
-                        AsyncImage(
-                            model = imageRequest, contentDescription = displayName,
-                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize().graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                translationX = if (scale > 1.02f) offsetX else swipeOffset
-                                translationY = offsetY
-                                rotationZ = rotation
-                            }
-                        )
+                        if (decodedBitmap != null) {
+                            Image(
+                                bitmap = decodedBitmap!!.asImageBitmap(),
+                                contentDescription = displayName,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = if (scale > 1.02f) offsetX else swipeOffset
+                                    translationY = offsetY
+                                    rotationZ = rotation
+                                }
+                            )
+                        } else {
+                            AsyncImage(
+                                model = imageRequest, contentDescription = displayName,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = if (scale > 1.02f) offsetX else swipeOffset
+                                    translationY = offsetY
+                                    rotationZ = rotation
+                                }
+                            )
+                        }
                         if (controlsVisible) {
                             Row(Modifier.align(Alignment.TopStart).padding(8.dp)
                                 .background(Color(0x99000000), RoundedCornerShape(24.dp))) {
