@@ -40,12 +40,24 @@ class VaultPreviewCacheTest {
         assertEquals(1, calls.get())
     }
 
-    @Test fun startupCleanupRemovesEntriesFromPreviousProcess() {
+    @Test fun cacheHitLookupDoesNotRunDecryptAndCanOpenImmediately() {
         val cache = cache()
         val calls = AtomicInteger()
-        cache.getOrCreate(VaultKind.ORIGINAL, "file-1", "png", writer("image", calls))
-        cache.clear()
-        assertNull(cache.find(VaultKind.ORIGINAL, "file-1", "png"))
+        cache.getOrCreate(VaultKind.ORIGINAL, "file-1", "jpg", writer("image", calls))
+        val cached = cache.find(VaultKind.ORIGINAL, "file-1", "jpg")
+        assertNotNull(cached)
+        assertEquals("image", cached!!.readText())
+        assertEquals(1, calls.get())
+    }
+
+    @Test fun startupCleanupRemovesEntriesFromPreviousProcess() {
+        val directory = File(temporaryFolder.root, "private_vault_previews")
+        val previousProcess = VaultPreviewCache(directory)
+        val calls = AtomicInteger()
+        previousProcess.getOrCreate(VaultKind.ORIGINAL, "file-1", "png", writer("image", calls))
+        val nextProcess = VaultPreviewCache(directory)
+        nextProcess.clearStaleEntriesAtProcessStart()
+        assertNull(nextProcess.find(VaultKind.ORIGINAL, "file-1", "png"))
     }
 
     @Test fun fakeVaultCannotReadOriginalVaultCacheEntry() {
