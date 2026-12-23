@@ -99,6 +99,29 @@ import kotlinx.coroutines.withContext
 // Avoid several large encrypted images being decrypted at once while the user scrolls.
 private val vaultThumbnailSemaphore = Semaphore(permits = 2)
 
+/** Small in-memory bitmap caches; decrypted source files remain in the bounded app-private disk cache. */
+private class VaultPreviewBitmapMemoryCache(maxBytes: Int) :
+    android.util.LruCache<String, Bitmap>(maxBytes) {
+    override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
+
+    fun clearKind(kind: VaultKind) {
+        val prefix = "vault-preview-${kind.name.lowercase()}-"
+        snapshot().keys.filter { it.startsWith(prefix) }.forEach(::remove)
+    }
+
+    fun clearOtherKind(keep: VaultKind) {
+        val other = if (keep == VaultKind.ORIGINAL) VaultKind.FAKE else VaultKind.ORIGINAL
+        clearKind(other)
+    }
+
+    fun remove(kind: VaultKind, fileId: String) {
+        remove("vault-preview-${kind.name.lowercase()}-$fileId")
+    }
+
+    fun key(kind: VaultKind, fileId: String): String =
+        "vault-preview-${kind.name.lowercase()}-$fileId"
+}
+
 private class VaultImportDeadlineExceededException : IllegalStateException(
     "The Vault import expired or was interrupted, including time spent in Gallery."
 )
@@ -1933,6 +1956,9 @@ fun VaultScreen() {
     // Keep decrypted thumbnail files for the whole unlocked Vault screen session.
     // LazyColumn may dispose off-screen rows; this cache prevents decrypting them again on return.
     val thumbnailCache = remember { mutableStateMapOf<String, java.io.File>() }
+    val previewBitmapCache = remember { VaultPreviewBitmapMemoryCache(16 * 1024 * 1024) }
+    val videoPosterCache = remember { VaultPreviewBitmapMemoryCache(4 * 1024 * 1024) }
+    var previewPrefetchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun clearVaultThumbnails() {
         thumbnailCache.values.toList().forEach(factory::releasePreviewFile)
@@ -1949,6 +1975,8 @@ fun VaultScreen() {
                 else clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
             }
         }
+        previewPrefetchJob?.cancel()
+        previewPrefetchJob = null
         clearVaultThumbnails()
         previewContentFile?.let(factory::releasePreviewFile)
         previewContentFile = null
@@ -3233,6 +3261,8 @@ fun VaultScreen() {
                 ) {
                     catalog = result.first
                     factory.invalidatePreviewCache(activeKind, file.fileId)
+                    previewBitmapCache.remove(activeKind, file.fileId)
+                    videoPosterCache.remove(activeKind, file.fileId)
                     thumbnailCache.remove(file.fileId)?.let(factory::releasePreviewFile)
                 }
                 finishVaultExecution(
@@ -3971,6 +4001,8 @@ fun VaultScreen() {
                             ". Your restored Vault is safe. Tap Retry Backup Connection and select the folder again."
                     }
                 }
+                previewBitmapCache.clearOtherKind(opened.kind)
+                videoPosterCache.clearOtherKind(opened.kind)
                 factory.clearOtherKindPreviewCache(opened.kind)
                 sessionVaultKind = opened.kind
                 noticeSessionKindBeforeLock = opened.kind
@@ -5115,6 +5147,8 @@ fun VaultScreen() {
                             current.encryptedFolder != previous.encryptedFolder
                         ) {
                             factory.invalidatePreviewCache(activeKind, previous.fileId)
+                            previewBitmapCache.remove(activeKind, previous.fileId)
+                            videoPosterCache.remove(activeKind, previous.fileId)
                             thumbnailCache.remove(previous.fileId)
                         }
                     }
@@ -6457,6 +6491,8 @@ fun VaultScreen() {
                         enabled = !busy,
                         onBusyChange = { busy = it },
                         onPasswordChanged = { updated ->
+                            previewBitmapCache.clearKind(VaultKind.ORIGINAL)
+                            videoPosterCache.clearKind(VaultKind.ORIGINAL)
                             sessionPassphrase?.fill('\u0000')
                             sessionPassphrase = updated.copyOf()
                             runCatching {
