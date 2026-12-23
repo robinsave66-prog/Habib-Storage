@@ -4520,7 +4520,7 @@ internal val SUPPORTED_DOCUMENT_MIME_TYPES = setOf(
 )
 
 internal fun isSupportedDocumentMimeType(mimeType: String?): Boolean =
-    mimeType?.substringBefore(';')?.trim()?.lowercase(java.util.Locale.ROOT) in SUPPORTED_DOCUMENT_MIME_TYPES
+    mimeType?.let { it.substringBefore(';').trim().lowercase(java.util.Locale.ROOT) in SUPPORTED_DOCUMENT_MIME_TYPES } == true
 
 internal fun resolveGalleryInitialTab(startInAlbums: Boolean, initialTab: String): String {
     if (startInAlbums) return "Albums"
