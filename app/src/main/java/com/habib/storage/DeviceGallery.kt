@@ -3,8 +3,10 @@ package com.habib.storage
 import android.Manifest
 import android.app.Activity
 import android.content.ContentValues
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.provider.DocumentsContract
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -521,6 +523,7 @@ private fun formatGalleryDuration(durationMs: Long): String {
 @Composable
 internal fun DeviceGalleryScreen(
     startInAlbums: Boolean = false,
+    initialTab: String = "Photos",
     startInSelectionMode: Boolean = false,
     onBrowseStorage: (() -> Unit)? = null,
     isAppLocked: Boolean = false,
@@ -537,7 +540,7 @@ internal fun DeviceGalleryScreen(
             .components { add(VideoFrameDecoder.Factory()) }
             .build()
     }
-    var selectedTab by remember { mutableStateOf(if (startInAlbums) "Albums" else "Photos") }
+    var selectedTab by remember(startInAlbums, initialTab) { mutableStateOf(resolveGalleryInitialTab(startInAlbums, initialTab)) }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
 
     var previewItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
@@ -4461,6 +4464,7 @@ internal data class DeviceStorageOverview(
     val photoBytes: Long,
     val videoBytes: Long,
     val audioBytes: Long,
+    val documentBytes: Long,
     val hasFullMediaAccess: Boolean
 )
 
@@ -4477,6 +4481,7 @@ internal fun queryPhoneStorageOverview(context: Context): DeviceStorageOverview 
         photoBytes = media.filter { !it.isVideo && !it.isAudio }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
         videoBytes = media.filter { it.isVideo }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
         audioBytes = media.filter { it.isAudio }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
+        documentBytes = sumDocumentBytes(queryDeviceDocuments(context)),
         hasFullMediaAccess = hasFullGalleryAccess(context)
     )
 }
