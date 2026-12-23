@@ -5231,18 +5231,24 @@ fun VaultScreen() {
                         val objectId = neighbor.localEncryptedObjectId ?: continue
                         val fileCredential = credential.copyOf()
                         try {
-                            val decrypted = when {
-                                extension == "pdf" ->
-                                    factory.decryptPdfPreview(objectId, fileCredential, kind, neighbor.fileId)
-                                extension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov") ->
-                                    factory.decryptVideoPreview(objectId, extension, fileCredential, kind, neighbor.fileId)
-                                extension in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr") ->
-                                    factory.decryptAudioPreview(objectId, extension, fileCredential, kind, neighbor.fileId)
-                                else ->
-                                    factory.decryptImagePreview(objectId, extension, fileCredential, kind, neighbor.fileId)
+                            val decrypted = try {
+                                when {
+                                    extension == "pdf" ->
+                                        factory.decryptPdfPreview(objectId, fileCredential, kind, neighbor.fileId)
+                                    extension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov") ->
+                                        factory.decryptVideoPreview(objectId, extension, fileCredential, kind, neighbor.fileId)
+                                    extension in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr") ->
+                                        factory.decryptAudioPreview(objectId, extension, fileCredential, kind, neighbor.fileId)
+                                    else ->
+                                        factory.decryptImagePreview(objectId, extension, fileCredential, kind, neighbor.fileId)
+                                }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
                             }
                             // Cached entries are retained; oversized one-off files are discarded.
-                            factory.releasePreviewFile(decrypted)
+                            decrypted?.let(factory::releasePreviewFile)
                         } finally {
                             fileCredential.fill('\u0000')
                         }
@@ -6560,6 +6566,8 @@ fun VaultScreen() {
                         enabled = !busy,
                         onBusyChange = { busy = it },
                         onPasswordChanged = {
+                            previewPrefetchJob?.cancel()
+                            previewPrefetchJob = null
                             previewBitmapCache.clearKind(VaultKind.FAKE)
                             videoPosterCache.clearKind(VaultKind.FAKE)
                         },
@@ -6574,6 +6582,8 @@ fun VaultScreen() {
                         enabled = !busy,
                         onBusyChange = { busy = it },
                         onPasswordChanged = { updated ->
+                            previewPrefetchJob?.cancel()
+                            previewPrefetchJob = null
                             previewBitmapCache.clearKind(VaultKind.ORIGINAL)
                             videoPosterCache.clearKind(VaultKind.ORIGINAL)
                             sessionPassphrase?.fill('\u0000')
