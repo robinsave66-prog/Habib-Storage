@@ -3604,21 +3604,21 @@ internal fun DeviceGalleryScreen(
                 }
                 "Albums" -> {
                     val albumSourceMedia = galleryAlbumMediaForTarget(filteredMedia, vaultImportTargetFolder)
-                    val albumFavorites = galleryAlbumMediaForTarget(favoriteMedia, vaultImportTargetFolder)
-                    val albumTrash = galleryAlbumMediaForTarget(filteredTrashMedia, vaultImportTargetFolder)
+                    val albumFavorites = if (vaultImportMode) {
+                        galleryAlbumMediaForTarget(favoriteMedia, vaultImportTargetFolder)
+                    } else favoriteMedia
+                    val albumTrash = filteredTrashMedia
                     val albums = albumSourceMedia.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
                     if (selectedAlbum != null) {
                         val albumMedia = when (selectedAlbum) {
-                            "__favorites__" -> favoriteMedia
+                            "__favorites__" -> if (vaultImportMode) {
+                                galleryAlbumMediaForTarget(favoriteMedia, vaultImportTargetFolder)
+                            } else favoriteMedia
                             "__recycle_bin__" -> filteredTrashMedia
-                            else -> filteredMedia.filter { it.album == selectedAlbum }
-                        }.filter { item ->
-                            when (vaultImportTargetFolder?.substringBefore('/')) {
-                                "Pictures" -> !item.isVideo && !item.isAudio
-                                "Videos" -> item.isVideo
-                                "Audio" -> item.isAudio
-                                else -> true
-                            }
+                            else -> galleryAlbumMediaForTarget(
+                                filteredMedia.filter { it.album == selectedAlbum },
+                                vaultImportTargetFolder
+                            )
                         }
                         val sortedAlbumMedia = when (sortOrder) {
                             "Oldest" -> albumMedia.sortedBy { it.dateAdded }
