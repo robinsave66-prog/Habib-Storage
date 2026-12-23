@@ -1592,7 +1592,7 @@ class AndroidVaultImportServiceFactory(
             }
             val preview = File.createTempFile("vault-image-preview-", ".$previewExtension", directory)
             try {
-                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
+                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
                 staged.openEncrypted(objectId).use { encrypted ->
                     FileOutputStream(preview).use { output ->
                         VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
