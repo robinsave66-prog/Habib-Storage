@@ -126,7 +126,7 @@ internal class VaultPreviewCache(
         kind: com.habib.storage.vault.VaultKind,
         fileId: String,
         extension: String
-    ): String = filePrefix(kind, fileId) + extension
+    ): String = filePrefix(kind, fileId) + "." + extension
 
     private fun sha256(value: String): String =
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
