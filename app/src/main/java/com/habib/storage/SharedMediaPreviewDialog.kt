@@ -2,6 +2,8 @@ package com.habib.storage
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.graphics.pdf.PdfRenderer
@@ -549,7 +551,29 @@ fun SharedMediaPreviewDialog(
                                     inSampleSize = sample
                                     inPreferredConfig = Bitmap.Config.ARGB_8888
                                 }
-                                BitmapFactory.decodeFile(source.file.absolutePath, options)
+                                val raw = BitmapFactory.decodeFile(source.file.absolutePath, options)
+                                    ?: return@withContext null
+                                val orientation = runCatching {
+                                    ExifInterface(source.file.absolutePath).getAttributeInt(
+                                        ExifInterface.TAG_ORIENTATION,
+                                        ExifInterface.ORIENTATION_NORMAL
+                                    )
+                                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+                                val matrix = Matrix()
+                                when (orientation) {
+                                    ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                                    ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                                    ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+                                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+                                }
+                                if (matrix.isIdentity) raw else {
+                                    val oriented = Bitmap.createBitmap(
+                                        raw, 0, 0, raw.width, raw.height, matrix, true
+                                    )
+                                    if (oriented !== raw) raw.recycle()
+                                    oriented
+                                }
                             }
                             if (decoded != null) {
                                 decodedBitmap = decoded
