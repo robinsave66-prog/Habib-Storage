@@ -1422,7 +1422,7 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                             elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                         ) {
                             Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.Start) {
-                                Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
                                     Icon(item.third, null, tint = iconTint, modifier = Modifier.size(22.dp))
                                 }
                                 Spacer(Modifier.height(8.dp))
@@ -1485,7 +1485,7 @@ private fun HomeScreen(navigate: (String) -> Unit) {
 @Composable
 private fun StorageCategoryRow(label: String, bytes: Long, icon: ImageVector, accentColor: Color, iconBackground: Color) {
     Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.width(10.dp))
