@@ -74,6 +74,7 @@ class CloudAccountConnectionManager(
 
     @Synchronized
     fun disconnect(accountId: String) {
+        TelegramCloudGallerySessionHolder.clear()
         val account = findAccount(accountId)
         accounts.saveAccount(
             account.copy(

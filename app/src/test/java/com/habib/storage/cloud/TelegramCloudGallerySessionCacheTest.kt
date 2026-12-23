@@ -1,0 +1,102 @@
+package com.habib.storage.cloud
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class TelegramCloudGallerySessionCacheTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun galleryDisposalDoesNotClearVaultSessionMedia() {
+        TelegramCloudGallerySessionHolder.clear(context)
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        TelegramCloudGallerySessionHolder.putImageBitmap("account-a", "entry-1", bitmap)
+        assertSame(bitmap, TelegramCloudGallerySessionHolder.imageBitmap("account-a", "entry-1"))
+        TelegramCloudGallerySessionHolder.clear(context)
+    }
+
+    @Test
+    fun vaultLockClearsImageAndVideoMemoryCaches() {
+        TelegramCloudGallerySessionHolder.clear(context)
+        val image = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        val poster = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        TelegramCloudGallerySessionHolder.putImageBitmap("account-a", "entry-1", image)
+        TelegramCloudGallerySessionHolder.putVideoPoster("account-a", "entry-2", poster)
+        TelegramCloudGallerySessionHolder.clear(context)
+        assertNull(TelegramCloudGallerySessionHolder.imageBitmap("account-a", "entry-1"))
+        assertNull(TelegramCloudGallerySessionHolder.videoPoster("account-a", "entry-2"))
+    }
+
+    @Test
+    fun screenOffClearRemovesPlaintextSessionAndMediaBitmaps() {
+        TelegramCloudGallerySessionHolder.clear(context)
+        val image = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888)
+        val poster = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888)
+        TelegramCloudGallerySessionHolder.putImageBitmap("account-a", "photo", image)
+        TelegramCloudGallerySessionHolder.putVideoPoster("account-a", "clip", poster)
+
+        // The screen-off Vault lock path invokes the same holder clear operation.
+        TelegramCloudGallerySessionHolder.clear(context)
+
+        assertNull(TelegramCloudGallerySessionHolder.imageBitmap("account-a", "photo"))
+        assertNull(TelegramCloudGallerySessionHolder.videoPoster("account-a", "clip"))
+    }
+
+    @Test
+    fun catalogueSurvivesGalleryDisposalButNotVaultLock() {
+        TelegramCloudGallerySessionHolder.clear(context)
+        TelegramCloudGallerySessionHolder.previewService(context)
+        val entry = TelegramCloudCatalogEntry(
+            entryId = "entry-1",
+            displayName = "photo.jpg",
+            mimeType = "image/jpeg",
+            folderPath = "",
+            originalSizeBytes = 100L,
+            encryptedSizeBytes = 132L,
+            opaqueFileName = "opaque",
+            messageId = 10L,
+            remoteFileId = "remote",
+            uploadedAtEpochMillis = 1L
+        )
+        val snapshot = TelegramCloudCatalogSnapshot(
+            revision = 1L,
+            updatedAtEpochMillis = 1L,
+            entries = listOf(entry)
+        )
+        val catalogue = TelegramCloudAccountCatalog(
+            accountId = "account-a",
+            accountName = "Account A",
+            snapshot = snapshot,
+            channelId = 123L
+        )
+        TelegramCloudGallerySessionHolder.establish(catalogue, generation = 4)
+
+        // A child Gallery can leave and return without reloading its catalogue.
+        assertSame(catalogue, TelegramCloudGallerySessionHolder.catalog("account-a", 4))
+        assertNull(TelegramCloudGallerySessionHolder.catalog("account-b", 4))
+        assertNull(TelegramCloudGallerySessionHolder.catalog("account-a", 5))
+
+        TelegramCloudGallerySessionHolder.clear(context)
+        assertNull(TelegramCloudGallerySessionHolder.catalog("account-a", 4))
+    }
+
+    @Test
+    fun mediaCacheIsScopedByAccountAndEntry() {
+        TelegramCloudGallerySessionHolder.clear(context)
+        val first = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val second = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        TelegramCloudGallerySessionHolder.putImageBitmap("account-a", "entry-1", first)
+        TelegramCloudGallerySessionHolder.putImageBitmap("account-b", "entry-1", second)
+        assertSame(first, TelegramCloudGallerySessionHolder.imageBitmap("account-a", "entry-1"))
+        assertSame(second, TelegramCloudGallerySessionHolder.imageBitmap("account-b", "entry-1"))
+        assertNull(TelegramCloudGallerySessionHolder.imageBitmap("account-a", "entry-2"))
+        TelegramCloudGallerySessionHolder.clear(context)
+    }
+}

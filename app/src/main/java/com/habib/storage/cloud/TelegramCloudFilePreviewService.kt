@@ -114,16 +114,23 @@ class TelegramCloudFilePreviewService(context: Context) {
             it.accountId == accountId && it.generation == generation
         } == true
 
+    fun getCachedPreviewFile(
+        accountId: String,
+        entry: TelegramCloudCatalogEntry,
+        generation: Int
+    ): File? {
+        val session = authenticatedSessions[accountId] ?: return null
+        if (session.decide(accountId, entry, generation, cacheHit = true) !=
+            TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_HIT
+        ) return null
+        return sessionCache.getIfPresent(accountId, entry.entryId, entry.originalSizeBytes)
+    }
+
     fun hasCachedPreview(
         accountId: String,
         entry: TelegramCloudCatalogEntry,
         generation: Int
-    ): Boolean {
-        val session = authenticatedSessions[accountId] ?: return false
-        if (session.generation != generation || session.accountId != accountId) return false
-        if (session.entries[entry.entryId] != entry) return false
-        return sessionCache.getIfPresent(accountId, entry.entryId, entry.originalSizeBytes) != null
-    }
+    ): Boolean = getCachedPreviewFile(accountId, entry, generation) != null
 
     fun updateAuthenticatedCatalogue(catalog: TelegramCloudAccountCatalog, generation: Int) {
         establishAuthenticatedSession(catalog, generation)

@@ -98,6 +98,7 @@ import com.habib.storage.cloud.TelegramCloudUploadNotifications
 import com.habib.storage.cloud.AndroidVaultImportServiceFactory
 import com.habib.storage.cloud.TelegramAccountDataCleaner
 import com.habib.storage.cloud.TelegramAccountDeletionGate
+import com.habib.storage.cloud.TelegramCloudGallerySessionHolder
 import com.habib.storage.telegram.TelegramAccountScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -273,6 +274,7 @@ class MainActivity : FragmentActivity() {
         // Remove decrypted Vault previews once per process, not on configuration-driven Activity recreation.
         if (!vaultPreviewCacheCleanedForProcess) {
             AndroidVaultImportServiceFactory(this).clearPreviewCache()
+            TelegramCloudGallerySessionHolder.clear(this)
             vaultPreviewCacheCleanedForProcess = true
         }
         // Recover any encrypted Telegram uploads left queued by a previous process.
@@ -387,6 +389,7 @@ class MainActivity : FragmentActivity() {
         // treating the picker as an active app-switch grace period.
         externalPickerInProgress = false
         AndroidVaultImportServiceFactory(this).clearPreviewCache()
+        TelegramCloudGallerySessionHolder.clear(this)
         appUnlocked = false
     }
 

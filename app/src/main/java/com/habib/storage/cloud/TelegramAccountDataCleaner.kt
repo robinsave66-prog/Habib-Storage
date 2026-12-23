@@ -24,6 +24,7 @@ class TelegramAccountDataCleaner(context: Context) {
 
     suspend fun deleteAccount(accountId: String) {
         require(accountId.isNotBlank())
+        TelegramCloudGallerySessionHolder.clear()
         // Keep the account-scoped work barrier active until the account record is
         // removed by the caller. A failed shutdown/cleanup remains safely blocked.
         TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
@@ -35,12 +36,14 @@ class TelegramAccountDataCleaner(context: Context) {
     /** Pause all account-owned workers before a user changes the Telegram identity. */
     suspend fun beginIdentityChange(accountId: String) {
         require(accountId.isNotBlank())
+        TelegramCloudGallerySessionHolder.clear()
         TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
         cancelAccountWorkAndAwait(accountId)
     }
 
     /** Finish a phone-number change while the account work barrier is still active. */
     suspend fun finishIdentityChange(accountId: String) {
+        TelegramCloudGallerySessionHolder.clear()
         require(TelegramAccountDeletionGate.isDeleting(app, accountId)) {
             "Telegram account work must be paused before its identity can be changed."
         }
@@ -62,6 +65,7 @@ class TelegramAccountDataCleaner(context: Context) {
     /** Replace stale slot data before committing a newly authenticated Telegram identity. */
     suspend fun replaceIdentity(accountId: String, authenticatedTelegramUserId: String) {
         require(accountId.isNotBlank())
+        TelegramCloudGallerySessionHolder.clear()
         require(authenticatedTelegramUserId.isNotBlank())
         TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
         cancelAccountWorkAndAwait(accountId)
@@ -83,6 +87,7 @@ class TelegramAccountDataCleaner(context: Context) {
     /** Clear a duplicate slot and sign it out without allowing queued work to recreate its data. */
     suspend fun rejectDuplicateIdentity(accountId: String) {
         require(accountId.isNotBlank())
+        TelegramCloudGallerySessionHolder.clear()
         TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
         cancelAccountWorkAndAwait(accountId)
         TelegramTdLibSessionRegistry.clearAccountSession(app, accountId)
@@ -125,6 +130,7 @@ class TelegramAccountDataCleaner(context: Context) {
     }
 
     suspend fun logoutAccount(accountId: String) {
+        TelegramCloudGallerySessionHolder.clear()
         require(accountId.isNotBlank())
         TelegramTdLibSessionRegistry.beginAccountDeletion(app, accountId)
         cancelAccountWorkAndAwait(accountId)
