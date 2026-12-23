@@ -5204,6 +5204,20 @@ fun VaultScreen() {
             } else if (activePassphrase == null) {
                 previewError = "Unlock the Vault to preview this file."
             } else {
+                val cacheKind = sessionVaultKind
+                if (cacheKind != null) {
+                    val cacheExtension = when {
+                        isPdf -> "pdf"
+                        isVideo -> previewVideoExtensionForMime(selected.encryptedMimeType, selected.encryptedName)
+                        isAudio -> previewAudioExtensionForMime(selected.encryptedMimeType, selected.encryptedName)
+                        else -> previewExtensionForMime(selected.encryptedMimeType, selected.encryptedName)
+                    }
+                    factory.findCachedPreview(cacheKind, selected.fileId, cacheExtension)?.let { cached ->
+                        previewContentFile = cached
+                        previewError = null
+                        return@LaunchedEffect
+                    }
+                }
                 previewing = true
                 previewError = if (selected.localEncryptedObjectId == null) {
                     "Downloading the encrypted backup from Telegram…"
