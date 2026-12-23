@@ -106,32 +106,36 @@ object HomeHeaderImageStore {
     fun saveCropped(context: Context, uri: Uri, crop: HomeHeaderCropRect) {
         val source = decodeForCrop(context, uri)
         try {
-            require(crop.size > 0 && crop.left >= 0 && crop.top >= 0)
-            require(crop.left + crop.size <= source.width && crop.top + crop.size <= source.height)
-            val square = Bitmap.createBitmap(source, crop.left, crop.top, crop.size, crop.size)
-            try {
-                val output = if (square.width > OUTPUT_SIZE) Bitmap.createScaledBitmap(square, OUTPUT_SIZE, OUTPUT_SIZE, true) else square
-                try {
-                    val directory = context.noBackupFilesDir
-                    val target = File(directory, FILE_NAME)
-                    val temp = File(directory, "$FILE_NAME.tmp")
-                    try {
-                        FileOutputStream(temp).use { stream ->
-                            check(output.compress(Bitmap.CompressFormat.JPEG, 88, stream))
-                            stream.fd.sync()
-                        }
-                        Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                    } finally {
-                        if (temp.exists()) temp.delete()
-                    }
-                } finally {
-                    if (output !== square) output.recycle()
-                }
-            } finally {
-                square.recycle()
-            }
+            saveCroppedBitmap(context, source, crop)
         } finally {
             source.recycle()
+        }
+    }
+
+    internal fun saveCroppedBitmap(context: Context, source: Bitmap, crop: HomeHeaderCropRect) {
+        require(crop.size > 0 && crop.left >= 0 && crop.top >= 0)
+        require(crop.left + crop.size <= source.width && crop.top + crop.size <= source.height)
+        val square = Bitmap.createBitmap(source, crop.left, crop.top, crop.size, crop.size)
+        try {
+            val output = if (square.width > OUTPUT_SIZE) Bitmap.createScaledBitmap(square, OUTPUT_SIZE, OUTPUT_SIZE, true) else square
+            try {
+                val directory = context.noBackupFilesDir
+                val target = File(directory, FILE_NAME)
+                val temp = File(directory, "$FILE_NAME.tmp")
+                try {
+                    FileOutputStream(temp).use { stream ->
+                        check(output.compress(Bitmap.CompressFormat.JPEG, 88, stream))
+                        stream.fd.sync()
+                    }
+                    Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } finally {
+                    if (temp.exists()) temp.delete()
+                }
+            } finally {
+                if (output !== square) output.recycle()
+            }
+        } finally {
+            square.recycle()
         }
     }
 
