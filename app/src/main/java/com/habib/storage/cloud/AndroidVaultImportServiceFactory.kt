@@ -486,6 +486,7 @@ class AndroidVaultImportServiceFactory(
         try {
             try {
                 OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
+                previewCache.clear()
             } finally {
                 currentPassphrase.fill('\u0000')
             }
@@ -518,13 +519,19 @@ class AndroidVaultImportServiceFactory(
         originalPassphrase: CharArray,
         currentFakePassphrase: CharArray,
         newFakePassphrase: CharArray
-    ) = fakePasswordManager.change(originalPassphrase, currentFakePassphrase, newFakePassphrase)
+    ) {
+        fakePasswordManager.change(originalPassphrase, currentFakePassphrase, newFakePassphrase)
+        previewCache.removeAllForKind(VaultKind.FAKE)
+    }
 
     /** Recover a forgotten Fake Vault password using the Original Vault credential. */
     fun recoverFakeVaultPassword(
         originalPassphrase: CharArray,
         newFakePassphrase: CharArray
-    ) = fakePasswordManager.recover(originalPassphrase, newFakePassphrase)
+    ) {
+        fakePasswordManager.recover(originalPassphrase, newFakePassphrase)
+        previewCache.removeAllForKind(VaultKind.FAKE)
+    }
 
     fun hasFakeVaultRecovery(): Boolean =
         File(privateRoot(), FAKE_RECOVERY_FILE).isFile
