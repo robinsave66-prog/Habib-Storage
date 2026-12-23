@@ -1101,7 +1101,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                 // Private Vault is a secure full-screen area. Do not expose the
                 // app-wide navigation while the user is inside the Vault.
                 if (page != "Private Vault") {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 5.dp) {
+                    NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
                         val names = listOf("Home", "Gallery", "Folders", "Backup", "Settings")
                         val icons = listOf(Icons.Default.Home, Icons.Default.Photo, Icons.Default.Folder, Icons.Default.CloudUpload, Icons.Default.Settings)
                         names.forEachIndexed { i, name ->
@@ -1124,7 +1124,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             },
             floatingActionButton = {
                 if (page == "Home" || page == "Gallery" || page == "Folders") {
-                    FloatingActionButton(onClick = { navigateTo(if (page == "Home") "Upload Gallery" else "Upload Manager") }, containerColor = Blue, contentColor = Color.White) {
+                    FloatingActionButton(onClick = { navigateTo(if (page == "Home") "Upload Gallery" else "Upload Manager") }, shape = RoundedCornerShape(18.dp), containerColor = Blue, contentColor = Color.White, elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp, pressedElevation = 10.dp)) {
                         Icon(Icons.Default.Add, contentDescription = "Upload")
                     }
                 }
