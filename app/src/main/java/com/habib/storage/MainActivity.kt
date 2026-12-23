@@ -1130,7 +1130,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                 }
             }
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding).then(if (page == "Gallery" || page == "Folders") Modifier.padding(bottom = 88.dp) else Modifier)) {
+            Box(Modifier.fillMaxSize().padding(padding)) {
                 when {
                     page == "Home" -> HomeScreen { navigateTo(it) }
                     page == "Upload Gallery" -> GalleryScreen(
@@ -1862,7 +1862,10 @@ private fun ManualFoldersScreen() {
                     Text("No matching files or folders", color = Muted)
                 }
             } else {
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp)
+                ) {
                     items(visibleEntries, key = { it.documentId }) { entry ->
                         Card(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
