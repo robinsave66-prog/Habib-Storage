@@ -1970,7 +1970,6 @@ fun VaultScreen() {
         showFakeVaultSetup = false
         pendingRecoveryUri = null
         pendingRecoveryIsLocalFolder = false
-        factory.clearPreviewCache()
         TelegramCloudGallerySessionHolder.clear(context)
         sessionPassphrase = clearVaultSessionPassphrase(sessionPassphrase)
         // Remember the pre-lock session kind for disposal: after a
@@ -3971,6 +3970,8 @@ fun VaultScreen() {
                             ". Your restored Vault is safe. Tap Retry Backup Connection and select the folder again."
                     }
                 }
+                factory.clearOtherKindPreviewCache(opened.kind)
+                factory.clearOtherKindPreviewCache(opened.kind)
                 sessionVaultKind = opened.kind
                 noticeSessionKindBeforeLock = opened.kind
                 currentFolder = null
@@ -5234,24 +5235,27 @@ fun VaultScreen() {
                             } else {
                                 val objectId = selected.localEncryptedObjectId
                                 when {
-                                    isPdf -> factory.decryptPdfPreview(objectId, entered.copyOf(), activeKind)
+                                    isPdf -> factory.decryptPdfPreview(objectId, entered.copyOf(), activeKind, selected.fileId)
                                     isVideo -> factory.decryptVideoPreview(
                                         objectId,
                                         previewVideoExtensionForMime(selected.encryptedMimeType, selected.encryptedName),
                                         entered.copyOf(),
-                                        activeKind
+                                        activeKind,
+                                        selected.fileId
                                     )
                                     isAudio -> factory.decryptAudioPreview(
                                         objectId,
                                         previewAudioExtensionForMime(selected.encryptedMimeType, selected.encryptedName),
                                         entered.copyOf(),
-                                        activeKind
+                                        activeKind,
+                                        selected.fileId
                                     )
                                     else -> factory.decryptImagePreview(
                                         objectId,
                                         previewExtensionForMime(selected.encryptedMimeType, selected.encryptedName),
                                         entered.copyOf(),
-                                        activeKind
+                                        activeKind,
+                                        selected.fileId
                                     )
                                 }
                             }
@@ -7150,7 +7154,8 @@ private fun VaultFileRow(
                                 objectId,
                                 previewExtensionForMime(file.encryptedMimeType, file.encryptedName),
                                 credential.copyOf(),
-                                vaultKind
+                                vaultKind,
+                                file.fileId
                             )
                         }
                     }
@@ -7180,6 +7185,8 @@ private fun VaultFileRow(
                         .data(thumbnailFile)
                         // Decode a thumbnail-sized bitmap instead of the original full-resolution photo.
                         .size(256, 256)
+                        .memoryCacheKey("vault-thumb-${vaultKind.name.lowercase()}-${file.fileId}")
+                        .diskCacheKey(null)
                         .crossfade(false)
                         .build(),
                     contentDescription = file.encryptedName,
