@@ -1273,7 +1273,11 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         }
                     )
                     page == "Private Vault" -> VaultScreen()
-                    else -> HomeScreen { navigateTo(it) }
+                    else -> HomeScreen(
+                        homeHeaderImageVersion = homeHeaderImageVersion,
+                        hasHomeHeaderImage = appPreferences.hasHomeHeaderImage(),
+                        onChooseHeaderImage = chooseHomeHeaderImage
+                    ) { navigateTo(it) }
                 }
             }
         }
