@@ -3737,7 +3737,7 @@ internal fun DeviceGalleryScreen(
                                     }
                                 }
                             }
-                            items(albums, key = { it.first }) { albumEntry ->
+                            gridItems(albums, key = { it.first }) { albumEntry ->
                                 val albumName = albumEntry.first
                                 val albumItems = albumEntry.second
                                 val folderKey = albumName.lowercase()
