@@ -99,4 +99,34 @@ class TelegramCloudGallerySessionCacheTest {
         assertNull(TelegramCloudGallerySessionHolder.imageBitmap("account-a", "entry-2"))
         TelegramCloudGallerySessionHolder.clear(context)
     }
+
+    @Test
+    fun sessionPasswordIsScopedToAccountAndLockGenerationAndClearedOnLock() {
+        TelegramCloudGallerySessionHolder.clear(context)
+        val secret = "cloud-secret".toCharArray()
+        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 4, secret)
+        secret.fill(Char.MIN_VALUE)
+        assertTrue(TelegramCloudGallerySessionHolder.hasPassword("account-a", 4))
+        assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-b", 4))
+        assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-a", 5))
+        val copy = TelegramCloudGallerySessionHolder.passwordCopy("account-a", 4)
+        assertEquals("cloud-secret", String(copy!!))
+        copy.fill(Char.MIN_VALUE)
+        TelegramCloudGallerySessionHolder.clear(context)
+        assertFalse(TelegramCloudGallerySessionHolder.hasPassword("account-a", 4))
+        assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-a", 4))
+    }
+
+    @Test
+    fun replacingSessionPasswordChangesAccountScope() {
+        TelegramCloudGallerySessionHolder.clear(context)
+        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 8, "first".toCharArray())
+        TelegramCloudGallerySessionHolder.rememberPassword("account-b", 8, "second".toCharArray())
+        assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-a", 8))
+        val current = TelegramCloudGallerySessionHolder.passwordCopy("account-b", 8)
+        assertEquals("second", String(current!!))
+        current.fill(Char.MIN_VALUE)
+        TelegramCloudGallerySessionHolder.clear(context)
+    }
+
 }

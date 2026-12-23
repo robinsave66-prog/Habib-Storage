@@ -38,7 +38,7 @@ internal object TelegramCloudGallerySessionHolder {
     }
 
     private fun clearPasswordLocked() {
-        sessionPassword?.fill('\\u0000')
+        sessionPassword?.fill(Char.MIN_VALUE)
         sessionPassword = null
         passwordAccountId = null
         passwordGeneration = null
