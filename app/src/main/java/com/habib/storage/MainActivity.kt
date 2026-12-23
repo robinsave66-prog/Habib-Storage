@@ -1006,6 +1006,7 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
 private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () -> Unit = {}) {
     val backStack = remember { mutableStateListOf("Home") }
     var page by remember { mutableStateOf("Home") }
+    var galleryInitialTab by rememberSaveable { mutableStateOf("Photos") }
     var tab by remember { mutableIntStateOf(0) }
     var pendingUploadUris by remember { mutableStateOf(emptyList<Uri>()) }
     val activityContext = LocalContext.current
@@ -1036,6 +1037,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             backStack.clear()
             backStack.add(destination)
             page = destination
+            if (destination == "Gallery") galleryInitialTab = "Photos"
             tab = when (destination) {
                 "Home" -> 0
                 "Gallery" -> 1
@@ -1132,7 +1134,19 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when {
-                    page == "Home" -> HomeScreen { navigateTo(it) }
+                    page == "Home" -> HomeScreen { destination ->
+                        when {
+                            destination.startsWith("Gallery:") -> {
+                                galleryInitialTab = destination.substringAfter("Gallery:")
+                                navigateTo("Gallery")
+                            }
+                            destination == "Gallery" -> {
+                                galleryInitialTab = "Photos"
+                                navigateTo("Gallery")
+                            }
+                            else -> navigateTo(destination)
+                        }
+                    }
                     page == "Upload Gallery" -> GalleryScreen(
                         startInSelectionMode = true,
                         isAppLocked = isAppLocked,
@@ -1142,12 +1156,14 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         }
                     )
                     page == "Gallery" -> GalleryScreen(
+                        initialTab = galleryInitialTab,
                         isAppLocked = isAppLocked,
                         onUploadSelected = { uris ->
                             pendingUploadUris = uris
                             navigateTo("Upload Manager")
                         }
                     )
+                    page == "Documents" -> DocumentsScreen()
                     page == "Folders" -> FoldersScreen(
                         isAppLocked = isAppLocked,
                         onUploadSelected = { uris ->
@@ -1365,9 +1381,10 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                     Spacer(Modifier.height(12.dp))
                     Text("Media on this phone", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(4.dp))
-                    StorageCategoryRow("Photos", storage.photoBytes, Icons.Default.Photo, Color(0xFF2F7CF6), Color(0xFFE3EEFF))
-                    StorageCategoryRow("Videos", storage.videoBytes, Icons.Default.PlayCircle, Color(0xFFF43F5E), Color(0xFFFFE7EC))
-                    StorageCategoryRow("Audio", storage.audioBytes, Icons.Default.MusicNote, Color(0xFF8B5CF6), Color(0xFFEFE7FF))
+                    StorageCategoryRow("Photos", storage.photoBytes, Icons.Default.Photo, Color(0xFF2F7CF6), Color(0xFFE3EEFF)) { navigate("Gallery:Photos") }
+                    StorageCategoryRow("Videos", storage.videoBytes, Icons.Default.PlayCircle, Color(0xFFF43F5E), Color(0xFFFFE7EC)) { navigate("Gallery:Videos") }
+                    StorageCategoryRow("Audio", storage.audioBytes, Icons.Default.MusicNote, Color(0xFF8B5CF6), Color(0xFFEFE7FF)) { navigate("Gallery:Audio") }
+                    StorageCategoryRow("Documents", storage.documentBytes, Icons.Default.Description, Color(0xFFF59E0B), Color(0xFFFFF3D6)) { navigate("Documents") }
                     if (!storage.hasFullMediaAccess) {
                         Spacer(Modifier.height(5.dp))
                         Text("Media totals may be incomplete. Allow full access in Gallery.", color = Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1485,8 +1502,8 @@ private fun HomeScreen(navigate: (String) -> Unit) {
 }
 
 @Composable
-private fun StorageCategoryRow(label: String, bytes: Long, icon: ImageVector, accentColor: Color, iconBackground: Color) {
-    Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun StorageCategoryRow(label: String, bytes: Long, icon: ImageVector, accentColor: Color, iconBackground: Color, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(52.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(22.dp))
         }
@@ -1506,10 +1523,12 @@ private fun PageHeader(title: String, subtitle: String) {
 
 @Composable
 private fun GalleryScreen(
+    initialTab: String = "Photos",
     startInSelectionMode: Boolean = false,
     isAppLocked: Boolean = false,
     onUploadSelected: ((List<Uri>) -> Unit)? = null
 ) = DeviceGalleryScreen(
+    initialTab = initialTab,
     startInSelectionMode = startInSelectionMode,
     isAppLocked = isAppLocked,
     onUploadSelected = onUploadSelected
