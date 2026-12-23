@@ -76,6 +76,14 @@ internal class VaultPreviewCache(
     }
 
     @Synchronized
+    fun removeAllForKind(kind: com.habib.storage.vault.VaultKind) {
+        val safeDirectory = ensureDirectory()
+        val prefix = "vault-cache-${kind.name.lowercase()}-"
+        safeDirectory.listFiles().orEmpty().filter { it.name.startsWith(prefix) && isSafeEntry(it) }
+            .forEach { it.delete() }
+    }
+
+    @Synchronized
     fun clearOtherKind(keep: com.habib.storage.vault.VaultKind) {
         val safeDirectory = ensureDirectory()
         val other = if (keep == com.habib.storage.vault.VaultKind.ORIGINAL) "fake" else "original"
