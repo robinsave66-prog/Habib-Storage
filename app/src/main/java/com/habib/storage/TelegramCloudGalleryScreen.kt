@@ -391,10 +391,11 @@ internal fun TelegramCloudGalleryScreen(
     val photoEntries = entries.filter { isCloudPhotoEntry(it) }
     val videoEntries = entries.filter { isCloudVideoEntry(it) }
     val otherEntries = entries.filter { !isCloudPhotoEntry(it) && !isCloudVideoEntry(it) }
-    val categoryEntries = when (mediaCategory) {
-        "Photos" -> photoEntries
-        "Videos" -> videoEntries
-        "Other" -> otherEntries
+    val categoryEntries = when {
+        recentOnly || normalizedSearch.isNotEmpty() -> entries
+        mediaCategory == "Photos" -> photoEntries
+        mediaCategory == "Videos" -> videoEntries
+        mediaCategory == "Other" -> otherEntries
         else -> entries
     }
     val isRootBrowse = mediaCategory == null && !recentOnly && normalizedSearch.isEmpty() && currentFolder.isBlank()
@@ -554,6 +555,7 @@ internal fun TelegramCloudGalleryScreen(
                         Text(
                             when {
                                 recentOnly -> "Recent files"
+                                normalizedSearch.isNotEmpty() -> "Search results"
                                 currentFolder.isNotBlank() -> currentFolder
                                 mediaCategory != null -> mediaCategory!!
                                 else -> "All files"
@@ -825,7 +827,7 @@ internal fun TelegramCloudGalleryScreen(
             }
             OutlinedTextField(
                 value = search,
-                onValueChange = { search = it; recentOnly = false; mediaCategory = null; selectedEntryIds = emptySet() },
+                onValueChange = { search = it; recentOnly = false; selectedEntryIds = emptySet() },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 1.dp),
                 label = { Text("Search files") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
