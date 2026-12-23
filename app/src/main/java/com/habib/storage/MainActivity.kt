@@ -1130,7 +1130,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                 }
             }
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding).then(if (page == "Home" || page == "Gallery" || page == "Folders") Modifier.padding(bottom = 88.dp) else Modifier)) {
+            Box(Modifier.fillMaxSize().padding(padding).then(if (page == "Gallery" || page == "Folders") Modifier.padding(bottom = 88.dp) else Modifier)) {
                 when {
                     page == "Home" -> HomeScreen { navigateTo(it) }
                     page == "Upload Gallery" -> GalleryScreen(
@@ -1258,7 +1258,7 @@ private fun HomeScreen(navigate: (String) -> Unit) {
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
                 .background(Brush.verticalGradient(listOf(darkNavy, DeepBlue, headerBright)))
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp)
         ) {
             Box(Modifier.matchParentSize()) {
                 Box(Modifier.align(Alignment.TopEnd).offset(x = 46.dp, y = 8.dp).size(176.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.055f)))
@@ -1479,7 +1479,7 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
