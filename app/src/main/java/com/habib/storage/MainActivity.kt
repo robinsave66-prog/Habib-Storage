@@ -1031,6 +1031,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     }
     var pendingHomeHeaderImageUri by remember { mutableStateOf<Uri?>(null) }
     var homeHeaderImageError by remember { mutableStateOf<String?>(null) }
+    val homeHeaderImageScope = rememberCoroutineScope()
     val homeHeaderImagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -1134,7 +1135,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     homeHeaderImageError = null
                 },
                 onSave = { crop ->
-                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                    homeHeaderImageScope.launch {
                         runCatching {
                             withContext(Dispatchers.IO) {
                                 HomeHeaderImageStore.saveCropped(activityContext, selectedUri, crop)
