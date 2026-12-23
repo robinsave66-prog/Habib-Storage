@@ -1004,75 +1004,50 @@ class AndroidVaultImportServiceFactory(
     fun decryptTelegramPreview(
         file: VaultCatalogFile,
         previewExtension: String,
-        vaultPassphrase: CharArray
+        vaultPassphrase: CharArray,
+        cacheFileId: String = file.fileId
     ): File {
-        var encryptedTemporary: File? = null
-        var preview: File? = null
         try {
-            require(previewExtension.matches(Regex("^[a-z0-9]{2,8}$"))) {
-                "Unsupported private preview file extension."
-            }
-            val accounts = SharedPreferencesCloudAccountRepository(appContext)
-            val remoteCopy = file.destinations.firstOrNull { copy ->
-                copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
-                    !copy.remoteObjectId.isNullOrBlank() &&
-                    accounts.getAccounts().any { it.id == copy.accountId && it.vaultBackupGeneration == copy.accountGeneration && it.provider == CloudProvider.TELEGRAM && it.enabled }
-            } ?: throw IllegalStateException("No verified Telegram backup is available for this file.")
-            val account = accounts.getAccounts().first { it.id == remoteCopy.accountId }
-            check(account.connectionState == CloudConnectionState.CONNECTED) {
-                "Reconnect the Telegram account that contains this backup before viewing it."
-            }
-            val parts = requireNotNull(remoteCopy.remoteObjectId).split(':')
-            require(parts.size == 2)
-            val chatId = parts[0].toLongOrNull()?.takeIf { it != 0L }
-                ?: throw IllegalStateException("Saved Telegram backup reference is invalid.")
-            val messageId = parts[1].toLongOrNull()?.takeIf { it != 0L }
-                ?: throw IllegalStateException("Saved Telegram backup reference is invalid.")
-
-            val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
-            if (!directory.exists() && !directory.mkdirs()) {
-                throw IllegalStateException("Unable to create private preview cache.")
-            }
-            check(directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath()) &&
-                directory.canonicalFile.parentFile == appContext.cacheDir.canonicalFile) {
-                "Preview cache is not a safe app-private directory."
-            }
-            directory.listFiles().orEmpty().forEach { stale ->
-                if (
-                    stale.isFile &&
-                    !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
-                    stale.canonicalPath !in activePreviewPaths &&
-                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
-                ) stale.delete()
-            }
-
-            encryptedTemporary = File.createTempFile("hsv-remote-", ".encrypted", appContext.cacheDir)
-            val client = RegisteredTelegramTdLibClientResolver(appContext).resolve(account.id)
-            runBlocking(Dispatchers.IO) {
-                client.awaitReady()
-                client.downloadEncryptedDocument(chatId, messageId, encryptedTemporary!!)
-            }
-            check(encryptedTemporary!!.length() == file.encryptedObjectSizeBytes) {
-                "Downloaded Telegram backup does not match the Vault catalogue size."
-            }
-
-            preview = File.createTempFile("vault-remote-preview-", ".$previewExtension", directory)
-            FileInputStream(encryptedTemporary!!).use { encrypted ->
-                FileOutputStream(preview!!).use { output ->
-                    VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
-                    output.fd.sync()
+            return previewCache.getOrCreate(VaultKind.ORIGINAL, cacheFileId, previewExtension) { output ->
+                val accounts = SharedPreferencesCloudAccountRepository(appContext)
+                val remoteCopy = file.destinations.firstOrNull { copy ->
+                    copy.status == com.habib.storage.vault.VaultRemoteCopyStatus.VERIFIED &&
+                        !copy.remoteObjectId.isNullOrBlank() &&
+                        accounts.getAccounts().any { it.id == copy.accountId && it.vaultBackupGeneration == copy.accountGeneration && it.provider == CloudProvider.TELEGRAM && it.enabled }
+                } ?: throw IllegalStateException("No verified Telegram backup is available for this file.")
+                val account = accounts.getAccounts().first { it.id == remoteCopy.accountId }
+                check(account.connectionState == CloudConnectionState.CONNECTED) {
+                    "Reconnect the Telegram account that contains this backup before viewing it."
+                }
+                val parts = requireNotNull(remoteCopy.remoteObjectId).split(':')
+                require(parts.size == 2)
+                val chatId = parts[0].toLongOrNull()?.takeIf { it != 0L }
+                    ?: throw IllegalStateException("Saved Telegram backup reference is invalid.")
+                val messageId = parts[1].toLongOrNull()?.takeIf { it != 0L }
+                    ?: throw IllegalStateException("Saved Telegram backup reference is invalid.")
+                val encryptedTemporary = File.createTempFile("hsv-remote-", ".encrypted", appContext.cacheDir)
+                try {
+                    val client = RegisteredTelegramTdLibClientResolver(appContext).resolve(account.id)
+                    runBlocking(Dispatchers.IO) {
+                        client.awaitReady()
+                        client.downloadEncryptedDocument(chatId, messageId, encryptedTemporary)
+                    }
+                    check(encryptedTemporary.length() == file.encryptedObjectSizeBytes) {
+                        "Downloaded Telegram backup does not match the Vault catalogue size."
+                    }
+                    FileInputStream(encryptedTemporary).use { encrypted ->
+                        VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                    }
+                    check(file.originalSizeBytes <= 0L || encryptedTemporary.length() >= 0L)
+                } finally {
+                    encryptedTemporary.delete()
+                }
+            }.also { preview ->
+                check(preview.isFile && preview.length() == file.originalSizeBytes) {
+                    "Decrypted Telegram preview size does not match the Vault catalogue."
                 }
             }
-            check(preview!!.isFile && preview!!.length() == file.originalSizeBytes) {
-                "Decrypted Telegram preview size does not match the Vault catalogue."
-            }
-            activePreviewPaths.add(preview!!.canonicalPath)
-            return preview!!
-        } catch (failure: Exception) {
-            preview?.delete()
-            throw failure
         } finally {
-            encryptedTemporary?.delete()
             vaultPassphrase.fill('\u0000')
         }
     }
@@ -1575,52 +1550,85 @@ class AndroidVaultImportServiceFactory(
         objectId: String,
         previewExtension: String,
         vaultPassphrase: CharArray,
-        kind: VaultKind = VaultKind.ORIGINAL
+        kind: VaultKind = VaultKind.ORIGINAL,
+        cacheFileId: String = objectId
     ): File {
         check(previewExtension in setOf("jpg", "jpeg", "png", "webp", "gif", "img")) {
             "Unsupported private preview image format."
         }
-        val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
         try {
-            if (!directory.exists() && !directory.mkdirs()) {
-                throw IllegalStateException("Unable to create private preview cache.")
-            }
-            check(directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath())) {
-                "Preview cache is not a safe directory."
-            }
-            check(directory.canonicalFile.parentFile == appContext.cacheDir.canonicalFile) {
-                "Preview cache escaped app-private storage."
-            }
-            // Remove abandoned previews left by a process termination.
-            directory.listFiles().orEmpty().forEach { stale ->
-                if (
-                    stale.isFile &&
-                    !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
-                    stale.canonicalPath !in activePreviewPaths &&
-                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
-                ) stale.delete()
-            }
-            val preview = File.createTempFile("vault-preview-", ".$previewExtension", directory)
-            try {
-                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
-                staged.openEncrypted(objectId).use { encrypted ->
-                    FileOutputStream(preview).use { output ->
+            return previewCache.getOrCreate(kind, cacheFileId, previewExtension) { output ->
+                VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
+                    .openEncrypted(objectId).use { encrypted ->
                         VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
-                        output.fd.sync()
                     }
-                }
-                check(preview.isFile && preview.length() > 0L) { "The encrypted image is empty." }
-                activePreviewPaths.add(preview.canonicalPath)
-                return preview
-            } catch (failure: Exception) {
-                preview.delete()
-                throw failure
             }
         } finally {
             vaultPassphrase.fill('\u0000')
         }
     }
 
+    fun decryptVideoPreview(
+        objectId: String,
+        previewExtension: String,
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL,
+        cacheFileId: String = objectId
+    ): File {
+        check(previewExtension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")) {
+            "Unsupported private preview video format."
+        }
+        try {
+            return previewCache.getOrCreate(kind, cacheFileId, previewExtension) { output ->
+                VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
+                    .openEncrypted(objectId).use { encrypted ->
+                        VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                    }
+            }
+        } finally {
+            vaultPassphrase.fill('\u0000')
+        }
+    }
+
+    fun decryptAudioPreview(
+        objectId: String,
+        previewExtension: String,
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL,
+        cacheFileId: String = objectId
+    ): File {
+        check(previewExtension in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")) {
+            "Unsupported private preview audio format."
+        }
+        try {
+            return previewCache.getOrCreate(kind, cacheFileId, previewExtension) { output ->
+                VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
+                    .openEncrypted(objectId).use { encrypted ->
+                        VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                    }
+            }
+        } finally {
+            vaultPassphrase.fill('\u0000')
+        }
+    }
+
+    fun decryptPdfPreview(
+        objectId: String,
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL,
+        cacheFileId: String = objectId
+    ): File {
+        try {
+            return previewCache.getOrCreate(kind, cacheFileId, "pdf") { output ->
+                VaultEncryptedStagedFileStore(File(privateRoot(), stagedDirectory(kind)))
+                    .openEncrypted(objectId).use { encrypted ->
+                        VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                    }
+            }
+        } finally {
+            vaultPassphrase.fill('\u0000')
+        }
+    }
 
     /**
      * Decrypts a video only into app-private cache for in-app playback.
