@@ -1190,6 +1190,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                 when {
                     page == "Home" -> HomeScreen(
                         homeHeaderImageVersion = homeHeaderImageVersion,
+                        hasHomeHeaderImage = appPreferences.hasHomeHeaderImage(),
                         onChooseHeaderImage = chooseHomeHeaderImage
                     ) { destination ->
                         when {
@@ -1282,6 +1283,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
 @Composable
 private fun HomeScreen(
     homeHeaderImageVersion: Int,
+    hasHomeHeaderImage: Boolean,
     onChooseHeaderImage: () -> Unit,
     navigate: (String) -> Unit
 ) {
@@ -1347,8 +1349,8 @@ private fun HomeScreen(
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 12.dp, y = 50.dp).size(112.dp).clip(CircleShape).background(cyanAccent.copy(alpha = 0.10f)))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val headerImageFile = remember(homeHeaderImageVersion) {
-                    HomeHeaderImageStore.existingFile(context)
+                val headerImageFile = remember(homeHeaderImageVersion, hasHomeHeaderImage) {
+                    if (hasHomeHeaderImage) HomeHeaderImageStore.existingFile(context) else null
                 }
                 Box(
                     Modifier.size(48.dp)
