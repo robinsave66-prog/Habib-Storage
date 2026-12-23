@@ -90,7 +90,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.snapshotFlow
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -99,6 +99,7 @@ import java.io.File
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.os.Build
 import java.util.concurrent.atomic.AtomicBoolean
 import java.text.DateFormat
 import java.util.Date
@@ -395,13 +396,13 @@ internal fun TelegramCloudGalleryScreen(
         else -> entries
     }
     val isRootBrowse = mediaCategory == null && !recentOnly && normalizedSearch.isEmpty() && currentFolder.isBlank()
-    val visibleEntries = if (isRootBrowse) emptyList() else categoryEntries.filter { entry ->
+    val visibleEntries = telegramCloudRootVisibleEntries(isRootBrowse, categoryEntries.filter { entry ->
         val inFolder = mediaCategory != null || recentOnly || normalizedSearch.isNotEmpty() || entry.folderPath == currentFolder
         val matchesSearch = normalizedSearch.isEmpty() ||
             entry.displayName.lowercase().contains(normalizedSearch) ||
             entry.folderPath.lowercase().contains(normalizedSearch)
         inFolder && matchesSearch
-    }.let { filtered ->
+    }).let { filtered ->
         if (recentOnly || newestFirst) filtered.sortedByDescending { it.uploadedAtEpochMillis }
         else filtered.sortedBy { it.displayName.lowercase() }
     }
@@ -441,15 +442,15 @@ internal fun TelegramCloudGalleryScreen(
                                     }
                                     var secret: CharArray? = null
                                     try {
-                                        val file = previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
-                                            ?: run {
-                                                secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
-                                                    ?: return@withPermit
-                                                previewService.downloadForPreview(
-                                                    accountId = selectedAccountId, entry = entry, password = secret!!,
-                                                    sessionGeneration = currentScreenOffGeneration
-                                                )
-                                            }
+                                        val cachedPreview = previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
+                                        val file = if (telegramCloudThumbnailNeedsDownload(cachedPreview != null)) {
+                                            secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
+                                                ?: return@withPermit
+                                            previewService.downloadForPreview(
+                                                accountId = selectedAccountId, entry = entry, password = secret!!,
+                                                sessionGeneration = currentScreenOffGeneration
+                                            )
+                                        } else checkNotNull(cachedPreview)
                                         val decoded = withContext(Dispatchers.IO) { createCloudGalleryThumbnail(file, isCloudVideoEntry(entry)) }
                                         if (decoded != null && TelegramCloudGallerySessionHolder.hasPassword(selectedAccountId, currentScreenOffGeneration)) {
                                             if (isCloudVideoEntry(entry)) TelegramCloudGallerySessionHolder.putVideoPoster(selectedAccountId, entry.entryId, decoded.first)
@@ -864,8 +865,8 @@ internal fun TelegramCloudGalleryScreen(
                     val thumbnail = if (isCloudVideoEntry(entry))
                         TelegramCloudGallerySessionHolder.videoPoster(selectedAccountId, entry.entryId)
                     else TelegramCloudGallerySessionHolder.imageBitmap(selectedAccountId, entry.entryId)
-                    @Suppress("UNUSED_EXPRESSION")
-                    thumbnailRevision
+                    @Suppress("UNUSED_VARIABLE")
+                    val thumbnailRevisionSnapshot = thumbnailRevision
                     CloudGalleryGridCell(
                         entry = entry, thumbnail = thumbnail, videoDuration = thumbnailDurations[entry.entryId],
                         selectionMode = selectionMode, selected = entry.entryId in selectedEntryIds,
@@ -1488,9 +1489,9 @@ private fun CloudGalleryGridCell(
     }
 }
 internal fun telegramCloudOtherCategoryVisible(otherFileCount: Int): Boolean = otherFileCount > 0
-internal fun telegramCloudRootVisibleEntries(isRoot: Boolean, entries: List<TelegramCloudCatalogEntry>): List<TelegramCloudCatalogEntry> =
-    if (isRoot) emptyList() else entries
+internal fun <T> telegramCloudRootVisibleEntries(isRoot: Boolean, entries: List<T>): List<T> = if (isRoot) emptyList() else entries
 internal fun telegramCloudThumbnailShouldGenerate(hasSessionPassword: Boolean): Boolean = hasSessionPassword
+internal fun telegramCloudThumbnailNeedsDownload(hasCachedPreviewFile: Boolean): Boolean = !hasCachedPreviewFile
 
 private fun createCloudGalleryThumbnail(file: File, video: Boolean): Pair<Bitmap, String?>? {
     if (!file.isFile || file.length() <= 0L) return null
@@ -1498,7 +1499,9 @@ private fun createCloudGalleryThumbnail(file: File, video: Boolean): Pair<Bitmap
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
-            val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+            val frame = if (Build.VERSION.SDK_INT >= 27) retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 256, 256)
+                else retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+            if (frame == null) return null
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
             val duration = durationMs?.takeIf { it > 0L }?.let { val seconds = it / 1000L; "%d:%02d".format(java.util.Locale.US, seconds / 60L, seconds % 60L) }
             val scaled = Bitmap.createScaledBitmap(frame, 256, (frame.height * (256f / frame.width)).toInt().coerceAtLeast(1), true)
