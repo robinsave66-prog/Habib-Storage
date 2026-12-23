@@ -825,7 +825,7 @@ internal fun TelegramCloudGalleryScreen(
             }
             OutlinedTextField(
                 value = search,
-                onValueChange = { search = it; recentOnly = false; selectedEntryIds = emptySet() },
+                onValueChange = { search = it; recentOnly = false; mediaCategory = null; selectedEntryIds = emptySet() },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 1.dp),
                 label = { Text("Search files") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
