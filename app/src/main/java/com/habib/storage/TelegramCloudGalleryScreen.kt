@@ -246,13 +246,14 @@ internal fun TelegramCloudGalleryScreen(
             previewError = null
             val screenOffAtStart = screenOffSignal()
             previewJob = scope.launch {
+                var operationSecret: CharArray? = null
                 try {
-                    val operationSecret = if (secret.isEmpty()) TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret else secret
+                    operationSecret = if (secret.isEmpty()) TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret else secret
                     val decryptedPreview = withTimeout(180_000L) {
                         previewService.downloadForPreview(
                             accountId = selectedAccountId,
                             entry = entry,
-                            password = operationSecret,
+                            password = operationSecret ?: secret,
                             sessionGeneration = screenOffAtStart
                         ) { downloaded, total ->
                             withContext(Dispatchers.Main.immediate) {
@@ -271,10 +272,11 @@ internal fun TelegramCloudGalleryScreen(
                 } catch (cancelled: CancellationException) {
                     if (previewCancelRequested) previewError = "Cloud file preview was cancelled. Temporary preview files were cleaned up." else throw cancelled
                 } catch (failure: Exception) {
-                    TelegramCloudGallerySessionHolder.clearPassword(selectedAccountId)
+                    TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
                     previewError = failure.message ?: "Could not securely preview this Cloud file."
                 } finally {
                     if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
+                    operationSecret?.fill(Char.MIN_VALUE)
                     secret.fill('\u0000')
                     previewBusy = false
                     previewJob = null
@@ -294,15 +296,16 @@ internal fun TelegramCloudGalleryScreen(
         val screenOffAtStart = screenOffSignal()
         previewJob = scope.launch {
             var plaintextFile: File? = null
+            var operationSecret: CharArray? = null
             try {
-                val operationSecret = if (secret.isEmpty()) TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret else secret
                 val location = downloadLocationRepository.getLocation()
                     ?: error("Choose a Download Folder in Settings > Cloud Download Location before saving files.")
+                operationSecret = if (secret.isEmpty()) TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret else secret
                 plaintextFile = withTimeout(180_000L) {
                     previewService.downloadForPreview(
                         accountId = selectedAccountId,
                         entry = entry,
-                        password = operationSecret,
+                        password = operationSecret ?: secret,
                         allowLargeFiles = true,
                         sessionGeneration = screenOffAtStart
                     ) { downloaded, total ->
@@ -337,10 +340,11 @@ internal fun TelegramCloudGalleryScreen(
             } catch (cancelled: CancellationException) {
                 if (previewCancelRequested) previewError = "Saving this Cloud file was cancelled. Temporary files were cleaned up." else throw cancelled
             } catch (failure: Exception) {
-                TelegramCloudGallerySessionHolder.clearPassword(selectedAccountId)
+                TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
                 previewError = failure.message ?: "Could not securely save this Cloud file to your phone."
             } finally {
                 if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
+                operationSecret?.fill(Char.MIN_VALUE)
                 secret.fill('\u0000')
                 previewBusy = false
                 previewJob = null
@@ -907,7 +911,7 @@ internal fun TelegramCloudGalleryScreen(
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (failure: Exception) {
-                                    TelegramCloudGallerySessionHolder.clearPassword(selectedAccountId)
+                                    TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
                                     batchDeleteError = failure.message ?: "Could not delete the selected Cloud files."
                                 } finally {
                                     if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
@@ -1005,7 +1009,7 @@ internal fun TelegramCloudGalleryScreen(
                                 CloudGalleryCrashLog.record(context, "Cloud Gallery refresh ran out of memory", failure)
                                 error = "Cloud Gallery ran out of available memory while refreshing. Close other apps and try again. Diagnostic log saved inside Habib Storage."
                             } catch (failure: Exception) {
-                                TelegramCloudGallerySessionHolder.clearPassword(refreshAccountId)
+                                TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(refreshAccountId)
                                 error = failure.message ?: "Could not refresh this Telegram Cloud catalogue."
                             } finally {
                                 if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
@@ -1178,7 +1182,7 @@ internal fun TelegramCloudGalleryScreen(
                                 if (!renameCancelRequested) throw cancelled
                                 renameError = "Rename cancelled. Refresh Cloud Gallery before retrying to confirm the current name."
                             } catch (failure: Exception) {
-                                TelegramCloudGallerySessionHolder.clearPassword(selectedAccountId)
+                                TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
                                 renameError = failure.message ?: "Could not rename this Telegram Cloud file."
                             } finally {
                                 if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
@@ -1269,7 +1273,7 @@ internal fun TelegramCloudGalleryScreen(
                                     deleteError = "Delete was cancelled while waiting for Telegram. The remote result may be uncertain; refresh the gallery before retrying."
                                 } else throw cancelled
                             } catch (failure: Exception) {
-                                TelegramCloudGallerySessionHolder.clearPassword(selectedAccountId)
+                                TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
                                 deleteError = failure.message ?: "Could not delete this Telegram Cloud file."
                             } finally {
                                 if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)

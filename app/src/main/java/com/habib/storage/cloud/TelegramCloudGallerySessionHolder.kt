@@ -33,6 +33,13 @@ internal object TelegramCloudGallerySessionHolder {
         passwordAccountId == accountId && passwordGeneration == generation && sessionPassword != null
 
     @Synchronized
+    fun invalidateAuthenticatedSession(accountId: String) {
+        service?.invalidateAuthenticatedSession(accountId)
+        catalogues.remove(accountId)
+        clearPasswordLocked()
+    }
+
+    @Synchronized
     fun clearPassword(accountId: String? = null) {
         if (accountId == null || passwordAccountId == accountId) clearPasswordLocked()
     }

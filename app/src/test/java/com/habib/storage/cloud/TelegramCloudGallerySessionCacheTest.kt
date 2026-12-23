@@ -112,8 +112,10 @@ class TelegramCloudGallerySessionCacheTest {
         assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-b", 4))
         assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-a", 5))
         val copy = TelegramCloudGallerySessionHolder.passwordCopy("account-a", 4)
-        assertEquals("cloud-secret", String(copy!!))
+        val expected = "cloud-secret".toCharArray()
+        assertTrue(copy!!.contentEquals(expected))
         copy.fill(Char.MIN_VALUE)
+        expected.fill(Char.MIN_VALUE)
         TelegramCloudGallerySessionHolder.clear(context)
         assertFalse(TelegramCloudGallerySessionHolder.hasPassword("account-a", 4))
         assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-a", 4))
@@ -126,8 +128,10 @@ class TelegramCloudGallerySessionCacheTest {
         TelegramCloudGallerySessionHolder.rememberPassword("account-b", 8, "second".toCharArray())
         assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-a", 8))
         val current = TelegramCloudGallerySessionHolder.passwordCopy("account-b", 8)
-        assertEquals("second", String(current!!))
+        val expected = "second".toCharArray()
+        assertTrue(current!!.contentEquals(expected))
         current.fill(Char.MIN_VALUE)
+        expected.fill(Char.MIN_VALUE)
         TelegramCloudGallerySessionHolder.clear(context)
     }
 
