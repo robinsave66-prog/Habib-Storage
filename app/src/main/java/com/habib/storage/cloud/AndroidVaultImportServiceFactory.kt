@@ -1561,6 +1561,56 @@ class AndroidVaultImportServiceFactory(
         if (kind == VaultKind.ORIGINAL) STAGED_DIRECTORY else FAKE_STAGED_DIRECTORY
 
     /**
+     * Legacy temporary-preview API retained for existing callers.
+     * The caller owns the returned file and must release it when finished.
+     */
+    fun decryptImagePreview(
+        objectId: String,
+        previewExtension: String,
+        vaultPassphrase: CharArray
+    ): File {
+        check(previewExtension in setOf("jpg", "jpeg", "png", "webp", "gif", "img")) {
+            "Unsupported private preview image format."
+        }
+        val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
+        try {
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw IllegalStateException("Unable to create private preview cache.")
+            }
+            check(directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath())) {
+                "Preview cache is not a safe directory."
+            }
+            check(directory.canonicalFile.parentFile == appContext.cacheDir.canonicalFile) {
+                "Preview cache escaped app-private storage."
+            }
+            directory.listFiles().orEmpty().forEach { stale ->
+                if (stale.isFile && !java.nio.file.Files.isSymbolicLink(stale.toPath()) &&
+                    stale.canonicalPath !in activePreviewPaths &&
+                    System.currentTimeMillis() - stale.lastModified() > ABANDONED_PREVIEW_MAX_AGE_MS
+                ) stale.delete()
+            }
+            val preview = File.createTempFile("vault-image-preview-", ".$previewExtension", directory)
+            try {
+                val staged = VaultEncryptedStagedFileStore(File(privateRoot(), STAGED_DIRECTORY))
+                staged.openEncrypted(objectId).use { encrypted ->
+                    FileOutputStream(preview).use { output ->
+                        VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
+                        output.fd.sync()
+                    }
+                }
+                check(preview.isFile && preview.length() > 0L) { "The encrypted image is empty." }
+                activePreviewPaths.add(preview.canonicalPath)
+                return preview
+            } catch (failure: Exception) {
+                preview.delete()
+                throw failure
+            }
+        } finally {
+            vaultPassphrase.fill('\u0000')
+        }
+    }
+
+    /**
      * Decrypts an image only into this app's private cache for an in-app preview.
      * The returned file is retained in the bounded app-private cache for reuse.
      */
@@ -1568,8 +1618,8 @@ class AndroidVaultImportServiceFactory(
         objectId: String,
         previewExtension: String,
         vaultPassphrase: CharArray,
-        kind: VaultKind = VaultKind.ORIGINAL,
-        cacheFileId: String = objectId
+        kind: VaultKind,
+        cacheFileId: String
     ): File {
         check(previewExtension in setOf("jpg", "jpeg", "png", "webp", "gif", "img")) {
             "Unsupported private preview image format."
@@ -1590,8 +1640,8 @@ class AndroidVaultImportServiceFactory(
         objectId: String,
         previewExtension: String,
         vaultPassphrase: CharArray,
-        kind: VaultKind = VaultKind.ORIGINAL,
-        cacheFileId: String = objectId
+        kind: VaultKind,
+        cacheFileId: String
     ): File {
         check(previewExtension in setOf("mp4", "m4v", "3gp", "webm", "mkv", "mov")) {
             "Unsupported private preview video format."
@@ -1612,8 +1662,8 @@ class AndroidVaultImportServiceFactory(
         objectId: String,
         previewExtension: String,
         vaultPassphrase: CharArray,
-        kind: VaultKind = VaultKind.ORIGINAL,
-        cacheFileId: String = objectId
+        kind: VaultKind,
+        cacheFileId: String
     ): File {
         check(previewExtension in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")) {
             "Unsupported private preview audio format."
@@ -1633,8 +1683,8 @@ class AndroidVaultImportServiceFactory(
     fun decryptPdfPreview(
         objectId: String,
         vaultPassphrase: CharArray,
-        kind: VaultKind = VaultKind.ORIGINAL,
-        cacheFileId: String = objectId
+        kind: VaultKind,
+        cacheFileId: String
     ): File {
         try {
             return previewCache.getOrCreate(kind, cacheFileId, "pdf") { output ->
@@ -1812,11 +1862,7 @@ class AndroidVaultImportServiceFactory(
         previewCache.clear()
         val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
         directory.listFiles().orEmpty().filter { file ->
-            file.isFile &&
-                !java.nio.file.Files.isSymbolicLink(file.toPath()) &&
-                (file.name.startsWith("vault-video-preview-") ||
-                    file.name.startsWith("vault-audio-preview-") ||
-                    file.name.startsWith("vault-pdf-preview-"))
+            file.isFile && !java.nio.file.Files.isSymbolicLink(file.toPath())
         }.forEach { it.delete() }
         activePreviewPaths.clear()
     }
@@ -1838,8 +1884,14 @@ class AndroidVaultImportServiceFactory(
         val safePreview = runCatching { preview.canonicalFile }.getOrNull() ?: return
         if (safePreview.parentFile != directory.canonicalFile) return
         if (java.nio.file.Files.isSymbolicLink(safePreview.toPath())) return
-        if (safePreview.name.startsWith("vault-preview-uncached-")) {
+        if (safePreview.name.startsWith("vault-preview-uncached-") ||
+            safePreview.name.startsWith("vault-image-preview-") ||
+            safePreview.name.startsWith("vault-video-preview-") ||
+            safePreview.name.startsWith("vault-audio-preview-") ||
+            safePreview.name.startsWith("vault-pdf-preview-")
+        ) {
             safePreview.delete()
+            activePreviewPaths.remove(safePreview.canonicalPath)
             return
         }
         if (!safePreview.name.startsWith("vault-cache-")) return
