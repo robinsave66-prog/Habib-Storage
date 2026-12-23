@@ -72,6 +72,12 @@ internal class VaultPreviewCache(
             .forEach { it.delete() }
     }
 
+    /** Removes cache files left by the previous app process. Called once at process startup. */
+    @Synchronized
+    fun clearStaleEntriesAtProcessStart() {
+        clear()
+    }
+
     @Synchronized
     fun clear() {
         val safeDirectory = ensureDirectory()
