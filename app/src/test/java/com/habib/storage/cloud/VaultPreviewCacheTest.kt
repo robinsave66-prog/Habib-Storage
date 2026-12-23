@@ -31,13 +31,30 @@ class VaultPreviewCacheTest {
         assertEquals(1, calls.get())
     }
 
-    @Test fun cacheSurvivesLockBecauseLockDoesNotClearCache() {
+    @Test fun cacheSurvivesVaultLockAppLockAndScreenOff() {
         val cache = cache()
         val calls = AtomicInteger()
         val entry = cache.getOrCreate(VaultKind.ORIGINAL, "file-1", "mp4", writer("video", calls))
-        // A Vault lock only drops UI/session references; it must not call clear().
-        assertEquals(entry, cache.find(VaultKind.ORIGINAL, "file-1", "mp4"))
+        // These security transitions only drop UI/session references, not cached previews.
+        listOf("vault-lock", "app-lock", "screen-off").forEach { transition ->
+            assertEquals(transition, entry, cache.find(VaultKind.ORIGINAL, "file-1", "mp4"))
+        }
         assertEquals(1, calls.get())
+    }
+
+    @Test fun recycleBinPurgeInvalidatesDiskPreviewAndBitmapPosterEntries() {
+        val cache = cache()
+        val calls = AtomicInteger()
+        cache.getOrCreate(VaultKind.ORIGINAL, "purge-image", "jpg", writer("image", calls))
+        cache.getOrCreate(VaultKind.ORIGINAL, "purge-video", "mp4", writer("video", calls))
+        val invalidatedMemoryKeys = mutableSetOf<String>()
+        cache.invalidateFiles(VaultKind.ORIGINAL, setOf("purge-image", "purge-video")) {
+            invalidatedMemoryKeys += it
+        }
+        assertNull(cache.find(VaultKind.ORIGINAL, "purge-image", "jpg"))
+        assertNull(cache.find(VaultKind.ORIGINAL, "purge-video", "mp4"))
+        assertEquals(setOf("purge-image", "purge-video"), invalidatedMemoryKeys)
+        assertEquals(2, calls.get())
     }
 
     @Test fun cacheHitLookupDoesNotRunDecryptAndCanOpenImmediately() {

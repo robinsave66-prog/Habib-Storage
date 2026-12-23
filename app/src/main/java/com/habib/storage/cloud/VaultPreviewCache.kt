@@ -65,6 +65,18 @@ internal class VaultPreviewCache(
     }
 
     @Synchronized
+    fun invalidateFiles(
+        kind: com.habib.storage.vault.VaultKind,
+        fileIds: Set<String>,
+        onInvalidated: (String) -> Unit = {}
+    ) {
+        fileIds.forEach { fileId ->
+            remove(kind, fileId)
+            onInvalidated(fileId)
+        }
+    }
+
+    @Synchronized
     fun remove(kind: com.habib.storage.vault.VaultKind, fileId: String) {
         val safeDirectory = ensureDirectory()
         val prefix = filePrefix(kind, fileId)

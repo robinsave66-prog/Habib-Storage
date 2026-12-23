@@ -58,6 +58,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.documentfile.provider.DocumentFile
 import coil.compose.AsyncImage
+import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -5184,6 +5185,17 @@ fun VaultScreen() {
             successMessage,
             mutation = { latest -> latest.copy(recycleBin = latest.recycleBin.filterNot { it.file.fileId in fileIds }) }
         ) {
+            factory.invalidatePreviewCaches(purgeKind, fileIds) { fileId ->
+                previewBitmapCache.remove(purgeKind, fileId)
+                videoPosterCache.remove(purgeKind, fileId)
+                context.imageLoader.memoryCache?.remove(
+                    MemoryCache.Key(previewBitmapCache.key(purgeKind, fileId))
+                )
+                context.imageLoader.memoryCache?.remove(
+                    MemoryCache.Key("vault-thumb-${purgeKind.name.lowercase()}-$fileId")
+                )
+                thumbnailCache.remove(fileId)?.let(factory::releasePreviewFile)
+            }
             val screenOffAtStart = currentVaultScreenOffSignal()
             scope.launch {
                 val cleanup = withContext(Dispatchers.IO) {

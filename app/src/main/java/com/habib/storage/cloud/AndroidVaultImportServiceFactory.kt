@@ -1879,6 +1879,14 @@ class AndroidVaultImportServiceFactory(
         previewCache.remove(kind, fileId)
     }
 
+    fun invalidatePreviewCaches(
+        kind: VaultKind,
+        fileIds: Set<String>,
+        onInvalidated: (String) -> Unit = {}
+    ) {
+        previewCache.invalidateFiles(kind, fileIds, onInvalidated)
+    }
+
     /** Preview files are retained until process startup cleanup, LRU eviction, or explicit invalidation. */
     fun releasePreviewFile(preview: File) {
         val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
