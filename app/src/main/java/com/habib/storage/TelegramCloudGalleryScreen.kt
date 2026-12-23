@@ -108,6 +108,7 @@ import java.util.Date
 private val CloudGalleryInk = Color(0xFF17243A)
 private val CloudGalleryMuted = Color(0xFF5B6B82)
 private val CloudGalleryMutedIcon = Color(0xFF718096)
+private val CloudGalleryThumbnailSemaphore = Semaphore(2)
 
 /** Returns a user-facing reason when a Cloud file cannot be rendered in the in-app viewer. */
 internal fun telegramCloudPreviewUnsupportedReason(displayName: String, mimeType: String?): String? {
@@ -421,7 +422,6 @@ internal fun TelegramCloudGalleryScreen(
     val thumbnailDurations = remember { mutableStateMapOf<String, String>() }
     LaunchedEffect(selectedAccountId, currentScreenOffGeneration, sessionPasswordAvailable, visibleEntries) {
         if (!telegramCloudThumbnailShouldGenerate(sessionPasswordAvailable)) return@LaunchedEffect
-        val semaphore = Semaphore(2)
         coroutineScope {
             val inFlight = mutableSetOf<String>()
             snapshotFlow {
@@ -435,7 +435,7 @@ internal fun TelegramCloudGalleryScreen(
                         if (attemptKey !in thumbnailAttempts && inFlight.add(attemptKey)) {
                             launch {
                                 try {
-                                    semaphore.withPermit {
+                                    CloudGalleryThumbnailSemaphore.withPermit {
                                         if (attemptKey in thumbnailAttempts) return@withPermit
                                         val cachedBitmap = if (isCloudVideoEntry(entry))
                                             TelegramCloudGallerySessionHolder.videoPoster(selectedAccountId, entry.entryId)
