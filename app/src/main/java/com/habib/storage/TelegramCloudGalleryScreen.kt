@@ -1125,14 +1125,14 @@ internal fun TelegramCloudGalleryScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Only the encrypted catalogue display name will change. The Telegram file and its encrypted contents remain untouched.", fontSize = 12.sp)
-                    if (!sessionPasswordAvailable) OutlinedTextField(
+                    OutlinedTextField(
                         value = renameName,
                         onValueChange = { renameName = it; renameError = null },
                         label = { Text("New file name") },
                         singleLine = true,
                         enabled = !renameBusy
                     )
-                        OutlinedTextField(
+                        if (!sessionPasswordAvailable) OutlinedTextField(
                             value = renamePassword,
                             onValueChange = { renamePassword = it; renameError = null },
                             label = { Text("Telegram Cloud password") },

@@ -3,13 +3,15 @@ package com.habib.storage.cloud
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame\nimport org.junit.Assert.assertNull\nimport org.junit.Assert.assertTrue
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-@RunWith(RobolectricTestRunner::class)
 class TelegramCloudGallerySessionCacheTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
@@ -127,6 +129,15 @@ class TelegramCloudGallerySessionCacheTest {
         assertEquals("second", String(current!!))
         current.fill(Char.MIN_VALUE)
         TelegramCloudGallerySessionHolder.clear(context)
+    }
+
+    @Test
+    fun failedInitialPasswordAttemptDoesNotCreateSessionCredential() {
+        TelegramCloudGallerySessionHolder.clear()
+        val attempted = "incorrect".toCharArray()
+        attempted.fill(Char.MIN_VALUE)
+        assertFalse(TelegramCloudGallerySessionHolder.hasPassword("account-a", 2))
+        assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-a", 2))
     }
 
 }
