@@ -58,6 +58,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.documentfile.provider.DocumentFile
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import kotlinx.coroutines.sync.Semaphore
