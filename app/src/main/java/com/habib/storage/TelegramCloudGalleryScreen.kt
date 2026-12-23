@@ -1,6 +1,7 @@
 package com.habib.storage
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -88,7 +89,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.sync.Semaphore
@@ -421,58 +421,65 @@ internal fun TelegramCloudGalleryScreen(
     LaunchedEffect(selectedAccountId, currentScreenOffGeneration, sessionPasswordAvailable, visibleEntries) {
         if (!telegramCloudThumbnailShouldGenerate(sessionPasswordAvailable)) return@LaunchedEffect
         val semaphore = Semaphore(2)
-        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
-            .filter { it.startsWith("entry:") }.map { it.removePrefix("entry:") } }
-            .distinctUntilChanged()
-            .collectLatest { visibleIds ->
-                coroutineScope {
-                    visibleIds.mapNotNull { id -> visibleEntries.firstOrNull { it.entryId == id } }
-                        .filter { isCloudPhotoEntry(it) || isCloudVideoEntry(it) }
-                        .forEach { entry ->
+        coroutineScope {
+            val inFlight = mutableSetOf<String>()
+            snapshotFlow {
+                gridState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
+                    .filter { it.startsWith("entry:") }.map { it.removePrefix("entry:") }
+            }.distinctUntilChanged().collect { visibleIds ->
+                visibleIds.mapNotNull { id -> visibleEntries.firstOrNull { it.entryId == id } }
+                    .filter { isCloudPhotoEntry(it) || isCloudVideoEntry(it) }
+                    .forEach { entry ->
+                        val attemptKey = "$selectedAccountId:$currentScreenOffGeneration:${entry.hashCode()}"
+                        if (attemptKey !in thumbnailAttempts && inFlight.add(attemptKey)) {
                             launch {
-                                semaphore.withPermit {
-                                    val attemptKey = "$selectedAccountId:${entry.entryId}"
-                                    if (attemptKey in thumbnailAttempts) return@withPermit
-                                    val cachedBitmap = if (isCloudVideoEntry(entry))
-                                        TelegramCloudGallerySessionHolder.videoPoster(selectedAccountId, entry.entryId)
-                                    else TelegramCloudGallerySessionHolder.imageBitmap(selectedAccountId, entry.entryId)
-                                    if (cachedBitmap != null) {
-                                        thumbnailAttempts.add(attemptKey)
-                                        return@withPermit
-                                    }
-                                    var secret: CharArray? = null
-                                    try {
-                                        val cachedPreview = previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
-                                        val file = if (telegramCloudThumbnailNeedsDownload(cachedPreview != null)) {
-                                            secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
-                                                ?: return@withPermit
-                                            previewService.downloadForPreview(
-                                                accountId = selectedAccountId, entry = entry, password = secret!!,
-                                                sessionGeneration = currentScreenOffGeneration
-                                            )
-                                        } else checkNotNull(cachedPreview)
-                                        val decoded = withContext(Dispatchers.IO) { createCloudGalleryThumbnail(file, isCloudVideoEntry(entry)) }
-                                        if (decoded != null && TelegramCloudGallerySessionHolder.hasPassword(selectedAccountId, currentScreenOffGeneration)) {
-                                            if (isCloudVideoEntry(entry)) TelegramCloudGallerySessionHolder.putVideoPoster(selectedAccountId, entry.entryId, decoded.first)
-                                            else TelegramCloudGallerySessionHolder.putImageBitmap(selectedAccountId, entry.entryId, decoded.first)
-                                            decoded.second?.let { thumbnailDurations[entry.entryId] = it }
-                                            thumbnailRevision++
+                                try {
+                                    semaphore.withPermit {
+                                        if (attemptKey in thumbnailAttempts) return@withPermit
+                                        val cachedBitmap = if (isCloudVideoEntry(entry))
+                                            TelegramCloudGallerySessionHolder.videoPoster(selectedAccountId, entry.entryId)
+                                        else TelegramCloudGallerySessionHolder.imageBitmap(selectedAccountId, entry.entryId)
+                                        if (cachedBitmap != null) {
+                                            thumbnailAttempts.add(attemptKey)
+                                            return@withPermit
                                         }
-                                        thumbnailAttempts.add(attemptKey)
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (_: Exception) {
-                                        thumbnailAttempts.add(attemptKey)
-                                    } catch (_: OutOfMemoryError) {
-                                        thumbnailAttempts.add(attemptKey)
-                                    } finally {
-                                        secret?.fill(Char.MIN_VALUE)
+                                        var secret: CharArray? = null
+                                        try {
+                                            val cachedPreview = previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
+                                            val file = if (telegramCloudThumbnailNeedsDownload(cachedPreview != null)) {
+                                                secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
+                                                    ?: return@withPermit
+                                                previewService.downloadForPreview(
+                                                    accountId = selectedAccountId, entry = entry, password = secret!!,
+                                                    sessionGeneration = currentScreenOffGeneration
+                                                )
+                                            } else checkNotNull(cachedPreview)
+                                            val decoded = withContext(Dispatchers.IO) { createCloudGalleryThumbnail(file, isCloudVideoEntry(entry)) }
+                                            if (decoded != null && TelegramCloudGallerySessionHolder.hasPassword(selectedAccountId, currentScreenOffGeneration)) {
+                                                if (isCloudVideoEntry(entry)) TelegramCloudGallerySessionHolder.putVideoPoster(selectedAccountId, entry.entryId, decoded.first)
+                                                else TelegramCloudGallerySessionHolder.putImageBitmap(selectedAccountId, entry.entryId, decoded.first)
+                                                decoded.second?.let { thumbnailDurations[entry.entryId] = it }
+                                                thumbnailRevision++
+                                            }
+                                            thumbnailAttempts.add(attemptKey)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            thumbnailAttempts.add(attemptKey)
+                                        } catch (_: OutOfMemoryError) {
+                                            thumbnailAttempts.add(attemptKey)
+                                        } finally {
+                                            secret?.fill(Char.MIN_VALUE)
+                                        }
                                     }
+                                } finally {
+                                    inFlight.remove(attemptKey)
                                 }
                             }
                         }
-                }
+                    }
             }
+        }
     }
 
     // One shared action keeps the header arrow and system Back in sync.
@@ -1440,6 +1447,7 @@ private fun CloudGalleryCategoryCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CloudGalleryGridCell(
     entry: TelegramCloudCatalogEntry, thumbnail: Bitmap?, videoDuration: String?,
@@ -1513,7 +1521,7 @@ private fun createCloudGalleryThumbnail(file: File, video: Boolean): Pair<Bitmap
     BitmapFactory.decodeFile(file.absolutePath, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
-    while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) sample *= 2
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 256) sample *= 2
     val bitmap = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }) ?: return null
     val scale = minOf(256f / bitmap.width, 256f / bitmap.height, 1f)
     val scaled = if (scale < 1f) Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1),
