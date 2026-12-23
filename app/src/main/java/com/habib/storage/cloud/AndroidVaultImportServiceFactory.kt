@@ -59,6 +59,17 @@ class AndroidVaultImportServiceFactory(
     currentTimeMillis: () -> Long = System::currentTimeMillis
 ) {
     private val appContext = context.applicationContext
+    private val previewCache by lazy { VaultPreviewCache(File(appContext.cacheDir, PREVIEW_DIRECTORY)) }
+
+    init {
+        synchronized(PREVIEW_PROCESS_LOCK) {
+            if (!processPreviewCacheCleaned) {
+                previewCache.clear()
+                processPreviewCacheCleaned = true
+            }
+        }
+    }
+
     private val unlockLockout = VaultUnlockLockout(appContext, currentTimeMillis)
     private val pendingImports = PendingVaultImportStore(appContext)
     private val gallerySourceFingerprints by lazy { GallerySourceFingerprintStore(appContext) }
@@ -1791,42 +1802,27 @@ class AndroidVaultImportServiceFactory(
      * Removes every decrypted preview from the dedicated app-private cache.
      * Called on app start and Vault lock so process-death leftovers cannot survive a session.
      */
+    /** Clears decrypted previews at process startup only; Vault lock intentionally retains them. */
     fun clearPreviewCache() {
-        val cacheRoot = appContext.cacheDir.canonicalFile
-        val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
-        if (!directory.exists()) {
-            activePreviewPaths.clear()
-            return
-        }
-        check(!java.nio.file.Files.isSymbolicLink(directory.toPath())) {
-            "Vault preview cache is not a safe directory."
-        }
-        val safeDirectory = directory.canonicalFile
-        check(safeDirectory.parentFile == cacheRoot && safeDirectory.isDirectory) {
-            "Vault preview cache escaped app-private storage."
-        }
-        safeDirectory.listFiles().orEmpty().forEach { entry ->
-            val safeEntry = entry.canonicalFile
-            if (
-                safeEntry.parentFile == safeDirectory &&
-                entry.isFile &&
-                !java.nio.file.Files.isSymbolicLink(entry.toPath()) &&
-                entry.name.startsWith("vault-")
-            ) {
-                check(entry.delete()) { "Could not remove a decrypted Vault preview." }
-            }
-        }
+        previewCache.clear()
         activePreviewPaths.clear()
     }
 
-    /** Releases a decrypted preview only when it belongs to this app's private preview cache. */
+    fun clearOtherKindPreviewCache(keep: VaultKind) {
+        previewCache.clearOtherKind(keep)
+    }
+
+    fun invalidatePreviewCache(kind: VaultKind, fileId: String) {
+        previewCache.remove(kind, fileId)
+    }
+
+    /** Preview files are retained until process startup cleanup, LRU eviction, or explicit invalidation. */
     fun releasePreviewFile(preview: File) {
         val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
         val safePreview = runCatching { preview.canonicalFile }.getOrNull() ?: return
         if (safePreview.parentFile != directory.canonicalFile) return
-        if (!safePreview.name.startsWith("vault-") || java.nio.file.Files.isSymbolicLink(safePreview.toPath())) return
-        activePreviewPaths.remove(safePreview.path)
-        safePreview.delete()
+        if (!safePreview.name.startsWith("vault-cache-") || java.nio.file.Files.isSymbolicLink(safePreview.toPath())) return
+        // Do not delete: the decrypted file is intentionally reusable after closing the preview.
     }
 
     private fun privateRoot(): File {
@@ -1855,6 +1851,8 @@ class AndroidVaultImportServiceFactory(
         const val PENDING_SOURCE_PREFIX = "pending_source_"
         const val PENDING_SOURCE_FINGERPRINT_PREFIX = "pending_source_fingerprint_"
         private val galleryImportLock = Any()
+        private val PREVIEW_PROCESS_LOCK = Any()
+        @Volatile private var processPreviewCacheCleaned = false
         const val VERIFIED_GALLERY_SOURCES = "verified_gallery_sources"
         const val VERIFIED_SOURCE_FILE_PREFIX = "verified_source_file_"
         const val ABANDONED_PREVIEW_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
