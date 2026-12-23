@@ -8,6 +8,52 @@ import java.util.LinkedHashMap
 internal object TelegramCloudGallerySessionHolder {
     private var service: TelegramCloudFilePreviewService? = null
     private val catalogues = LinkedHashMap<String, TelegramCloudAccountCatalog>()
+    private var passwordAccountId: String? = null
+    private var passwordGeneration: Int? = null
+    private var sessionPassword: CharArray? = null
+
+    /** Keeps only an in-memory copy scoped to one account and lock generation. */
+    @Synchronized
+    fun rememberPassword(accountId: String, generation: Int, password: CharArray, verificationSucceeded: Boolean) {
+        if (!verificationSucceeded) {
+            password.fill(Char.MIN_VALUE)
+            return
+        }
+        require(accountId.isNotBlank())
+        clearPasswordLocked()
+        passwordAccountId = accountId
+        passwordGeneration = generation
+        sessionPassword = password.copyOf()
+    }
+
+    @Synchronized
+    fun passwordCopy(accountId: String, generation: Int): CharArray? {
+        if (passwordAccountId != accountId || passwordGeneration != generation) return null
+        return sessionPassword?.copyOf()
+    }
+
+    @Synchronized
+    fun hasPassword(accountId: String, generation: Int): Boolean =
+        passwordAccountId == accountId && passwordGeneration == generation && sessionPassword != null
+
+    @Synchronized
+    fun invalidateAuthenticatedSession(accountId: String) {
+        service?.invalidateAuthenticatedSession(accountId)
+        catalogues.remove(accountId)
+        clearPasswordLocked()
+    }
+
+    @Synchronized
+    fun clearPassword(accountId: String? = null) {
+        if (accountId == null || passwordAccountId == accountId) clearPasswordLocked()
+    }
+
+    private fun clearPasswordLocked() {
+        sessionPassword?.fill(Char.MIN_VALUE)
+        sessionPassword = null
+        passwordAccountId = null
+        passwordGeneration = null
+    }
     private class BitmapMemoryLruCache(private val maxBytes: Long) {
         private val values = LinkedHashMap<String, Bitmap>(16, 0.75f, true)
         private var currentBytes = 0L
@@ -57,6 +103,9 @@ internal object TelegramCloudGallerySessionHolder {
 
     @Synchronized
     fun establish(catalog: TelegramCloudAccountCatalog, generation: Int) {
+        if (passwordAccountId != null &&
+            (passwordAccountId != catalog.accountId || passwordGeneration != generation)
+        ) clearPasswordLocked()
         val current = service ?: return
         val previous = catalogues[catalog.accountId]
         current.establishAuthenticatedSession(catalog, generation)
@@ -94,6 +143,7 @@ internal object TelegramCloudGallerySessionHolder {
     fun clear(context: Context? = null) {
         if (service == null && context != null) service = TelegramCloudFilePreviewService(context.applicationContext)
         service?.clearPreviewCache()
+        clearPasswordLocked()
         // Keep the now-empty service instance so a still-composed Gallery can
         // continue using the same object after an account switch or a new unlock.
         catalogues.clear()
