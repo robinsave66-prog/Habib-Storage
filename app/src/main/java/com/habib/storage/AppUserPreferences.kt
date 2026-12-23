@@ -26,6 +26,21 @@ class AppUserPreferences(context: Context) {
         }
     }
 
+    fun hasHomeHeaderImage(): Boolean =
+        preferences.getBoolean(KEY_HOME_HEADER_IMAGE_PRESENT, false)
+
+    fun getHomeHeaderImageVersion(): Int =
+        preferences.getInt(KEY_HOME_HEADER_IMAGE_VERSION, 0)
+
+    fun setHomeHeaderImagePresent(present: Boolean): Int {
+        val nextVersion = (getHomeHeaderImageVersion() + 1).coerceAtLeast(1)
+        check(preferences.edit()
+            .putBoolean(KEY_HOME_HEADER_IMAGE_PRESENT, present)
+            .putInt(KEY_HOME_HEADER_IMAGE_VERSION, nextVersion)
+            .commit()) { "Could not save the Home header image preference." }
+        return nextVersion
+    }
+
     fun areUploadNotificationAlertsEnabled(): Boolean =
         preferences.getBoolean(KEY_UPLOAD_NOTIFICATION_ALERTS, true)
 
@@ -53,6 +68,8 @@ class AppUserPreferences(context: Context) {
     private companion object {
         const val KEY_ACCENT = "accent_v1"
         const val KEY_UPLOAD_NOTIFICATION_ALERTS = "upload_notification_alerts_v1"
+        const val KEY_HOME_HEADER_IMAGE_PRESENT = "home_header_image_present_v1"
+        const val KEY_HOME_HEADER_IMAGE_VERSION = "home_header_image_version_v1"
     }
 }
 
