@@ -4483,7 +4483,7 @@ internal fun queryPhoneStorageOverview(context: Context): DeviceStorageOverview 
         photoBytes = media.filter { !it.isVideo && !it.isAudio }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
         videoBytes = media.filter { it.isVideo }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
         audioBytes = media.filter { it.isAudio }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
-        documentBytes = sumDocumentBytes(queryDeviceDocuments(context)),
+        documentBytes = sumDocumentBytes(queryDeviceDocuments(context).map { it.sizeBytes }),
         hasFullMediaAccess = hasFullGalleryAccess(context)
     )
 }
@@ -4527,8 +4527,8 @@ internal fun resolveGalleryInitialTab(startInAlbums: Boolean, initialTab: String
     return initialTab.takeIf { it in setOf("Photos", "Videos", "Audio", "Albums") } ?: "Photos"
 }
 
-internal fun sumDocumentBytes(items: List<DocumentMediaItem>): Long =
-    items.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+internal fun sumDocumentBytes(fileSizes: Iterable<Long>): Long =
+    fileSizes.sumOf { it.coerceAtLeast(0L) }
 
 internal fun queryDeviceDocuments(context: Context): List<DocumentMediaItem> {
     val resolver = context.contentResolver
