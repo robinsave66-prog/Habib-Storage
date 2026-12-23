@@ -4003,6 +4003,8 @@ fun VaultScreen() {
                 }
                 previewBitmapCache.clearOtherKind(opened.kind)
                 videoPosterCache.clearOtherKind(opened.kind)
+                previewBitmapCache.clearOtherKind(opened.kind)
+                videoPosterCache.clearOtherKind(opened.kind)
                 factory.clearOtherKindPreviewCache(opened.kind)
                 sessionVaultKind = opened.kind
                 noticeSessionKindBeforeLock = opened.kind
@@ -5276,6 +5278,8 @@ fun VaultScreen() {
 
     DisposableEffect(Unit) {
         onDispose {
+            previewPrefetchJob?.cancel()
+            previewPrefetchJob = null
             TelegramCloudGallerySessionHolder.clear(context)
             sessionPassphrase = clearVaultSessionPassphrase(sessionPassphrase)
         }
@@ -5315,7 +5319,7 @@ fun VaultScreen() {
                     factory.findCachedPreview(cacheKind, selected.fileId, cacheExtension)?.let { cached ->
                         previewContentFile = cached
                         previewError = null
-                        activePassphrase?.let { prefetchAdjacentVaultPreviews(selected, cacheKind, it) }
+                        prefetchAdjacentVaultPreviews(selected, cacheKind, activePassphrase)
                         return@LaunchedEffect
                     }
                 }
@@ -5430,10 +5434,24 @@ fun VaultScreen() {
         )
     }
 
+    val activePreviewBitmapKey = previewFile?.let {
+        previewBitmapCache.key(sessionVaultKind ?: VaultKind.ORIGINAL, it.fileId)
+    }
+
     if (previewContentFile != null && previewFile != null) {
         SharedMediaPreviewDialog(
             source = PreviewMediaSource.FileSource(previewContentFile!!),
             displayName = previewFile!!.encryptedName,
+            sourceMimeType = previewFile!!.encryptedMimeType,
+            imageCacheKey = activePreviewBitmapKey,
+            cachedImageBitmap = activePreviewBitmapKey?.let(previewBitmapCache::get),
+            onImageBitmapReady = { bitmap ->
+                activePreviewBitmapKey?.let { previewBitmapCache.put(it, bitmap) }
+            },
+            cachedVideoPoster = activePreviewBitmapKey?.let(videoPosterCache::get),
+            onVideoPosterReady = { bitmap ->
+                activePreviewBitmapKey?.let { videoPosterCache.put(it, bitmap) }
+            },
             onDismiss = {
                 previewContentFile = null
                 previewFile = null
