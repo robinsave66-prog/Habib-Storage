@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlin.math.max
@@ -76,7 +77,17 @@ object HomeHeaderImageStore {
     fun existingFile(context: Context): File? = runCatching {
         val file = File(context.noBackupFilesDir, FILE_NAME)
         if (!file.isFile || file.length() <= 0L) return@runCatching null
-        val decoded = BitmapFactory.decodeFile(file.absolutePath)
+        val hasJpegEnvelope = RandomAccessFile(file, "r").use { input ->
+            if (input.length() < 4L) {
+                false
+            } else {
+                val startMarker = input.readUnsignedShort()
+                input.seek(input.length() - 2L)
+                val endMarker = input.readUnsignedShort()
+                startMarker == 0xFFD8 && endMarker == 0xFFD9
+            }
+        }
+        val decoded = if (hasJpegEnvelope) BitmapFactory.decodeFile(file.absolutePath) else null
         if (decoded == null) {
             file.delete()
             null
