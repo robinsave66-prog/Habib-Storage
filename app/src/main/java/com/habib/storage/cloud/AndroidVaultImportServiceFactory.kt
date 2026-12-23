@@ -64,7 +64,7 @@ class AndroidVaultImportServiceFactory(
     init {
         synchronized(PREVIEW_PROCESS_LOCK) {
             if (!processPreviewCacheCleaned) {
-                previewCache.clearStaleEntriesAtProcessStart()
+                clearPreviewCache()
                 processPreviewCacheCleaned = true
             }
         }
@@ -1567,7 +1567,8 @@ class AndroidVaultImportServiceFactory(
     fun decryptImagePreview(
         objectId: String,
         previewExtension: String,
-        vaultPassphrase: CharArray
+        vaultPassphrase: CharArray,
+        kind: VaultKind = VaultKind.ORIGINAL
     ): File {
         check(previewExtension in setOf("jpg", "jpeg", "png", "webp", "gif", "img")) {
             "Unsupported private preview image format."
