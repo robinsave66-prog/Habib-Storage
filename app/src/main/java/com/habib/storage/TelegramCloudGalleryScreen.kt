@@ -817,6 +817,11 @@ internal fun TelegramCloudGalleryScreen(
                                 } else {
                                     previewFile = null
                                     previewEntry = entry
+                                    if (sessionPasswordAvailable &&
+                                        telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType) == null
+                                    ) {
+                                        startPreview(entry, charArrayOf())
+                                    }
                                 }
                             }
                         },

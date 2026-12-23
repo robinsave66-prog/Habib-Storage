@@ -144,4 +144,41 @@ class TelegramCloudGallerySessionCacheTest {
         assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-a", 2))
     }
 
+
+    @Test
+    fun authenticatedSessionPasswordIsAvailableForCacheMissPreviewWithoutPrompt() {
+        TelegramCloudGallerySessionHolder.clear()
+        val secret = "session-key".toCharArray()
+        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 9, secret)
+        secret.fill(Char.MIN_VALUE)
+
+        val entry = TelegramCloudCatalogEntry(
+            entryId = "new-entry",
+            displayName = "new-photo.jpg",
+            mimeType = "image/jpeg",
+            folderPath = "",
+            originalSizeBytes = 100L,
+            encryptedSizeBytes = 132L,
+            opaqueFileName = "opaque-new",
+            messageId = 20L,
+            remoteFileId = "remote-new",
+            uploadedAtEpochMillis = 2L
+        )
+        val session = TelegramCloudAuthenticatedPreviewSession(
+            accountId = "account-a",
+            channelId = 123L,
+            generation = 9,
+            snapshot = TelegramCloudCatalogSnapshot(2L, 2L, listOf(entry))
+        )
+        assertEquals(
+            TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS,
+            session.decide("account-a", entry, 9, cacheHit = false)
+        )
+        assertTrue(TelegramCloudGallerySessionHolder.hasPassword("account-a", 9))
+        val copy = TelegramCloudGallerySessionHolder.passwordCopy("account-a", 9)
+        assertTrue(copy!!.contentEquals("session-key".toCharArray()))
+        copy.fill(Char.MIN_VALUE)
+        TelegramCloudGallerySessionHolder.clear()
+    }
+
 }
