@@ -34,6 +34,7 @@ internal fun FakeVaultSettingsSection(
     originalPassphrase: CharArray?,
     enabled: Boolean,
     onBusyChange: (Boolean) -> Unit,
+    onPasswordChanged: () -> Unit,
     onMessage: (String) -> Unit,
     onError: (String) -> Unit,
     screenOffSignal: () -> Int,
@@ -194,6 +195,7 @@ internal fun FakeVaultSettingsSection(
                                 }
                                 if (onScreenOffDuringOperation(screenOffAtStart)) return@launch
                                 result.onSuccess {
+                                onPasswordChanged()
                                 showPasswordDialog = false
                                 currentFake = ""; original = ""; next = ""; confirmation = ""
                                 dialogError = null

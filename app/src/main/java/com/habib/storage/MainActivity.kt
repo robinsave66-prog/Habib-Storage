@@ -388,7 +388,6 @@ class MainActivity : FragmentActivity() {
         // Keep the start timestamp for rejecting its eventual result, but stop
         // treating the picker as an active app-switch grace period.
         externalPickerInProgress = false
-        AndroidVaultImportServiceFactory(this).clearPreviewCache()
         TelegramCloudGallerySessionHolder.clear(this)
         appUnlocked = false
     }

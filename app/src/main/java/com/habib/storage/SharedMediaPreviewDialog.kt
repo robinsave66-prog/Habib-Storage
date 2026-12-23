@@ -587,6 +587,8 @@ fun SharedMediaPreviewDialog(
                             .apply {
                                 imageCacheKey?.let { key ->
                                     memoryCacheKey(key)
+                                    // Private Vault plaintext must never enter Coil's persistent disk cache.
+                                    diskCacheKey(null)
                                 }
                             }
                             .build()
