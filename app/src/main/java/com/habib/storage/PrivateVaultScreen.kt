@@ -4003,8 +4003,6 @@ fun VaultScreen() {
                 }
                 previewBitmapCache.clearOtherKind(opened.kind)
                 videoPosterCache.clearOtherKind(opened.kind)
-                previewBitmapCache.clearOtherKind(opened.kind)
-                videoPosterCache.clearOtherKind(opened.kind)
                 factory.clearOtherKindPreviewCache(opened.kind)
                 sessionVaultKind = opened.kind
                 noticeSessionKindBeforeLock = opened.kind
@@ -4293,6 +4291,8 @@ fun VaultScreen() {
                 sessionPassphrase?.fill('\u0000')
                 sessionPassphrase = passphrase.copyOf()
                 vaultUnlockGeneration = vaultUnlockGenerationStore.advance()
+                previewBitmapCache.clearOtherKind(opened.kind)
+                videoPosterCache.clearOtherKind(opened.kind)
                 factory.clearOtherKindPreviewCache(opened.kind)
                 sessionVaultKind = opened.kind
                 noticeSessionKindBeforeLock = opened.kind
@@ -5244,12 +5244,12 @@ fun VaultScreen() {
                             // Cached entries are retained; oversized one-off files are discarded.
                             factory.releasePreviewFile(decrypted)
                         } finally {
-                            fileCredential.fill('\\u0000')
+                            fileCredential.fill('\u0000')
                         }
                     }
                 }
             } finally {
-                credential.fill('\\u0000')
+                credential.fill('\u0000')
             }
         }
     }
