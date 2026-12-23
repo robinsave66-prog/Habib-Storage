@@ -43,7 +43,7 @@ class TelegramCloudGallerySessionCacheTest {
         val poster = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888)
         TelegramCloudGallerySessionHolder.putImageBitmap("account-a", "photo", image)
         TelegramCloudGallerySessionHolder.putVideoPoster("account-a", "clip", poster)
-        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 6, "screen-secret".toCharArray())
+        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 6, "screen-secret".toCharArray(), verificationSucceeded = true)
 
         // The screen-off Vault lock path invokes the same holder clear operation.
         TelegramCloudGallerySessionHolder.clear(context)
@@ -109,7 +109,7 @@ class TelegramCloudGallerySessionCacheTest {
     fun sessionPasswordIsScopedToAccountAndLockGenerationAndClearedOnLock() {
         TelegramCloudGallerySessionHolder.clear(context)
         val secret = "cloud-secret".toCharArray()
-        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 4, secret)
+        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 4, secret, verificationSucceeded = true)
         secret.fill(Char.MIN_VALUE)
         assertTrue(TelegramCloudGallerySessionHolder.hasPassword("account-a", 4))
         assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-b", 4))
@@ -127,8 +127,8 @@ class TelegramCloudGallerySessionCacheTest {
     @Test
     fun replacingSessionPasswordChangesAccountScope() {
         TelegramCloudGallerySessionHolder.clear(context)
-        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 8, "first".toCharArray())
-        TelegramCloudGallerySessionHolder.rememberPassword("account-b", 8, "second".toCharArray())
+        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 8, "first".toCharArray(), verificationSucceeded = true)
+        TelegramCloudGallerySessionHolder.rememberPassword("account-b", 8, "second".toCharArray(), verificationSucceeded = true)
         assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-a", 8))
         val current = TelegramCloudGallerySessionHolder.passwordCopy("account-b", 8)
         val expected = "second".toCharArray()
@@ -142,7 +142,7 @@ class TelegramCloudGallerySessionCacheTest {
     fun failedInitialPasswordAttemptDoesNotCreateSessionCredential() {
         TelegramCloudGallerySessionHolder.clear()
         val attempted = "incorrect".toCharArray()
-        attempted.fill(Char.MIN_VALUE)
+        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 2, attempted, verificationSucceeded = false)
         assertFalse(TelegramCloudGallerySessionHolder.hasPassword("account-a", 2))
         assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-a", 2))
     }
@@ -152,7 +152,7 @@ class TelegramCloudGallerySessionCacheTest {
     fun authenticatedSessionPasswordIsAvailableForCacheMissPreviewWithoutPrompt() {
         TelegramCloudGallerySessionHolder.clear()
         val secret = "session-key".toCharArray()
-        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 9, secret)
+        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 9, secret, verificationSucceeded = true)
         secret.fill(Char.MIN_VALUE)
 
         val entry = TelegramCloudCatalogEntry(

@@ -14,7 +14,11 @@ internal object TelegramCloudGallerySessionHolder {
 
     /** Keeps only an in-memory copy scoped to one account and lock generation. */
     @Synchronized
-    fun rememberPassword(accountId: String, generation: Int, password: CharArray) {
+    fun rememberPassword(accountId: String, generation: Int, password: CharArray, verificationSucceeded: Boolean) {
+        if (!verificationSucceeded) {
+            password.fill(Char.MIN_VALUE)
+            return
+        }
         require(accountId.isNotBlank())
         clearPasswordLocked()
         passwordAccountId = accountId

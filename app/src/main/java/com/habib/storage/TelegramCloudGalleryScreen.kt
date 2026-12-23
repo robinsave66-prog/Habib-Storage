@@ -267,7 +267,7 @@ internal fun TelegramCloudGalleryScreen(
                         clearGallerySessionForScreenOff(screenOffAtStart)
                         return@launch
                     }
-                    passwordToRemember?.let { TelegramCloudGallerySessionHolder.rememberPassword(selectedAccountId, screenOffAtStart, it) }
+                    passwordToRemember?.let { TelegramCloudGallerySessionHolder.rememberPassword(selectedAccountId, screenOffAtStart, it, verificationSucceeded = true) }
                     previewFile = decryptedPreview
                     previewEntry = null
                 } catch (timeout: TimeoutCancellationException) {
@@ -339,7 +339,7 @@ internal fun TelegramCloudGalleryScreen(
                     clearGallerySessionForScreenOff(screenOffAtStart)
                     return@launch
                 }
-                passwordToRemember?.let { TelegramCloudGallerySessionHolder.rememberPassword(selectedAccountId, screenOffAtStart, it) }
+                passwordToRemember?.let { TelegramCloudGallerySessionHolder.rememberPassword(selectedAccountId, screenOffAtStart, it, verificationSucceeded = true) }
                 previewDownloadPercent = 100
                 previewSuccess = "Saved ${entry.displayName} to ${location.displayName}. The encrypted Telegram Cloud original was not changed."
             } catch (timeout: TimeoutCancellationException) {
@@ -599,7 +599,7 @@ internal fun TelegramCloudGalleryScreen(
                                         if (selectedAccountId == unlockAccountId) {
                                             catalog = unlockedCatalog
                                             TelegramCloudGallerySessionHolder.establish(unlockedCatalog, screenOffAtStart)
-                                            retainedPassword?.let { TelegramCloudGallerySessionHolder.rememberPassword(unlockAccountId, screenOffAtStart, it) }
+                                            retainedPassword?.let { TelegramCloudGallerySessionHolder.rememberPassword(unlockAccountId, screenOffAtStart, it, verificationSucceeded = true) }
                                             retainedPassword?.fill(Char.MIN_VALUE)
                                             retainedPassword = null
                                             currentFolder = ""
@@ -1012,7 +1012,7 @@ internal fun TelegramCloudGalleryScreen(
                                 if (selectedAccountId == refreshAccountId) {
                                     TelegramCloudGallerySessionHolder.establish(refreshed, screenOffAtStart)
                                     catalog = refreshed
-                                    TelegramCloudGallerySessionHolder.rememberPassword(refreshAccountId, screenOffAtStart, retainedPassword)
+                                    TelegramCloudGallerySessionHolder.rememberPassword(refreshAccountId, screenOffAtStart, retainedPassword, verificationSucceeded = true)
                                     selectedEntryIds = emptySet()
                                     showRefreshPassword = false
                                 }
