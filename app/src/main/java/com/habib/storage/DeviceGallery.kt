@@ -4486,6 +4486,184 @@ internal fun queryPhoneStorageOverview(context: Context): DeviceStorageOverview 
     )
 }
 
+
+internal data class DocumentMediaItem(
+    val uri: Uri,
+    val name: String,
+    val sizeBytes: Long,
+    val dateModified: Long,
+    val mimeType: String
+)
+
+internal val SUPPORTED_DOCUMENT_MIME_TYPES = setOf(
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "text/plain",
+    "text/csv",
+    "application/csv",
+    "application/zip",
+    "application/x-zip-compressed",
+    "application/x-rar-compressed",
+    "application/vnd.rar",
+    "application/x-7z-compressed",
+    "application/rtf",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "application/vnd.oasis.opendocument.presentation"
+)
+
+internal fun isSupportedDocumentMimeType(mimeType: String?): Boolean =
+    mimeType?.substringBefore(';')?.trim()?.lowercase(java.util.Locale.ROOT) in SUPPORTED_DOCUMENT_MIME_TYPES
+
+internal fun resolveGalleryInitialTab(startInAlbums: Boolean, initialTab: String): String {
+    if (startInAlbums) return "Albums"
+    return initialTab.takeIf { it in setOf("Photos", "Videos", "Audio", "Albums") } ?: "Photos"
+}
+
+internal fun sumDocumentBytes(items: List<DocumentMediaItem>): Long =
+    items.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+
+internal fun queryDeviceDocuments(context: Context): List<DocumentMediaItem> {
+    val resolver = context.contentResolver
+    val collection = MediaStore.Files.getContentUri("external")
+    val projection = arrayOf(
+        MediaStore.MediaColumns._ID,
+        MediaStore.MediaColumns.DISPLAY_NAME,
+        MediaStore.MediaColumns.SIZE,
+        MediaStore.MediaColumns.DATE_MODIFIED,
+        MediaStore.MediaColumns.MIME_TYPE
+    )
+    val mimeTypes = SUPPORTED_DOCUMENT_MIME_TYPES.toList()
+    val selection = "${MediaStore.MediaColumns.MIME_TYPE} IN (${mimeTypes.joinToString(",") { "?" }})"
+    return try {
+        resolver.query(
+            collection,
+            projection,
+            selection,
+            mimeTypes.toTypedArray(),
+            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+        )?.use { cursor ->
+            val idIndex = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+            val nameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+            val sizeIndex = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+            val dateIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+            val mimeIndex = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+            if (idIndex < 0 || nameIndex < 0 || mimeIndex < 0) return@use emptyList()
+            buildList {
+                while (cursor.moveToNext()) {
+                    val mime = cursor.getString(mimeIndex) ?: continue
+                    if (!isSupportedDocumentMimeType(mime)) continue
+                    val id = cursor.getLong(idIndex)
+                    add(
+                        DocumentMediaItem(
+                            uri = ContentUris.withAppendedId(collection, id),
+                            name = cursor.getString(nameIndex) ?: "Untitled document",
+                            sizeBytes = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex).coerceAtLeast(0L) else 0L,
+                            dateModified = if (dateIndex >= 0 && !cursor.isNull(dateIndex)) cursor.getLong(dateIndex).coerceAtLeast(0L) else 0L,
+                            mimeType = mime
+                        )
+                    )
+                }
+            }.sortedByDescending { it.dateModified }
+        }.orEmpty()
+    } catch (_: SecurityException) {
+        emptyList()
+    } catch (_: IllegalArgumentException) {
+        emptyList()
+    } catch (_: RuntimeException) {
+        emptyList()
+    }
+}
+
+@Composable
+internal fun DocumentsScreen() {
+    val context = LocalContext.current
+    var documents by remember { mutableStateOf<List<DocumentMediaItem>>(emptyList()) }
+    var searchQuery by remember { mutableStateOf("") }
+    LaunchedEffect(context) {
+        documents = withContext(kotlinx.coroutines.Dispatchers.IO) { queryDeviceDocuments(context) }
+    }
+    val visibleDocuments = remember(documents, searchQuery) {
+        documents.filter { it.name.contains(searchQuery, ignoreCase = true) }
+    }
+    Column(Modifier.fillMaxSize().background(Color(0xFFF7F9FC))) {
+        Row(
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Documents", color = Color(0xFF17243A), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("${documents.size} files", color = Color(0xFF667085), fontSize = 12.sp)
+            }
+        }
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            singleLine = true,
+            placeholder = { Text("Search documents") }
+        )
+        if (visibleDocuments.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    if (documents.isEmpty()) "No documents found" else "No matching documents",
+                    color = Color(0xFF667085),
+                    fontSize = 14.sp
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(visibleDocuments, key = { it.uri.toString() }) { item ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(item.uri, item.mimeType)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            try {
+                                context.startActivity(Intent.createChooser(viewIntent, "Open document"))
+                            } catch (_: ActivityNotFoundException) {
+                                android.widget.Toast.makeText(context, "No app is available to open this document.", android.widget.Toast.LENGTH_LONG).show()
+                            } catch (_: SecurityException) {
+                                android.widget.Toast.makeText(context, "Unable to access this document.", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Description, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(30.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.name, color = Color(0xFF17243A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text(
+                                    "${formatGallerySize(item.sizeBytes).ifBlank { "0 B" }} • " +
+                                        if (item.dateModified > 0L) java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date(item.dateModified * 1000L)) else "Date unavailable",
+                                    color = Color(0xFF667085),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF98A2B3))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun formatGallerySize(bytes: Long): String {
     if (bytes <= 0L) return ""
     if (bytes < 1024L) return "${bytes} B"
