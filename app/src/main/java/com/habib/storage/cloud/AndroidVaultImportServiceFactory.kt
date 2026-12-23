@@ -486,7 +486,7 @@ class AndroidVaultImportServiceFactory(
         try {
             try {
                 OriginalVaultPasswordManager(privateRoot()).change(currentPassphrase, newPassphrase)
-                previewCache.clear()
+                previewCache.removeAllForKind(VaultKind.ORIGINAL)
             } finally {
                 currentPassphrase.fill('\u0000')
             }
@@ -1831,8 +1831,13 @@ class AndroidVaultImportServiceFactory(
         val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
         val safePreview = runCatching { preview.canonicalFile }.getOrNull() ?: return
         if (safePreview.parentFile != directory.canonicalFile) return
-        if (!safePreview.name.startsWith("vault-cache-") || java.nio.file.Files.isSymbolicLink(safePreview.toPath())) return
-        // Do not delete: the decrypted file is intentionally reusable after closing the preview.
+        if (java.nio.file.Files.isSymbolicLink(safePreview.toPath())) return
+        if (safePreview.name.startsWith("vault-preview-uncached-")) {
+            safePreview.delete()
+            return
+        }
+        if (!safePreview.name.startsWith("vault-cache-")) return
+        // Cached decrypted files are intentionally reusable after closing the preview.
     }
 
     private fun privateRoot(): File {
