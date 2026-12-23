@@ -64,7 +64,7 @@ class AndroidVaultImportServiceFactory(
     init {
         synchronized(PREVIEW_PROCESS_LOCK) {
             if (!processPreviewCacheCleaned) {
-                previewCache.clear()
+                previewCache.clearStaleEntriesAtProcessStart()
                 processPreviewCacheCleaned = true
             }
         }
