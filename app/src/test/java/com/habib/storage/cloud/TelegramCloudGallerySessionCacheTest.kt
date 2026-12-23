@@ -35,6 +35,21 @@ class TelegramCloudGallerySessionCacheTest {
     }
 
     @Test
+    fun screenOffClearRemovesPlaintextSessionAndMediaBitmaps() {
+        TelegramCloudGallerySessionHolder.clear(context)
+        val image = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888)
+        val poster = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888)
+        TelegramCloudGallerySessionHolder.putImageBitmap("account-a", "photo", image)
+        TelegramCloudGallerySessionHolder.putVideoPoster("account-a", "clip", poster)
+
+        // The screen-off Vault lock path invokes the same holder clear operation.
+        TelegramCloudGallerySessionHolder.clear(context)
+
+        assertNull(TelegramCloudGallerySessionHolder.imageBitmap("account-a", "photo"))
+        assertNull(TelegramCloudGallerySessionHolder.videoPoster("account-a", "clip"))
+    }
+
+    @Test
     fun catalogueSurvivesGalleryDisposalButNotVaultLock() {
         TelegramCloudGallerySessionHolder.clear(context)
         TelegramCloudGallerySessionHolder.previewService(context)
