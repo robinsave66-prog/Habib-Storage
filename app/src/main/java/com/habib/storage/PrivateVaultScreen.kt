@@ -3232,6 +3232,7 @@ fun VaultScreen() {
                     currentVaultScreenOffSignal() == screenOffAtStart
                 ) {
                     catalog = result.first
+                    factory.invalidatePreviewCache(activeKind, file.fileId)
                     thumbnailCache.remove(file.fileId)?.let(factory::releasePreviewFile)
                 }
                 finishVaultExecution(
@@ -5108,6 +5109,15 @@ fun VaultScreen() {
                 }
                 result.onSuccess { latest ->
                     if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) return@onSuccess
+                    catalog?.files.orEmpty().forEach { previous ->
+                        val current = latest.files.firstOrNull { it.fileId == previous.fileId }
+                        if (current == null || current.encryptedName != previous.encryptedName ||
+                            current.encryptedFolder != previous.encryptedFolder
+                        ) {
+                            factory.invalidatePreviewCache(activeKind, previous.fileId)
+                            thumbnailCache.remove(previous.fileId)
+                        }
+                    }
                     catalog = latest
                     if (activeKind == VaultKind.ORIGINAL) factory.reconcileVerifiedGallerySources(latest)
                     message = successMessage
