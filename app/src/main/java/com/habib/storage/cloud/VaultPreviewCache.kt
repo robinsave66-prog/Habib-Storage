@@ -41,6 +41,11 @@ internal class VaultPreviewCache(
             check(temporary.isFile && temporary.length() > 0L) {
                 "The decrypted Vault preview is empty."
             }
+            if (temporary.length() > maxBytes) {
+                val uncached = File.createTempFile("vault-preview-uncached-", ".$extension", safeDirectory)
+                check(temporary.renameTo(uncached)) { "Could not publish the decrypted Vault preview." }
+                return uncached
+            }
             check(temporary.renameTo(target)) { "Could not publish the decrypted Vault preview cache." }
             trimToLimit(target)
             return target
