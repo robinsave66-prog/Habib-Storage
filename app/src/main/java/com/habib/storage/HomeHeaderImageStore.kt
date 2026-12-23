@@ -6,6 +6,23 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -52,7 +69,14 @@ object HomeHeaderImageStore {
     private const val OUTPUT_SIZE = 512
 
     fun existingFile(context: Context): File? = runCatching {
-        File(context.noBackupFilesDir, FILE_NAME).takeIf { it.isFile && it.length() > 0L }
+        val file = File(context.noBackupFilesDir, FILE_NAME)
+        if (!file.isFile || file.length() <= 0L) return@runCatching null
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) {
+            file.delete()
+            null
+        } else file
     }.getOrNull()
 
     fun remove(context: Context) {
@@ -132,12 +156,13 @@ private fun HomeHeaderCropDialog(
     onSave: (HomeHeaderCropRect) -> Unit
 ) {
     val context = LocalContext.current
-    val bitmapState by produceState<Bitmap?>(initialValue = null, uri) {
-        value = withContext(Dispatchers.IO) {
+    val loadState by produceState(initialValue = true to (null as Bitmap?), uri) {
+        val decoded = withContext(Dispatchers.IO) {
             runCatching { HomeHeaderImageStore.decodeForCrop(context, uri) }.getOrNull()
         }
+        value = false to decoded
     }
-    val bitmap = bitmapState
+    val bitmap = loadState.second
     var zoom by remember(uri) { mutableFloatStateOf(1f) }
     var offsetX by remember(uri) { mutableFloatStateOf(0f) }
     var offsetY by remember(uri) { mutableFloatStateOf(0f) }
@@ -147,9 +172,11 @@ private fun HomeHeaderCropDialog(
             Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Crop Home header image", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(14.dp))
-                if (bitmap == null) {
+                if (bitmap == null && loadState.first) {
                     CircularProgressIndicator()
                     Text("Loading photo…", color = Muted, fontSize = 12.sp)
+                } else if (bitmap == null) {
+                    Text("This photo could not be opened. Choose another image.", color = MaterialTheme.colorScheme.error)
                 } else {
                     Canvas(
                         Modifier.fillMaxWidth().aspectRatio(1f)
