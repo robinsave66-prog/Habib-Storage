@@ -1260,8 +1260,10 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                 .background(Brush.verticalGradient(listOf(darkNavy, DeepBlue, headerBright)))
                 .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp)
         ) {
-            Box(Modifier.align(Alignment.TopEnd).offset(x = 46.dp, y = 8.dp).size(176.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.055f)))
-            Box(Modifier.align(Alignment.BottomEnd).offset(x = 12.dp, y = 50.dp).size(112.dp).clip(CircleShape).background(cyanAccent.copy(alpha = 0.10f)))
+            Box(Modifier.matchParentSize()) {
+                Box(Modifier.align(Alignment.TopEnd).offset(x = 46.dp, y = 8.dp).size(176.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.055f)))
+                Box(Modifier.align(Alignment.BottomEnd).offset(x = 12.dp, y = 50.dp).size(112.dp).clip(CircleShape).background(cyanAccent.copy(alpha = 0.10f)))
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Cloud, contentDescription = null, tint = Blue, modifier = Modifier.size(25.dp))
@@ -1477,7 +1479,7 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(88.dp))
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
