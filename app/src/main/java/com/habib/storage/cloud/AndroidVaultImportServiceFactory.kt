@@ -1056,13 +1056,13 @@ class AndroidVaultImportServiceFactory(
                     FileInputStream(encryptedTemporary).use { encrypted ->
                         VaultFileCrypto().decrypt(encrypted, output, vaultPassphrase.copyOf())
                     }
-                    check(file.originalSizeBytes <= 0L || encryptedTemporary.length() >= 0L)
                 } finally {
                     encryptedTemporary.delete()
                 }
             }.also { preview ->
-                check(preview.isFile && preview.length() == file.originalSizeBytes) {
-                    "Decrypted Telegram preview size does not match the Vault catalogue."
+                if (!preview.isFile || preview.length() != file.originalSizeBytes) {
+                    previewCache.remove(VaultKind.ORIGINAL, cacheFileId)
+                    throw IllegalStateException("Decrypted Telegram preview size does not match the Vault catalogue.")
                 }
             }
         } finally {
@@ -1562,7 +1562,7 @@ class AndroidVaultImportServiceFactory(
 
     /**
      * Decrypts an image only into this app's private cache for an in-app preview.
-     * The caller must delete the returned file when the preview closes.
+     * The returned file is retained in the bounded app-private cache for reuse.
      */
     fun decryptImagePreview(
         objectId: String,
@@ -1806,10 +1806,8 @@ class AndroidVaultImportServiceFactory(
     }
 
     /**
-     * Removes every decrypted preview from the dedicated app-private cache.
-     * Called on app start and Vault lock so process-death leftovers cannot survive a session.
+     * Clears decrypted previews during process-start initialization; Vault lock never calls this.
      */
-    /** Clears decrypted previews at process startup only; Vault lock intentionally retains them. */
     fun clearPreviewCache() {
         previewCache.clear()
         activePreviewPaths.clear()
