@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Favorite
@@ -108,7 +109,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class DeviceMediaItem(
+internal data class DeviceMediaItem(
     val id: Long,
     val uri: Uri,
     val name: String,
@@ -121,6 +122,24 @@ private data class DeviceMediaItem(
     val durationMs: Long? = null
 ) {
     val mediaKey: String get() = "${if (isVideo) "video" else if (isAudio) "audio" else "image"}-$id"
+}
+
+internal fun shouldIncludeInGalleryAlbum(isVideo: Boolean, isAudio: Boolean, targetFolder: String?): Boolean =
+    when (targetFolder?.substringBefore('/')) {
+        "Pictures" -> !isVideo && !isAudio
+        "Videos" -> isVideo && !isAudio
+        "Audio" -> isAudio
+        else -> !isAudio
+    }
+
+internal fun galleryAlbumDisplayName(albumName: String, targetFolder: String?): String =
+    if (targetFolder?.substringBefore('/') == "Audio") "Audio · $albumName" else albumName
+
+internal fun galleryAlbumMediaForTarget(
+    items: List<DeviceMediaItem>,
+    targetFolder: String?
+): List<DeviceMediaItem> = items.filter {
+    shouldIncludeInGalleryAlbum(it.isVideo, it.isAudio, targetFolder)
 }
 private fun GalleryPendingOperation.toDeviceMediaItem(): DeviceMediaItem = DeviceMediaItem(
     id = mediaId,
@@ -3584,19 +3603,22 @@ internal fun DeviceGalleryScreen(
                     }
                 }
                 "Albums" -> {
-                    val albums = filteredMedia.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
+                    val albumSourceMedia = galleryAlbumMediaForTarget(filteredMedia, vaultImportTargetFolder)
+                    val albumFavorites = if (vaultImportMode) {
+                        galleryAlbumMediaForTarget(favoriteMedia, vaultImportTargetFolder)
+                    } else favoriteMedia
+                    val albumTrash = filteredTrashMedia
+                    val albums = albumSourceMedia.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
                     if (selectedAlbum != null) {
                         val albumMedia = when (selectedAlbum) {
-                            "__favorites__" -> favoriteMedia
+                            "__favorites__" -> if (vaultImportMode) {
+                                galleryAlbumMediaForTarget(favoriteMedia, vaultImportTargetFolder)
+                            } else favoriteMedia
                             "__recycle_bin__" -> filteredTrashMedia
-                            else -> filteredMedia.filter { it.album == selectedAlbum }
-                        }.filter { item ->
-                            when (vaultImportTargetFolder?.substringBefore('/')) {
-                                "Pictures" -> !item.isVideo && !item.isAudio
-                                "Videos" -> item.isVideo
-                                "Audio" -> item.isAudio
-                                else -> true
-                            }
+                            else -> galleryAlbumMediaForTarget(
+                                filteredMedia.filter { it.album == selectedAlbum },
+                                vaultImportTargetFolder
+                            )
                         }
                         val sortedAlbumMedia = when (sortOrder) {
                             "Oldest" -> albumMedia.sortedBy { it.dateAdded }
@@ -3615,7 +3637,7 @@ internal fun DeviceGalleryScreen(
                                     when (selectedAlbum) {
                                         "__favorites__" -> "Favorites"
                                         "__recycle_bin__" -> "Recycle Bin"
-                                        else -> selectedAlbum.orEmpty()
+                                        else -> galleryAlbumDisplayName(selectedAlbum.orEmpty(), vaultImportTargetFolder)
                                     },
                                     modifier = Modifier.weight(1f),
                                     color = Color(0xFF17243A),
@@ -3681,13 +3703,13 @@ internal fun DeviceGalleryScreen(
                         }
                     } else {
                         // MediaStore album groups are the folders this app can enumerate without broad storage access.
-                        LazyColumn(
+
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 160.dp),
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                horizontal = 10.dp,
-                                vertical = 8.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             item(key = "favorites-virtual-folder") {
                                 Card(
@@ -3698,25 +3720,24 @@ internal fun DeviceGalleryScreen(
                                             preserveForVaultImport = vaultImportMode
                                         )
                                     },
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEEF1)),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                                 ) {
-                                    Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .85f)),
-                                            contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Favorite, contentDescription = null, tint = Color(0xFFE34B67), modifier = Modifier.size(27.dp))
-                                        }
-                                        Spacer(Modifier.width(11.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text("Favorites", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("${favoriteMedia.size} items", color = Color(0xFF536176), fontSize = 11.sp)
-                                            Text("Saved here without moving originals", color = Color(0xFF5B6B82), fontSize = 11.sp, maxLines = 2)
-                                        }
+                                    Box(
+                                        Modifier.fillMaxWidth().aspectRatio(1.25f).background(Color(0xFFFFDCE3)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.Favorite, contentDescription = null, tint = Color(0xFFE34B67), modifier = Modifier.size(48.dp))
+                                    }
+                                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("Favorites", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${albumFavorites.size} items", color = Color(0xFF536176), fontSize = 10.sp)
+                                        Text(formatGallerySize(albumFavorites.sumOf { it.sizeBytes }).ifBlank { "Favorites" }, color = Color(0xFF5B6B82), fontSize = 10.sp, maxLines = 1)
                                     }
                                 }
                             }
-                            items(albums, key = { it.first }) { albumEntry ->
+                            gridItems(albums, key = { it.first }) { albumEntry ->
                                 val albumName = albumEntry.first
                                 val albumItems = albumEntry.second
                                 val folderKey = albumName.lowercase()
@@ -3743,61 +3764,67 @@ internal fun DeviceGalleryScreen(
                                             preserveForVaultImport = vaultImportMode
                                         )
                                     },
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(containerColor = folderTint),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                                 ) {
-                                    Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .82f)),
-                                            contentAlignment = Alignment.Center) {
-                                            val coverItem = albumItems.firstOrNull()
-                                            if (coverItem != null) {
-                                                AsyncImage(
-                                                    model = if (coverItem.isVideo) ImageRequest.Builder(context).data(coverItem.uri).videoFrameMillis(1_000).crossfade(true).build() else coverItem.uri,
-                                                    imageLoader = videoImageLoader,
-                                                    contentDescription = "$albumName album cover",
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            } else {
-                                                Icon(folderIcon, contentDescription = null, tint = when {
-                                                    "camera" in folderKey -> Color(0xFF2689E8)
-                                                    "download" in folderKey -> Color(0xFF20A66A)
-                                                    albumItems.all { it.isVideo } -> Color(0xFF9B59D0)
-                                                    else -> Color(0xFFE59A2F)
-                                                }, modifier = Modifier.size(27.dp))
-                                            }
+                                    val coverItem = albumItems.firstOrNull()
+                                    if (coverItem != null && !coverItem.isAudio) {
+                                        AsyncImage(
+                                            model = if (coverItem.isVideo) ImageRequest.Builder(context).data(coverItem.uri).videoFrameMillis(1_000).crossfade(true).build() else coverItem.uri,
+                                            imageLoader = videoImageLoader,
+                                            contentDescription = "$albumName album cover",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxWidth().aspectRatio(1.25f)
+                                        )
+                                    } else {
+                                        Box(
+                                            Modifier.fillMaxWidth().aspectRatio(1.25f).background(Color.White.copy(alpha = .82f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                if (coverItem?.isAudio == true) Icons.Default.MusicNote else folderIcon,
+                                                contentDescription = null,
+                                                tint = if (coverItem?.isAudio == true) Color(0xFF2878C8) else Color(0xFFE59A2F),
+                                                modifier = Modifier.size(48.dp)
+                                            )
                                         }
-                                        Spacer(Modifier.width(11.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(albumName, color = Color(0xFF17243A), fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("${albumItems.size} items", color = Color(0xFF536176), fontSize = 10.sp)
-                                            Text(formatGallerySize(albumItems.sumOf { it.sizeBytes }).ifBlank { "Media folder" },
-                                                color = Color(0xFF5B6B82), fontSize = 10.sp, maxLines = 1)
-                                        }
+                                    }
+                                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            galleryAlbumDisplayName(albumName, vaultImportTargetFolder),
+                                            color = Color(0xFF17243A),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text("${albumItems.size} items", color = Color(0xFF536176), fontSize = 10.sp)
+                                        Text(formatGallerySize(albumItems.sumOf { it.sizeBytes }).ifBlank { "Media folder" }, color = Color(0xFF5B6B82), fontSize = 10.sp, maxLines = 1)
                                     }
                                 }
                             }
                             if (!vaultImportMode) {
                                 item(key = "recycle-bin-virtual-folder") {
                                     Card(
-                                        modifier = Modifier.fillMaxWidth().clickable { selectedAlbum = "__recycle_bin__"; selectedMediaKeys = emptySet() },
-                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            selectedAlbum = "__recycle_bin__"
+                                            selectedMediaKeys = emptySet()
+                                        },
+                                        shape = RoundedCornerShape(16.dp),
                                         colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF1E8)),
                                         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                                     ) {
-                                        Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .88f)),
-                                                contentAlignment = Alignment.Center) {
-                                                Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFD66A32), modifier = Modifier.size(27.dp))
-                                            }
-                                            Spacer(Modifier.width(11.dp))
-                                            Column(Modifier.weight(1f)) {
-                                                Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("${trashMedia.size} items", color = Color(0xFF536176), fontSize = 10.sp)
-                                                Text("Restore or permanently delete", color = Color(0xFF5B6B82), fontSize = 9.sp, maxLines = 2)
-                                            }
+                                        Box(
+                                            Modifier.fillMaxWidth().aspectRatio(1.25f).background(Color(0xFFFFE3D2)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFD66A32), modifier = Modifier.size(48.dp))
+                                        }
+                                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text("Recycle Bin", color = Color(0xFF17243A), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${albumTrash.size} items", color = Color(0xFF536176), fontSize = 10.sp)
+                                            Text(formatGallerySize(albumTrash.sumOf { it.sizeBytes }).ifBlank { "Recycle Bin" }, color = Color(0xFF5B6B82), fontSize = 10.sp, maxLines = 1)
                                         }
                                     }
                                 }
