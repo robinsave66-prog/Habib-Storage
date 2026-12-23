@@ -1812,6 +1812,9 @@ class AndroidVaultImportServiceFactory(
         previewCache.clearOtherKind(keep)
     }
 
+    fun findCachedPreview(kind: VaultKind, fileId: String, extension: String): File? =
+        previewCache.find(kind, fileId, extension)
+
     fun invalidatePreviewCache(kind: VaultKind, fileId: String) {
         previewCache.remove(kind, fileId)
     }
