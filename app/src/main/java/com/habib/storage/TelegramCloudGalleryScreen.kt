@@ -247,8 +247,10 @@ internal fun TelegramCloudGalleryScreen(
             val screenOffAtStart = screenOffSignal()
             previewJob = scope.launch {
                 var operationSecret: CharArray? = null
+                var passwordToRemember: CharArray? = null
                 try {
                     operationSecret = if (secret.isEmpty()) TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret else secret
+                    passwordToRemember = operationSecret?.takeIf { it.isNotEmpty() }?.copyOf()
                     val decryptedPreview = withTimeout(180_000L) {
                         previewService.downloadForPreview(
                             accountId = selectedAccountId,
@@ -265,6 +267,7 @@ internal fun TelegramCloudGalleryScreen(
                         clearGallerySessionForScreenOff(screenOffAtStart)
                         return@launch
                     }
+                    passwordToRemember?.let { TelegramCloudGallerySessionHolder.rememberPassword(selectedAccountId, screenOffAtStart, it) }
                     previewFile = decryptedPreview
                     previewEntry = null
                 } catch (timeout: TimeoutCancellationException) {
@@ -276,6 +279,7 @@ internal fun TelegramCloudGalleryScreen(
                     previewError = failure.message ?: "Could not securely preview this Cloud file."
                 } finally {
                     if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
+                    passwordToRemember?.fill(Char.MIN_VALUE)
                     operationSecret?.fill(Char.MIN_VALUE)
                     secret.fill('\u0000')
                     previewBusy = false
@@ -297,10 +301,12 @@ internal fun TelegramCloudGalleryScreen(
         previewJob = scope.launch {
             var plaintextFile: File? = null
             var operationSecret: CharArray? = null
+            var passwordToRemember: CharArray? = null
             try {
                 val location = downloadLocationRepository.getLocation()
                     ?: error("Choose a Download Folder in Settings > Cloud Download Location before saving files.")
                 operationSecret = if (secret.isEmpty()) TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret else secret
+                passwordToRemember = operationSecret?.takeIf { it.isNotEmpty() }?.copyOf()
                 plaintextFile = withTimeout(180_000L) {
                     previewService.downloadForPreview(
                         accountId = selectedAccountId,
@@ -333,6 +339,7 @@ internal fun TelegramCloudGalleryScreen(
                     clearGallerySessionForScreenOff(screenOffAtStart)
                     return@launch
                 }
+                passwordToRemember?.let { TelegramCloudGallerySessionHolder.rememberPassword(selectedAccountId, screenOffAtStart, it) }
                 previewDownloadPercent = 100
                 previewSuccess = "Saved ${entry.displayName} to ${location.displayName}. The encrypted Telegram Cloud original was not changed."
             } catch (timeout: TimeoutCancellationException) {
@@ -344,6 +351,7 @@ internal fun TelegramCloudGalleryScreen(
                 previewError = failure.message ?: "Could not securely save this Cloud file to your phone."
             } finally {
                 if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
+                passwordToRemember?.fill(Char.MIN_VALUE)
                 operationSecret?.fill(Char.MIN_VALUE)
                 secret.fill('\u0000')
                 previewBusy = false

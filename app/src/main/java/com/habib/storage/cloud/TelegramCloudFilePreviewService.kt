@@ -324,6 +324,7 @@ class TelegramCloudFilePreviewService(context: Context) {
     /** Wipes cached preview plaintext when the gallery/session is closed. */
     fun clearPreviewCache() {
         authenticatedSessions.clear()
+        TelegramCloudGallerySessionHolder.clearPassword()
         sessionCache.clear()
         stagingDirectory.listFiles()?.filter { it.name.startsWith("verifier-") || it.name.startsWith("encrypted-") }
             ?.forEach { it.delete() }
