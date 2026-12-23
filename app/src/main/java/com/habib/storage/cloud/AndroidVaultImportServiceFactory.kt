@@ -1810,6 +1810,14 @@ class AndroidVaultImportServiceFactory(
      */
     fun clearPreviewCache() {
         previewCache.clear()
+        val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
+        directory.listFiles().orEmpty().filter { file ->
+            file.isFile &&
+                !java.nio.file.Files.isSymbolicLink(file.toPath()) &&
+                (file.name.startsWith("vault-video-preview-") ||
+                    file.name.startsWith("vault-audio-preview-") ||
+                    file.name.startsWith("vault-pdf-preview-"))
+        }.forEach { it.delete() }
         activePreviewPaths.clear()
     }
 
