@@ -12,6 +12,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import com.habib.storage.security.AppLockRepository
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -1024,6 +1026,32 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     var showUploadNavigationWarning by remember { mutableStateOf(false) }
     val appPreferences = remember(activityContext) { AppUserPreferences(activityContext) }
     var selectedAccent by remember(appPreferences) { mutableStateOf(appPreferences.getAccent()) }
+    var homeHeaderImageVersion by remember(appPreferences) {
+        mutableIntStateOf(appPreferences.getHomeHeaderImageVersion())
+    }
+    var pendingHomeHeaderImageUri by remember { mutableStateOf<Uri?>(null) }
+    var homeHeaderImageError by remember { mutableStateOf<String?>(null) }
+    val homeHeaderImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            pendingHomeHeaderImageUri = uri
+            homeHeaderImageError = null
+        }
+    }
+    val chooseHomeHeaderImage: () -> Unit = {
+        homeHeaderImagePicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+    val removeHomeHeaderImage: () -> Unit = {
+        runCatching { HomeHeaderImageStore.remove(activityContext) }
+            .onSuccess {
+                homeHeaderImageVersion = appPreferences.setHomeHeaderImagePresent(false)
+                homeHeaderImageError = null
+            }
+            .onFailure { homeHeaderImageError = "Could not remove the Home header image." }
+    }
     LaunchedEffect(selectedAccent) {
         applyAccentPalette(selectedAccent)
         appPreferences.setAccent(selectedAccent)
@@ -1097,6 +1125,31 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                 }
             )
         }
+        pendingHomeHeaderImageUri?.let { selectedUri ->
+            HomeHeaderCropDialog(
+                uri = selectedUri,
+                errorMessage = homeHeaderImageError,
+                onCancel = {
+                    pendingHomeHeaderImageUri = null
+                    homeHeaderImageError = null
+                },
+                onSave = { crop ->
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                HomeHeaderImageStore.saveCropped(activityContext, selectedUri, crop)
+                            }
+                        }.onSuccess {
+                            homeHeaderImageVersion = appPreferences.setHomeHeaderImagePresent(true)
+                            pendingHomeHeaderImageUri = null
+                            homeHeaderImageError = null
+                        }.onFailure {
+                            homeHeaderImageError = "Could not save this photo. Choose another image or try again."
+                        }
+                    }
+                }
+            )
+        }
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
@@ -1134,7 +1187,10 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when {
-                    page == "Home" -> HomeScreen { destination ->
+                    page == "Home" -> HomeScreen(
+                        homeHeaderImageVersion = homeHeaderImageVersion,
+                        onChooseHeaderImage = chooseHomeHeaderImage
+                    ) { destination ->
                         when {
                             destination.startsWith("Gallery:") -> {
                                 galleryInitialTab = destination.substringAfter("Gallery:")
@@ -1177,7 +1233,12 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     page == "Notifications" -> NotificationsSettingsScreen()
                     page == "Appearance" -> AppearanceSettingsScreen(
                         selectedAccent = selectedAccent,
-                        onAccentChange = { selectedAccent = it }
+                        onAccentChange = { selectedAccent = it },
+                        hasHomeHeaderImage = appPreferences.hasHomeHeaderImage(),
+                        homeHeaderImageVersion = homeHeaderImageVersion,
+                        onChooseHomeHeaderImage = chooseHomeHeaderImage,
+                        onRemoveHomeHeaderImage = removeHomeHeaderImage,
+                        imageError = homeHeaderImageError
                     )
                     page == "Installed App Backup" -> InstalledAppBackupScreen()
                     page == "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
@@ -1218,7 +1279,11 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
 }
 
 @Composable
-private fun HomeScreen(navigate: (String) -> Unit) {
+private fun HomeScreen(
+    homeHeaderImageVersion: Int,
+    onChooseHeaderImage: () -> Unit,
+    navigate: (String) -> Unit
+) {
     val context = LocalContext.current
     val accountRepository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     val backupSettingsRepository = remember(context) { BackupSettingsRepository(context) }
@@ -1281,8 +1346,31 @@ private fun HomeScreen(navigate: (String) -> Unit) {
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 12.dp, y = 50.dp).size(112.dp).clip(CircleShape).background(cyanAccent.copy(alpha = 0.10f)))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Cloud, contentDescription = null, tint = Blue, modifier = Modifier.size(25.dp))
+                val headerImageFile = remember(homeHeaderImageVersion) {
+                    HomeHeaderImageStore.existingFile(context)
+                }
+                Box(
+                    Modifier.size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White)
+                        .clickable(onClick = onChooseHeaderImage),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (headerImageFile != null) {
+                        AsyncImage(
+                            model = coil.request.ImageRequest.Builder(context)
+                                .data(headerImageFile)
+                                .memoryCacheKey("home-header-image-$homeHeaderImageVersion")
+                                .diskCacheKey("home-header-image-$homeHeaderImageVersion")
+                                .crossfade(false)
+                                .build(),
+                            contentDescription = "Change Home header image",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(Icons.Default.Cloud, contentDescription = "Choose Home header image", tint = Blue, modifier = Modifier.size(25.dp))
+                    }
                 }
                 Spacer(Modifier.width(13.dp))
                 Column {
@@ -2682,8 +2770,17 @@ private fun NotificationsSettingsScreen() {
 @Composable
 private fun AppearanceSettingsScreen(
     selectedAccent: AppAccent,
-    onAccentChange: (AppAccent) -> Unit
+    onAccentChange: (AppAccent) -> Unit,
+    hasHomeHeaderImage: Boolean,
+    homeHeaderImageVersion: Int,
+    onChooseHomeHeaderImage: () -> Unit,
+    onRemoveHomeHeaderImage: () -> Unit,
+    imageError: String?
 ) {
+    val context = LocalContext.current
+    val headerImageFile = remember(homeHeaderImageVersion, hasHomeHeaderImage) {
+        if (hasHomeHeaderImage) HomeHeaderImageStore.existingFile(context) else null
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Appearance", "Choose your app accent theme")
         Card(
@@ -2708,6 +2805,47 @@ private fun AppearanceSettingsScreen(
                         Text(label, color = Ink, fontWeight = FontWeight.Medium)
                     }
                 }
+            }
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("Home header image", color = Ink, fontWeight = FontWeight.Bold)
+                Text("Choose a photo for the cloud icon on your Home header.", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(Color.White), contentAlignment = Alignment.Center) {
+                        if (headerImageFile != null) {
+                            AsyncImage(
+                                model = coil.request.ImageRequest.Builder(context)
+                                    .data(headerImageFile)
+                                    .memoryCacheKey("home-header-image-$homeHeaderImageVersion")
+                                    .diskCacheKey("home-header-image-$homeHeaderImageVersion")
+                                    .crossfade(false)
+                                    .build(),
+                                contentDescription = "Current Home header image",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(Icons.Default.Cloud, null, tint = Blue, modifier = Modifier.size(30.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(if (headerImageFile != null) "Custom photo selected" else "Default cloud icon", color = Ink, fontWeight = FontWeight.Medium)
+                        Text("Stored privately on this device", color = Muted, fontSize = 11.sp)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onChooseHomeHeaderImage) { Text("Choose photo") }
+                    if (hasHomeHeaderImage) TextButton(onClick = onRemoveHomeHeaderImage) { Text("Remove photo") }
+                }
+                if (imageError != null) Text(imageError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
             }
         }
     }
