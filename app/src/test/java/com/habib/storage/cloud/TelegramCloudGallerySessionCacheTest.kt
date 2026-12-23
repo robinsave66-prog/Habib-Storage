@@ -43,10 +43,13 @@ class TelegramCloudGallerySessionCacheTest {
         val poster = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888)
         TelegramCloudGallerySessionHolder.putImageBitmap("account-a", "photo", image)
         TelegramCloudGallerySessionHolder.putVideoPoster("account-a", "clip", poster)
+        TelegramCloudGallerySessionHolder.rememberPassword("account-a", 6, "screen-secret".toCharArray())
 
         // The screen-off Vault lock path invokes the same holder clear operation.
         TelegramCloudGallerySessionHolder.clear(context)
 
+        assertFalse(TelegramCloudGallerySessionHolder.hasPassword("account-a", 6))
+        assertNull(TelegramCloudGallerySessionHolder.passwordCopy("account-a", 6))
         assertNull(TelegramCloudGallerySessionHolder.imageBitmap("account-a", "photo"))
         assertNull(TelegramCloudGallerySessionHolder.videoPoster("account-a", "clip"))
     }

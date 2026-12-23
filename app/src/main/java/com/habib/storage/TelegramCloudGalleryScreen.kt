@@ -909,6 +909,9 @@ internal fun TelegramCloudGalleryScreen(
                                     catalog = result.catalog
                                     TelegramCloudGallerySessionHolder.establish(result.catalog, screenOffSignal())
                                     selectedEntryIds = selectedEntryIds - result.deletedEntryIds
+                                    if (result.failures.isNotEmpty()) {
+                                        TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
+                                    }
                                     if (result.wasCancelled) {
                                         batchDeleteError = "Delete cancelled after the current file finished. Deleted ${result.deletedEntryIds.size} of ${targets.size}; remaining files were not started."
                                     } else if (result.failures.isEmpty()) {
