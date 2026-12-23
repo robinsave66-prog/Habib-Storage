@@ -5175,6 +5175,7 @@ fun VaultScreen() {
 
     DisposableEffect(Unit) {
         onDispose {
+            TelegramCloudGallerySessionHolder.clear(context)
             sessionPassphrase = clearVaultSessionPassphrase(sessionPassphrase)
         }
     }
