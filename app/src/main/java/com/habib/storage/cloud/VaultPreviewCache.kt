@@ -76,7 +76,7 @@ internal class VaultPreviewCache(
     fun clear() {
         val safeDirectory = ensureDirectory()
         safeDirectory.listFiles().orEmpty().filter {
-            isSafeEntry(it) && (it.name.startsWith("vault-cache-") || it.name.startsWith("vault-cache-tmp-"))
+            isSafeEntry(it) && (it.name.startsWith("vault-cache-") || it.name.startsWith("vault-cache-tmp-") || it.name.startsWith("vault-preview-uncached-"))
         }.forEach { it.delete() }
     }
 
