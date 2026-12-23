@@ -679,7 +679,7 @@ fun SharedMediaPreviewDialog(
                                 }
                             )
                         }
-                        if (decodedBitmap != null) {
+                        if (decodedBitmap != null && scale <= 1.02f) {
                             Image(
                                 bitmap = decodedBitmap!!.asImageBitmap(),
                                 contentDescription = displayName,
