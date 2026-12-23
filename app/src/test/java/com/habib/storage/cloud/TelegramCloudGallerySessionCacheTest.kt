@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class TelegramCloudGallerySessionCacheTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
@@ -179,8 +180,10 @@ class TelegramCloudGallerySessionCacheTest {
         )
         assertTrue(TelegramCloudGallerySessionHolder.hasPassword("account-a", 9))
         val copy = TelegramCloudGallerySessionHolder.passwordCopy("account-a", 9)
-        assertTrue(copy!!.contentEquals("session-key".toCharArray()))
+        val expected = "session-key".toCharArray()
+        assertTrue(copy!!.contentEquals(expected))
         copy.fill(Char.MIN_VALUE)
+        expected.fill(Char.MIN_VALUE)
         TelegramCloudGallerySessionHolder.clear()
     }
 
