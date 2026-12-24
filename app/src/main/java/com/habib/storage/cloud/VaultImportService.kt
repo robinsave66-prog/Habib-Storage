@@ -26,7 +26,8 @@ class VaultImportService(
         displayName: String,
         mimeType: String?,
         vaultPassphrase: CharArray,
-        folder: String? = null
+        folder: String? = null,
+        fileId: String = java.util.UUID.randomUUID().toString()
     ): VaultCatalogFile {
         require(displayName.isNotBlank()) { "A file name is required." }
         require(mimeType == null || mimeType.isNotBlank()) { "MIME type must be null or nonblank." }
@@ -37,7 +38,9 @@ class VaultImportService(
                 "Staging returned invalid file sizes."
             }
 
+            require(fileId.isNotBlank()) { "A stable Vault file identity is required." }
             val entry = VaultCatalogFile(
+                fileId = fileId,
                 encryptedName = displayName,
                 encryptedFolder = folder,
                 encryptedMimeType = mimeType,
