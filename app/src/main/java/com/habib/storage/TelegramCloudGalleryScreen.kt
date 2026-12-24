@@ -182,6 +182,7 @@ internal fun telegramCloudGalleryShouldDecodeFullSizeVideoPoster(
 internal fun TelegramCloudGalleryScreen(
     accountId: String? = null,
     onBack: (() -> Unit)? = null,
+    onAddMedia: (String, String) -> Unit = { _, _ -> },
     screenOffSignal: () -> Int = { 0 },
     onScreenOffDuringOperation: (Int) -> Unit = {},
     onSaveToVault: (
@@ -962,6 +963,12 @@ internal fun TelegramCloudGalleryScreen(
                     }) { Text(if (recentOnly) "Browse" else "Recent") }
                     IconButton(onClick = { newestFirst = !newestFirst }) {
                         Icon(Icons.Default.Sort, contentDescription = "Change sort order")
+                    }
+                    if (accountId != null && (mediaCategory == "Photos" || mediaCategory == "Videos")) {
+                        TextButton(
+                            enabled = !cloudGalleryBusy,
+                            onClick = { onAddMedia(selectedAccountId, mediaCategory!!) }
+                        ) { Text("+") }
                     }
                     Text(
                         // Keep the visible label synchronized with the existing sort state.
