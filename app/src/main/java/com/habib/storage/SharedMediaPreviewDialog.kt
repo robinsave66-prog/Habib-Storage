@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import kotlinx.coroutines.launch
@@ -111,9 +112,14 @@ fun SharedMediaPreviewDialog(
     sourceMimeType: String? = null,
     imageCacheKey: String? = null,
     cachedImageBitmap: Bitmap? = null,
+    cachedImageBitmapIsThumbnail: Boolean = false,
     onImageBitmapReady: ((Bitmap) -> Unit)? = null,
     cachedVideoPoster: Bitmap? = null,
-    onVideoPosterReady: ((Bitmap) -> Unit)? = null
+    cachedVideoPosterIsThumbnail: Boolean = false,
+    onVideoPosterReady: ((Bitmap) -> Unit)? = null,
+    onSaveToPhone: (() -> Unit)? = null,
+    saveInProgress: Boolean = false,
+    saveStatusText: String? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
@@ -208,8 +214,10 @@ fun SharedMediaPreviewDialog(
                         }
                     }
 
-                    LaunchedEffect(source, imageCacheKey) {
-                        if (videoPoster == null && imageCacheKey != null && source is PreviewMediaSource.FileSource) {
+                    LaunchedEffect(source, imageCacheKey, cachedVideoPosterIsThumbnail) {
+                        if ((videoPoster == null || cachedVideoPosterIsThumbnail) &&
+                            imageCacheKey != null && source is PreviewMediaSource.FileSource
+                        ) {
                             val poster = withContext(Dispatchers.IO) {
                                 val retriever = MediaMetadataRetriever()
                                 try {
@@ -536,8 +544,11 @@ fun SharedMediaPreviewDialog(
                     var decodedBitmap by remember(source, imageCacheKey, cachedImageBitmap) {
                         mutableStateOf(cachedImageBitmap)
                     }
-                    LaunchedEffect(source, imageCacheKey) {
-                        if (decodedBitmap == null && imageCacheKey != null && source is PreviewMediaSource.FileSource) {
+                    LaunchedEffect(source, imageCacheKey, cachedImageBitmapIsThumbnail) {
+                        if (telegramCloudGalleryShouldDecodeFullSizeImage(
+                                hasCachedBitmap = decodedBitmap != null,
+                                cachedBitmapIsThumbnail = cachedImageBitmapIsThumbnail
+                            ) && imageCacheKey != null && source is PreviewMediaSource.FileSource) {
                             val decoded = withContext(Dispatchers.IO) {
                                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                                 BitmapFactory.decodeFile(source.file.absolutePath, bounds)
@@ -781,6 +792,19 @@ fun SharedMediaPreviewDialog(
                             Text(displayName, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    if (saveStatusText != null) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (saveInProgress) androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White
+                            )
+                            Text(saveStatusText, color = if (saveInProgress) Color.White else Color(0xFFB8E8C7),
+                                fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     if (isInRecycleBin) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 2.dp)
@@ -851,6 +875,12 @@ fun SharedMediaPreviewDialog(
                                         leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
                                         enabled = !isHideInProgress,
                                         onClick = { moreExpanded = false; confirmVaultTransfer = true }
+                                    )
+                                    if (onSaveToPhone != null) DropdownMenuItem(
+                                        text = { Text(if (saveInProgress) "Saving to Phone…" else "Save to Phone") },
+                                        leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
+                                        enabled = !saveInProgress,
+                                        onClick = { moreExpanded = false; onSaveToPhone() }
                                     )
                                     if (onWallpaper != null && isImage) DropdownMenuItem(
                                         text = { Text("Use as Wallpaper") },
