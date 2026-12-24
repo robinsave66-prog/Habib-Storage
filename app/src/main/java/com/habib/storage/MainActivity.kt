@@ -1166,7 +1166,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                 // Private Vault is a secure full-screen area. Do not expose the
                 // app-wide navigation while the user is inside the Vault.
                 if (page != "Private Vault") {
-                    NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
+                    NavigationBar(containerColor = Color(0xFF0A1F44), tonalElevation = 0.dp) {
                         val names = listOf("Home", "Gallery", "Folders", "Backup", "Settings")
                         val icons = listOf(Icons.Default.Home, Icons.Default.Photo, Icons.Default.Folder, Icons.Default.CloudUpload, Icons.Default.Settings)
                         names.forEachIndexed { i, name ->
@@ -1176,11 +1176,11 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                                 icon = { Icon(icons[i], contentDescription = name) },
                                 label = { Text(name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Blue,
-                                    selectedTextColor = Blue,
-                                    indicatorColor = Blue.copy(alpha = 0.12f),
-                                    unselectedIconColor = MutedIcon,
-                                    unselectedTextColor = Muted
+                                    selectedIconColor = Color(0xFF22D3EE),
+                                    selectedTextColor = Color(0xFF22D3EE),
+                                    indicatorColor = Color(0xFF22D3EE).copy(alpha = 0.18f),
+                                    unselectedIconColor = Color(0xFF94A3B8),
+                                    unselectedTextColor = Color(0xFFCBD5E1)
                                 )
                             )
                         }
@@ -1382,8 +1382,8 @@ private fun HomeScreen(
         phoneStorage = snapshot.third
     }
 
-    val pageBackground = Color(0xFFF4F8FE)
-    val borderColor = Color(0xFFE3EDFB)
+    val pageBackground = Color(0xFFDCE7F5)
+    val borderColor = Color(0xFFC7D8F0)
     val secondaryLine = Color(0xFFE8EEF7)
     val cyanAccent = Color(0xFF22C3EE)
     val greenAccent = Color(0xFF22C55E)
@@ -1400,7 +1400,7 @@ private fun HomeScreen(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
                 .background(Brush.verticalGradient(listOf(darkNavy, DeepBlue, headerBright)))
-                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 24.dp)
         ) {
             Box(Modifier.matchParentSize()) {
                 Box(Modifier.align(Alignment.TopEnd).offset(x = 46.dp, y = 8.dp).size(176.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.055f)))
@@ -1448,13 +1448,13 @@ private fun HomeScreen(
         Card(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp).offset(y = (-12).dp),
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFF7FAFF)),
             border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
         ) {
-            Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Column(Modifier.fillMaxWidth().padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(Pale), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(11.dp)).background(Pale), contentAlignment = Alignment.Center) {
                         Icon(Icons.Default.Smartphone, null, tint = Blue, modifier = Modifier.size(23.dp))
                     }
                     Spacer(Modifier.width(10.dp))
@@ -1481,7 +1481,7 @@ private fun HomeScreen(
                         @Composable
                         fun StorageSummary() {
                             Column(Modifier.fillMaxWidth()) {
-                                Text(formatFileSize(storage.usedBytes), color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(formatFileSize(storage.usedBytes), color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("used of " + formatFileSize(storage.totalBytes), color = Muted, fontSize = 13.sp)
                                 Spacer(Modifier.height(6.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1499,9 +1499,9 @@ private fun HomeScreen(
                         }
                         @Composable
                         fun StorageRing() {
-                            Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
                                 Canvas(Modifier.fillMaxSize()) {
-                                    val stroke = 12.dp.toPx()
+                                    val stroke = 10.dp.toPx()
                                     drawArc(color = Color(0xFFE8F1FE), startAngle = -90f, sweepAngle = 360f, useCenter = false,
                                         style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
                                     if (progress > 0f) {
@@ -1534,7 +1534,7 @@ private fun HomeScreen(
                     Spacer(Modifier.height(8.dp))
                     Text("Media on this phone", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(2.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     StorageCategoryRow("Photos", storage.photoBytes, Icons.Default.Photo, Color(0xFF2F7CF6), Color(0xFFE3EEFF)) { navigate("Gallery:Photos") }
                     StorageCategoryRow("Videos", storage.videoBytes, Icons.Default.PlayCircle, Color(0xFFF43F5E), Color(0xFFFFE7EC)) { navigate("Gallery:Videos") }
                     StorageCategoryRow("Audio", storage.audioBytes, Icons.Default.MusicNote, Color(0xFF8B5CF6), Color(0xFFEFE7FF)) { navigate("Gallery:Audio") }
@@ -1553,7 +1553,7 @@ private fun HomeScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Box(
-                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(CircleShape)
+                    Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(CircleShape)
                         .background(Brush.horizontalGradient(listOf(headerBright, DeepBlue)))
                         .clickable { navigate("Cloud Accounts") }.padding(horizontal = 14.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center
@@ -1590,13 +1590,13 @@ private fun HomeScreen(
                             else -> Color(0xFFF97316)
                         }
                         Card(
-                            Modifier.weight(1f).heightIn(min = 84.dp).clickable { navigate(item.first) },
-                            shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White),
+                            Modifier.weight(1f).heightIn(min = 76.dp).clickable { navigate(item.first) },
+                            shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFF7FAFF)),
                             border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
                             elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.Start) {
-                                Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.Start) {
+                                Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
                                     Icon(item.third, null, tint = iconTint, modifier = Modifier.size(22.dp))
                                 }
                                 Spacer(Modifier.height(8.dp))
@@ -1611,7 +1611,7 @@ private fun HomeScreen(
 
             Card(
                 Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFF7FAFF)),
                 border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
                 elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
             ) {
@@ -1658,8 +1658,8 @@ private fun HomeScreen(
 
 @Composable
 private fun StorageCategoryRow(label: String, bytes: Long, icon: ImageVector, accentColor: Color, iconBackground: Color, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(44.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
+    Row(Modifier.fillMaxWidth().height(38.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.width(10.dp))
