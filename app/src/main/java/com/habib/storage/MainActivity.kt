@@ -1289,7 +1289,9 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     else -> HomeScreen(
                         homeHeaderImageVersion = homeHeaderImageVersion,
                         hasHomeHeaderImage = appPreferences.hasHomeHeaderImage(),
-                        onChooseHeaderImage = chooseHomeHeaderImage
+                        onChooseHeaderImage = chooseHomeHeaderImage,
+                        homeTitle = homeTitle,
+                        onEditHomeTitle = openHomeTitleEditor
                     ) { navigateTo(it) }
                 }
             }

@@ -103,14 +103,11 @@ class AppUserPreferences(context: Context) {
 
     companion object {
         const val DEFAULT_HOME_TITLE = HomeTitlePolicy.DEFAULT_TITLE
-    }
-
-    private companion object {
-        const val KEY_HOME_TITLE = "home_title_v1"
-        const val KEY_ACCENT = "accent_v1"
-        const val KEY_UPLOAD_NOTIFICATION_ALERTS = "upload_notification_alerts_v1"
-        const val KEY_HOME_HEADER_IMAGE_PRESENT = "home_header_image_present_v1"
-        const val KEY_HOME_HEADER_IMAGE_VERSION = "home_header_image_version_v1"
+        private const val KEY_HOME_TITLE = "home_title_v1"
+        private const val KEY_ACCENT = "accent_v1"
+        private const val KEY_UPLOAD_NOTIFICATION_ALERTS = "upload_notification_alerts_v1"
+        private const val KEY_HOME_HEADER_IMAGE_PRESENT = "home_header_image_present_v1"
+        private const val KEY_HOME_HEADER_IMAGE_VERSION = "home_header_image_version_v1"
     }
 }
 
