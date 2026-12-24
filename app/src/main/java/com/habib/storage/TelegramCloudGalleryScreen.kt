@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
@@ -127,8 +128,25 @@ internal fun telegramCloudPreviewUnsupportedReason(displayName: String, mimeType
     return "This file type ($type) cannot be previewed inside Habib Storage. It was not downloaded. Use Save to Phone to open it with another app."
 }
 
-internal fun telegramCloudGalleryShouldOpenPreviewDirectly(hasCachedFile: Boolean): Boolean =
-    hasCachedFile
+internal fun telegramCloudGalleryShouldOpenPreviewDirectly(
+    hasCachedFile: Boolean,
+    hasSessionPassword: Boolean = false
+): Boolean = hasCachedFile || hasSessionPassword
+
+internal fun telegramCloudGalleryShouldInvalidateSessionPassword(failureMessage: String?): Boolean =
+    failureMessage?.contains("password is incorrect", ignoreCase = true) == true
+
+internal fun <T> telegramCloudGalleryRequestSaveToPhone(
+    entry: T,
+    startSave: (T, CharArray) -> Unit
+) {
+    startSave(entry, charArrayOf())
+}
+
+internal fun telegramCloudGalleryShouldDecodeFullSizeImage(
+    hasCachedBitmap: Boolean,
+    cachedBitmapIsThumbnail: Boolean
+): Boolean = !hasCachedBitmap || cachedBitmapIsThumbnail
 
 @Composable
 internal fun TelegramCloudGalleryScreen(
@@ -300,7 +318,10 @@ internal fun TelegramCloudGalleryScreen(
                 } catch (cancelled: CancellationException) {
                     if (previewCancelRequested) previewError = "Cloud file preview was cancelled. Temporary preview files were cleaned up." else throw cancelled
                 } catch (failure: Exception) {
-                    TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
+                    if (telegramCloudGalleryShouldInvalidateSessionPassword(failure.message)) {
+                        TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
+                    }
+                    previewEntry = entry
                     previewError = failure.message ?: "Could not securely preview this Cloud file."
                 } finally {
                     if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
@@ -372,7 +393,10 @@ internal fun TelegramCloudGalleryScreen(
             } catch (cancelled: CancellationException) {
                 if (previewCancelRequested) previewError = "Saving this Cloud file was cancelled. Temporary files were cleaned up." else throw cancelled
             } catch (failure: Exception) {
-                TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
+                if (telegramCloudGalleryShouldInvalidateSessionPassword(failure.message)) {
+                    TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
+                    previewEntry = entry
+                }
                 previewError = failure.message ?: "Could not securely save this Cloud file to your phone."
             } finally {
                 if (screenOffSignal() != screenOffAtStart) clearGallerySessionForScreenOff(screenOffAtStart)
@@ -892,13 +916,23 @@ internal fun TelegramCloudGalleryScreen(
                                 previewCacheEntryId = entry.entryId
                                 previewError = null
                                 previewPassword = ""
-                                if (telegramCloudGalleryShouldOpenPreviewDirectly(cachedFile != null)) {
+                                if (cachedFile != null) {
                                     previewEntry = null
                                     previewFile = cachedFile
+                                } else if (telegramCloudGalleryShouldOpenPreviewDirectly(
+                                        hasCachedFile = false,
+                                        hasSessionPassword = sessionPasswordAvailable
+                                    )) {
+                                    previewFile = null
+                                    previewEntry = null
+                                    if (telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType) == null) {
+                                        startPreview(entry, charArrayOf())
+                                    } else {
+                                        previewEntry = entry
+                                    }
                                 } else {
                                     previewFile = null
                                     previewEntry = entry
-                                    if (sessionPasswordAvailable && telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType) == null) startPreview(entry, charArrayOf())
                                 }
                             }
                         },
@@ -910,7 +944,17 @@ internal fun TelegramCloudGalleryScreen(
                             selectedEntryIds = if (checked) selectedEntryIds + entry.entryId else selectedEntryIds - entry.entryId
                         },
                         onRename = { renameEntry = entry; renameName = entry.displayName; renamePassword = ""; renameError = null },
-                        onDelete = { deleteEntry = entry; deletePassword = ""; deleteError = null }
+                        onDelete = { deleteEntry = entry; deletePassword = ""; deleteError = null },
+                        onSaveToPhone = {
+                            if (sessionPasswordAvailable) {
+                                telegramCloudGalleryRequestSaveToPhone(entry, startSaveToPhone)
+                            } else {
+                                previewEntry = entry
+                                previewPassword = ""
+                                previewError = null
+                                previewSuccess = null
+                            }
+                        }
                     )
                 }
                 if (childFolders.isEmpty() && visibleEntries.isEmpty()) {
@@ -1409,9 +1453,22 @@ internal fun TelegramCloudGalleryScreen(
             imageCacheKey = previewCacheEntryId?.let { "cloud-gallery:${selectedAccountId}:$it" },
             sourceMimeType = previewDisplayMimeType,
             cachedImageBitmap = previewCacheEntryId?.let { TelegramCloudGallerySessionHolder.imageBitmap(selectedAccountId, it) },
-            onImageBitmapReady = { bitmap -> previewCacheEntryId?.let { TelegramCloudGallerySessionHolder.putImageBitmap(selectedAccountId, it, bitmap) } },
+            cachedImageBitmapIsThumbnail = true,
             cachedVideoPoster = previewCacheEntryId?.let { TelegramCloudGallerySessionHolder.videoPoster(selectedAccountId, it) },
-            onVideoPosterReady = { bitmap -> previewCacheEntryId?.let { TelegramCloudGallerySessionHolder.putVideoPoster(selectedAccountId, it, bitmap) } },
+            cachedVideoPosterIsThumbnail = true,
+            onSaveToPhone = {
+                catalog?.snapshot?.entries?.firstOrNull { it.entryId == previewCacheEntryId }?.let { entry ->
+                    telegramCloudGalleryRequestSaveToPhone(entry, startSaveToPhone)
+                }
+            },
+            saveInProgress = previewBusy && previewOperationLabel == "Saving to phone",
+            saveStatusText = when {
+                previewBusy && previewOperationLabel == "Saving to phone" ->
+                    previewDownloadPercent?.let { "Saving to Phone: $it%" } ?: "Saving to Phone…"
+                previewSuccess != null -> previewSuccess
+                previewError != null -> previewError
+                else -> null
+            },
             onDismiss = {
                 previewFile = null
                 previewCacheEntryId = null
@@ -1457,7 +1514,8 @@ private fun CloudGalleryCategoryCard(
 private fun CloudGalleryGridCell(
     entry: TelegramCloudCatalogEntry, thumbnail: Bitmap?, videoDuration: String?,
     selectionMode: Boolean, selected: Boolean, onClick: () -> Unit, onLongPress: () -> Unit,
-    onToggleSelection: (Boolean) -> Unit, onRename: () -> Unit, onDelete: () -> Unit
+    onToggleSelection: (Boolean) -> Unit, onRename: () -> Unit, onDelete: () -> Unit,
+    onSaveToPhone: () -> Unit
 ) {
     var menuExpanded by remember(entry.entryId) { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongPress),
@@ -1493,6 +1551,8 @@ private fun CloudGalleryGridCell(
                             leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) })
                         DropdownMenuItem(text = { Text("Delete") }, onClick = { menuExpanded = false; onDelete() },
                             leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) })
+                        DropdownMenuItem(text = { Text("Save to Phone") }, onClick = { menuExpanded = false; onSaveToPhone() },
+                            leadingIcon = { Icon(Icons.Default.CloudDownload, contentDescription = null) })
                     }
                 }
             }
