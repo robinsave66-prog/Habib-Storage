@@ -534,7 +534,8 @@ internal fun DeviceGalleryScreen(
     vaultImportStartedAtElapsedRealtime: Long? = null,
     vaultImportScreenOffGenerationAtStart: Int? = null,
     onVaultImportSelected: ((List<Uri>, String) -> Unit)? = null,
-    onCancelVaultImport: (() -> Unit)? = null
+    onCancelVaultImport: (() -> Unit)? = null,
+    onCancelUploadSelection: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val videoImageLoader = remember(context) {
@@ -612,6 +613,7 @@ internal fun DeviceGalleryScreen(
                 selectionMode = true
             }
             vaultImportMode -> onCancelVaultImport?.invoke()
+            selectionMode && onCancelUploadSelection != null -> onCancelUploadSelection.invoke()
             selectionMode -> {
                 selectionMode = false
                 selectedMediaKeys = emptySet()
@@ -3542,6 +3544,11 @@ internal fun DeviceGalleryScreen(
                                 requestTrash(media.filter { it.mediaKey in selectedMediaKeys })
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
                                 Text("Delete", color = MaterialTheme.colorScheme.error, maxLines = 1)
+                            }
+                            if (onCancelUploadSelection != null) {
+                                TextButton(onClick = { onCancelUploadSelection.invoke() }) {
+                                    Text("Cancel", maxLines = 1)
+                                }
                             }
                             Button(
                                 onClick = {

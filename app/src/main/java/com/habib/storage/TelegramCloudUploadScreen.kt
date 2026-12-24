@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -174,6 +175,7 @@ internal fun TelegramCloudUploadScreen(
     var accounts by remember { mutableStateOf(accountRepository.getAccounts()) }
     var selectedAccountIds by remember { mutableStateOf(emptySet<String>()) }
     var selectedFiles by remember { mutableStateOf(emptyList<TelegramUploadSelection>()) }
+    var showGalleryPicker by remember { mutableStateOf(false) }
     var folderPath by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordConfirmation by remember { mutableStateOf("") }
@@ -706,9 +708,9 @@ internal fun TelegramCloudUploadScreen(
     ) { uris ->
         val activity = context as? MainActivity
         val callbackToken = uploadFilesPickerToken
-            ?: activity?.currentExternalPickerToken("telegram-upload-files")
+            ?: activity?.currentExternalPickerToken(TELEGRAM_UPLOAD_EXTERNAL_PICKER_KIND)
         if (activity == null ||
-            !activity.isExternalPickerTokenCurrent("telegram-upload-files", callbackToken)
+            !activity.isExternalPickerTokenCurrent(TELEGRAM_UPLOAD_EXTERNAL_PICKER_KIND, callbackToken)
         ) {
             reportTelegramExpiredNotice(
                 "An expired picker result was discarded because it no longer matched the current request. Nothing was changed; choose again.",
@@ -717,19 +719,19 @@ internal fun TelegramCloudUploadScreen(
             return@rememberLauncherForActivityResult
         }
         val processDeath = activity.externalPickerRestoredAfterProcessDeath(
-            "telegram-upload-files", callbackToken
+            TELEGRAM_UPLOAD_EXTERNAL_PICKER_KIND, callbackToken
         )
         val evidenceStartedAt = PendingPickerLaunchEvidenceStore(context)
-            .startedAtElapsedRealtime("telegram-upload-files", callbackToken)
+            .startedAtElapsedRealtime(TELEGRAM_UPLOAD_EXTERNAL_PICKER_KIND, callbackToken)
         val timedOut = evidenceStartedAt > 0L &&
             VaultSessionSecurityPolicy.hasPickerTimedOut(
                 evidenceStartedAt, android.os.SystemClock.elapsedRealtime()
             )
         val pickerExpired = activity.peekExternalPickerExpiry(
-            "telegram-upload-files", callbackToken
+            TELEGRAM_UPLOAD_EXTERNAL_PICKER_KIND, callbackToken
         ).expired || timedOut
         val screenOffAtStart = PendingPickerLaunchEvidenceStore(context)
-            .screenOffGeneration("telegram-upload-files", callbackToken) ?: externalPickerScreenOffAtStart
+            .screenOffGeneration(TELEGRAM_UPLOAD_EXTERNAL_PICKER_KIND, callbackToken) ?: externalPickerScreenOffAtStart
         val screenOff = activity.vaultScreenOffSignal != screenOffAtStart
         if (pickerExpired) {
             val noticeSaved = reportTelegramExpiredNotice(when {
@@ -749,12 +751,12 @@ internal fun TelegramCloudUploadScreen(
                     "telegram-upload-files", callbackToken
                 )
                 PendingPickerLaunchEvidenceStore(context)
-                    .clearIfToken("telegram-upload-files", callbackToken)
+                    .clearIfToken(TELEGRAM_UPLOAD_EXTERNAL_PICKER_KIND, callbackToken)
                 uploadFilesPickerToken = null
             }
         } else if (uris.isEmpty()) {
             activity.commitFinishExternalPicker(
-                "telegram-upload-files", callbackToken
+                TELEGRAM_UPLOAD_EXTERNAL_PICKER_KIND, callbackToken
             )
             PendingPickerLaunchEvidenceStore(context)
                 .clearIfToken("telegram-upload-files", callbackToken)
@@ -767,7 +769,7 @@ internal fun TelegramCloudUploadScreen(
             PendingPickerLaunchEvidenceStore(context)
                 .clearIfToken("telegram-upload-files", callbackToken)
             uploadFilesPickerToken = null
-        val newlySelected = uris.map { uri ->
+        val newlySelected = newTelegramUploadUris(selectedFiles.map { it.uri }, uris).map { uri ->
             try {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
@@ -967,6 +969,7 @@ internal fun TelegramCloudUploadScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         UploadPageHeader("Upload Manager", "Encrypt and upload copies to your Telegram accounts")
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1235,17 +1238,24 @@ internal fun TelegramCloudUploadScreen(
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             Text("Files", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
             Button(
-                onClick = {
-                    launchUploadExternalPicker("Could not open the Telegram file picker") {
-                        filePicker.launch(arrayOf("*/*"))
-                    }
-                },
+                onClick = { showGalleryPicker = true },
                 enabled = !uploading,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Default.Add, null)
                 Spacer(Modifier.size(8.dp))
                 Text(if (selectedFiles.isEmpty()) "Choose Files" else "Add More Files")
+            }
+            OutlinedButton(
+                onClick = {
+                    launchUploadExternalPicker("Could not open the Telegram file picker") {
+                        filePicker.launch(telegramUploadExternalPickerMimeTypes())
+                    }
+                },
+                enabled = !uploading,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Browse other files")
             }
             if (selectedFiles.isEmpty()) {
                 Text("No files selected yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
@@ -1796,6 +1806,29 @@ internal fun TelegramCloudUploadScreen(
                 fontSize = 11.sp
             )
         }
+    }
+    if (showGalleryPicker) {
+        DeviceGalleryScreen(
+            startInSelectionMode = true,
+            onUploadSelected = { uris ->
+                if (uris.isNotEmpty()) {
+                    val newlySelected = newTelegramUploadUris(
+                        selectedFiles.map { it.uri }, uris
+                    ).map { uri ->
+                        val (name, size) = queryUploadFileMetadata(context, uri)
+                        TelegramUploadSelection(uri, name, size)
+                    }
+                    if (newlySelected.isNotEmpty()) {
+                        selectedFiles = selectedFiles + newlySelected
+                        message = null
+                        results = emptyList()
+                    }
+                }
+                showGalleryPicker = false
+            },
+            onCancelUploadSelection = { showGalleryPicker = false }
+        )
+    }
     }
 }
 
