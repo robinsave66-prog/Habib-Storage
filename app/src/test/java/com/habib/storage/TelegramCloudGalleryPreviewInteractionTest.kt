@@ -95,6 +95,27 @@ class TelegramCloudGalleryPreviewInteractionTest {
     }
 
     @Test
+    fun VaultDuplicateCheckCoversActiveAndRecycleBinEntries() {
+        val activeId = "active-file"
+        val recycledId = "recycled-file"
+        assertTrue(telegramCloudVaultImportAlreadyExists(
+            activeFileIds = setOf(activeId),
+            recycleBinFileIds = emptySet(),
+            targetFileId = activeId
+        ))
+        assertTrue(telegramCloudVaultImportAlreadyExists(
+            activeFileIds = emptySet(),
+            recycleBinFileIds = setOf(recycledId),
+            targetFileId = recycledId
+        ))
+        assertFalse(telegramCloudVaultImportAlreadyExists(
+            activeFileIds = setOf(activeId),
+            recycleBinFileIds = setOf(recycledId),
+            targetFileId = "not-imported"
+        ))
+    }
+
+    @Test
     fun thumbnailBitmapStillRequiresFullSizePreviewDecode() {
         assertTrue(telegramCloudGalleryShouldDecodeFullSizeImage(
             hasCachedBitmap = true, cachedBitmapIsThumbnail = true
