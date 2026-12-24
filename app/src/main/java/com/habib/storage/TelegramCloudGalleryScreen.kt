@@ -483,13 +483,15 @@ internal fun TelegramCloudGalleryScreen(
                         selectedAccountId, screenOffAtStart, it, verificationSucceeded = true
                     )
                 }
-                handedOffToVault = true
                 previewOperationLabel = "Encrypting into Private Vault"
-                previewDownloadPercent = 100
+                previewDownloadPercent = null
                 onSaveToVault(
                     entry,
                     plaintextFile,
-                    { stage -> previewOperationLabel = stage },
+                    { stage ->
+                        previewOperationLabel = stage
+                        previewDownloadPercent = null
+                    },
                     { success, status ->
                         previewBusy = false
                         previewJob = null
@@ -502,6 +504,7 @@ internal fun TelegramCloudGalleryScreen(
                         }
                     }
                 )
+                handedOffToVault = true
             } catch (timeout: TimeoutCancellationException) {
                 previewError = "Preparing this Cloud file for Vault import timed out. Check your connection and retry."
             } catch (cancelled: CancellationException) {
