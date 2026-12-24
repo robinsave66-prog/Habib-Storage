@@ -32,6 +32,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -6453,64 +6456,81 @@ fun VaultScreen() {
             }
 
         } else {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("${catalog!!.files.size} private file(s)", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("Encrypted and stored privately", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        modifier = Modifier.weight(1f),
-                        onClick = { showRecycleBin = !showRecycleBin; currentFolder = null },
-                        enabled = !busy
-                    ) {
-                        Text(if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})", color = Color.White)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF12264D)),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF1D3A6E)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Lock, null, tint = Color(0xFF22D3EE), modifier = Modifier.size(22.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("${catalog!!.files.size} private file(s)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("Encrypted and stored privately", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
+                        }
+                        Row(
+                            Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF14532D)).padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Color(0xFF22C55E)))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Vault unlocked", color = Color(0xFF86EFAC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    if (!showRecycleBin) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VaultHeaderAction(
+                            label = if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})",
+                            icon = Icons.Default.Delete,
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f)
+                        ) { showRecycleBin = !showRecycleBin; currentFolder = null }
+                        if (!showRecycleBin) {
+                            VaultHeaderAction(
+                                label = "New Folder",
+                                icon = Icons.Default.Add,
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f)
+                            ) { showCreateFolderDialog = true }
+                        }
+                        if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL) {
+                            VaultHeaderAction(
+                                label = "Restore",
+                                icon = Icons.Default.Refresh,
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f)
+                            ) { launchVaultExternalPicker("private-vault-local-recovery-folder", "Could not open the Vault backup-folder picker", { localRecoveryFolderPickerToken = it }) { localRecoveryFolderLauncher.launch(null) } }
+                            VaultHeaderAction(
+                                label = "Recovery ZIP",
+                                icon = Icons.Default.Backup,
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f)
+                            ) { launchVaultExternalPicker("private-vault-recovery-restore", "Could not open the recovery ZIP picker", { recoveryRestorePickerToken = it }) { recoveryRestoreLauncher.launch(arrayOf("*/*")) } }
+                        }
+                    }
+                    if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL &&
+                        LocalVaultBackupConfiguration(context).isConfigured()
+                    ) {
                         TextButton(
-                            modifier = Modifier.weight(1f),
-                            onClick = { showCreateFolderDialog = true },
+                            onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
                             enabled = !busy
-                        ) { Text("New folder", color = Color.White) }
+                        ) {
+                            Text("Change Auto Backup Folder", color = Color(0xFF7DD3FC), fontSize = 12.sp)
+                        }
                     }
-                }
-                if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL &&
+                        localBackupReconnectUri != null
                     ) {
                         TextButton(
-                            modifier = Modifier.weight(1f),
-                            onClick = { launchVaultExternalPicker("private-vault-local-recovery-folder", "Could not open the Vault backup-folder picker", { localRecoveryFolderPickerToken = it }) { localRecoveryFolderLauncher.launch(null) } },
+                            onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
                             enabled = !busy
-                        ) { Text("Restore Previous Backup", color = Color.White) }
-                        TextButton(
-                            modifier = Modifier.weight(1f),
-                            onClick = { launchVaultExternalPicker("private-vault-recovery-restore", "Could not open the recovery ZIP picker", { recoveryRestorePickerToken = it }) { recoveryRestoreLauncher.launch(arrayOf("*/*")) } },
-                            enabled = !busy
-                        ) { Text("Restore Recovery ZIP", color = Color.White) }
-                    }
-                }
-                if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL &&
-                    LocalVaultBackupConfiguration(context).isConfigured()
-                ) {
-                    TextButton(
-                        onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
-                        enabled = !busy
-                    ) {
-                        Text("Change Auto Backup Folder", color = Color.White)
-                    }
-                }
-                if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL &&
-                    localBackupReconnectUri != null
-                ) {
-                    TextButton(
-                        onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
-                        enabled = !busy
-                    ) {
-                        Text("Retry Backup Connection", color = Color.White)
+                        ) {
+                            Text("Retry Backup Connection", color = Color(0xFFFFD18A), fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -7321,6 +7341,36 @@ fun VaultScreen() {
     }
 }
 
+
+@Composable
+private fun VaultHeaderAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF1D3A6E))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = Color(0xFF7DD3FC), modifier = Modifier.size(20.dp))
+        Text(
+            label,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
 
 @Composable
 private fun VaultDestinationSectionCard(
