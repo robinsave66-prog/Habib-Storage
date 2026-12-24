@@ -11,6 +11,11 @@ class TelegramCloudGalleryPreviewInteractionTest {
     }
 
     @Test
+    fun cacheMissKeepsPasswordDialogPath() {
+        assertFalse(telegramCloudGalleryShouldOpenPreviewDirectly(hasCachedFile = false))
+    }
+
+    @Test
     fun cacheMissWithSessionPasswordStartsPreviewWithoutPasswordDialog() {
         assertTrue(telegramCloudGalleryShouldOpenPreviewDirectly(
             hasCachedFile = false, hasSessionPassword = true
