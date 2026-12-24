@@ -151,6 +151,11 @@ internal fun <T> telegramCloudGalleryRequestSaveToVault(
     startSave(entry, charArrayOf())
 }
 
+internal fun telegramCloudGalleryCanSaveToVaultWithoutPassword(
+    hasSessionPassword: Boolean,
+    hasCachedFile: Boolean
+): Boolean = hasSessionPassword || hasCachedFile
+
 internal fun telegramCloudVaultImportFileId(accountId: String, entryId: String): String {
     require(accountId.isNotBlank() && entryId.isNotBlank())
     val identity = "telegram-cloud-vault:$accountId:$entryId"
@@ -1087,9 +1092,11 @@ internal fun TelegramCloudGalleryScreen(
                             previewPassword = ""
                             previewError = null
                             previewSuccess = null
-                            if (!previewBusy && (
-                                    sessionPasswordAvailable ||
-                                        previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration) != null
+                            val hasCachedFile = previewService.getCachedPreviewFile(
+                                selectedAccountId, entry, currentScreenOffGeneration
+                            ) != null
+                            if (!previewBusy && telegramCloudGalleryCanSaveToVaultWithoutPassword(
+                                    sessionPasswordAvailable, hasCachedFile
                                 )
                             ) {
                                 telegramCloudGalleryRequestSaveToVault(entry, startSaveToVault)
