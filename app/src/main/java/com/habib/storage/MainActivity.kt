@@ -1346,7 +1346,7 @@ private fun HomeScreen(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
                 .background(Brush.verticalGradient(listOf(darkNavy, DeepBlue, headerBright)))
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp)
         ) {
             Box(Modifier.matchParentSize()) {
                 Box(Modifier.align(Alignment.TopEnd).offset(x = 46.dp, y = 8.dp).size(176.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.055f)))
