@@ -4483,7 +4483,7 @@ internal fun queryPhoneStorageOverview(context: Context): DeviceStorageOverview 
         photoBytes = media.filter { !it.isVideo && !it.isAudio }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
         videoBytes = media.filter { it.isVideo }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
         audioBytes = media.filter { it.isAudio }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
-        documentBytes = sumDocumentBytes(queryDeviceDocuments(context).map { it.sizeBytes }),
+        documentBytes = DocumentFolderRepository(context).selectedFolderBytes(),
         hasFullMediaAccess = hasFullGalleryAccess(context)
     )
 }
@@ -4585,77 +4585,93 @@ internal fun queryDeviceDocuments(context: Context): List<DocumentMediaItem> {
 @Composable
 internal fun DocumentsScreen() {
     val context = LocalContext.current
-    var documents by remember { mutableStateOf<List<DocumentMediaItem>>(emptyList()) }
+    val repository = remember(context) { DocumentFolderRepository(context) }
+    var folder by remember { mutableStateOf<SelectedDocumentFolder?>(null) }
+    var permissionMissing by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    LaunchedEffect(context) {
-        documents = withContext(kotlinx.coroutines.Dispatchers.IO) { queryDeviceDocuments(context) }
+
+    fun reloadFolder() {
+        val savedUri = repository.selectedTreeUri()
+        folder = repository.loadSelectedFolder()
+        permissionMissing = savedUri != null && folder == null
     }
-    val visibleDocuments = remember(documents, searchQuery) {
-        documents.filter { it.name.contains(searchQuery, ignoreCase = true) }
-    }
-    Column(Modifier.fillMaxSize().background(Color(0xFFF7F9FC))) {
-        Row(
-            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Documents", color = Color(0xFF17243A), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("${documents.size} files", color = Color(0xFF667085), fontSize = 12.sp)
+
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            if (repository.saveTreeUri(uri, flags)) {
+                permissionMissing = false
+                reloadFolder()
+            } else {
+                permissionMissing = true
+                folder = null
+                android.widget.Toast.makeText(context, "Folder access could not be saved. Please choose the folder again.", android.widget.Toast.LENGTH_LONG).show()
             }
         }
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-            singleLine = true,
-            placeholder = { Text("Search documents") }
-        )
-        if (visibleDocuments.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    if (documents.isEmpty()) "No documents found" else "No matching documents",
-                    color = Color(0xFF667085),
-                    fontSize = 14.sp
-                )
+    }
+
+    LaunchedEffect(context) {
+        val loaded = withContext(Dispatchers.IO) { repository.loadSelectedFolder() }
+        folder = loaded
+        permissionMissing = repository.selectedTreeUri() != null && loaded == null
+    }
+    val visibleDocuments = remember(folder, searchQuery) {
+        folder?.files.orEmpty().filter { it.name.contains(searchQuery, ignoreCase = true) }
+    }
+    Column(Modifier.fillMaxSize().background(Color(0xFFF7F9FC))) {
+        Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Documents", color = Color(0xFF17243A), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("${folder?.files?.size ?: 0} files", color = Color(0xFF667085), fontSize = 12.sp)
+                folder?.let { Text(it.name, color = Color(0xFF667085), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+            Button(onClick = { folderPicker.launch(folder?.uri) }) { Text("Choose folder") }
+        }
+        if (folder != null) {
+            OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                singleLine = true, placeholder = { Text("Search documents") })
+        }
+        when {
+            folder == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (permissionMissing) "Folder access is no longer available. Choose the folder again."
+                        else "Choose a folder to see your documents",
+                        color = Color(0xFF667085), fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = { folderPicker.launch(null) }) { Text("Choose folder") }
+                }
+            }
+            visibleDocuments.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(if (folder.files.isEmpty()) "No supported documents found in this folder" else "No matching documents",
+                    color = Color(0xFF667085), fontSize = 14.sp)
+            }
+            else -> LazyColumn(modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(visibleDocuments, key = { it.uri.toString() }) { item ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(item.uri, item.mimeType)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            try {
-                                context.startActivity(Intent.createChooser(viewIntent, "Open document"))
-                            } catch (_: ActivityNotFoundException) {
-                                android.widget.Toast.makeText(context, "No app is available to open this document.", android.widget.Toast.LENGTH_LONG).show()
-                            } catch (_: SecurityException) {
-                                android.widget.Toast.makeText(context, "Unable to access this document.", android.widget.Toast.LENGTH_LONG).show()
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White)
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                    Card(modifier = Modifier.fillMaxWidth().clickable {
+                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(item.uri, item.mimeType)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        try {
+                            context.startActivity(Intent.createChooser(viewIntent, "Open document"))
+                        } catch (_: ActivityNotFoundException) {
+                            android.widget.Toast.makeText(context, "No app is available to open this document.", android.widget.Toast.LENGTH_LONG).show()
+                        } catch (_: SecurityException) {
+                            android.widget.Toast.makeText(context, "Unable to access this document. Choose the folder again if access was revoked.", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }, shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Description, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(30.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(item.name, color = Color(0xFF17243A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                Text(
-                                    "${formatGallerySize(item.sizeBytes).ifBlank { "0 B" }} • " +
-                                        if (item.dateModified > 0L) java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date(item.dateModified * 1000L)) else "Date unavailable",
-                                    color = Color(0xFF667085),
-                                    fontSize = 11.sp
-                                )
+                                Text(item.name, color = Color(0xFF17243A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${formatGallerySize(item.sizeBytes).ifBlank { "0 B" }} • " +
+                                    if (item.dateModified > 0L) java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date(item.dateModified * 1000L)) else "Date unavailable",
+                                    color = Color(0xFF667085), fontSize = 11.sp)
                             }
                             Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF98A2B3))
                         }
@@ -4665,7 +4681,6 @@ internal fun DocumentsScreen() {
         }
     }
 }
-
 private fun formatGallerySize(bytes: Long): String {
     if (bytes <= 0L) return ""
     if (bytes < 1024L) return "${bytes} B"

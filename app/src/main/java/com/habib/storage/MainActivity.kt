@@ -1346,7 +1346,7 @@ private fun HomeScreen(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
                 .background(Brush.verticalGradient(listOf(darkNavy, DeepBlue, headerBright)))
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp)
         ) {
             Box(Modifier.matchParentSize()) {
                 Box(Modifier.align(Alignment.TopEnd).offset(x = 46.dp, y = 8.dp).size(176.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.055f)))
@@ -1394,7 +1394,7 @@ private fun HomeScreen(
             border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
         ) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(Pale), contentAlignment = Alignment.Center) {
                         Icon(Icons.Default.Smartphone, null, tint = Blue, modifier = Modifier.size(23.dp))
@@ -1418,14 +1418,14 @@ private fun HomeScreen(
                     val used = storage.usedBytes.coerceAtLeast(0L)
                     val progress = if (total > 0L) (used.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
                     val percent = if (total > 0L) ((used.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100) else 0
-                    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                         val stackRing = maxWidth < 280.dp
                         @Composable
                         fun StorageSummary() {
                             Column(Modifier.fillMaxWidth()) {
-                                Text(formatFileSize(storage.usedBytes), color = Ink, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(formatFileSize(storage.usedBytes), color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("used of " + formatFileSize(storage.totalBytes), color = Muted, fontSize = 13.sp)
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(6.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(greenAccent))
                                     Spacer(Modifier.width(6.dp))
@@ -1433,7 +1433,7 @@ private fun HomeScreen(
                                     Spacer(Modifier.width(3.dp))
                                     Text(formatFileSize(storage.freeBytes) + " available", color = Ink, fontSize = 13.sp)
                                 }
-                                Spacer(Modifier.height(12.dp))
+                                Spacer(Modifier.height(8.dp))
                                 Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Pale)) {
                                     Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(CircleShape).background(progressBrush))
                                 }
@@ -1441,7 +1441,7 @@ private fun HomeScreen(
                         }
                         @Composable
                         fun StorageRing() {
-                            Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
                                 Canvas(Modifier.fillMaxSize()) {
                                     val stroke = 12.dp.toPx()
                                     drawArc(color = Color(0xFFE8F1FE), startAngle = -90f, sweepAngle = 360f, useCenter = false,
@@ -1452,7 +1452,7 @@ private fun HomeScreen(
                                     }
                                 }
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("$percent%", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                                    Text("$percent%", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                                     Text("Used", color = Muted, fontSize = 12.sp)
                                 }
                             }
@@ -1460,7 +1460,7 @@ private fun HomeScreen(
                         if (stackRing) {
                             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 StorageSummary()
-                                Spacer(Modifier.height(18.dp))
+                                Spacer(Modifier.height(10.dp))
                                 StorageRing()
                             }
                         } else {
@@ -1471,15 +1471,17 @@ private fun HomeScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     Box(Modifier.fillMaxWidth().height(1.dp).background(secondaryLine))
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text("Media on this phone", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StorageCategoryRow("Photos", storage.photoBytes, Icons.Default.Photo, Color(0xFF2F7CF6), Color(0xFFE3EEFF)) { navigate("Gallery:Photos") }
                     StorageCategoryRow("Videos", storage.videoBytes, Icons.Default.PlayCircle, Color(0xFFF43F5E), Color(0xFFFFE7EC)) { navigate("Gallery:Videos") }
                     StorageCategoryRow("Audio", storage.audioBytes, Icons.Default.MusicNote, Color(0xFF8B5CF6), Color(0xFFEFE7FF)) { navigate("Gallery:Audio") }
                     StorageCategoryRow("Documents", storage.documentBytes, Icons.Default.Description, Color(0xFFF59E0B), Color(0xFFFFF3D6)) { navigate("Documents") }
+                    }
                     if (!storage.hasFullMediaAccess) {
                         Spacer(Modifier.height(5.dp))
                         Text("Media totals may be incomplete. Allow full access in Gallery.", color = Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1491,11 +1493,11 @@ private fun HomeScreen(
                     Text("Device figures exclude cloud storage.", color = Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
                     Icon(Icons.Default.CloudUpload, null, tint = Muted, modifier = Modifier.size(18.dp))
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 Box(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape)
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(CircleShape)
                         .background(Brush.horizontalGradient(listOf(headerBright, DeepBlue)))
-                        .clickable { navigate("Cloud Accounts") }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        .clickable { navigate("Cloud Accounts") }.padding(horizontal = 14.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("Manage Accounts", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -1507,7 +1509,7 @@ private fun HomeScreen(
         }
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             val shortcuts = listOf(
                 Triple("Gallery", "Browse device media", Icons.Default.Photo),
                 Triple("Folders", "Browse local files", Icons.Default.Folder),
@@ -1515,7 +1517,7 @@ private fun HomeScreen(
                 Triple("Private Vault", vaultStatus, Icons.Default.Lock)
             )
             shortcuts.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     pair.forEach { item ->
                         val iconBackground = when (item.first) {
                             "Gallery" -> Color(0xFFE3EEFF)
@@ -1530,12 +1532,12 @@ private fun HomeScreen(
                             else -> Color(0xFFF97316)
                         }
                         Card(
-                            Modifier.weight(1f).heightIn(min = 96.dp).clickable { navigate(item.first) },
+                            Modifier.weight(1f).heightIn(min = 84.dp).clickable { navigate(item.first) },
                             shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White),
                             border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
                             elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.Start) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.Start) {
                                 Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
                                     Icon(item.third, null, tint = iconTint, modifier = Modifier.size(22.dp))
                                 }
@@ -1598,8 +1600,8 @@ private fun HomeScreen(
 
 @Composable
 private fun StorageCategoryRow(label: String, bytes: Long, icon: ImageVector, accentColor: Color, iconBackground: Color, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(52.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
+    Row(Modifier.fillMaxWidth().height(44.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(iconBackground), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.width(10.dp))
