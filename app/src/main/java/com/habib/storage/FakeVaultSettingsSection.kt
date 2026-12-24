@@ -57,15 +57,16 @@ internal fun FakeVaultSettingsSection(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFF12264D)),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text("Fake Vault Settings", fontWeight = FontWeight.Bold)
+            Text("Fake Vault Settings", fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White)
             Text(
-                if (factory.hasFakeVault()) "Manage its password and recovery. Fake Vault files remain separate and are never uploaded."
-                else "Create and manage a separate Fake Vault with its own password.",
-                fontSize = 11.sp
+                if (factory.hasFakeVault()) "Separate, private fake vault. Never uploaded."
+                else "Create a separate Fake Vault with its own password.",
+                fontSize = 11.sp,
+                color = androidx.compose.ui.graphics.Color.White.copy(alpha = .75f)
             )
             TextButton(onClick = { showSettings = true }, enabled = enabled) { Text("Open Settings") }
         }

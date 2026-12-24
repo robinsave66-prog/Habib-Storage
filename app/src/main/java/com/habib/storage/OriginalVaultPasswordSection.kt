@@ -51,12 +51,12 @@ internal fun OriginalVaultPasswordSection(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFF12264D)),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text("Original Vault Password", fontWeight = FontWeight.Bold)
-            Text("Change the password protecting the Original Vault. Its encrypted catalogue and local files will be re-encrypted and verified. For safety, rotation is blocked while cloud replicas or uploads remain, because those remote encrypted copies also need migration.", fontSize = 11.sp)
+            Text("Original Vault Password", fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White)
+            Text("Re-encrypts and verifies on change. Blocked while cloud copies remain.", fontSize = 11.sp, color = androidx.compose.ui.graphics.Color.White.copy(alpha = .75f))
             TextButton(onClick = { showDialog = true }, enabled = enabled && currentPassphrase != null) {
                 Text("Change Vault Password")
             }
