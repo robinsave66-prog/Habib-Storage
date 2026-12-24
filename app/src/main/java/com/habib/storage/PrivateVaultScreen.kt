@@ -4132,8 +4132,11 @@ fun VaultScreen() {
                 }
 
                 val stableFileId = telegramCloudVaultImportFileId(cloudAccountId, entry.entryId)
-                val alreadySaved = opened.catalog.files.any { it.fileId == stableFileId } ||
-                    opened.catalog.recycleBin.any { it.file.fileId == stableFileId }
+                val alreadySaved = telegramCloudVaultImportAlreadyExists(
+                    activeFileIds = opened.catalog.files.mapTo(mutableSetOf()) { it.fileId },
+                    recycleBinFileIds = opened.catalog.recycleBin.mapTo(mutableSetOf()) { it.file.fileId },
+                    targetFileId = stableFileId
+                )
                 if (alreadySaved) {
                     catalog = opened.catalog
                     complete(true, "This Telegram Cloud file is already saved in Private Vault. No duplicate was created.")
