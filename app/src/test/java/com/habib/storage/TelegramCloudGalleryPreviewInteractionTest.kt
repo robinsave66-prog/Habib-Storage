@@ -66,6 +66,22 @@ class TelegramCloudGalleryPreviewInteractionTest {
     }
 
     @Test
+    fun cachedCloudFileOrSessionPasswordAvoidsVaultPasswordPrompt() {
+        assertTrue(telegramCloudGalleryCanSaveToVaultWithoutPassword(
+            hasSessionPassword = true, hasCachedFile = false
+        ))
+        assertTrue(telegramCloudGalleryCanSaveToVaultWithoutPassword(
+            hasSessionPassword = false, hasCachedFile = true
+        ))
+        assertTrue(telegramCloudGalleryCanSaveToVaultWithoutPassword(
+            hasSessionPassword = true, hasCachedFile = true
+        ))
+        assertFalse(telegramCloudGalleryCanSaveToVaultWithoutPassword(
+            hasSessionPassword = false, hasCachedFile = false
+        ))
+    }
+
+    @Test
     fun vaultImportIdentityIsStablePerTelegramAccountAndEntry() {
         val first = telegramCloudVaultImportFileId("account-1", "entry-1")
         assertTrue(first == telegramCloudVaultImportFileId("account-1", "entry-1"))
