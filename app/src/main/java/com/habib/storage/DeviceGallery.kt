@@ -4644,7 +4644,7 @@ internal fun DocumentsScreen() {
                 }
             }
             visibleDocuments.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(if (folder.files.isEmpty()) "No supported documents found in this folder" else "No matching documents",
+                Text(if (folder?.files?.isEmpty() == true) "No supported documents found in this folder" else "No matching documents",
                     color = Color(0xFF667085), fontSize = 14.sp)
             }
             else -> LazyColumn(modifier = Modifier.fillMaxSize(),
