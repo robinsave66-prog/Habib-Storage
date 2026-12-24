@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.ImageDecoder
+import android.os.Build
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import androidx.compose.foundation.Canvas
@@ -30,13 +32,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.ByteArrayInputStream
+import java.nio.ByteBuffer
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlin.math.max
 import kotlin.math.min
 
-data class HomeHeaderCropRect(val left: Int, val top: Int, val size: Int)
+data class HomeHeaderCropRect(val left: Int, val top: Int, val size: Int)\n\nprivate data class HomeHeaderImageLoadState(\n    val loading: Boolean,\n    val bitmap: Bitmap? = null,\n    val error: String? = null\n)
 
 object HomeHeaderCropPolicy {
     data class Offset(val x: Float, val y: Float)
@@ -103,20 +107,53 @@ object HomeHeaderImageStore {
     }
 
     fun decodeForCrop(context: Context, uri: Uri): Bitmap {
+        // Read the picker URI exactly once. All decoders and EXIF parsing share these bytes.
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: error("Cannot open selected image: provider returned no data")
+        require(bytes.isNotEmpty()) { "Cannot open selected image: file is empty" }
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: error("Cannot open selected image")
-        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Invalid image" }
-        var sample = 1
-        while (max(bounds.outWidth / sample, bounds.outHeight / sample) > MAX_DECODE_DIMENSION) sample *= 2
-        val decoded = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bitmap = context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, decoded)
-        } ?: error("Unsupported image")
-        val orientation = context.contentResolver.openInputStream(uri)?.use {
-            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-        } ?: ExifInterface.ORIENTATION_NORMAL
-        return applyExifOrientation(bitmap, orientation)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val bitmapFactoryBitmap = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            var sample = 1
+            while (max(bounds.outWidth / sample, bounds.outHeight / sample) > MAX_DECODE_DIMENSION) sample *= 2
+            BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sample }
+            )
+        } else null
+
+        val decoded = bitmapFactoryBitmap ?: decodeWithImageDecoder(bytes)
+            ?: error("Unsupported or corrupt image data (BitmapFactory and ImageDecoder could not decode it)")
+
+        // A malformed EXIF block must never discard an otherwise valid decoded image.
+        val orientation = runCatching {
+            ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        return applyExifOrientation(decoded, orientation)
+    }
+
+    private fun decodeWithImageDecoder(bytes: ByteArray): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return runCatching {
+            val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                val width = info.size.width
+                val height = info.size.height
+                val largest = max(width, height)
+                if (largest > MAX_DECODE_DIMENSION) {
+                    val scale = MAX_DECODE_DIMENSION.toFloat() / largest
+                    decoder.setTargetSize(
+                        (width * scale).toInt().coerceAtLeast(1),
+                        (height * scale).toInt().coerceAtLeast(1)
+                    )
+                }
+                decoder.isMutableRequired = true
+            }
+        }.getOrNull()
     }
 
     fun saveCropped(context: Context, uri: Uri, crop: HomeHeaderCropRect) {
@@ -178,13 +215,19 @@ internal fun HomeHeaderCropDialog(
     onSave: (HomeHeaderCropRect) -> Unit
 ) {
     val context = LocalContext.current
-    val loadState by produceState(initialValue = true to (null as Bitmap?), uri) {
-        val decoded = withContext(Dispatchers.IO) {
-            runCatching { HomeHeaderImageStore.decodeForCrop(context, uri) }.getOrNull()
+    val loadState by produceState(initialValue = HomeHeaderImageLoadState(loading = true), uri) {
+        val result = withContext(Dispatchers.IO) {
+            runCatching { HomeHeaderImageStore.decodeForCrop(context, uri) }
         }
-        value = false to decoded
+        value = HomeHeaderImageLoadState(
+            loading = false,
+            bitmap = result.getOrNull(),
+            error = result.exceptionOrNull()?.let { failure ->
+                failure.cause?.message ?: failure.message ?: failure.javaClass.simpleName
+            }?.take(140)
+        )
     }
-    val bitmap = loadState.second
+    val bitmap = loadState.bitmap
     DisposableEffect(bitmap) {
         onDispose { bitmap?.recycle() }
     }
@@ -200,11 +243,11 @@ internal fun HomeHeaderCropDialog(
             Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Crop Home header image", color = Color(0xFF17243A), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(14.dp))
-                if (bitmap == null && loadState.first) {
+                if (bitmap == null && loadState.loading) {
                     CircularProgressIndicator()
                     Text("Loading photo…", color = Color(0xFF5B6B82), fontSize = 12.sp)
                 } else if (bitmap == null) {
-                    Text("This photo could not be opened. Choose another image.", color = MaterialTheme.colorScheme.error)
+                    Text("This photo could not be opened: ${loadState.error ?: \"unknown image error\"}. Choose another image.", color = MaterialTheme.colorScheme.error)
                 } else {
                     Canvas(
                         Modifier.fillMaxWidth().aspectRatio(1f)
