@@ -215,8 +215,10 @@ fun SharedMediaPreviewDialog(
                     }
 
                     LaunchedEffect(source, imageCacheKey, cachedVideoPosterIsThumbnail) {
-                        if ((videoPoster == null || cachedVideoPosterIsThumbnail) &&
-                            imageCacheKey != null && source is PreviewMediaSource.FileSource
+                        if (telegramCloudGalleryShouldDecodeFullSizeVideoPoster(
+                                hasCachedPoster = videoPoster != null,
+                                cachedPosterIsThumbnail = cachedVideoPosterIsThumbnail
+                            ) && imageCacheKey != null && source is PreviewMediaSource.FileSource
                         ) {
                             val poster = withContext(Dispatchers.IO) {
                                 val retriever = MediaMetadataRetriever()
