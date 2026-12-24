@@ -156,6 +156,12 @@ internal fun telegramCloudGalleryCanSaveToVaultWithoutPassword(
     hasCachedFile: Boolean
 ): Boolean = hasSessionPassword || hasCachedFile
 
+internal fun telegramCloudVaultImportAlreadyExists(
+    activeFileIds: Set<String>,
+    recycleBinFileIds: Set<String>,
+    targetFileId: String
+): Boolean = targetFileId in activeFileIds || targetFileId in recycleBinFileIds
+
 internal fun telegramCloudVaultImportFileId(accountId: String, entryId: String): String {
     require(accountId.isNotBlank() && entryId.isNotBlank())
     val identity = "telegram-cloud-vault:$accountId:$entryId"
