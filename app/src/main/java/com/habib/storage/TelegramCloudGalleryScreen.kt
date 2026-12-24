@@ -1372,6 +1372,18 @@ internal fun TelegramCloudGalleryScreen(
                         if (previewBusy && previewOperationLabel == "Saving to phone") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         else Text("Save to Phone")
                     }
+                    TextButton(
+                        enabled = !previewBusy && (sessionAuthenticated || sessionPasswordAvailable || previewPassword.isNotBlank()),
+                        onClick = {
+                            val secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
+                                ?: previewPassword.toCharArray()
+                            previewPassword = ""
+                            startSaveToVault(selected, secret)
+                        }
+                    ) {
+                        if (previewBusy && previewOperationLabel.contains("Vault", ignoreCase = true)) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Text("Save to Vault")
+                    }
                 }
             },
             dismissButton = {
