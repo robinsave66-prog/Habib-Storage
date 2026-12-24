@@ -148,6 +148,11 @@ internal fun telegramCloudGalleryShouldDecodeFullSizeImage(
     cachedBitmapIsThumbnail: Boolean
 ): Boolean = !hasCachedBitmap || cachedBitmapIsThumbnail
 
+internal fun telegramCloudGalleryShouldDecodeFullSizeVideoPoster(
+    hasCachedPoster: Boolean,
+    cachedPosterIsThumbnail: Boolean
+): Boolean = !hasCachedPoster || cachedPosterIsThumbnail
+
 @Composable
 internal fun TelegramCloudGalleryScreen(
     accountId: String? = null,
@@ -395,6 +400,7 @@ internal fun TelegramCloudGalleryScreen(
             } catch (failure: Exception) {
                 if (telegramCloudGalleryShouldInvalidateSessionPassword(failure.message)) {
                     TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
+                    previewFile = null
                     previewEntry = entry
                 }
                 previewError = failure.message ?: "Could not securely save this Cloud file to your phone."
