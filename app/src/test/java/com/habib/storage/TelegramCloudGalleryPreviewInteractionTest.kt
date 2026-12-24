@@ -64,4 +64,11 @@ class TelegramCloudGalleryPreviewInteractionTest {
             hasCachedBitmap = true, cachedBitmapIsThumbnail = false
         ))
     }
+
+    @Test
+    fun thumbnailVideoPosterIsReplacedByFullSizePosterFromOriginalFile() {
+        assertTrue(telegramCloudGalleryShouldDecodeFullSizeVideoPoster(
+            hasCachedPoster = true, cachedPosterIsThumbnail = true
+        ))
+    }
 }
