@@ -6344,7 +6344,16 @@ fun VaultScreen() {
                 accountId = selectedCloudGalleryAccountId,
                 onBack = { selectedCloudGalleryAccountId = null },
                 screenOffSignal = ::currentVaultScreenOffSignal,
-                onScreenOffDuringOperation = { lockVaultIfScreenOffDuringOperation(it) }
+                onScreenOffDuringOperation = { lockVaultIfScreenOffDuringOperation(it) },
+                onSaveToVault = { entry, plaintextFile, reportProgress, complete ->
+                    saveCloudGalleryFileToVault(
+                        selectedCloudGalleryAccountId.orEmpty(),
+                        entry,
+                        plaintextFile,
+                        reportProgress,
+                        complete
+                    )
+                }
             )
         } else if (catalog == null) {
             Card(
