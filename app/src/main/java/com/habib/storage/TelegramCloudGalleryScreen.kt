@@ -1078,13 +1078,12 @@ internal fun TelegramCloudGalleryScreen(
                             }
                         },
                         onSaveToVault = {
+                            previewEntry = entry
+                            previewPassword = ""
+                            previewError = null
+                            previewSuccess = null
                             if (sessionPasswordAvailable) {
                                 telegramCloudGalleryRequestSaveToVault(entry, startSaveToVault)
-                            } else {
-                                previewEntry = entry
-                                previewPassword = ""
-                                previewError = null
-                                previewSuccess = null
                             }
                         }
                     )
