@@ -4597,6 +4597,7 @@ internal fun DocumentsScreen() {
     var documents by remember { mutableStateOf<List<DocumentMediaItem>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
+    val refreshScope = rememberCoroutineScope()
 
     val settingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -4657,7 +4658,7 @@ internal fun DocumentsScreen() {
                 TextButton(onClick = {
                     isLoading = true
                     // Re-query on demand without changing any other app storage permissions.
-                    kotlinx.coroutines.MainScope().launch {
+                    refreshScope.launch {
                         documents = withContext(Dispatchers.IO) { queryDeviceDocuments(context) }
                         isLoading = false
                     }
