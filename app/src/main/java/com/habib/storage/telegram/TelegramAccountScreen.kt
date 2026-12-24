@@ -63,7 +63,7 @@ internal fun findDuplicateTelegramAccount(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
+fun TelegramAccountScreen(accountId: String, onBack: () -> Unit, onOpenCloudGallery: () -> Unit = {}) {
     val context = LocalContext.current
     val repository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     val account = remember(accountId, repository) {
@@ -410,6 +410,11 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit) {
                         }
                     } else {
                     Text("Your Telegram account is connected and its TDLib session is saved on this device.")
+                    OutlinedButton(onClick = onOpenCloudGallery, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Cloud, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open Cloud Gallery")
+                    }
                     Text("When this account connects for the first time, Habib Storage automatically checks its private channels for an encrypted Vault backup. Other Telegram accounts do not need to be connected.")
                     if (recoverySearchInProgress) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
