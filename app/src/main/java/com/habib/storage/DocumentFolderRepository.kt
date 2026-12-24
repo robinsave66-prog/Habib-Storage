@@ -13,10 +13,11 @@ internal class DocumentFolderRepository(private val context: Context) {
     private val preferences = context.getSharedPreferences("documents_folder_v1", Context.MODE_PRIVATE)
     fun selectedTreeUri(): Uri? = preferences.getString(KEY_TREE_URI, null)?.let(Uri::parse)
 
-    fun saveTreeUri(uri: Uri, grantFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION): Boolean =
+    fun saveTreeUri(uri: Uri, grantFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION): Boolean =
         try {
+            // Documents are opened read-only; do not require a write grant from providers.
             context.contentResolver.takePersistableUriPermission(
-                uri, grantFlags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                uri, grantFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
             preferences.edit().putString(KEY_TREE_URI, uri.toString()).commit()
         } catch (_: SecurityException) { false } catch (_: IllegalArgumentException) { false }
