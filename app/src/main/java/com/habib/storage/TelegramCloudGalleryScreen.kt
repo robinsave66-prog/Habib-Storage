@@ -449,25 +449,30 @@ internal fun TelegramCloudGalleryScreen(
             var passwordToRemember: CharArray? = null
             var handedOffToVault = false
             try {
-                operationSecret = if (secret.isEmpty()) {
-                    TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret
-                } else secret
-                passwordToRemember = operationSecret?.takeIf { it.isNotEmpty() }?.copyOf()
-                val cached = if (operationSecret?.isNotEmpty() == true) {
-                    previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
-                } else null
-                val plaintextFile = cached ?: withTimeout(180_000L) {
-                    previewService.downloadForPreview(
-                        accountId = selectedAccountId,
-                        entry = entry,
-                        password = operationSecret ?: secret,
-                        allowLargeFiles = true,
-                        sessionGeneration = screenOffAtStart
-                    ) { downloaded, total ->
-                        withContext(Dispatchers.Main.immediate) {
-                            previewDownloadPercent = if (total > 0L) {
-                                ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
-                            } else null
+                val cached = previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
+                val plaintextFile = if (cached != null) {
+                    cached
+                } else {
+                    operationSecret = if (secret.isEmpty()) {
+                        TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret
+                    } else secret
+                    passwordToRemember = operationSecret?.takeIf { it.isNotEmpty() }?.copyOf()
+                    require(operationSecret?.isNotEmpty() == true) {
+                        "Enter the Telegram Cloud password to download this file for Private Vault."
+                    }
+                    withTimeout(180_000L) {
+                        previewService.downloadForPreview(
+                            accountId = selectedAccountId,
+                            entry = entry,
+                            password = operationSecret ?: secret,
+                            allowLargeFiles = true,
+                            sessionGeneration = screenOffAtStart
+                        ) { downloaded, total ->
+                            withContext(Dispatchers.Main.immediate) {
+                                previewDownloadPercent = if (total > 0L) {
+                                    ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
+                                } else null
+                            }
                         }
                     }
                 }
@@ -1082,8 +1087,15 @@ internal fun TelegramCloudGalleryScreen(
                             previewPassword = ""
                             previewError = null
                             previewSuccess = null
-                            if (sessionPasswordAvailable) {
+                            if (!previewBusy && (
+                                    sessionPasswordAvailable ||
+                                        previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration) != null
+                                )
+                            ) {
                                 telegramCloudGalleryRequestSaveToVault(entry, startSaveToVault)
+                            } else if (!previewBusy) {
+                                // The password prompt is shown only when neither a verified session
+                                // password nor this entry's authenticated cache file is available.
                             }
                         }
                     )
