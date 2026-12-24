@@ -1292,6 +1292,8 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     )
                     page == "Private Vault" -> VaultScreen()
                     else -> HomeScreen(
+                        phoneStorage = retainedHomePhoneStorage,
+                        onPhoneStorageChanged = { retainedHomePhoneStorage = it },
                         homeHeaderImageVersion = homeHeaderImageVersion,
                         hasHomeHeaderImage = appPreferences.hasHomeHeaderImage(),
                         onChooseHeaderImage = chooseHomeHeaderImage,
