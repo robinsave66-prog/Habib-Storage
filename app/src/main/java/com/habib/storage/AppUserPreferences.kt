@@ -12,9 +12,45 @@ enum class AppAccent {
  * user-declared because Telegram premium status is not currently exposed by the
  * app's account abstraction; it is never represented as provider-verified.
  */
+object HomeTitlePolicy {
+    const val DEFAULT_TITLE = "Habib Storage"
+    private val allowedCharacters = Regex("^[A-Za-z0-9 .,'-]+$")
+
+    fun validationError(value: String): String? {
+        val normalized = value.trim()
+        return when {
+            normalized.isEmpty() -> "Home title cannot be empty."
+            normalized.length > 24 -> "Home title must be 24 characters or fewer."
+            !allowedCharacters.matches(normalized) -> "Use English letters, numbers, spaces, and these symbols only: . - '"
+            else -> null
+        }
+    }
+}
+
 class AppUserPreferences(context: Context) {
     private val preferences: SharedPreferences = context.applicationContext
         .getSharedPreferences("habib_storage_user_preferences_v1", Context.MODE_PRIVATE)
+
+    fun getHomeTitle(): String {
+        val stored = preferences.getString(KEY_HOME_TITLE, null)?.trim().orEmpty()
+        return stored.takeIf { HomeTitlePolicy.validationError(it) == null } ?: DEFAULT_HOME_TITLE
+    }
+
+    fun setHomeTitle(title: String) {
+        val normalized = title.trim()
+        require(HomeTitlePolicy.validationError(normalized) == null) {
+            HomeTitlePolicy.validationError(normalized) ?: "Invalid Home title."
+        }
+        check(preferences.edit().putString(KEY_HOME_TITLE, normalized).commit()) {
+            "Could not save the Home title."
+        }
+    }
+
+    fun resetHomeTitle() {
+        check(preferences.edit().remove(KEY_HOME_TITLE).commit()) {
+            "Could not reset the Home title."
+        }
+    }
 
     fun getAccent(): AppAccent = runCatching {
         AppAccent.valueOf(preferences.getString(KEY_ACCENT, AppAccent.BLUE.name) ?: AppAccent.BLUE.name)
@@ -65,11 +101,13 @@ class AppUserPreferences(context: Context) {
     private fun premiumKey(accountId: String): String =
         "telegram_premium_declared_" + accountId.replace("-", "")
 
-    private companion object {
-        const val KEY_ACCENT = "accent_v1"
-        const val KEY_UPLOAD_NOTIFICATION_ALERTS = "upload_notification_alerts_v1"
-        const val KEY_HOME_HEADER_IMAGE_PRESENT = "home_header_image_present_v1"
-        const val KEY_HOME_HEADER_IMAGE_VERSION = "home_header_image_version_v1"
+    companion object {
+        const val DEFAULT_HOME_TITLE = HomeTitlePolicy.DEFAULT_TITLE
+        private const val KEY_HOME_TITLE = "home_title_v1"
+        private const val KEY_ACCENT = "accent_v1"
+        private const val KEY_UPLOAD_NOTIFICATION_ALERTS = "upload_notification_alerts_v1"
+        private const val KEY_HOME_HEADER_IMAGE_PRESENT = "home_header_image_present_v1"
+        private const val KEY_HOME_HEADER_IMAGE_VERSION = "home_header_image_version_v1"
     }
 }
 
