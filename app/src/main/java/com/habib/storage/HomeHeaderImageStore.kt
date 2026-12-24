@@ -116,8 +116,11 @@ object HomeHeaderImageStore {
         // Read the picker URI exactly once. All decoders and EXIF parsing share these bytes.
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: error("Cannot open selected image: provider returned no data")
-        require(bytes.isNotEmpty()) { "Cannot open selected image: file is empty" }
+        return decodeForCropBytes(bytes)
+    }
 
+    internal fun decodeForCropBytes(bytes: ByteArray): Bitmap {
+        require(bytes.isNotEmpty()) { "Cannot open selected image: file is empty" }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val bitmapFactoryBitmap = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
