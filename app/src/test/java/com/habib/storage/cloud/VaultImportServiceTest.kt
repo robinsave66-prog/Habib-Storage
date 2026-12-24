@@ -50,6 +50,29 @@ class VaultImportServiceTest {
     }
 
     @Test
+    fun preservesCallerSuppliedStableFileIdentityForDuplicateSafeImports() {
+        val service = VaultImportService(
+            stage = { _, _ -> VaultEncryptedStagedFileStore.StoredObject("stable-object", 4L, 48L) },
+            register = { file, staged, _ ->
+                assertEquals("stable-cloud-file-id", file.fileId)
+                file.copy(localEncryptedObjectId = staged.objectId)
+            }
+        )
+
+        val imported = service.import(
+            source = ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)),
+            displayName = "cloud-photo.jpg",
+            mimeType = "image/jpeg",
+            vaultPassphrase = password.toCharArray(),
+            folder = "Pictures",
+            fileId = "stable-cloud-file-id"
+        )
+
+        assertEquals("stable-cloud-file-id", imported.fileId)
+        assertEquals("stable-object", imported.localEncryptedObjectId)
+    }
+
+    @Test
     fun failedCatalogueRegistrationDoesNotAttemptToDeleteStagedObject() {
         var staged = false
         val service = VaultImportService(
