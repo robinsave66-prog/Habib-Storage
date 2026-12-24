@@ -4483,7 +4483,7 @@ internal fun queryPhoneStorageOverview(context: Context): DeviceStorageOverview 
         photoBytes = media.filter { !it.isVideo && !it.isAudio }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
         videoBytes = media.filter { it.isVideo }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
         audioBytes = media.filter { it.isAudio }.sumOf { it.sizeBytes.coerceAtLeast(0L) },
-        documentBytes = DocumentFolderRepository(context).selectedFolderBytes(),
+        documentBytes = if (hasDocumentsAccess(context)) queryDeviceDocuments(context).sumOf { it.sizeBytes.coerceAtLeast(0L) } else 0L,
         hasFullMediaAccess = hasFullGalleryAccess(context)
     )
 }
@@ -4540,14 +4540,12 @@ internal fun queryDeviceDocuments(context: Context): List<DocumentMediaItem> {
         MediaStore.MediaColumns.DATE_MODIFIED,
         MediaStore.MediaColumns.MIME_TYPE
     )
-    val mimeTypes = SUPPORTED_DOCUMENT_MIME_TYPES.toList()
-    val selection = "${MediaStore.MediaColumns.MIME_TYPE} IN (${mimeTypes.joinToString(",") { "?" }})"
     return try {
         resolver.query(
             collection,
             projection,
-            selection,
-            mimeTypes.toTypedArray(),
+            null,
+            null,
             "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
         )?.use { cursor ->
             val idIndex = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
@@ -4558,16 +4556,18 @@ internal fun queryDeviceDocuments(context: Context): List<DocumentMediaItem> {
             if (idIndex < 0 || nameIndex < 0 || mimeIndex < 0) return@use emptyList()
             buildList {
                 while (cursor.moveToNext()) {
-                    val mime = cursor.getString(mimeIndex) ?: continue
-                    if (!isSupportedDocumentMimeType(mime)) continue
+                    val name = cursor.getString(nameIndex) ?: "Untitled document"
+                    val providerMime = if (mimeIndex >= 0) cursor.getString(mimeIndex) else null
+                    if (!isSupportedDocumentFile(name, providerMime)) continue
                     val id = cursor.getLong(idIndex)
                     add(
                         DocumentMediaItem(
                             uri = ContentUris.withAppendedId(collection, id),
-                            name = cursor.getString(nameIndex) ?: "Untitled document",
+                            name = name,
                             sizeBytes = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex).coerceAtLeast(0L) else 0L,
                             dateModified = if (dateIndex >= 0 && !cursor.isNull(dateIndex)) cursor.getLong(dateIndex).coerceAtLeast(0L) else 0L,
-                            mimeType = mime
+                            mimeType = providerMime?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() }
+                                ?: mimeTypeForDocumentName(name) ?: "application/octet-stream"
                         )
                     )
                 }
@@ -4582,98 +4582,160 @@ internal fun queryDeviceDocuments(context: Context): List<DocumentMediaItem> {
     }
 }
 
+internal fun hasDocumentsAccess(context: Context): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
 @Composable
 internal fun DocumentsScreen() {
     val context = LocalContext.current
-    val repository = remember(context) { DocumentFolderRepository(context) }
-    var folder by remember { mutableStateOf<SelectedDocumentFolder?>(null) }
-    var permissionMissing by remember { mutableStateOf(false) }
+    var hasAccess by remember { mutableStateOf(hasDocumentsAccess(context)) }
+    var documents by remember { mutableStateOf<List<DocumentMediaItem>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+    val refreshScope = rememberCoroutineScope()
 
-    fun reloadFolder() {
-        val savedUri = repository.selectedTreeUri()
-        folder = repository.loadSelectedFolder()
-        permissionMissing = savedUri != null && folder == null
+    val settingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        hasAccess = hasDocumentsAccess(context)
+    }
+    val legacyPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasAccess = granted && hasDocumentsAccess(context)
     }
 
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            if (repository.saveTreeUri(uri, flags)) {
-                permissionMissing = false
-                reloadFolder()
-            } else {
-                permissionMissing = true
-                folder = null
-                android.widget.Toast.makeText(context, "Folder access could not be saved. Please choose the folder again.", android.widget.Toast.LENGTH_LONG).show()
+    fun requestDocumentsAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appSettings = Intent(
+                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+            try {
+                settingsLauncher.launch(appSettings)
+            } catch (_: ActivityNotFoundException) {
+                settingsLauncher.launch(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            } catch (_: SecurityException) {
+                android.widget.Toast.makeText(context, "Unable to open storage access settings.", android.widget.Toast.LENGTH_LONG).show()
             }
+        } else {
+            legacyPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
     }
 
-    LaunchedEffect(context) {
-        val loaded = withContext(Dispatchers.IO) { repository.loadSelectedFolder() }
-        folder = loaded
-        permissionMissing = repository.selectedTreeUri() != null && loaded == null
+    LaunchedEffect(hasAccess) {
+        if (hasAccess) {
+            isLoading = true
+            documents = withContext(Dispatchers.IO) { queryDeviceDocuments(context) }
+            isLoading = false
+        } else {
+            documents = emptyList()
+        }
     }
-    val visibleDocuments = remember(folder, searchQuery) {
-        folder?.files.orEmpty().filter { it.name.contains(searchQuery, ignoreCase = true) }
+
+    val visibleDocuments = remember(documents, searchQuery) {
+        documents.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
     }
+
     Column(Modifier.fillMaxSize().background(Color(0xFFF7F9FC))) {
-        Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column(Modifier.weight(1f)) {
                 Text("Documents", color = Color(0xFF17243A), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("${folder?.files?.size ?: 0} files", color = Color(0xFF667085), fontSize = 12.sp)
-                folder?.let { Text(it.name, color = Color(0xFF667085), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Text(
+                    if (hasAccess) "${documents.size} files" else "Storage permission required",
+                    color = Color(0xFF667085), fontSize = 12.sp
+                )
             }
-            Button(onClick = { folderPicker.launch(folder?.uri) }) { Text("Choose folder") }
+            if (hasAccess) {
+                TextButton(onClick = {
+                    isLoading = true
+                    // Re-query on demand without changing any other app storage permissions.
+                    refreshScope.launch {
+                        documents = withContext(Dispatchers.IO) { queryDeviceDocuments(context) }
+                        isLoading = false
+                    }
+                }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh") }
+            }
         }
-        if (folder != null) {
-            OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                singleLine = true, placeholder = { Text("Search documents") })
-        }
-        when {
-            folder == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+
+        if (!hasAccess) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (permissionMissing) "Folder access is no longer available. Choose the folder again."
-                        else "Choose a folder to see your documents",
-                        color = Color(0xFF667085), fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Icon(Icons.Default.Description, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(52.dp))
                     Spacer(Modifier.height(12.dp))
-                    Button(onClick = { folderPicker.launch(null) }) { Text("Choose folder") }
+                    Text("Allow access to all files", color = Color(0xFF17243A), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Habib Storage needs storage access to find supported documents across your phone folders. Photos, videos and audio are not shown here.",
+                        color = Color(0xFF667085), fontSize = 13.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = { requestDocumentsAccess() }) { Text("Grant storage access") }
                 }
             }
-            visibleDocuments.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(if (folder?.files?.isEmpty() == true) "No supported documents found in this folder" else "No matching documents",
-                    color = Color(0xFF667085), fontSize = 14.sp)
-            }
-            else -> LazyColumn(modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(visibleDocuments, key = { it.uri.toString() }) { item ->
-                    Card(modifier = Modifier.fillMaxWidth().clickable {
-                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(item.uri, item.mimeType)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        try {
-                            context.startActivity(Intent.createChooser(viewIntent, "Open document"))
-                        } catch (_: ActivityNotFoundException) {
-                            android.widget.Toast.makeText(context, "No app is available to open this document.", android.widget.Toast.LENGTH_LONG).show()
-                        } catch (_: SecurityException) {
-                            android.widget.Toast.makeText(context, "Unable to access this document. Choose the folder again if access was revoked.", android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    }, shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Description, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(30.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(item.name, color = Color(0xFF17243A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${formatGallerySize(item.sizeBytes).ifBlank { "0 B" }} • " +
-                                    if (item.dateModified > 0L) java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date(item.dateModified * 1000L)) else "Date unavailable",
-                                    color = Color(0xFF667085), fontSize = 11.sp)
+        } else {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                singleLine = true,
+                placeholder = { Text("Search documents") }
+            )
+            when {
+                isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                visibleDocuments.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (documents.isEmpty()) "No supported documents found on this device" else "No matching documents",
+                        color = Color(0xFF667085), fontSize = 14.sp
+                    )
+                }
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(visibleDocuments, key = { it.uri.toString() }) { item ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(item.uri, item.mimeType)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                try {
+                                    context.startActivity(Intent.createChooser(viewIntent, "Open document"))
+                                } catch (_: ActivityNotFoundException) {
+                                    android.widget.Toast.makeText(context, "No app is available to open this document.", android.widget.Toast.LENGTH_LONG).show()
+                                } catch (_: SecurityException) {
+                                    android.widget.Toast.makeText(context, "Unable to access this document. Refresh the list and try again.", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White)
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Description, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(30.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.name, color = Color(0xFF17243A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${formatGallerySize(item.sizeBytes).ifBlank { "0 B" }} • " +
+                                            if (item.dateModified > 0L) java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date(item.dateModified * 1000L)) else "Date unavailable",
+                                        color = Color(0xFF667085), fontSize = 11.sp
+                                    )
+                                }
+                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF98A2B3))
                             }
-                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF98A2B3))
                         }
                     }
                 }
@@ -4681,6 +4743,7 @@ internal fun DocumentsScreen() {
         }
     }
 }
+
 private fun formatGallerySize(bytes: Long): String {
     if (bytes <= 0L) return ""
     if (bytes < 1024L) return "${bytes} B"
