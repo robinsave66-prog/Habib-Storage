@@ -1009,6 +1009,8 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     val backStack = remember { mutableStateListOf("Home") }
     var page by remember { mutableStateOf("Home") }
     var galleryInitialTab by rememberSaveable { mutableStateOf("Photos") }
+    var uploadTargetAccountId by rememberSaveable { mutableStateOf<String?>(null) }
+    var uploadPickerTab by rememberSaveable { mutableStateOf("Photos") }
     var tab by remember { mutableIntStateOf(0) }
     var pendingUploadUris by remember { mutableStateOf(emptyList<Uri>()) }
     val activityContext = LocalContext.current
@@ -1270,11 +1272,32 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                                 backStack.removeAt(backStack.lastIndex)
                                 page = backStack.last()
                             } else navigateTo("Cloud Accounts")
+                        },
+                        onOpenCloudGallery = {
+                            navigateTo("Telegram Cloud Gallery:" + page.substringAfter("Telegram Account:"))
+                        }
+                    )
+                    page.startsWith("Telegram Cloud Gallery:") -> TelegramCloudGalleryScreen(
+                        accountId = page.substringAfter("Telegram Cloud Gallery:"),
+                        screenOffSignal = { (activityContext as? MainActivity)?.vaultScreenOffSignal ?: 0 },
+                        onBack = {
+                            if (backStack.size > 1) {
+                                backStack.removeAt(backStack.lastIndex)
+                                page = backStack.last()
+                            } else navigateTo("Cloud Accounts")
+                        },
+                        onAddMedia = { targetAccountId, category ->
+                            uploadTargetAccountId = targetAccountId
+                            uploadPickerTab = category
+                            navigateTo("Upload Manager")
                         }
                     )
                     page == "Cloud Download Location" -> CloudDownloadLocationScreen()
                     page == "Upload Manager" -> TelegramCloudUploadScreen(
-                        initialFileUris = pendingUploadUris + retainedUploadUris,
+                        initialFileUris = if (uploadTargetAccountId != null) pendingUploadUris else pendingUploadUris + retainedUploadUris,
+                        lockedAccountId = uploadTargetAccountId,
+                        initialPickerTab = uploadPickerTab,
+                        openPickerOnStart = uploadTargetAccountId != null,
                         onInitialFilesConsumed = { pendingUploadUris = emptyList() },
                         onPendingFilesChanged = { uris ->
                             retainedUploadUris = uris.distinct()
@@ -1284,6 +1307,8 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         },
                         onUploadStateChanged = { uploadInProgress = it },
                         onBack = {
+                            uploadTargetAccountId = null
+                            uploadPickerTab = "Photos"
                             if (backStack.size > 1) {
                                 backStack.removeAt(backStack.lastIndex)
                                 page = backStack.last()
