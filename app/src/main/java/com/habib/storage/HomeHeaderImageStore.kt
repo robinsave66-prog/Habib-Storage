@@ -253,7 +253,7 @@ internal fun HomeHeaderCropDialog(
                     CircularProgressIndicator()
                     Text("Loading photo…", color = Color(0xFF5B6B82), fontSize = 12.sp)
                 } else if (bitmap == null) {
-                    Text("This photo could not be opened: ${loadState.error ?: \"unknown image error\"}. Choose another image.", color = MaterialTheme.colorScheme.error)
+                    Text("This photo could not be opened: ${loadState.error ?: "unknown image error"}. Choose another image.", color = MaterialTheme.colorScheme.error)
                 } else {
                     Canvas(
                         Modifier.fillMaxWidth().aspectRatio(1f)
