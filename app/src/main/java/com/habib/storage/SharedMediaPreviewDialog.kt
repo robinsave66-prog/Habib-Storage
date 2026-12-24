@@ -119,7 +119,10 @@ fun SharedMediaPreviewDialog(
     onVideoPosterReady: ((Bitmap) -> Unit)? = null,
     onSaveToPhone: (() -> Unit)? = null,
     saveInProgress: Boolean = false,
-    saveStatusText: String? = null
+    saveStatusText: String? = null,
+    onSaveToVault: (() -> Unit)? = null,
+    saveToVaultInProgress: Boolean = false,
+    saveToVaultStatusText: String? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
@@ -794,16 +797,18 @@ fun SharedMediaPreviewDialog(
                             Text(displayName, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    if (saveStatusText != null) {
+                    val activeSaveStatus = saveToVaultStatusText ?: saveStatusText
+                    val anySaveInProgress = saveInProgress || saveToVaultInProgress
+                    if (activeSaveStatus != null) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (saveInProgress) androidx.compose.material3.CircularProgressIndicator(
+                            if (anySaveInProgress) androidx.compose.material3.CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White
                             )
-                            Text(saveStatusText, color = if (saveInProgress) Color.White else Color(0xFFB8E8C7),
+                            Text(activeSaveStatus, color = if (anySaveInProgress) Color.White else Color(0xFFB8E8C7),
                                 fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -881,8 +886,14 @@ fun SharedMediaPreviewDialog(
                                     if (onSaveToPhone != null) DropdownMenuItem(
                                         text = { Text(if (saveInProgress) "Saving to Phone…" else "Save to Phone") },
                                         leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
-                                        enabled = !saveInProgress,
+                                        enabled = !saveInProgress && !saveToVaultInProgress,
                                         onClick = { moreExpanded = false; onSaveToPhone() }
+                                    )
+                                    if (onSaveToVault != null) DropdownMenuItem(
+                                        text = { Text(if (saveToVaultInProgress) "Saving to Vault…" else "Save to Vault") },
+                                        leadingIcon = { Icon(Icons.Default.Lock, null) },
+                                        enabled = !saveInProgress && !saveToVaultInProgress,
+                                        onClick = { moreExpanded = false; onSaveToVault() }
                                     )
                                     if (onWallpaper != null && isImage) DropdownMenuItem(
                                         text = { Text("Use as Wallpaper") },
