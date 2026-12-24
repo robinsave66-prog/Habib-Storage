@@ -1027,6 +1027,8 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     val appPreferences = remember(activityContext) { AppUserPreferences(activityContext) }
     var selectedAccent by remember(appPreferences) { mutableStateOf(appPreferences.getAccent()) }
     var homeTitle by remember(appPreferences) { mutableStateOf(appPreferences.getHomeTitle()) }
+    // Keep the last Home storage snapshot while HomeScreen is temporarily disposed during navigation.
+    var retainedHomePhoneStorage by remember { mutableStateOf<DeviceStorageOverview?>(null) }
     var showHomeTitleDialog by remember { mutableStateOf(false) }
     var homeTitleDraft by remember { mutableStateOf(homeTitle) }
     var homeTitleError by remember { mutableStateOf<String?>(null) }
@@ -1198,6 +1200,8 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when {
                     page == "Home" -> HomeScreen(
+                        phoneStorage = retainedHomePhoneStorage,
+                        onPhoneStorageChanged = { retainedHomePhoneStorage = it },
                         homeHeaderImageVersion = homeHeaderImageVersion,
                         hasHomeHeaderImage = appPreferences.hasHomeHeaderImage(),
                         onChooseHeaderImage = chooseHomeHeaderImage,
@@ -1340,6 +1344,8 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
 
 @Composable
 private fun HomeScreen(
+    phoneStorage: DeviceStorageOverview?,
+    onPhoneStorageChanged: (DeviceStorageOverview) -> Unit,
     homeHeaderImageVersion: Int,
     hasHomeHeaderImage: Boolean,
     onChooseHeaderImage: () -> Unit,
@@ -1354,7 +1360,6 @@ private fun HomeScreen(
     val backupSettingsRepository = remember(context) { BackupSettingsRepository(context) }
     val backupDestinationRepository = remember(context) { BackupDestinationRepository(context) }
     var accounts by remember { mutableStateOf(emptyList<CloudAccount>()) }
-    var phoneStorage by remember { mutableStateOf<DeviceStorageOverview?>(null) }
     var backupStatus by remember { mutableStateOf("Checking backup settings…") }
     var vaultStatus by remember { mutableStateOf("Checking Vault…") }
 
@@ -1383,7 +1388,7 @@ private fun HomeScreen(
         accounts = snapshot.first
         backupStatus = snapshot.second.first
         vaultStatus = if (snapshot.second.second) "Vault ready" else "Create Vault"
-        phoneStorage = snapshot.third
+        onPhoneStorageChanged(snapshot.third)
     }
 
     val pageBackground = Color(0xFFDCE7F5)
