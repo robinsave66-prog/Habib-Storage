@@ -153,6 +153,9 @@ internal suspend fun deleteTelegramCloudUploadJob(
 @Composable
 internal fun TelegramCloudUploadScreen(
     initialFileUris: List<Uri> = emptyList(),
+    lockedAccountId: String? = null,
+    initialPickerTab: String = "Photos",
+    openPickerOnStart: Boolean = false,
     onInitialFilesConsumed: () -> Unit = {},
     onPendingFilesChanged: (List<Uri>) -> Unit = {},
     onUploadStateChanged: (Boolean) -> Unit = {},
@@ -173,9 +176,9 @@ internal fun TelegramCloudUploadScreen(
     var recoveryCodeConfirmed by remember { mutableStateOf(false) }
     var recoveryCodeInput by remember { mutableStateOf("") }
     var accounts by remember { mutableStateOf(accountRepository.getAccounts()) }
-    var selectedAccountIds by remember { mutableStateOf(emptySet<String>()) }
+    var selectedAccountIds by remember(lockedAccountId) { mutableStateOf(lockedAccountId?.let { setOf(it) } ?: emptySet()) }
     var selectedFiles by remember { mutableStateOf(emptyList<TelegramUploadSelection>()) }
-    var showGalleryPicker by remember { mutableStateOf(false) }
+    var showGalleryPicker by remember { mutableStateOf(openPickerOnStart) }
     var folderPath by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordConfirmation by remember { mutableStateOf("") }
@@ -701,7 +704,8 @@ internal fun TelegramCloudUploadScreen(
     val availableAccounts = accounts.filter {
         it.provider == CloudProvider.TELEGRAM &&
             it.enabled &&
-            it.connectionState == CloudConnectionState.CONNECTED
+            it.connectionState == CloudConnectionState.CONNECTED &&
+            (lockedAccountId == null || it.id == lockedAccountId)
     }
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -1809,6 +1813,7 @@ internal fun TelegramCloudUploadScreen(
     }
     if (showGalleryPicker) {
         DeviceGalleryScreen(
+            initialTab = initialPickerTab,
             startInSelectionMode = true,
             onUploadSelected = { uris ->
                 if (uris.isNotEmpty()) {
