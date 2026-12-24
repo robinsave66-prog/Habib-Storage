@@ -1201,6 +1201,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         homeHeaderImageVersion = homeHeaderImageVersion,
                         hasHomeHeaderImage = appPreferences.hasHomeHeaderImage(),
                         onChooseHeaderImage = chooseHomeHeaderImage,
+                        onRemoveHeaderImage = removeHomeHeaderImage,
                         homeTitle = homeTitle,
                         onEditHomeTitle = openHomeTitleEditor
                     ) { destination ->
@@ -1290,6 +1291,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         homeHeaderImageVersion = homeHeaderImageVersion,
                         hasHomeHeaderImage = appPreferences.hasHomeHeaderImage(),
                         onChooseHeaderImage = chooseHomeHeaderImage,
+                        onRemoveHeaderImage = removeHomeHeaderImage,
                         homeTitle = homeTitle,
                         onEditHomeTitle = openHomeTitleEditor
                     ) { navigateTo(it) }
@@ -1341,10 +1343,12 @@ private fun HomeScreen(
     homeHeaderImageVersion: Int,
     hasHomeHeaderImage: Boolean,
     onChooseHeaderImage: () -> Unit,
+    onRemoveHeaderImage: () -> Unit,
     homeTitle: String,
     onEditHomeTitle: () -> Unit,
     navigate: (String) -> Unit
 ) {
+    var showHeaderImageOptions by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val accountRepository = remember(context) { SharedPreferencesCloudAccountRepository(context) }
     val backupSettingsRepository = remember(context) { BackupSettingsRepository(context) }
@@ -1414,7 +1418,7 @@ private fun HomeScreen(
                     Modifier.size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color.White)
-                        .clickable(onClick = onChooseHeaderImage),
+                        .clickable { if (hasHomeHeaderImage) showHeaderImageOptions = true else onChooseHeaderImage() },
                     contentAlignment = Alignment.Center
                 ) {
                     if (headerImageFile != null) {
@@ -1653,6 +1657,28 @@ private fun HomeScreen(
             }
             Spacer(Modifier.height(8.dp))
         }
+    }
+    if (showHeaderImageOptions) {
+        AlertDialog(
+            onDismissRequest = { showHeaderImageOptions = false },
+            title = { Text("Home header image") },
+            text = { Text("Change the photo, or remove it to bring back the default cloud icon.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showHeaderImageOptions = false
+                    onChooseHeaderImage()
+                }) { Text("Change photo") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        showHeaderImageOptions = false
+                        onRemoveHeaderImage()
+                    }) { Text("Remove photo") }
+                    TextButton(onClick = { showHeaderImageOptions = false }) { Text("Cancel") }
+                }
+            }
+        )
     }
 }
 
