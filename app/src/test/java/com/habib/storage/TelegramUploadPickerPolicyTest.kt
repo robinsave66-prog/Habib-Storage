@@ -1,6 +1,5 @@
 package com.habib.storage
 
-import android.net.Uri
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -8,25 +7,22 @@ import org.junit.Test
 class TelegramUploadPickerPolicyTest {
     @Test
     fun galleryAdditionDoesNotAddExistingOrRepeatedUris() {
-        val existing = listOf(Uri.parse("content://media/existing"))
+        val existing = listOf("content://media/existing")
         val incoming = listOf(
-            Uri.parse("content://media/new"),
-            Uri.parse("content://media/existing"),
-            Uri.parse("content://media/new")
+            "content://media/new",
+            "content://media/existing",
+            "content://media/new"
         )
 
         assertEquals(
-            listOf(Uri.parse("content://media/new")),
+            listOf("content://media/new"),
             newTelegramUploadUris(existing, incoming)
         )
     }
 
     @Test
     fun galleryBackOrCancelWithNoUrisLeavesCurrentSelectionUnchanged() {
-        val existing = listOf(
-            Uri.parse("content://media/one"),
-            Uri.parse("content://media/two")
-        )
+        val existing = listOf("content://media/one", "content://media/two")
 
         val afterCancel = existing + newTelegramUploadUris(existing, emptyList())
 
