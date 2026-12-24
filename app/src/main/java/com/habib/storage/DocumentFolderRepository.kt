@@ -44,7 +44,7 @@ internal class DocumentFolderRepository(private val context: Context) {
                 if (child.isDirectory) collectFiles(child, output, depth + 1)
                 else if (child.isFile) {
                     val name = child.name ?: continue
-                    val mime = child.type ?: mimeTypeForDocumentName(name)
+                    val mime = mimeTypeForDocumentName(name) ?: child.type
                     if (!isSupportedDocumentFile(name, mime)) continue
                     output += DocumentMediaItem(child.uri, name, child.length().coerceAtLeast(0L),
                         child.lastModified().coerceAtLeast(0L) / 1000L, mime ?: "application/octet-stream")
