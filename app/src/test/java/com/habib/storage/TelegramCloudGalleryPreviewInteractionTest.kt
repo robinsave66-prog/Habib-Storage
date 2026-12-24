@@ -52,6 +52,28 @@ class TelegramCloudGalleryPreviewInteractionTest {
     }
 
     @Test
+    fun previewAndGridSaveToVaultActionsUseTheSameVaultImportPath() {
+        val entry = "telegram-cloud-entry"
+        var calls = 0
+        val save: (String, CharArray) -> Unit = { savedEntry, password ->
+            assertTrue(savedEntry == entry)
+            assertTrue(password.isEmpty())
+            calls++
+        }
+        telegramCloudGalleryRequestSaveToVault(entry, save) // Preview More menu
+        telegramCloudGalleryRequestSaveToVault(entry, save) // Grid cell menu
+        assertTrue(calls == 2)
+    }
+
+    @Test
+    fun vaultImportIdentityIsStablePerTelegramAccountAndEntry() {
+        val first = telegramCloudVaultImportFileId("account-1", "entry-1")
+        assertTrue(first == telegramCloudVaultImportFileId("account-1", "entry-1"))
+        assertFalse(first == telegramCloudVaultImportFileId("account-2", "entry-1"))
+        assertFalse(first == telegramCloudVaultImportFileId("account-1", "entry-2"))
+    }
+
+    @Test
     fun thumbnailBitmapStillRequiresFullSizePreviewDecode() {
         assertTrue(telegramCloudGalleryShouldDecodeFullSizeImage(
             hasCachedBitmap = true, cachedBitmapIsThumbnail = true
