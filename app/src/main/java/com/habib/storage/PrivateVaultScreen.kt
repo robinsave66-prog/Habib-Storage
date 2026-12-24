@@ -4091,6 +4091,110 @@ fun VaultScreen() {
         }
     }
 
+    fun saveCloudGalleryFileToVault(
+        cloudAccountId: String,
+        entry: com.habib.storage.cloud.TelegramCloudCatalogEntry,
+        plaintextFile: java.io.File,
+        reportProgress: (String) -> Unit,
+        complete: (Boolean, String) -> Unit
+    ) {
+        val credential = sessionPassphrase?.copyOf()
+        val activeKind = sessionVaultKind
+        if (credential == null || activeKind != VaultKind.ORIGINAL) {
+            credential?.fill('\u0000')
+            complete(false, "Unlock the Original Vault before saving Telegram Cloud files to it.")
+            return
+        }
+        if (busy) {
+            credential.fill('\u0000')
+            complete(false, "Another Private Vault operation is already running. Try again when it finishes.")
+            return
+        }
+        if (cloudAccountId.isBlank() || entry.entryId.isBlank()) {
+            credential.fill('\u0000')
+            complete(false, "The Telegram Cloud file identity could not be verified.")
+            return
+        }
+
+        val screenOffAtStart = currentVaultScreenOffSignal()
+        busy = true
+        error = null
+        activityTaskScope.launch {
+            val activeTask = AppLockActiveTaskTracker.begin()
+            try {
+                reportProgress("Checking the existing Vault entry…")
+                val opened = withContext(Dispatchers.IO) {
+                    factory.openByPassword(credential.copyOf())
+                }
+                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) {
+                    complete(false, "The phone screen was turned off. Unlock Private Vault before retrying.")
+                    return@launch
+                }
+
+                val stableFileId = telegramCloudVaultImportFileId(cloudAccountId, entry.entryId)
+                val alreadySaved = telegramCloudVaultImportAlreadyExists(
+                    activeFileIds = opened.catalog.files.mapTo(mutableSetOf()) { it.fileId },
+                    recycleBinFileIds = opened.catalog.recycleBin.mapTo(mutableSetOf()) { it.file.fileId },
+                    targetFileId = stableFileId
+                )
+                if (alreadySaved) {
+                    catalog = opened.catalog
+                    complete(true, "This Telegram Cloud file is already saved in Private Vault. No duplicate was created.")
+                    return@launch
+                }
+
+                require(plaintextFile.isFile && plaintextFile.length() == entry.originalSizeBytes) {
+                    "The decrypted Cloud file size could not be verified. Nothing was imported into Vault."
+                }
+                val targetFolder = when {
+                    entry.mimeType.substringBefore(';').trim().startsWith("image/") -> "Pictures"
+                    entry.mimeType.substringBefore(';').trim().startsWith("video/") -> "Videos"
+                    entry.mimeType.substringBefore(';').trim().startsWith("audio/") -> "Audio"
+                    else -> "Files"
+                }
+                reportProgress("Encrypting and saving to Private Vault…")
+                withContext(Dispatchers.IO) {
+                    factory.create(VaultKind.ORIGINAL).import(
+                        source = plaintextFile.inputStream(),
+                        displayName = entry.displayName,
+                        mimeType = entry.mimeType,
+                        vaultPassphrase = credential.copyOf(),
+                        folder = targetFolder,
+                        fileId = stableFileId
+                    )
+                }
+                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) {
+                    complete(false, "Vault import finished, but the phone screen was turned off. Unlock Private Vault to verify the result.")
+                    return@launch
+                }
+
+                reportProgress("Verifying the encrypted Vault catalogue…")
+                val refreshed = withContext(Dispatchers.IO) {
+                    factory.openByPassword(credential.copyOf())
+                }
+                if (lockVaultIfScreenOffDuringOperation(screenOffAtStart)) {
+                    complete(false, "Vault import finished, but the phone screen was turned off. Unlock Private Vault to verify the result.")
+                    return@launch
+                }
+                check(refreshed.catalog.files.any { it.fileId == stableFileId }) {
+                    "Vault import could not be confirmed in the encrypted catalogue. Check Vault before retrying."
+                }
+                catalog = refreshed.catalog
+                message = "1 Telegram Cloud file was encrypted and added to Private Vault."
+                complete(true, "Saved ${entry.displayName} to Private Vault. The Telegram Cloud original was not changed.")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                complete(false, "Save to Vault was interrupted. Check Private Vault before retrying.")
+                throw cancelled
+            } catch (failure: Exception) {
+                complete(false, failure.message ?: "Could not securely save this Telegram Cloud file to Private Vault.")
+            } finally {
+                credential.fill('\u0000')
+                activeTask.close()
+                busy = false
+            }
+        }
+    }
+
     fun openVaultAndImport(
         passphrase: CharArray,
         imports: List<Uri>,
@@ -6243,7 +6347,16 @@ fun VaultScreen() {
                 accountId = selectedCloudGalleryAccountId,
                 onBack = { selectedCloudGalleryAccountId = null },
                 screenOffSignal = ::currentVaultScreenOffSignal,
-                onScreenOffDuringOperation = { lockVaultIfScreenOffDuringOperation(it) }
+                onScreenOffDuringOperation = { lockVaultIfScreenOffDuringOperation(it) },
+                onSaveToVault = { entry, plaintextFile, reportProgress, complete ->
+                    saveCloudGalleryFileToVault(
+                        selectedCloudGalleryAccountId.orEmpty(),
+                        entry,
+                        plaintextFile,
+                        reportProgress,
+                        complete
+                    )
+                }
             )
         } else if (catalog == null) {
             Card(
