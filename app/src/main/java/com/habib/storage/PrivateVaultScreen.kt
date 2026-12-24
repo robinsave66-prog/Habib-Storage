@@ -6470,7 +6470,7 @@ fun VaultScreen() {
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("${catalog!!.files.size} private file(s)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("${catalog!!.files.size} private file(s)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("Encrypted and stored privately", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
                         }
                         Row(
@@ -6479,7 +6479,7 @@ fun VaultScreen() {
                         ) {
                             Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Color(0xFF22C55E)))
                             Spacer(Modifier.width(5.dp))
-                            Text("Vault unlocked", color = Color(0xFF86EFAC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Vault unlocked", color = Color(0xFF86EFAC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -7352,6 +7352,7 @@ private fun VaultHeaderAction(
 ) {
     Column(
         modifier
+            .heightIn(min = 68.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF1D3A6E))
             .clickable(enabled = enabled, onClick = onClick)
