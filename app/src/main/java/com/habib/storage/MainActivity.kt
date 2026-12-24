@@ -1026,6 +1026,15 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     var showUploadNavigationWarning by remember { mutableStateOf(false) }
     val appPreferences = remember(activityContext) { AppUserPreferences(activityContext) }
     var selectedAccent by remember(appPreferences) { mutableStateOf(appPreferences.getAccent()) }
+    var homeTitle by remember(appPreferences) { mutableStateOf(appPreferences.getHomeTitle()) }
+    var showHomeTitleDialog by remember { mutableStateOf(false) }
+    var homeTitleDraft by remember { mutableStateOf(homeTitle) }
+    var homeTitleError by remember { mutableStateOf<String?>(null) }
+    val openHomeTitleEditor: () -> Unit = {
+        homeTitleDraft = homeTitle
+        homeTitleError = null
+        showHomeTitleDialog = true
+    }
     var homeHeaderImageVersion by remember(appPreferences) {
         mutableIntStateOf(appPreferences.getHomeHeaderImageVersion())
     }
@@ -1191,7 +1200,9 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                     page == "Home" -> HomeScreen(
                         homeHeaderImageVersion = homeHeaderImageVersion,
                         hasHomeHeaderImage = appPreferences.hasHomeHeaderImage(),
-                        onChooseHeaderImage = chooseHomeHeaderImage
+                        onChooseHeaderImage = chooseHomeHeaderImage,
+                        homeTitle = homeTitle,
+                        onEditHomeTitle = openHomeTitleEditor
                     ) { destination ->
                         when {
                             destination.startsWith("Gallery:") -> {
@@ -1240,7 +1251,9 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         homeHeaderImageVersion = homeHeaderImageVersion,
                         onChooseHomeHeaderImage = chooseHomeHeaderImage,
                         onRemoveHomeHeaderImage = removeHomeHeaderImage,
-                        imageError = homeHeaderImageError
+                        imageError = homeHeaderImageError,
+                        homeTitle = homeTitle,
+                        onEditHomeTitle = openHomeTitleEditor
                     )
                     page == "Installed App Backup" -> InstalledAppBackupScreen()
                     page == "Security & Privacy" -> SecuritySettingsScreen(onAppLockDisabled)
@@ -1282,6 +1295,43 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             }
         }
     }
+    if (showHomeTitleDialog) {
+        HomeTitleEditorDialog(
+            title = homeTitleDraft,
+            error = homeTitleError,
+            onTitleChange = {
+                homeTitleDraft = it
+                homeTitleError = null
+            },
+            onDismiss = { showHomeTitleDialog = false },
+            onSave = {
+                val validationError = HomeTitlePolicy.validationError(homeTitleDraft)
+                if (validationError == null) {
+                    val normalized = homeTitleDraft.trim()
+                    runCatching { appPreferences.setHomeTitle(normalized) }
+                        .onSuccess {
+                            homeTitle = normalized
+                            showHomeTitleDialog = false
+                            homeTitleError = null
+                        }
+                        .onFailure { homeTitleError = "Could not save your Home title. Please try again." }
+                } else {
+                    homeTitleError = validationError
+                }
+            },
+            onReset = {
+                runCatching { appPreferences.resetHomeTitle() }
+                    .onSuccess {
+                        homeTitle = AppUserPreferences.DEFAULT_HOME_TITLE
+                        homeTitleDraft = homeTitle
+                        homeTitleError = null
+                        showHomeTitleDialog = false
+                    }
+                    .onFailure { homeTitleError = "Could not reset your Home title. Please try again." }
+            }
+        )
+    }
+
 }
 
 @Composable
@@ -1289,6 +1339,8 @@ private fun HomeScreen(
     homeHeaderImageVersion: Int,
     hasHomeHeaderImage: Boolean,
     onChooseHeaderImage: () -> Unit,
+    homeTitle: String,
+    onEditHomeTitle: () -> Unit,
     navigate: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -1380,8 +1432,12 @@ private fun HomeScreen(
                     }
                 }
                 Spacer(Modifier.width(13.dp))
-                Column {
-                    Text("Habib Storage", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(
+                    Modifier.weight(1f).pointerInput(homeTitle) {
+                        detectTapGestures(onLongPress = { onEditHomeTitle() })
+                    }
+                ) {
+                    Text(homeTitle, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("Your Data, Always Safe", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
                 }
             }
@@ -2784,7 +2840,9 @@ private fun AppearanceSettingsScreen(
     homeHeaderImageVersion: Int,
     onChooseHomeHeaderImage: () -> Unit,
     onRemoveHomeHeaderImage: () -> Unit,
-    imageError: String?
+    imageError: String?,
+    homeTitle: String,
+    onEditHomeTitle: () -> Unit
 ) {
     val context = LocalContext.current
     val headerImageFile = remember(homeHeaderImageVersion, hasHomeHeaderImage) {
@@ -2792,6 +2850,21 @@ private fun AppearanceSettingsScreen(
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Appearance", "Choose your app accent theme")
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("Home title", color = Ink, fontWeight = FontWeight.Bold)
+                Text("Change the name shown only on your Home screen. The installed app name stays the same.", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(homeTitle, modifier = Modifier.weight(1f), color = Ink, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = onEditHomeTitle) { Text("Edit") }
+                }
+            }
+        }
         Card(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -2858,6 +2931,44 @@ private fun AppearanceSettingsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun HomeTitleEditorDialog(
+    title: String,
+    error: String?,
+    onTitleChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+    onReset: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Home title") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = onTitleChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Title") },
+                    supportingText = { Text("${title.length}/24 characters") },
+                    isError = error != null
+                )
+                if (error != null) {
+                    Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onSave) { Text("Save") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onReset) { Text("Reset") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        }
+    )
 }
 
 @Composable
