@@ -40,7 +40,13 @@ import java.nio.file.StandardCopyOption
 import kotlin.math.max
 import kotlin.math.min
 
-data class HomeHeaderCropRect(val left: Int, val top: Int, val size: Int)\n\nprivate data class HomeHeaderImageLoadState(\n    val loading: Boolean,\n    val bitmap: Bitmap? = null,\n    val error: String? = null\n)
+data class HomeHeaderCropRect(val left: Int, val top: Int, val size: Int)
+
+private data class HomeHeaderImageLoadState(
+    val loading: Boolean,
+    val bitmap: Bitmap? = null,
+    val error: String? = null
+)
 
 object HomeHeaderCropPolicy {
     data class Offset(val x: Float, val y: Float)
