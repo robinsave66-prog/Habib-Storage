@@ -182,9 +182,7 @@ class TelegramCloudFileUploadService(context: Context) {
             destinations.map { account ->
                 currentCoroutineContext().ensureActive()
                 var queuedJob: TelegramCloudUploadJob? = null
-                val leaseOwner = "foreground-" + UUID.randomUUID().toString()
                 var destinationCopy: File? = null
-                var uploadLeaseHeartbeat: kotlinx.coroutines.Job? = null
                 try {
                     reportProgress("Preparing " + account.displayName + "…")
                     val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
@@ -321,6 +319,7 @@ class TelegramCloudFileUploadService(context: Context) {
                     )
                     val initialJob = jobIdentity.copy(catalogMetadataPath = encryptedMetadataPath)
                     uploadQueue.save(initialJob)
+                    queuedJob = initialJob
                     // The encrypted file and password-encrypted catalogue metadata are now durable.
                     // Do not hold a screen-scoped lease or send the file from this coroutine:
                     // WorkManager owns the actual transfer and its foreground notification.
@@ -345,6 +344,31 @@ class TelegramCloudFileUploadService(context: Context) {
                             message = "The encrypted copy is safely saved in the upload queue, but Android could not schedule background upload yet. Reopen Upload Manager to retry scheduling."
                         )
                     }
+                } catch (cancelled: CancellationException) {
+                    if (queuedJob != null) {
+                        runCatching { TelegramCloudUploadScheduler.enqueue(appContext, queuedJob!!.jobId) }
+                    } else {
+                        destinationCopy?.delete()
+                        destinationCopy?.parentFile?.delete()
+                    }
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (queuedJob == null) {
+                        destinationCopy?.delete()
+                        destinationCopy?.parentFile?.delete()
+                    } else {
+                        uploadQueue.recordEnqueueFailure(
+                            queuedJob!!.jobId,
+                            error.message ?: "Background upload scheduling failed."
+                        )
+                    }
+                    TelegramCloudUploadResult(
+                        accountId = account.id,
+                        accountName = account.displayName,
+                        success = false,
+                        message = error.message ?: "Could not prepare the encrypted background upload."
+                    )
+                }
             }.also { uploadResults ->
                 val succeeded = uploadResults.isNotEmpty() && uploadResults.all { it.success }
                 TelegramCloudUploadNotifications.showResult(
