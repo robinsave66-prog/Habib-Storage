@@ -47,6 +47,17 @@ internal fun telegramCloudUploadNeedsRecoveryAttention(state: TelegramCloudUploa
     state == TelegramCloudUploadJobState.FAILED ||
         state == TelegramCloudUploadJobState.CATALOG_PENDING
 
+internal fun telegramCloudUploadRecoveryIsActive(
+    job: TelegramCloudUploadJob,
+    nowEpochMillis: Long = System.currentTimeMillis()
+): Boolean = when (job.state) {
+    TelegramCloudUploadJobState.QUEUED,
+    TelegramCloudUploadJobState.UPLOADING -> true
+    TelegramCloudUploadJobState.CATALOG_PENDING ->
+        job.leaseOwner != null && (job.leaseExpiresAtEpochMillis ?: 0L) > nowEpochMillis
+    else -> false
+}
+
 /**
  * Authenticates a connected Telegram account, verifies the Cloud password against
  * its private-channel marker, and reads that account's encrypted ordinary Cloud
@@ -321,9 +332,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
                         break
                     }
                     val activeJobs = trackedJobs.filter { job ->
-                        job.state == TelegramCloudUploadJobState.QUEUED ||
-                            job.state == TelegramCloudUploadJobState.UPLOADING ||
-                            (job.state == TelegramCloudUploadJobState.CATALOG_PENDING && job.hasLiveLease())
+                        telegramCloudUploadRecoveryIsActive(job)
                     }
                     if (activeJobs.isEmpty()) break
                     onProgress("${activeJobs.size} upload(s) still running in the background…")
