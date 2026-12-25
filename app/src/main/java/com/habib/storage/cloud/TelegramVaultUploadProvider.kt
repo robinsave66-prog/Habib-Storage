@@ -315,8 +315,10 @@ internal fun canCreateFirstTelegramVaultChannel(
 internal fun canCreateReplacementTelegramVaultChannel(
     explicitlyAuthorized: Boolean,
     discoveryComplete: Boolean,
-    candidateCount: Int
-): Boolean = explicitlyAuthorized && discoveryComplete && candidateCount == 0
+    candidateCount: Int,
+    cachedChannelAvailable: Boolean = false
+): Boolean = explicitlyAuthorized && discoveryComplete &&
+    candidateCount == 0 && !cachedChannelAvailable
 
 internal fun selectUniqueTelegramVaultChannelId(matchingChatIds: List<Long>): Long? {
     require(matchingChatIds.distinct().size == matchingChatIds.size) {
@@ -341,10 +343,12 @@ private fun resolveOrCreateTelegramVaultChannel(
 ): Long {
     val hadPreviousReference = channels.hasEverSavedChannelReference(accountId)
     var recoveryAuthorized = channels.hasChannelRecoveryAuthorization(accountId)
+    var cachedChannelAvailable = false
     channels.getChannelId(accountId)?.let { cachedChannelId ->
         val stillAvailable = runBlocking(Dispatchers.IO) {
             client.isPrivateVaultChannelAvailable(cachedChannelId)
         }
+        cachedChannelAvailable = stillAvailable
         if (shouldUseCachedTelegramVaultChannel(stillAvailable, recoveryAuthorized)) {
             // Without an explicit recovery request, a reachable saved destination is
             // the fast path. Recovery authorization intentionally forces full discovery.
@@ -375,7 +379,8 @@ private fun resolveOrCreateTelegramVaultChannel(
                 canCreateReplacementTelegramVaultChannel(
                     explicitlyAuthorized = recoveryAuthorized,
                     discoveryComplete = true,
-                    candidateCount = candidates.size
+                    candidateCount = candidates.size,
+                    cachedChannelAvailable = cachedChannelAvailable
                 )
             } else {
                 canCreateFirstTelegramVaultChannel(
