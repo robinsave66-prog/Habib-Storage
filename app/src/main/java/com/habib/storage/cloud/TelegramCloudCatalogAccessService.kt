@@ -34,6 +34,18 @@ data class TelegramCloudPostUnlockRecoveryResult(
     val warning: String? = null
 )
 
+internal fun telegramCloudUploadRequiresPostUnlockRecovery(state: TelegramCloudUploadJobState): Boolean =
+    state in setOf(
+        TelegramCloudUploadJobState.QUEUED,
+        TelegramCloudUploadJobState.UPLOADING,
+        TelegramCloudUploadJobState.FAILED,
+        TelegramCloudUploadJobState.CATALOG_PENDING
+    )
+
+internal fun telegramCloudUploadNeedsRecoveryAttention(state: TelegramCloudUploadJobState): Boolean =
+    state == TelegramCloudUploadJobState.FAILED ||
+        state == TelegramCloudUploadJobState.CATALOG_PENDING
+
 /**
  * Authenticates a connected Telegram account, verifies the Cloud password against
  * its private-channel marker, and reads that account's encrypted ordinary Cloud
@@ -148,12 +160,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
             if (!deferPostUnlockWork) {
                 val pendingJobs = try {
                     TelegramCloudUploadQueueStore(appContext).getAll().filter { job ->
-                        job.accountId == account.id && job.state in setOf(
-                            TelegramCloudUploadJobState.QUEUED,
-                            TelegramCloudUploadJobState.UPLOADING,
-                            TelegramCloudUploadJobState.FAILED,
-                            TelegramCloudUploadJobState.CATALOG_PENDING
-                        )
+                        job.accountId == account.id && telegramCloudUploadRequiresPostUnlockRecovery(job.state)
                     }
                 } catch (failure: Exception) {
                     uploadRecoveryWarning = "Cloud Gallery is unlocked, but the pending upload queue could not be read: ${failure.message ?: "unknown queue error"}."
@@ -254,12 +261,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
             val queueStore = TelegramCloudUploadQueueStore(appContext)
             val pendingJobs = try {
                 queueStore.getAll().filter { job ->
-                    job.accountId == account.id && job.state in setOf(
-                        TelegramCloudUploadJobState.QUEUED,
-                        TelegramCloudUploadJobState.UPLOADING,
-                        TelegramCloudUploadJobState.FAILED,
-                        TelegramCloudUploadJobState.CATALOG_PENDING
-                    )
+                    job.accountId == account.id && telegramCloudUploadRequiresPostUnlockRecovery(job.state)
                 }
             } catch (failure: Exception) {
                 warning = "The upload queue could not be read safely: ${failure.message ?: "unknown queue error"}. No saved jobs were changed."
@@ -287,10 +289,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
             val unresolvedJobs = runCatching {
                 queueStore.getAll().filter { job ->
                     job.accountId == account.id &&
-                        job.state in setOf(
-                            TelegramCloudUploadJobState.FAILED,
-                            TelegramCloudUploadJobState.CATALOG_PENDING
-                        )
+                        telegramCloudUploadNeedsRecoveryAttention(job.state)
                 }
             }.getOrElse { failure ->
                 warning = listOfNotNull(warning, "The upload queue status could not be rechecked: ${failure.message ?: "unknown queue error"}.").joinToString(" ")
