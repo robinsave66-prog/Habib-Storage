@@ -275,7 +275,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
                             account.id, recoveryPassword
                         )
                     } finally {
-                        recoveryPassword.fill('\\u0000')
+                        recoveryPassword.fill('\u0000')
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -338,7 +338,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
                 warning = warning
             )
         } finally {
-            password.fill('\\u0000')
+            password.fill('\u0000')
         }
     }
 
