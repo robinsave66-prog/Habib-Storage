@@ -545,7 +545,8 @@ class TdLibTelegramPersonalAccountClient(
                     if (oldestMessageId <= 0L || oldestMessageId >= fromMessageId && fromMessageId != 0L) break
                     fromMessageId = oldestMessageId
                 }
-                val foundManifest = manifestMessage ?: run {
+                val foundManifest = manifestMessage
+                if (foundManifest == null) {
                     if (chat.title.equals("Habib Storage Vault", ignoreCase = true)) {
                         throw IllegalStateException(
                             "A private channel named Habib Storage Vault already exists, but its encrypted manifest could not be found. " +
