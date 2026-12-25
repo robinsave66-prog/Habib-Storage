@@ -8,6 +8,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** A decrypted ordinary Cloud catalogue and the Telegram account that owns it. */
@@ -26,6 +27,36 @@ data class TelegramCloudBatchDeleteResult(
     val failures: List<String>,
     val wasCancelled: Boolean = false
 )
+
+data class TelegramCloudPostUnlockRecoveryResult(
+    val catalog: TelegramCloudAccountCatalog,
+    val resumedUploadCount: Int,
+    val failedUploadCount: Int,
+    val warning: String? = null
+)
+
+internal fun telegramCloudUploadRequiresPostUnlockRecovery(state: TelegramCloudUploadJobState): Boolean =
+    state in setOf(
+        TelegramCloudUploadJobState.QUEUED,
+        TelegramCloudUploadJobState.UPLOADING,
+        TelegramCloudUploadJobState.FAILED,
+        TelegramCloudUploadJobState.CATALOG_PENDING
+    )
+
+internal fun telegramCloudUploadNeedsRecoveryAttention(state: TelegramCloudUploadJobState): Boolean =
+    state == TelegramCloudUploadJobState.FAILED ||
+        state == TelegramCloudUploadJobState.CATALOG_PENDING
+
+internal fun telegramCloudUploadRecoveryIsActive(
+    job: TelegramCloudUploadJob,
+    nowEpochMillis: Long = System.currentTimeMillis()
+): Boolean = when (job.state) {
+    TelegramCloudUploadJobState.QUEUED,
+    TelegramCloudUploadJobState.UPLOADING -> true
+    TelegramCloudUploadJobState.CATALOG_PENDING ->
+        job.leaseOwner != null && (job.leaseExpiresAtEpochMillis ?: 0L) > nowEpochMillis
+    else -> false
+}
 
 /**
  * Authenticates a connected Telegram account, verifies the Cloud password against
@@ -53,6 +84,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
     suspend fun loadAccountSnapshot(
         accountId: String,
         password: CharArray,
+        deferPostUnlockWork: Boolean = false,
         onProgress: (String) -> Unit = {}
     ): TelegramCloudAccountCatalog = withContext(Dispatchers.IO) {
         try {
@@ -113,9 +145,15 @@ class TelegramCloudCatalogAccessService(context: Context) {
                         val digest = java.security.MessageDigest.getInstance("SHA-256")
                             .digest(verifier)
                             .joinToString("") { "%02x".format(it) }
-                        val valid = verificationByDigest[digest] ?: passwordManager
-                            .verifyRemoteVerifier(verifier, password.copyOf())
-                            .also { verificationByDigest[digest] = it }
+                        val valid = verificationByDigest[digest] ?: run {
+                            val verifierPassword = password.copyOf()
+                            try {
+                                passwordManager.verifyRemoteVerifier(verifier, verifierPassword)
+                                    .also { verificationByDigest[digest] = it }
+                            } finally {
+                                verifierPassword.fill('\u0000')
+                            }
+                        }
                         if (valid) matching += candidate
                     } finally {
                         verifier.fill(0)
@@ -134,67 +172,75 @@ class TelegramCloudCatalogAccessService(context: Context) {
 
             val selected = matching.single()
             onProgress("Cloud password verified. Loading encrypted file catalogue…")
-            var uploadRecoveryWarning: String? = null
-            val pendingJobs = try {
-                TelegramCloudUploadQueueStore(appContext).getAll().filter { job ->
-                    job.accountId == account.id && job.state in setOf(
-                        TelegramCloudUploadJobState.QUEUED,
-                        TelegramCloudUploadJobState.UPLOADING,
-                        TelegramCloudUploadJobState.FAILED,
-                        TelegramCloudUploadJobState.CATALOG_PENDING
-                    )
-                }
-            } catch (failure: Exception) {
-                uploadRecoveryWarning = "Cloud Gallery is unlocked, but the pending upload queue could not be read: ${failure.message ?: "unknown queue error"}."
-                emptyList()
+            val savedChannelPassword = password.copyOf()
+            try {
+                runCatching { channelCache.save(account.id, selected.chatId, savedChannelPassword) }
+            } finally {
+                savedChannelPassword.fill('\u0000')
             }
-            if (pendingJobs.isNotEmpty()) {
-                onProgress("Cloud password verified. Resuming ${pendingJobs.size} pending upload(s)…")
+            var uploadRecoveryWarning: String? = null
+            var migrationWarning: String? = null
+            if (!deferPostUnlockWork) {
+                val pendingJobs = try {
+                    TelegramCloudUploadQueueStore(appContext).getAll().filter { job ->
+                        job.accountId == account.id && telegramCloudUploadRequiresPostUnlockRecovery(job.state)
+                    }
+                } catch (failure: Exception) {
+                    uploadRecoveryWarning = "Cloud Gallery is unlocked, but the pending upload queue could not be read: ${failure.message ?: "unknown queue error"}."
+                    emptyList()
+                }
+                if (pendingJobs.isNotEmpty()) {
+                    onProgress("Cloud password verified. Resuming ${pendingJobs.size} pending upload(s)…")
+                    try {
+                        TelegramCloudFileUploadService(appContext).resumePendingUploads(
+                            account.id, password.copyOf()
+                        )
+                        val unresolvedJobs = TelegramCloudUploadQueueStore(appContext).getAll().filter { job ->
+                            job.accountId == account.id &&
+                                job.state in setOf(
+                                    TelegramCloudUploadJobState.FAILED,
+                                    TelegramCloudUploadJobState.CATALOG_PENDING
+                                ) &&
+                                !job.lastError.isNullOrBlank()
+                        }
+                        if (unresolvedJobs.isNotEmpty()) {
+                            val reason = unresolvedJobs.first().lastError
+                            uploadRecoveryWarning = "${unresolvedJobs.size} pending upload(s) still need attention: ${reason ?: "retry is required"}. Cloud Gallery is unlocked; retry uploads later."
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        uploadRecoveryWarning = "Cloud Gallery is unlocked. ${pendingJobs.size} pending upload(s) could not be completed now: ${failure.message ?: "upload recovery failed"}. You can retry them later."
+                    }
+                }
                 try {
-                    TelegramCloudFileUploadService(appContext).resumePendingUploads(
-                        account.id, password.copyOf()
+                    onProgress("Checking older Cloud file names for secure migration…")
+                    catalogStore.migrateLegacyNamedEntries(
+                        client = client,
+                        channelId = selected.chatId,
+                        accountId = account.id,
+                        password = password.copyOf(),
+                        onProgress = onProgress
                     )
-                    val unresolvedJobs = TelegramCloudUploadQueueStore(appContext).getAll().filter { job ->
-                        job.accountId == account.id &&
-                            job.state in setOf(
-                                TelegramCloudUploadJobState.FAILED,
-                                TelegramCloudUploadJobState.CATALOG_PENDING
-                            ) &&
-                            !job.lastError.isNullOrBlank()
-                    }
-                    if (unresolvedJobs.isNotEmpty()) {
-                        val reason = unresolvedJobs.first().lastError
-                        uploadRecoveryWarning = "${unresolvedJobs.size} pending upload(s) still need attention: ${reason ?: "retry is required"}. Cloud Gallery is unlocked; retry uploads later."
-                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    uploadRecoveryWarning = "Cloud Gallery is unlocked. ${pendingJobs.size} pending upload(s) could not be completed now: ${failure.message ?: "upload recovery failed"}. You can retry them later."
+                    migrationWarning = "Some older Cloud file names could not yet be secured: ${failure.message ?: "migration interrupted"}. Original files were preserved; reopen Cloud Gallery to retry."
                 }
+
             }
-            runCatching { channelCache.save(account.id, selected.chatId, password.copyOf()) }
-            var migrationWarning: String? = null
-            try {
-                onProgress("Checking older Cloud file names for secure migration…")
-                catalogStore.migrateLegacyNamedEntries(
+            onProgress("Loading encrypted Cloud file catalogue…")
+            val cataloguePassword = password.copyOf()
+            val loadResult = try {
+                catalogStore.loadSnapshotWithStatus(
                     client = client,
                     channelId = selected.chatId,
                     accountId = account.id,
-                    password = password.copyOf(),
-                    onProgress = onProgress
+                    password = cataloguePassword
                 )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                migrationWarning = "Some older Cloud file names could not yet be secured: ${failure.message ?: "migration interrupted"}. Original files were preserved; reopen Cloud Gallery to retry."
+            } finally {
+                cataloguePassword.fill('\u0000')
             }
-            onProgress("Loading encrypted Cloud file catalogue…")
-            val loadResult = catalogStore.loadSnapshotWithStatus(
-                client = client,
-                channelId = selected.chatId,
-                accountId = account.id,
-                password = password.copyOf()
-            )
             val warnings = listOfNotNull(loadResult.warning, uploadRecoveryWarning, migrationWarning)
             TelegramCloudAccountCatalog(
                 accountId = account.id,
@@ -202,6 +248,164 @@ class TelegramCloudCatalogAccessService(context: Context) {
                 snapshot = loadResult.snapshot,
                 warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" "),
                 channelId = selected.chatId
+            )
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+
+    /**
+     * Runs durable upload recovery and legacy-name migration after the Gallery has
+     * already opened. Queue rows and their lease metadata remain owned by the
+     * existing upload service; this method never rewrites or drops a pending job.
+     */
+    suspend fun recoverPostUnlockWork(
+        accountId: String,
+        channelId: Long,
+        password: CharArray,
+        onProgress: (String) -> Unit = {}
+    ): TelegramCloudPostUnlockRecoveryResult = withContext(Dispatchers.IO) {
+        try {
+            require(accountId.isNotBlank()) { "Select a Telegram account." }
+            require(channelId != 0L) { "The saved Telegram Cloud channel is unavailable." }
+            val account = accounts.getAccounts().singleOrNull { it.id == accountId }
+                ?: error("The selected Telegram account is no longer available.")
+            require(
+                account.provider == CloudProvider.TELEGRAM &&
+                    account.enabled &&
+                    account.connectionState == CloudConnectionState.CONNECTED
+            ) { "Connect and enable the selected Telegram account before recovering Cloud uploads." }
+
+            val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
+            client.start(
+                TelegramApiCredentials.fromBuildConfig(),
+                TelegramSessionLocation.forAccount(account.id)
+            )
+            client.awaitReady()
+            val channelCachePassword = password.copyOf()
+            try {
+                runCatching { channelCache.save(account.id, channelId, channelCachePassword) }
+            } finally {
+                channelCachePassword.fill('\u0000')
+            }
+
+            var warning: String? = null
+            val queueStore = TelegramCloudUploadQueueStore(appContext)
+            val pendingJobs = try {
+                queueStore.getAll().filter { job ->
+                    job.accountId == account.id && telegramCloudUploadRequiresPostUnlockRecovery(job.state)
+                }
+            } catch (failure: Exception) {
+                warning = "The upload queue could not be read safely: ${failure.message ?: "unknown queue error"}. No saved jobs were changed."
+                emptyList()
+            }
+
+            if (pendingJobs.isNotEmpty()) {
+                onProgress("Resuming ${pendingJobs.size} pending upload(s)…")
+                try {
+                    val recoveryPassword = password.copyOf()
+                    try {
+                        TelegramCloudFileUploadService(appContext).resumePendingUploads(
+                            account.id, recoveryPassword
+                        )
+                    } finally {
+                        recoveryPassword.fill('\u0000')
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    warning = "Some pending uploads could not be resumed: ${failure.message ?: "upload recovery failed"}."
+                }
+            }
+
+            val trackedJobIds = pendingJobs.map { it.jobId }.toSet()
+            if (trackedJobIds.isNotEmpty()) {
+                while (true) {
+                    val trackedJobs = try {
+                        queueStore.getAll().filter { it.jobId in trackedJobIds }
+                    } catch (failure: Exception) {
+                        warning = listOfNotNull(
+                            warning,
+                            "Upload progress could not be checked: ${failure.message ?: "unknown queue error"}."
+                        ).joinToString(" ")
+                        break
+                    }
+                    val activeJobs = trackedJobs.filter { job ->
+                        telegramCloudUploadRecoveryIsActive(job)
+                    }
+                    if (activeJobs.isEmpty()) break
+                    onProgress("${activeJobs.size} upload(s) still running in the background…")
+                    delay(1_500L)
+                }
+            }
+
+            val finalTrackedJobs = runCatching {
+                queueStore.getAll().filter { it.jobId in trackedJobIds }
+            }.getOrElse { failure ->
+                warning = listOfNotNull(
+                    warning,
+                    "The final upload status could not be read: ${failure.message ?: "unknown queue error"}."
+                ).joinToString(" ")
+                emptyList()
+            }
+            val missingJobCount = (trackedJobIds.size - finalTrackedJobs.size).coerceAtLeast(0)
+            val failedCount = finalTrackedJobs.count { telegramCloudUploadNeedsRecoveryAttention(it.state) }
+            val resumedCount = finalTrackedJobs.count { it.state == TelegramCloudUploadJobState.VERIFIED }
+            if (missingJobCount > 0) {
+                warning = listOfNotNull(warning, "$missingJobCount upload queue record(s) could not be found after recovery.").joinToString(" ")
+            }
+            if (failedCount > 0 && warning == null) {
+                warning = "$failedCount pending upload(s) still need attention."
+            }
+
+            try {
+                onProgress("Checking older Cloud file names for secure migration…")
+                val migrationPassword = password.copyOf()
+                try {
+                    catalogStore.migrateLegacyNamedEntries(
+                        client = client,
+                        channelId = channelId,
+                        accountId = account.id,
+                        password = migrationPassword,
+                        onProgress = onProgress
+                    )
+                } finally {
+                    migrationPassword.fill('\u0000')
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                warning = listOfNotNull(
+                    warning,
+                    "Some older Cloud file names could not yet be secured: ${failure.message ?: "migration interrupted"}. Original files were preserved."
+                ).joinToString(" ")
+            }
+
+            onProgress("Refreshing the Cloud file catalogue…")
+            val cataloguePassword = password.copyOf()
+            val loadResult = try {
+                catalogStore.loadSnapshotWithStatus(
+                    client = client,
+                    channelId = channelId,
+                    accountId = account.id,
+                    password = cataloguePassword
+                )
+            } finally {
+                cataloguePassword.fill('\u0000')
+            }
+            warning = listOfNotNull(warning, loadResult.warning).joinToString(" ").ifBlank { null }
+            TelegramCloudPostUnlockRecoveryResult(
+                catalog = TelegramCloudAccountCatalog(
+                    accountId = account.id,
+                    accountName = account.displayName,
+                    snapshot = loadResult.snapshot,
+                    warning = loadResult.warning,
+                    channelId = channelId
+                ),
+                resumedUploadCount = resumedCount,
+                failedUploadCount = failedCount,
+                warning = warning
             )
         } finally {
             password.fill('\u0000')

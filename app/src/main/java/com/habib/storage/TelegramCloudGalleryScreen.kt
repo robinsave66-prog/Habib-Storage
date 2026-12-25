@@ -87,6 +87,8 @@ import com.habib.storage.cloud.TelegramCloudCatalogAccessService
 import com.habib.storage.cloud.TelegramCloudFilePreviewService
 import com.habib.storage.cloud.TelegramCloudGallerySessionHolder
 import com.habib.storage.cloud.TelegramCloudCatalogEntry
+import com.habib.storage.cloud.TelegramCloudUploadQueueStore
+import com.habib.storage.cloud.telegramCloudUploadRequiresPostUnlockRecovery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
@@ -112,7 +114,8 @@ import java.util.Date
 private val CloudGalleryInk = Color(0xFF17243A)
 private val CloudGalleryMuted = Color(0xFF5B6B82)
 private val CloudGalleryMutedIcon = Color(0xFF718096)
-private val CloudGalleryThumbnailSemaphore = Semaphore(2)
+internal const val TELEGRAM_CLOUD_GALLERY_THUMBNAIL_PARALLELISM = 1
+private val CloudGalleryThumbnailSemaphore = Semaphore(TELEGRAM_CLOUD_GALLERY_THUMBNAIL_PARALLELISM)
 
 /** Returns a user-facing reason when a Cloud file cannot be rendered in the in-app viewer. */
 internal fun telegramCloudPreviewUnsupportedReason(displayName: String, mimeType: String?): String? {
@@ -233,7 +236,10 @@ internal fun TelegramCloudGalleryScreen(
     val previewService = remember(context) { TelegramCloudGallerySessionHolder.previewService(context) }
     val downloadLocationRepository = remember(context) { CloudDownloadLocationRepository(context) }
     val downloadExportService = remember(context) { CloudDownloadExportService(context) }
-    var accounts by remember { mutableStateOf(repository.getAccounts()) }
+    var accounts by remember { mutableStateOf(emptyList<com.habib.storage.cloud.CloudAccount>()) }
+    LaunchedEffect(repository) {
+        accounts = withContext(Dispatchers.IO) { repository.getAccounts() }
+    }
     val connectedAccounts = accounts.filter {
         it.provider == CloudProvider.TELEGRAM &&
             it.enabled &&
@@ -242,6 +248,11 @@ internal fun TelegramCloudGalleryScreen(
     }
     var selectedAccountId by remember(accountId) {
         mutableStateOf(accountId ?: connectedAccounts.firstOrNull()?.id.orEmpty())
+    }
+    LaunchedEffect(accounts, accountId) {
+        if (selectedAccountId.isBlank()) {
+            selectedAccountId = accountId ?: connectedAccounts.firstOrNull()?.id.orEmpty()
+        }
     }
     var password by remember { mutableStateOf("") }
     var catalog by remember(accountId) {
@@ -254,6 +265,13 @@ internal fun TelegramCloudGalleryScreen(
     var refreshCancelRequested by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var unlockProgress by remember { mutableStateOf<String?>(null) }
+    var postUnlockRecoveryBusy by remember { mutableStateOf(false) }
+    var postUnlockRecoveryPendingCount by remember { mutableStateOf(0) }
+    var postUnlockRecoverySuccessCount by remember { mutableStateOf(0) }
+    var postUnlockRecoveryFailedCount by remember { mutableStateOf(0) }
+    var postUnlockRecoveryStatus by remember { mutableStateOf<String?>(null) }
+    var postUnlockRecoveryWarning by remember { mutableStateOf<String?>(null) }
+    var postUnlockRecoveryJob by remember { mutableStateOf<Job?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var warningDismissed by remember(catalog) { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
@@ -304,6 +322,64 @@ internal fun TelegramCloudGalleryScreen(
     val currentScreenOffGeneration = screenOffSignal()
     val sessionPasswordAvailable = TelegramCloudGallerySessionHolder.hasPassword(selectedAccountId, currentScreenOffGeneration)
 
+    // Recovery is intentionally independent of the unlock timeout and does not
+    // participate in cloudGalleryBusy, so it never blocks Gallery interaction.
+    val startPostUnlockRecovery: (String, Long, CharArray) -> Unit = { recoveryAccountId, recoveryChannelId, recoveryPassword ->
+        val recoveryGeneration = screenOffSignal()
+        postUnlockRecoveryJob?.cancel()
+        postUnlockRecoveryBusy = true
+        postUnlockRecoveryPendingCount = 0
+        postUnlockRecoverySuccessCount = 0
+        postUnlockRecoveryFailedCount = 0
+        postUnlockRecoveryWarning = null
+        postUnlockRecoveryStatus = "Preparing background Cloud recovery…"
+        postUnlockRecoveryJob = scope.launch {
+            try {
+                postUnlockRecoveryPendingCount = withContext(Dispatchers.IO) {
+                    runCatching {
+                        TelegramCloudUploadQueueStore(context).getAll().count { job ->
+                            job.accountId == recoveryAccountId && telegramCloudUploadRequiresPostUnlockRecovery(job.state)
+                        }
+                    }.getOrDefault(0)
+                }
+                postUnlockRecoveryStatus = if (postUnlockRecoveryPendingCount > 0) {
+                    "Resuming $postUnlockRecoveryPendingCount pending upload(s) in background…"
+                } else {
+                    "Finishing Cloud catalogue recovery in background…"
+                }
+                val result = accessService.recoverPostUnlockWork(
+                    accountId = recoveryAccountId,
+                    channelId = recoveryChannelId,
+                    password = recoveryPassword,
+                    onProgress = { stage -> scope.launch { postUnlockRecoveryStatus = stage } }
+                )
+                postUnlockRecoverySuccessCount = result.resumedUploadCount
+                postUnlockRecoveryFailedCount = result.failedUploadCount
+                postUnlockRecoveryWarning = result.warning
+                postUnlockRecoveryStatus = when {
+                    result.failedUploadCount > 0 -> "Some uploads need attention."
+                    result.resumedUploadCount > 0 -> "${result.resumedUploadCount} upload(s) completed."
+                    result.warning != null -> "Cloud recovery finished with a warning."
+                    else -> "Cloud Gallery is up to date."
+                }
+                if (screenOffSignal() == recoveryGeneration && selectedAccountId == recoveryAccountId) {
+                    catalog = result.catalog
+                    TelegramCloudGallerySessionHolder.establish(result.catalog, recoveryGeneration)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                postUnlockRecoveryWarning = failure.message ?: "Background Cloud recovery failed."
+                postUnlockRecoveryStatus = "Cloud recovery needs attention."
+            } finally {
+                recoveryPassword.fill(Char.MIN_VALUE)
+                if (screenOffSignal() == recoveryGeneration && selectedAccountId == recoveryAccountId) {
+                    postUnlockRecoveryBusy = false
+                    postUnlockRecoveryJob = null
+                }
+            }
+        }
+    }
 
     val clearGallerySessionForScreenOff: (Int) -> Unit = { previousGeneration ->
         TelegramCloudGallerySessionHolder.clear(context)
@@ -419,7 +495,7 @@ internal fun TelegramCloudGalleryScreen(
             var operationSecret: CharArray? = null
             var passwordToRemember: CharArray? = null
             try {
-                val location = downloadLocationRepository.getLocation()
+                val location = withContext(Dispatchers.IO) { downloadLocationRepository.getLocation() }
                     ?: error("Choose a Download Folder in Settings > Cloud Download Location before saving files.")
                 operationSecret = if (secret.isEmpty()) TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret else secret
                 passwordToRemember = operationSecret?.takeIf { it.isNotEmpty() }?.copyOf()
@@ -494,7 +570,9 @@ internal fun TelegramCloudGalleryScreen(
             var passwordToRemember: CharArray? = null
             var handedOffToVault = false
             try {
-                val cached = previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
+                val cached = withContext(Dispatchers.IO) {
+                    previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
+                }
                 val plaintextFile = if (cached != null) {
                     cached
                 } else {
@@ -525,7 +603,10 @@ internal fun TelegramCloudGalleryScreen(
                     clearGallerySessionForScreenOff(screenOffAtStart)
                     return@launch
                 }
-                require(plaintextFile.isFile && plaintextFile.length() == entry.originalSizeBytes) {
+                val plaintextFileVerified = withContext(Dispatchers.IO) {
+                    plaintextFile.isFile && plaintextFile.length() == entry.originalSizeBytes
+                }
+                require(plaintextFileVerified) {
                     "The Cloud file size could not be verified before Vault import."
                 }
                 passwordToRemember?.let {
@@ -643,7 +724,9 @@ internal fun TelegramCloudGalleryScreen(
                                         }
                                         var secret: CharArray? = null
                                         try {
-                                            val cachedPreview = previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
+                                            val cachedPreview = withContext(Dispatchers.IO) {
+                                                previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
+                                            }
                                             val file = if (telegramCloudThumbnailNeedsDownload(cachedPreview != null)) {
                                                 secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
                                                     ?: return@withPermit
@@ -767,18 +850,21 @@ internal fun TelegramCloudGalleryScreen(
                         enabled = !cloudGalleryBusy,
                         onClick = {
                             if (catalog == null) {
-                                accounts = repository.getAccounts()
-                                if (accounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
-                                    TelegramCloudGallerySessionHolder.clear(context)
-                                    catalog = null
-                                    previewFile = null
-                                    previewCacheEntryId = null
-                                    previewEntry = null
-                                    selectedAccountId = accountId ?: accounts.firstOrNull {
-                                        it.provider == CloudProvider.TELEGRAM && it.enabled &&
-                                            it.connectionState == CloudConnectionState.CONNECTED
-                                    }?.id.orEmpty()
-                                    catalog = null
+                                scope.launch {
+                                    val refreshedAccounts = withContext(Dispatchers.IO) { repository.getAccounts() }
+                                    accounts = refreshedAccounts
+                                    if (refreshedAccounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
+                                        TelegramCloudGallerySessionHolder.clear(context)
+                                        catalog = null
+                                        previewFile = null
+                                        previewCacheEntryId = null
+                                        previewEntry = null
+                                        selectedAccountId = accountId ?: refreshedAccounts.firstOrNull {
+                                            it.provider == CloudProvider.TELEGRAM && it.enabled &&
+                                                it.connectionState == CloudConnectionState.CONNECTED
+                                        }?.id.orEmpty()
+                                        catalog = null
+                                    }
                                 }
                             } else {
                                 showRefreshPassword = true
@@ -879,9 +965,10 @@ internal fun TelegramCloudGalleryScreen(
                                     try {
                                         val unlockedCatalog = withTimeout(90_000L) {
                                             accessService.loadAccountSnapshot(
-                                                unlockAccountId,
-                                                secret,
-                                                onProgress = { stage -> unlockProgress = stage }
+                                                accountId = unlockAccountId,
+                                                password = secret,
+                                                deferPostUnlockWork = true,
+                                                onProgress = { stage -> scope.launch { unlockProgress = stage } }
                                             )
                                         }
                                         if (screenOffSignal() != screenOffAtStart) {
@@ -891,10 +978,17 @@ internal fun TelegramCloudGalleryScreen(
                                         if (selectedAccountId == unlockAccountId) {
                                             catalog = unlockedCatalog
                                             TelegramCloudGallerySessionHolder.establish(unlockedCatalog, screenOffAtStart)
+                                            val recoveryPassword = retainedPassword?.copyOf()
                                             retainedPassword?.let { TelegramCloudGallerySessionHolder.rememberPassword(unlockAccountId, screenOffAtStart, it, verificationSucceeded = true) }
                                             retainedPassword?.fill(Char.MIN_VALUE)
                                             retainedPassword = null
                                             currentFolder = ""
+                                            val recoveryChannelId = unlockedCatalog.channelId
+                                            if (recoveryPassword != null && recoveryChannelId != null) {
+                                                startPostUnlockRecovery(unlockAccountId, recoveryChannelId, recoveryPassword)
+                                            } else {
+                                                recoveryPassword?.fill(Char.MIN_VALUE)
+                                            }
                                         }
                                     } catch (timeout: TimeoutCancellationException) {
                                         if (selectedAccountId == unlockAccountId) {
@@ -973,6 +1067,51 @@ internal fun TelegramCloudGalleryScreen(
                     maxLines = 2,
                     onDismiss = { warningDismissed = true }
                 )
+            }
+            if (postUnlockRecoveryBusy || postUnlockRecoveryStatus != null || postUnlockRecoveryWarning != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (postUnlockRecoveryWarning != null || postUnlockRecoveryFailedCount > 0) Color(0xFFFFF4E5) else Color(0xFFEAF2FF)
+                    ),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (postUnlockRecoveryBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                postUnlockRecoveryStatus ?: "Cloud recovery is running…",
+                                color = CloudGalleryInk,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (postUnlockRecoveryBusy && postUnlockRecoveryPendingCount > 0) {
+                                Text("$postUnlockRecoveryPendingCount upload(s) being checked or resumed", color = CloudGalleryMuted, fontSize = 10.sp)
+                            }
+                            postUnlockRecoveryWarning?.let {
+                                Text(it, color = Color(0xFF9A6700), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (!postUnlockRecoveryBusy && (postUnlockRecoveryWarning != null || postUnlockRecoveryFailedCount > 0)) {
+                            TextButton(
+                                enabled = sessionPasswordAvailable && catalog?.channelId != null,
+                                onClick = {
+                                    val retryPassword = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
+                                    val retryChannelId = catalog?.channelId
+                                    if (retryPassword != null && retryChannelId != null) {
+                                        startPostUnlockRecovery(selectedAccountId, retryChannelId, retryPassword)
+                                    } else {
+                                        retryPassword?.fill(Char.MIN_VALUE)
+                                    }
+                                }
+                            ) { Text("Retry") }
+                        }
+                    }
+                }
             }
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 2.dp),
@@ -1116,29 +1255,36 @@ internal fun TelegramCloudGalleryScreen(
                             if (selectionMode) {
                                 selectedEntryIds = if (entry.entryId in selectedEntryIds) selectedEntryIds - entry.entryId else selectedEntryIds + entry.entryId
                             } else {
-                                val cachedFile = previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
                                 previewDisplayName = entry.displayName
                                 previewDisplayMimeType = entry.mimeType
                                 previewCacheEntryId = entry.entryId
                                 previewError = null
                                 previewPassword = ""
-                                if (cachedFile != null) {
-                                    previewEntry = null
-                                    previewFile = cachedFile
-                                } else if (telegramCloudGalleryShouldOpenPreviewDirectly(
-                                        hasCachedFile = false,
-                                        hasSessionPassword = sessionPasswordAvailable
-                                    )) {
-                                    previewFile = null
-                                    previewEntry = null
-                                    if (telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType) == null) {
-                                        startPreview(entry, charArrayOf())
+                                val previewAccountId = selectedAccountId
+                                val previewGeneration = currentScreenOffGeneration
+                                scope.launch {
+                                    val cachedFile = withContext(Dispatchers.IO) {
+                                        previewService.getCachedPreviewFile(previewAccountId, entry, previewGeneration)
+                                    }
+                                    if (selectedAccountId != previewAccountId || screenOffSignal() != previewGeneration) return@launch
+                                    if (cachedFile != null) {
+                                        previewEntry = null
+                                        previewFile = cachedFile
+                                    } else if (telegramCloudGalleryShouldOpenPreviewDirectly(
+                                            hasCachedFile = false,
+                                            hasSessionPassword = TelegramCloudGallerySessionHolder.hasPassword(previewAccountId, previewGeneration)
+                                        )) {
+                                        previewFile = null
+                                        previewEntry = null
+                                        if (telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType) == null) {
+                                            startPreview(entry, charArrayOf())
+                                        } else {
+                                            previewEntry = entry
+                                        }
                                     } else {
+                                        previewFile = null
                                         previewEntry = entry
                                     }
-                                } else {
-                                    previewFile = null
-                                    previewEntry = entry
                                 }
                             }
                         },
@@ -1166,17 +1312,22 @@ internal fun TelegramCloudGalleryScreen(
                             previewPassword = ""
                             previewError = null
                             previewSuccess = null
-                            val hasCachedFile = previewService.getCachedPreviewFile(
-                                selectedAccountId, entry, currentScreenOffGeneration
-                            ) != null
-                            if (!previewBusy && telegramCloudGalleryCanSaveToVaultWithoutPassword(
-                                    sessionPasswordAvailable, hasCachedFile
-                                )
-                            ) {
-                                telegramCloudGalleryRequestSaveToVault(entry, startSaveToVault)
-                            } else if (!previewBusy) {
-                                // The password prompt is shown only when neither a verified session
-                                // password nor this entry's authenticated cache file is available.
+                            val vaultAccountId = selectedAccountId
+                            val vaultGeneration = currentScreenOffGeneration
+                            scope.launch {
+                                val hasCachedFile = withContext(Dispatchers.IO) {
+                                    previewService.getCachedPreviewFile(vaultAccountId, entry, vaultGeneration) != null
+                                }
+                                if (selectedAccountId != vaultAccountId || screenOffSignal() != vaultGeneration) return@launch
+                                if (!previewBusy && telegramCloudGalleryCanSaveToVaultWithoutPassword(
+                                        TelegramCloudGallerySessionHolder.hasPassword(vaultAccountId, vaultGeneration), hasCachedFile
+                                    )
+                                ) {
+                                    telegramCloudGalleryRequestSaveToVault(entry, startSaveToVault)
+                                } else if (!previewBusy) {
+                                    // The password prompt is shown only when neither a verified session
+                                    // password nor this entry's authenticated cache file is available.
+                                }
                             }
                         }
                     )
