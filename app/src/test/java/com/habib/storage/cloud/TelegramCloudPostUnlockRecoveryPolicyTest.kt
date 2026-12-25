@@ -30,7 +30,12 @@ class TelegramCloudPostUnlockRecoveryPolicyTest {
             opaqueFileName = "0123456789abcdef.hsv",
             stagingPath = "/tmp/encrypted.hsv",
             expectedSizeBytes = 10L,
-            state = TelegramCloudUploadJobState.CATALOG_PENDING
+            messageId = 1L,
+            state = TelegramCloudUploadJobState.CATALOG_PENDING,
+            remoteFileId = "remote-file-id",
+            remoteSizeBytes = 10L,
+            uploadedAtEpochMillis = now,
+            catalogMetadataPath = "/tmp/catalog-metadata.enc"
         )
         val live = base.copy(leaseOwner = "catalog-sync", leaseExpiresAtEpochMillis = now + 5_000L)
         val expired = base.copy(leaseOwner = "catalog-sync", leaseExpiresAtEpochMillis = now - 1L)
