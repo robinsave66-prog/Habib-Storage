@@ -57,6 +57,38 @@ class TelegramVaultChannelResolutionPolicyTest {
     }
 
     @Test
+    fun replacementChannelRequiresExplicitAuthorizationAndCompleteEmptyDiscovery() {
+        assertFalse(
+            canCreateReplacementTelegramVaultChannel(
+                explicitlyAuthorized = false,
+                discoveryComplete = true,
+                candidateCount = 0
+            )
+        )
+        assertFalse(
+            canCreateReplacementTelegramVaultChannel(
+                explicitlyAuthorized = true,
+                discoveryComplete = false,
+                candidateCount = 0
+            )
+        )
+        assertFalse(
+            canCreateReplacementTelegramVaultChannel(
+                explicitlyAuthorized = true,
+                discoveryComplete = true,
+                candidateCount = 1
+            )
+        )
+        assertTrue(
+            canCreateReplacementTelegramVaultChannel(
+                explicitlyAuthorized = true,
+                discoveryComplete = true,
+                candidateCount = 0
+            )
+        )
+    }
+
+    @Test
     fun duplicateMatchingChannelsStopUploadWithExplicitDuplicateError() {
         val failure = runCatching {
             selectUniqueTelegramVaultChannelId(listOf(100L, 200L))

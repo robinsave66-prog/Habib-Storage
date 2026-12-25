@@ -71,6 +71,47 @@ class TelegramVaultChannelRepository(context: Context) {
             preferences.contains(key(accountId))
     }
 
+    /** Explicitly authorizes one account-scoped attempt to replace a permanently lost channel. */
+    @Synchronized
+    fun authorizeChannelRecovery(accountId: String) {
+        require(accountId.isNotBlank())
+        check(hasEverSavedChannelReference(accountId)) {
+            "A Telegram Vault channel must have existed before recovery can be authorized."
+        }
+        check(preferences.edit().putBoolean(recoveryAuthorizationKey(accountId), true).commit()) {
+            "Could not save the one-time Telegram Vault recovery authorization."
+        }
+    }
+
+    @Synchronized
+    fun hasChannelRecoveryAuthorization(accountId: String): Boolean {
+        require(accountId.isNotBlank())
+        return preferences.getBoolean(recoveryAuthorizationKey(accountId), false)
+    }
+
+    /** Consumes authorization only after a complete discovery produces a safe resolution. */
+    @Synchronized
+    fun consumeChannelRecoveryAuthorization(accountId: String): Boolean {
+        require(accountId.isNotBlank())
+        if (!preferences.getBoolean(recoveryAuthorizationKey(accountId), false)) return false
+        check(preferences.edit().remove(recoveryAuthorizationKey(accountId)).commit()) {
+            "Could not consume the one-time Telegram Vault recovery authorization."
+        }
+        return true
+    }
+
+    @Synchronized
+    fun clearChannelRecoveryAuthorization(accountId: String) {
+        require(accountId.isNotBlank())
+        check(preferences.edit().remove(recoveryAuthorizationKey(accountId)).commit()) {
+            "Could not clear the Telegram Vault recovery authorization."
+        }
+    }
+
+    private fun recoveryAuthorizationKey(accountId: String) = "recovery_authorized_" + UUID.nameUUIDFromBytes(
+        accountId.toByteArray(Charsets.UTF_8)
+    ).toString()
+
     private fun everKey(accountId: String) = "ever_channel_" + UUID.nameUUIDFromBytes(
         accountId.toByteArray(Charsets.UTF_8)
     ).toString()
@@ -237,6 +278,12 @@ internal fun canCreateFirstTelegramVaultChannel(
     !hasPotentialExistingChannel &&
     candidateCount == 0
 
+internal fun canCreateReplacementTelegramVaultChannel(
+    explicitlyAuthorized: Boolean,
+    discoveryComplete: Boolean,
+    candidateCount: Int
+): Boolean = explicitlyAuthorized && discoveryComplete && candidateCount == 0
+
 internal fun selectUniqueTelegramVaultChannelId(matchingChatIds: List<Long>): Long? {
     require(matchingChatIds.distinct().size == matchingChatIds.size) {
         "Telegram Vault discovery returned duplicate channel references."
@@ -258,39 +305,59 @@ private fun resolveOrCreateTelegramVaultChannel(
     cacheDirectory: File,
     passphraseProvider: (() -> CharArray)?
 ): Long {
+    val hadPreviousReference = channels.hasEverSavedChannelReference(accountId)
+    var recoveryAuthorized = channels.hasChannelRecoveryAuthorization(accountId)
     channels.getChannelId(accountId)?.let { cachedChannelId ->
         val stillAvailable = runBlocking(Dispatchers.IO) {
             client.isPrivateVaultChannelAvailable(cachedChannelId)
         }
         if (cachedTelegramVaultChannelDecision(stillAvailable) == CachedTelegramVaultChannelDecision.USE_SAVED) {
+            // A stale confirmation must never remain armed after the original channel
+            // becomes reachable again.
+            channels.clearChannelRecoveryAuthorization(accountId)
             return cachedChannelId
         }
-        // A failed revalidation is never permission to forget the reference or create
-        // another channel. Keep the saved ID so a later retry can revalidate it.
-        error(
-            "The saved Telegram Vault channel could not be verified right now. " +
-                "Its reference was retained; no new channel was created. Retry when Telegram access is restored."
-        )
+        recoveryAuthorized = channels.hasChannelRecoveryAuthorization(accountId)
+        check(recoveryAuthorized) {
+            "The saved Telegram Vault channel is unavailable. Its reference was retained. If Telegram confirms it was permanently deleted, use Recover missing Vault channel in this account's settings."
+        }
     }
-    val hadPreviousReference = channels.hasEverSavedChannelReference(accountId)
+    if (hadPreviousReference) {
+        check(recoveryAuthorized) {
+            "A previous Telegram Vault channel reference exists. No new channel will be created without your one-time recovery confirmation."
+        }
+    }
     return runBlocking(Dispatchers.IO) {
         client.awaitReady()
-        // The TDLib discovery method throws if any chat/channel cannot be inspected.
-        // An empty list is therefore meaningful only after a complete scan.
+        // Discovery must complete before either recovery or first-time creation.
+        // Any inaccessible chat aborts the scan and keeps the old reference intact.
         val candidates = client.discoverPrivateVaultManifestChannels()
         if (candidates.isEmpty()) {
-            check(canCreateFirstTelegramVaultChannel(
-                hasEverSavedReference = hadPreviousReference,
-                hasSavedReference = channels.getChannelId(accountId) != null,
-                hasPotentialExistingChannel = false,
-                discoveryComplete = true,
-                candidateCount = candidates.size
-            )) {
-                "Telegram Vault discovery found no verifiable channel, but a previous channel reference exists. " +
-                    "No new channel was created; retry or restore access to the existing channel."
+            val mayCreate = if (hadPreviousReference) {
+                canCreateReplacementTelegramVaultChannel(
+                    explicitlyAuthorized = recoveryAuthorized,
+                    discoveryComplete = true,
+                    candidateCount = candidates.size
+                )
+            } else {
+                canCreateFirstTelegramVaultChannel(
+                    hasEverSavedReference = false,
+                    hasSavedReference = channels.getChannelId(accountId) != null,
+                    hasPotentialExistingChannel = false,
+                    discoveryComplete = true,
+                    candidateCount = candidates.size
+                )
             }
-            return@runBlocking client.createPrivateVaultChannel()
-                .also { channels.saveChannelId(accountId, it) }
+            check(mayCreate) {
+                "Telegram Vault discovery found no verifiable channel, but a previous channel reference exists. No new channel was created."
+            }
+            val replacement = client.createPrivateVaultChannel()
+            if (hadPreviousReference) {
+                check(channels.consumeChannelRecoveryAuthorization(accountId)) {
+                    "The one-time Telegram Vault recovery authorization expired. No new channel was saved."
+                }
+            }
+            return@runBlocking replacement.also { channels.saveChannelId(accountId, it) }
         }
         val passphrase = passphraseProvider?.invoke()
             ?: error("An existing Telegram Vault was found. Unlock it with its Vault password before uploading.")
@@ -338,6 +405,11 @@ private fun resolveOrCreateTelegramVaultChannel(
             }
             val selected = selectUniqueTelegramVaultChannelId(matches)
                 ?: error("Existing Telegram Vault channels were found, but none matched this Vault password. No new channel was created.")
+            if (hadPreviousReference) {
+                check(channels.consumeChannelRecoveryAuthorization(accountId)) {
+                    "The one-time Telegram Vault recovery authorization expired. No channel reference was changed."
+                }
+            }
             selected.also { channels.saveChannelId(accountId, it) }
         } finally {
             passphrase.fill(0.toChar())
