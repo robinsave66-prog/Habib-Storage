@@ -8,6 +8,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** A decrypted ordinary Cloud catalogue and the Telegram account that owns it. */
@@ -307,17 +308,44 @@ class TelegramCloudCatalogAccessService(context: Context) {
                 }
             }
 
-            val unresolvedJobs = runCatching {
-                queueStore.getAll().filter { job ->
-                    job.accountId == account.id &&
-                        telegramCloudUploadNeedsRecoveryAttention(job.state)
+            val trackedJobIds = pendingJobs.map { it.jobId }.toSet()
+            if (trackedJobIds.isNotEmpty()) {
+                while (true) {
+                    val trackedJobs = try {
+                        queueStore.getAll().filter { it.jobId in trackedJobIds }
+                    } catch (failure: Exception) {
+                        warning = listOfNotNull(
+                            warning,
+                            "Upload progress could not be checked: ${failure.message ?: "unknown queue error"}."
+                        ).joinToString(" ")
+                        break
+                    }
+                    val activeJobs = trackedJobs.filter { job ->
+                        job.state == TelegramCloudUploadJobState.QUEUED ||
+                            job.state == TelegramCloudUploadJobState.UPLOADING ||
+                            (job.state == TelegramCloudUploadJobState.CATALOG_PENDING && job.hasLiveLease())
+                    }
+                    if (activeJobs.isEmpty()) break
+                    onProgress("${activeJobs.size} upload(s) still running in the background…")
+                    delay(1_500L)
                 }
-            }.getOrElse { failure ->
-                warning = listOfNotNull(warning, "The upload queue status could not be rechecked: ${failure.message ?: "unknown queue error"}.").joinToString(" ")
-                pendingJobs
             }
-            val failedCount = unresolvedJobs.size
-            val resumedCount = (pendingJobs.size - failedCount).coerceAtLeast(0)
+
+            val finalTrackedJobs = runCatching {
+                queueStore.getAll().filter { it.jobId in trackedJobIds }
+            }.getOrElse { failure ->
+                warning = listOfNotNull(
+                    warning,
+                    "The final upload status could not be read: ${failure.message ?: "unknown queue error"}."
+                ).joinToString(" ")
+                emptyList()
+            }
+            val missingJobCount = (trackedJobIds.size - finalTrackedJobs.size).coerceAtLeast(0)
+            val failedCount = finalTrackedJobs.count { telegramCloudUploadNeedsRecoveryAttention(it.state) }
+            val resumedCount = finalTrackedJobs.count { it.state == TelegramCloudUploadJobState.VERIFIED }
+            if (missingJobCount > 0) {
+                warning = listOfNotNull(warning, "$missingJobCount upload queue record(s) could not be found after recovery.").joinToString(" ")
+            }
             if (failedCount > 0 && warning == null) {
                 warning = "$failedCount pending upload(s) still need attention."
             }
