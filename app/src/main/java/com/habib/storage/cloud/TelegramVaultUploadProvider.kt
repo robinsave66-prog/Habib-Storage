@@ -228,9 +228,14 @@ internal fun cachedTelegramVaultChannelDecision(isAvailable: Boolean): CachedTel
 internal fun canCreateFirstTelegramVaultChannel(
     hasEverSavedReference: Boolean,
     hasSavedReference: Boolean,
+    hasPotentialExistingChannel: Boolean = false,
     discoveryComplete: Boolean,
     candidateCount: Int
-): Boolean = discoveryComplete && !hasEverSavedReference && !hasSavedReference && candidateCount == 0
+): Boolean = discoveryComplete &&
+    !hasEverSavedReference &&
+    !hasSavedReference &&
+    !hasPotentialExistingChannel &&
+    candidateCount == 0
 
 internal fun selectUniqueTelegramVaultChannelId(matchingChatIds: List<Long>): Long? {
     require(matchingChatIds.distinct().size == matchingChatIds.size) {
@@ -277,6 +282,7 @@ private fun resolveOrCreateTelegramVaultChannel(
             check(canCreateFirstTelegramVaultChannel(
                 hasEverSavedReference = hadPreviousReference,
                 hasSavedReference = channels.getChannelId(accountId) != null,
+                hasPotentialExistingChannel = false,
                 discoveryComplete = true,
                 candidateCount = candidates.size
             )) {
