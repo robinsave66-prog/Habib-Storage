@@ -954,8 +954,9 @@ internal fun TelegramCloudGalleryScreen(
                                     try {
                                         val unlockedCatalog = withTimeout(90_000L) {
                                             accessService.loadAccountSnapshot(
-                                                unlockAccountId,
-                                                secret,
+                                                accountId = unlockAccountId,
+                                                password = secret,
+                                                deferPostUnlockWork = true,
                                                 onProgress = { stage -> unlockProgress = stage }
                                             )
                                         }
