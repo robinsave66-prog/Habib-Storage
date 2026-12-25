@@ -58,7 +58,14 @@ class TelegramVaultChannelRepository(context: Context) {
     @Synchronized
     fun clearChannelId(accountId: String) {
         require(accountId.isNotBlank())
-        check(preferences.edit().remove(key(accountId)).commit()) {
+        // Identity cleanup calls this when an account slot is deleted or signed into
+        // a different Telegram identity. Remove its history and any pending recovery
+        // permission too, so the next identity can initialize as a first-time account.
+        check(preferences.edit()
+            .remove(key(accountId))
+            .remove(everKey(accountId))
+            .remove(recoveryAuthorizationKey(accountId))
+            .commit()) {
             "Could not clear the Telegram Vault channel reference."
         }
     }
@@ -352,12 +359,13 @@ private fun resolveOrCreateTelegramVaultChannel(
                 "Telegram Vault discovery found no verifiable channel, but a previous channel reference exists. No new channel was created."
             }
             val replacement = client.createPrivateVaultChannel()
+            channels.saveChannelId(accountId, replacement)
             if (hadPreviousReference) {
                 check(channels.consumeChannelRecoveryAuthorization(accountId)) {
-                    "The one-time Telegram Vault recovery authorization expired. No new channel was saved."
+                    "The one-time Telegram Vault recovery authorization expired. The replacement reference was saved."
                 }
             }
-            return@runBlocking replacement.also { channels.saveChannelId(accountId, it) }
+            return@runBlocking replacement
         }
         val passphrase = passphraseProvider?.invoke()
             ?: error("An existing Telegram Vault was found. Unlock it with its Vault password before uploading.")
@@ -405,12 +413,13 @@ private fun resolveOrCreateTelegramVaultChannel(
             }
             val selected = selectUniqueTelegramVaultChannelId(matches)
                 ?: error("Existing Telegram Vault channels were found, but none matched this Vault password. No new channel was created.")
+            channels.saveChannelId(accountId, selected)
             if (hadPreviousReference) {
                 check(channels.consumeChannelRecoveryAuthorization(accountId)) {
-                    "The one-time Telegram Vault recovery authorization expired. No channel reference was changed."
+                    "The one-time Telegram Vault recovery authorization expired. The recovered channel reference was saved."
                 }
             }
-            selected.also { channels.saveChannelId(accountId, it) }
+            selected
         } finally {
             passphrase.fill(0.toChar())
         }
