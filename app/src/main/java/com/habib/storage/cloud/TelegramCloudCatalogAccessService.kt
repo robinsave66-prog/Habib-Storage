@@ -255,7 +255,12 @@ class TelegramCloudCatalogAccessService(context: Context) {
                 TelegramSessionLocation.forAccount(account.id)
             )
             client.awaitReady()
-            runCatching { channelCache.save(account.id, channelId, password.copyOf()) }
+            val channelCachePassword = password.copyOf()
+            try {
+                runCatching { channelCache.save(account.id, channelId, channelCachePassword) }
+            } finally {
+                channelCachePassword.fill('\u0000')
+            }
 
             var warning: String? = null
             val queueStore = TelegramCloudUploadQueueStore(appContext)
@@ -300,13 +305,18 @@ class TelegramCloudCatalogAccessService(context: Context) {
 
             try {
                 onProgress("Checking older Cloud file names for secure migration…")
-                catalogStore.migrateLegacyNamedEntries(
-                    client = client,
-                    channelId = channelId,
-                    accountId = account.id,
-                    password = password.copyOf(),
-                    onProgress = onProgress
-                )
+                val migrationPassword = password.copyOf()
+                try {
+                    catalogStore.migrateLegacyNamedEntries(
+                        client = client,
+                        channelId = channelId,
+                        accountId = account.id,
+                        password = migrationPassword,
+                        onProgress = onProgress
+                    )
+                } finally {
+                    migrationPassword.fill('\u0000')
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -317,19 +327,24 @@ class TelegramCloudCatalogAccessService(context: Context) {
             }
 
             onProgress("Refreshing the Cloud file catalogue…")
-            val loadResult = catalogStore.loadSnapshotWithStatus(
-                client = client,
-                channelId = channelId,
-                accountId = account.id,
-                password = password.copyOf()
-            )
+            val cataloguePassword = password.copyOf()
+            val loadResult = try {
+                catalogStore.loadSnapshotWithStatus(
+                    client = client,
+                    channelId = channelId,
+                    accountId = account.id,
+                    password = cataloguePassword
+                )
+            } finally {
+                cataloguePassword.fill('\u0000')
+            }
             warning = listOfNotNull(warning, loadResult.warning).joinToString(" ").ifBlank { null }
             TelegramCloudPostUnlockRecoveryResult(
                 catalog = TelegramCloudAccountCatalog(
                     accountId = account.id,
                     accountName = account.displayName,
                     snapshot = loadResult.snapshot,
-                    warning = warning,
+                    warning = loadResult.warning,
                     channelId = channelId
                 ),
                 resumedUploadCount = resumedCount,
