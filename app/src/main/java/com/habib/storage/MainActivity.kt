@@ -1013,7 +1013,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     // must always reopen the ordinary Upload Manager with all connected accounts.
     val uploadTargetSession = remember { TelegramCloudUploadTargetSession() }
     val uploadTargetAccountId = uploadTargetSession.accountId
-    var uploadPickerTab by rememberSaveable { mutableStateOf("Photos") }
+    var uploadPickerTab by remember { mutableStateOf("Photos") }
     var tab by remember { mutableIntStateOf(0) }
     var pendingUploadUris by remember { mutableStateOf(emptyList<Uri>()) }
     val activityContext = LocalContext.current
