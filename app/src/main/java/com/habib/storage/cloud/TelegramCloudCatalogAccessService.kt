@@ -133,9 +133,15 @@ class TelegramCloudCatalogAccessService(context: Context) {
                         val digest = java.security.MessageDigest.getInstance("SHA-256")
                             .digest(verifier)
                             .joinToString("") { "%02x".format(it) }
-                        val valid = verificationByDigest[digest] ?: passwordManager
-                            .verifyRemoteVerifier(verifier, password.copyOf())
-                            .also { verificationByDigest[digest] = it }
+                        val valid = verificationByDigest[digest] ?: run {
+                            val verifierPassword = password.copyOf()
+                            try {
+                                passwordManager.verifyRemoteVerifier(verifier, verifierPassword)
+                                    .also { verificationByDigest[digest] = it }
+                            } finally {
+                                verifierPassword.fill('\u0000')
+                            }
+                        }
                         if (valid) matching += candidate
                     } finally {
                         verifier.fill(0)
@@ -154,7 +160,12 @@ class TelegramCloudCatalogAccessService(context: Context) {
 
             val selected = matching.single()
             onProgress("Cloud password verified. Loading encrypted file catalogue…")
-            runCatching { channelCache.save(account.id, selected.chatId, password.copyOf()) }
+            val savedChannelPassword = password.copyOf()
+            try {
+                runCatching { channelCache.save(account.id, selected.chatId, savedChannelPassword) }
+            } finally {
+                savedChannelPassword.fill('\u0000')
+            }
             var uploadRecoveryWarning: String? = null
             var migrationWarning: String? = null
             if (!deferPostUnlockWork) {
@@ -207,12 +218,17 @@ class TelegramCloudCatalogAccessService(context: Context) {
 
             }
             onProgress("Loading encrypted Cloud file catalogue…")
-            val loadResult = catalogStore.loadSnapshotWithStatus(
-                client = client,
-                channelId = selected.chatId,
-                accountId = account.id,
-                password = password.copyOf()
-            )
+            val cataloguePassword = password.copyOf()
+            val loadResult = try {
+                catalogStore.loadSnapshotWithStatus(
+                    client = client,
+                    channelId = selected.chatId,
+                    accountId = account.id,
+                    password = cataloguePassword
+                )
+            } finally {
+                cataloguePassword.fill('\u0000')
+            }
             val warnings = listOfNotNull(loadResult.warning, uploadRecoveryWarning, migrationWarning)
             TelegramCloudAccountCatalog(
                 accountId = account.id,
