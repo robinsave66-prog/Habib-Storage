@@ -249,6 +249,11 @@ internal fun TelegramCloudGalleryScreen(
     var selectedAccountId by remember(accountId) {
         mutableStateOf(accountId ?: connectedAccounts.firstOrNull()?.id.orEmpty())
     }
+    LaunchedEffect(accounts, accountId) {
+        if (selectedAccountId.isBlank()) {
+            selectedAccountId = accountId ?: connectedAccounts.firstOrNull()?.id.orEmpty()
+        }
+    }
     var password by remember { mutableStateOf("") }
     var catalog by remember(accountId) {
         mutableStateOf(accountId?.let { TelegramCloudGallerySessionHolder.catalog(it, screenOffSignal()) })
