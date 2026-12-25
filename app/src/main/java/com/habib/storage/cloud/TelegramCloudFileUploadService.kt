@@ -48,11 +48,20 @@ internal class TelegramCloudLegacyChannelRepository(context: Context) {
         "channel_" + UUID.nameUUIDFromBytes(accountId.toByteArray(Charsets.UTF_8)).toString()
 }
 
+enum class TelegramCloudUploadResultStage {
+    QUEUED,
+    ALREADY_PRESENT,
+    FAILED
+}
+
 data class TelegramCloudUploadResult(
     val accountId: String,
     val accountName: String,
+    /** True means the request was accepted or already present, not necessarily Gallery-published. */
     val success: Boolean,
-    val message: String
+    val message: String,
+    val stage: TelegramCloudUploadResultStage =
+        if (success) TelegramCloudUploadResultStage.QUEUED else TelegramCloudUploadResultStage.FAILED
 )
 
 /**
@@ -265,6 +274,7 @@ class TelegramCloudFileUploadService(context: Context) {
                             accountId = account.id,
                             accountName = account.displayName,
                             success = true,
+                            stage = TelegramCloudUploadResultStage.ALREADY_PRESENT,
                             message = "This file is already present in this Telegram account. No duplicate was uploaded." +
                                 (catalogueWarning?.let { " Cloud list warning: $it" } ?: "")
                         )
@@ -330,7 +340,7 @@ class TelegramCloudFileUploadService(context: Context) {
                             accountId = account.id,
                             accountName = account.displayName,
                             success = true,
-                            message = "Encrypted copy is safely queued for background upload. Progress will appear in the notification. The original phone file was not changed."
+                            message = "Encrypted copy is queued for background upload. Telegram transfer and Cloud Gallery catalogue publication are still pending. Progress will appear in the notification. The original phone file was not changed."
                         )
                     } catch (error: Exception) {
                         uploadQueue.recordEnqueueFailure(
