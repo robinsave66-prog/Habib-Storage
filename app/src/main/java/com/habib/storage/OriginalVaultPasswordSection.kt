@@ -79,7 +79,7 @@ internal fun OriginalVaultPasswordSection(
                 Spacer(Modifier.width(10.dp))
                 Text("Original Vault Password", fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White)
             }
-            Text("Re-encrypts and verifies on change. Blocked while cloud copies remain.", fontSize = 11.sp, color = androidx.compose.ui.graphics.Color.White.copy(alpha = .75f))
+            Text("Re-encrypt & verify on change.", fontSize = 11.sp, color = androidx.compose.ui.graphics.Color.White.copy(alpha = .75f))
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = { showDialog = true },
