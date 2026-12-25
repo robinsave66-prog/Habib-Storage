@@ -20,6 +20,19 @@ class TelegramVaultChannelResolutionPolicyTest {
     }
 
     @Test
+    fun existingVaultNamedPrivateChannelWithoutManifestPreventsCreation() {
+        assertFalse(
+            canCreateFirstTelegramVaultChannel(
+                hasEverSavedReference = false,
+                hasSavedReference = false,
+                hasPotentialExistingChannel = true,
+                discoveryComplete = true,
+                candidateCount = 0
+            )
+        )
+    }
+
+    @Test
     fun incompleteDiscoveryFailsClosedInsteadOfCreatingAChannel() {
         assertFalse(
             canCreateFirstTelegramVaultChannel(
