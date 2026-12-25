@@ -37,6 +37,7 @@ import com.habib.storage.cloud.CloudProvider
 import com.habib.storage.cloud.TelegramAccountDataCleaner
 import com.habib.storage.cloud.TelegramAccountDeletionGate
 import com.habib.storage.cloud.SharedPreferencesCloudAccountRepository
+import com.habib.storage.cloud.TelegramVaultChannelRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -118,6 +119,9 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit, onOpenCloudGall
     var identityVerified by remember(accountId) { mutableStateOf(false) }
 
     val recoveryStateStore = remember(context) { TelegramVaultRecoveryStateStore(context) }
+    val vaultChannelRepository = remember(context) { TelegramVaultChannelRepository(context) }
+    var showChannelRecoveryConfirmation by remember(accountId) { mutableStateOf(false) }
+    var channelRecoveryMessage by remember(accountId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(client, accountId) {
         val loadedState = withContext(Dispatchers.IO) {
@@ -451,6 +455,16 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit, onOpenCloudGall
                         }
                     }
                     recoveryMessage?.let { Text(it, color = Color(0xFF176B3A), fontSize = 13.sp) }
+                    if (vaultChannelRepository.hasEverSavedChannelReference(accountId)) {
+                        OutlinedButton(
+                            onClick = { showChannelRecoveryConfirmation = true },
+                            enabled = !busy && !recoverySearchInProgress,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Recover missing Vault channel") }
+                        channelRecoveryMessage?.let {
+                            Text(it, color = Color(0xFF176B3A), fontSize = 12.sp)
+                        }
+                    }
                     OutlinedButton(
                         onClick = { showLogoutConfirmation = true },
                         enabled = !busy && !recoverySearchInProgress,
@@ -485,6 +499,43 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit, onOpenCloudGall
             Text("Security: OTP and 2-Step Verification passwords are sent directly to TDLib and are not saved in account preferences. Never share login codes or passwords in chat.", color = Color.Gray, fontSize = 11.sp)
         }
     }
+    if (showChannelRecoveryConfirmation) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) showChannelRecoveryConfirmation = false },
+            title = { Text("Recover missing Vault channel?") },
+            text = {
+                Text(
+                    "Use this only if the previous Habib Storage Vault channel was permanently deleted, not temporarily unavailable. " +
+                        "The next backup will perform a complete private-channel scan. It will reuse one matching encrypted Vault if found, " +
+                        "or create one replacement channel only when the scan completes and finds no existing Vault. " +
+                        "If Telegram access is incomplete or multiple matches exist, the upload will remain blocked. " +
+                        "Your local Vault and previously uploaded Telegram files will not be deleted."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        showChannelRecoveryConfirmation = false
+                        runCatching { vaultChannelRepository.authorizeChannelRecovery(accountId) }
+                            .onSuccess {
+                                channelRecoveryMessage = "One-time recovery authorized for this Telegram account. The next Vault backup will validate all existing channels before any replacement is created."
+                            }
+                            .onFailure {
+                                error = it.message ?: "Could not authorize Telegram Vault recovery."
+                            }
+                    }
+                ) { Text("Authorize one-time recovery") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { showChannelRecoveryConfirmation = false }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showLogoutConfirmation) {
         AlertDialog(
             onDismissRequest = { if (!busy) showLogoutConfirmation = false },

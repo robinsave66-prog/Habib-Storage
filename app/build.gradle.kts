@@ -19,8 +19,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 123
-        versionName = "12.10.7"
+        versionCode = 124
+        versionName = "12.10.8"
         buildConfigField("int", "TELEGRAM_API_ID", telegramApiId.toString())
         buildConfigField("String", "TELEGRAM_API_HASH", "\"$telegramApiHash\"")
     }
@@ -57,6 +57,9 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                // Use Maven Central's canonical host for Robolectric runtime artifacts.
+                // The repo1 alias intermittently rate-limits CI with HTTP 429.
+                it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
                 it.testLogging {
                     events("failed")
                     exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

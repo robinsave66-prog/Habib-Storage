@@ -232,7 +232,25 @@ class VaultUploadOperationCoordinator(
                     require(receipt.lastVerifiedAtEpochMillis != null) {
                         "Verified receipt has no verification timestamp."
                     }
-                    persistCopy(fileId, account.id, receipt.copy(accountGeneration = account.vaultBackupGeneration), vaultPassphrase)
+                    val verifiedReceipt = receipt.copy(accountGeneration = account.vaultBackupGeneration)
+                    persistCopy(fileId, account.id, verifiedReceipt, vaultPassphrase)
+
+                    // A remote upload is not a successful Vault backup until the exact
+                    // destination receipt is committed in the local encrypted catalogue.
+                    val persistedCopy = catalog.load(vaultPassphrase.copyOf())
+                        .files.firstOrNull { it.fileId == fileId }
+                        ?.destinations?.singleOrNull { it.accountId == account.id }
+                    check(
+                        persistedCopy != null &&
+                            persistedCopy.accountId == account.id &&
+                            persistedCopy.accountGeneration == account.vaultBackupGeneration &&
+                            persistedCopy.status == VaultRemoteCopyStatus.VERIFIED &&
+                            persistedCopy.remoteObjectId == verifiedReceipt.remoteObjectId &&
+                            persistedCopy.actualRemoteSizeBytes == currentFile.encryptedObjectSizeBytes &&
+                            persistedCopy.lastVerifiedAtEpochMillis == verifiedReceipt.lastVerifiedAtEpochMillis
+                    ) {
+                        "Telegram upload completed, but its verified destination copy was not saved in the local Vault catalogue."
+                    }
                     verified += account.id
                 } catch (error: Exception) {
                     failed += account.id

@@ -523,9 +523,10 @@ class TdLibTelegramPersonalAccountClient(
         val candidates = mutableListOf<TelegramVaultChannelCandidate>()
         for (chatId in chatIds) {
             try {
-                val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
+                val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat
+                    ?: error("Telegram did not return a chat during Vault discovery.")
                 val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
-                if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) continue
+                if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId, failOnInaccessible = true)) continue
 
                 // The manifest may be buried beneath many file messages. Read history
                 // until the marker is found or Telegram reports the end of history.
@@ -534,7 +535,8 @@ class TdLibTelegramPersonalAccountClient(
                 while (manifestMessage == null) {
                     val history = sendRequest(
                         TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
-                    ) as? TdApi.Messages ?: break
+                    ) as? TdApi.Messages
+                        ?: error("Telegram did not return Vault chat history during discovery.")
                     if (history.messages.isEmpty()) break
                     manifestMessage = history.messages.firstOrNull { message ->
                         val content = message.content as? TdApi.MessageDocument
@@ -545,9 +547,20 @@ class TdLibTelegramPersonalAccountClient(
                     if (oldestMessageId <= 0L || oldestMessageId >= fromMessageId && fromMessageId != 0L) break
                     fromMessageId = oldestMessageId
                 }
-                val foundManifest = manifestMessage ?: continue
+                val foundManifest = manifestMessage
+                if (foundManifest == null) {
+                    if (chat.title.equals("Habib Storage Vault", ignoreCase = true)) {
+                        throw IllegalStateException(
+                            "A private channel named Habib Storage Vault already exists, but its encrypted manifest could not be found. " +
+                                "No new channel was created; restore or verify the existing Vault channel before uploading."
+                        )
+                    }
+                    continue
+                }
                 val document = (foundManifest.content as TdApi.MessageDocument).document
-                if (document.document.size <= 0L) continue
+                check(document.document.size > 0L) {
+                    "A Telegram Vault manifest locator was found, but its encrypted manifest is empty. No replacement channel was created."
+                }
                 candidates += TelegramVaultChannelCandidate(
                     chatId = chatId,
                     title = chat.title,
@@ -559,7 +572,11 @@ class TdLibTelegramPersonalAccountClient(
                 throw cancelled
             } catch (failure: Exception) {
                 if (!isSkippableChatAccessError(failure)) throw failure
-                // One inaccessible/deleted chat must not abort Vault recovery discovery.
+                throw IllegalStateException(
+                    "Telegram Vault discovery was incomplete because Telegram could not inspect one or more chats. " +
+                        "No new Vault channel was created; restore access and retry.",
+                    failure
+                )
             }
         }
         return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
