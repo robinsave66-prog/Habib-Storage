@@ -145,6 +145,12 @@ internal fun telegramCloudGalleryAddMediaEnabled(
     batchDeleteBusy: Boolean
 ): Boolean = !deleteBusy && !batchDeleteBusy
 
+internal fun telegramCloudGalleryAddMediaLabel(mediaCategory: String): String = when (mediaCategory) {
+    "Photos" -> "+ Add Photos"
+    "Videos" -> "+ Add Videos"
+    else -> "+ Add Media"
+}
+
 
 internal fun telegramCloudGalleryShouldInvalidateSessionPassword(failureMessage: String?): Boolean =
     failureMessage?.contains("password is incorrect", ignoreCase = true) == true
@@ -998,7 +1004,7 @@ internal fun TelegramCloudGalleryScreen(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                if (addMediaCategory == "Photos") "+ Add Photos" else "+ Add Videos",
+                                telegramCloudGalleryAddMediaLabel(addMediaCategory),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
