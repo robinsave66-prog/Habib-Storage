@@ -598,7 +598,10 @@ internal fun TelegramCloudGalleryScreen(
                     clearGallerySessionForScreenOff(screenOffAtStart)
                     return@launch
                 }
-                require(plaintextFile.isFile && plaintextFile.length() == entry.originalSizeBytes) {
+                val plaintextFileVerified = withContext(Dispatchers.IO) {
+                    plaintextFile.isFile && plaintextFile.length() == entry.originalSizeBytes
+                }
+                require(plaintextFileVerified) {
                     "The Cloud file size could not be verified before Vault import."
                 }
                 passwordToRemember?.let {
@@ -1088,7 +1091,7 @@ internal fun TelegramCloudGalleryScreen(
                                 Text(it, color = Color(0xFF9A6700), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        if (!postUnlockRecoveryBusy && postUnlockRecoveryWarning != null) {
+                        if (!postUnlockRecoveryBusy && (postUnlockRecoveryWarning != null || postUnlockRecoveryFailedCount > 0)) {
                             TextButton(
                                 enabled = sessionPasswordAvailable && catalog?.channelId != null,
                                 onClick = {
