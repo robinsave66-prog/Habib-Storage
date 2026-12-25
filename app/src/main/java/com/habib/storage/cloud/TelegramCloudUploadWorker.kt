@@ -245,7 +245,7 @@ internal class TelegramCloudUploadWorker(
             }
 
             ensureNotificationChannel()
-            setForeground(createForegroundInfo(account.displayName, 0))
+            setForeground(createForegroundInfo(account.displayName, 0, 0L, job.expectedSizeBytes, store.getAll().count { it.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) }))
             val client = TelegramTdLibSessionRegistry.getOrCreate(
                 applicationContext,
                 account.id
@@ -285,7 +285,7 @@ internal class TelegramCloudUploadWorker(
                     )
                     store.save(updated)
                     val percent = (uploaded * 100L / total.coerceAtLeast(1L)).coerceIn(0L, 100L).toInt()
-                    updateNotification(account.displayName, percent)
+                    updateNotification(account.displayName, percent, uploaded, total, store.getAll().count { it.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) })
                 }
             )
 
@@ -326,7 +326,7 @@ internal class TelegramCloudUploadWorker(
                 )
                 return@withContext Result.failure(workDataOf(KEY_ERROR to reason.take(240)))
             }
-            updateNotification(account.displayName, 100, completed = true)
+            TelegramCloudUploadNotifications.showComplete(applicationContext, store.getAll().count { it.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING) })
             Result.success()
         } catch (timeout: TimeoutCancellationException) {
             val failed = store.recordFailure(
@@ -405,49 +405,30 @@ internal class TelegramCloudUploadWorker(
         TelegramCloudUploadNotifications.ensureChannel(applicationContext)
     }
 
-    private fun createForegroundInfo(accountName: String, percent: Int): ForegroundInfo {
-        val notification = buildNotification(accountName, percent, completed = false)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(
-                notificationId(),
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            ForegroundInfo(notificationId(), notification)
-        }
-    }
-
-    private fun updateNotification(accountName: String, percent: Int, completed: Boolean = false) {
-        runCatching {
-            applicationContext.getSystemService(NotificationManager::class.java)
-                .notify(notificationId(), buildNotification(accountName, percent, completed))
-        }
-    }
-
-    private fun buildNotification(
-        accountName: String,
-        percent: Int,
-        completed: Boolean
-    ) = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
-        .setSmallIcon(android.R.drawable.stat_sys_upload)
-        .setSilent(!AppUserPreferences(applicationContext).areUploadNotificationAlertsEnabled())
-        .setContentTitle(if (completed) "Telegram transfer finished" else "Habib Storage · Telegram Cloud")
-        .setContentText(
-            if (completed) "Telegram received the encrypted file. Cloud Gallery catalogue publication is still pending."
-            else "Uploading to $accountName · $percent%"
+    private fun createForegroundInfo(accountName: String, percent: Int, uploadedBytes: Long, totalBytes: Long, remainingFiles: Int): ForegroundInfo {
+        val sizeText = "${formatUploadBytes(uploadedBytes)} / ${formatUploadBytes(totalBytes)}"
+        val details = sizeText + if (remainingFiles > 1) " · $remainingFiles files remaining" else ""
+        val notification = TelegramCloudUploadNotifications.buildProgressNotification(
+            applicationContext, "Habib Storage · Telegram Cloud", "Uploading to $accountName · $percent%",
+            percent, ongoing = true, subText = details
         )
-        .setProgress(100, percent.coerceIn(0, 100), false)
-        .setOngoing(!completed)
-        .setOnlyAlertOnce(!completed)
-        .setAutoCancel(completed)
-        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-        .also { builder ->
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) builder.setSound(Settings.System.DEFAULT_NOTIFICATION_URI)
-        }
-        .build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(TelegramCloudUploadNotifications.NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else ForegroundInfo(TelegramCloudUploadNotifications.NOTIFICATION_ID, notification)
+    }
 
-    private fun notificationId(): Int = id.hashCode().and(Int.MAX_VALUE).coerceAtLeast(1)
+    private fun updateNotification(accountName: String, percent: Int, uploadedBytes: Long, totalBytes: Long, remainingFiles: Int) {
+        TelegramCloudUploadNotifications.showProgress(
+            applicationContext, "Uploading to $accountName · $percent%", percent, uploadedBytes, totalBytes, remainingFiles
+        )
+    }
+
+    private fun formatUploadBytes(bytes: Long): String {
+        val mb = bytes.toDouble() / (1024.0 * 1024.0)
+        return if (mb >= 1.0) String.format(java.util.Locale.US, "%.1f MB", mb) else "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+    }
+
+    private fun notificationId(): Int = TelegramCloudUploadNotifications.NOTIFICATION_ID
 
     companion object {
         const val LEASE_MILLIS = 15L * 60L * 1000L
