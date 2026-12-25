@@ -66,7 +66,7 @@ internal object TelegramCloudUploadNotifications {
         val details = buildString {
             totalBytes?.takeIf { it > 0L }?.let { append("Total ${formatBytes(it)}") }
             if (remainingFiles > 1) { if (isNotEmpty()) append(" · "); append("$remainingFiles files remaining") }
-        }.ifBlank { null }
+        }.takeIf { it.isNotBlank() }
         post(context, "Habib Storage · Telegram Cloud", "Waiting to upload · 0%", 0, true, details)
     }
 
