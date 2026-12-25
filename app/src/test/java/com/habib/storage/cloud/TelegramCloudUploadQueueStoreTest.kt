@@ -79,6 +79,40 @@ class TelegramCloudUploadQueueStoreTest {
     }
 
     @Test
+    fun persistedWorkerJobKeepsTheExactAccountAndChannelDestination() {
+        val file = stagedFile("11111111111111111111111111111111.hsv")
+        val queued = job(file, accountId = "gallery-origin-account").copy(channelId = 987654321L)
+        TelegramCloudUploadQueueStore(context).save(queued)
+
+        val restored = TelegramCloudUploadQueueStore(context).get(queued.jobId)!!
+        val workerTarget = telegramCloudUploadWorkerTarget(restored)
+
+        assertEquals("gallery-origin-account", workerTarget.accountId)
+        assertEquals(987654321L, workerTarget.channelId)
+        assertEquals(queued.accountId, restored.accountId)
+        assertEquals(queued.channelId, restored.channelId)
+    }
+
+    @Test
+    fun queuedWorkerJobCannotBeRetargetedToAnotherAccountOrChannel() {
+        val file = stagedFile("22222222222222222222222222222222.hsv")
+        val queued = job(file, accountId = "fixed-account").copy(channelId = 555L)
+        val store = TelegramCloudUploadQueueStore(context)
+        store.save(queued)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(queued.copy(accountId = "different-account"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(queued.copy(channelId = 556L))
+        }
+
+        val unchanged = store.get(queued.jobId)!!
+        assertEquals("fixed-account", unchanged.accountId)
+        assertEquals(555L, unchanged.channelId)
+    }
+
+    @Test
     fun sameEncryptedFileCannotBeQueuedTwiceForOneAccount() {
         val file = stagedFile()
         val store = TelegramCloudUploadQueueStore(context)
