@@ -57,6 +57,9 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                // Use Maven Central's canonical host for Robolectric runtime artifacts.
+                // The repo1 alias intermittently rate-limits CI with HTTP 429.
+                it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
                 it.testLogging {
                     events("failed")
                     exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
