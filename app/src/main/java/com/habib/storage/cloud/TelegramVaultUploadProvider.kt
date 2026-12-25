@@ -273,6 +273,33 @@ internal fun cachedTelegramVaultChannelDecision(isAvailable: Boolean): CachedTel
     if (isAvailable) CachedTelegramVaultChannelDecision.USE_SAVED
     else CachedTelegramVaultChannelDecision.RETAIN_REFERENCE_AND_FAIL
 
+/** Recovery authorization deliberately bypasses even a reachable cached channel. */
+internal fun shouldUseCachedTelegramVaultChannel(
+    isAvailable: Boolean,
+    recoveryAuthorized: Boolean
+): Boolean = isAvailable && !recoveryAuthorized
+
+internal data class TelegramVaultChannelMatch(
+    val chatId: Long,
+    val fileCount: Int,
+    val manifestDateEpochSeconds: Long
+)
+
+/**
+ * Select the strongest password-matching Vault: most recoverable files first,
+ * then the oldest known manifest as the original-channel tie breaker.
+ */
+internal fun selectPreferredTelegramVaultChannelId(matches: List<TelegramVaultChannelMatch>): Long? {
+    require(matches.map { it.chatId }.distinct().size == matches.size) {
+        "Telegram Vault discovery returned duplicate references for one channel."
+    }
+    return matches.sortedWith(
+        compareByDescending<TelegramVaultChannelMatch> { it.fileCount }
+            .thenBy { if (it.manifestDateEpochSeconds > 0L) it.manifestDateEpochSeconds else Long.MAX_VALUE }
+            .thenBy { it.chatId }
+    ).firstOrNull()?.chatId
+}
+
 internal fun canCreateFirstTelegramVaultChannel(
     hasEverSavedReference: Boolean,
     hasSavedReference: Boolean,
@@ -318,16 +345,20 @@ private fun resolveOrCreateTelegramVaultChannel(
         val stillAvailable = runBlocking(Dispatchers.IO) {
             client.isPrivateVaultChannelAvailable(cachedChannelId)
         }
-        if (cachedTelegramVaultChannelDecision(stillAvailable) == CachedTelegramVaultChannelDecision.USE_SAVED) {
-            // A stale confirmation must never remain armed after the original channel
-            // becomes reachable again.
+        if (shouldUseCachedTelegramVaultChannel(stillAvailable, recoveryAuthorized)) {
+            // Without an explicit recovery request, a reachable saved destination is
+            // the fast path. Recovery authorization intentionally forces full discovery.
             channels.clearChannelRecoveryAuthorization(accountId)
             return cachedChannelId
         }
-        recoveryAuthorized = channels.hasChannelRecoveryAuthorization(accountId)
-        check(recoveryAuthorized) {
-            "The saved Telegram Vault channel is unavailable. Its reference was retained. If Telegram confirms it was permanently deleted, use Recover missing Vault channel in this account's settings."
+        if (!stillAvailable) {
+            recoveryAuthorized = channels.hasChannelRecoveryAuthorization(accountId)
+            check(recoveryAuthorized) {
+                "The saved Telegram Vault channel is unavailable. Its reference was retained. If Telegram confirms it was permanently deleted, use Recover missing Vault channel in this account's settings."
+            }
         }
+        // If it is available but recovery is authorized, continue into complete
+        // discovery so an older password-matching channel can replace this duplicate.
     }
     if (hadPreviousReference) {
         check(recoveryAuthorized) {
@@ -370,7 +401,7 @@ private fun resolveOrCreateTelegramVaultChannel(
         val passphrase = passphraseProvider?.invoke()
             ?: error("An existing Telegram Vault was found. Unlock it with its Vault password before uploading.")
         try {
-            val matches = mutableListOf<Long>()
+            val matches = mutableListOf<TelegramVaultChannelMatch>()
             check(cacheDirectory.isDirectory || cacheDirectory.mkdirs()) {
                 "Could not prepare temporary Vault manifest verification storage."
             }
@@ -395,7 +426,11 @@ private fun resolveOrCreateTelegramVaultChannel(
                             )
                             if (mapped.files.size == decoded.files.size &&
                                 mapped.recycleBin.size == decoded.recycleBin.size) {
-                                matches += candidate.chatId
+                                matches += TelegramVaultChannelMatch(
+                                    chatId = candidate.chatId,
+                                    fileCount = mapped.files.size + mapped.recycleBin.size,
+                                    manifestDateEpochSeconds = candidate.manifestDateEpochSeconds
+                                )
                             }
                         } finally {
                             decodedBytes.fill(0)
@@ -411,7 +446,7 @@ private fun resolveOrCreateTelegramVaultChannel(
                     encrypted.delete()
                 }
             }
-            val selected = selectUniqueTelegramVaultChannelId(matches)
+            val selected = selectPreferredTelegramVaultChannelId(matches)
                 ?: error("Existing Telegram Vault channels were found, but none matched this Vault password. No new channel was created.")
             channels.saveChannelId(accountId, selected)
             if (hadPreviousReference) {
