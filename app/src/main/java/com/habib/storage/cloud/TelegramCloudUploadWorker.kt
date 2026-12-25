@@ -80,7 +80,9 @@ internal class TelegramCloudUploadWorker(
             if (account == null || account.provider != CloudProvider.TELEGRAM ||
                 !account.enabled || account.connectionState != CloudConnectionState.CONNECTED
             ) {
-                store.failAutomaticRekey(jobId, "Reconnect the selected Telegram account before safely retrying this old upload.")
+                val reason = "Reconnect the selected Telegram account before safely retrying this old upload."
+                store.failAutomaticRekey(jobId, reason)
+                TelegramCloudUploadNotifications.showNeedsAttention(applicationContext, reason)
                 return@withContext Result.failure(
                     workDataOf(KEY_ERROR to "The selected Telegram account is disconnected; old upload was not duplicated.")
                 )
@@ -216,10 +218,9 @@ internal class TelegramCloudUploadWorker(
                 .getAccounts().firstOrNull { it.id == workerTarget.accountId }
             if (account == null || account.provider != CloudProvider.TELEGRAM ||
                 !account.enabled || account.connectionState != CloudConnectionState.CONNECTED) {
-                finishOwnedJob(
-                    store, jobId, owner, TelegramCloudUploadJobState.FAILED,
-                    "The selected Telegram account is disconnected or needs sign-in. Reconnect it before retrying."
-                )
+                val reason = "The selected Telegram account is disconnected or needs sign-in. Reconnect it before retrying."
+                finishOwnedJob(store, jobId, owner, TelegramCloudUploadJobState.FAILED, reason)
+                TelegramCloudUploadNotifications.showNeedsAttention(applicationContext, reason)
                 return@withContext Result.failure(
                     workDataOf(KEY_ERROR to "The selected Telegram account is disconnected or needs sign-in.")
                 )
@@ -423,14 +424,11 @@ internal class TelegramCloudUploadWorker(
         return if (mb >= 1.0) String.format(java.util.Locale.US, "%.1f MB", mb) else "${(bytes / 1024L).coerceAtLeast(1L)} KB"
     }
 
-    private fun notificationId(): Int = TelegramCloudUploadNotifications.NOTIFICATION_ID
-
     companion object {
         const val LEASE_MILLIS = 15L * 60L * 1000L
         const val HEARTBEAT_MILLIS = 60_000L
         const val KEY_JOB_ID = "telegram_cloud_upload_job_id"
         const val KEY_ERROR = "error"
-        private const val NOTIFICATION_CHANNEL_ID = TelegramCloudUploadNotifications.CHANNEL_ID
     }
 }
 
