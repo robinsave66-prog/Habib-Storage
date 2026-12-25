@@ -138,9 +138,6 @@ internal fun telegramCloudGalleryShouldOpenPreviewDirectly(
 
 /** Add-media navigation is blocked only while a remote delete is actively running. */
 internal fun telegramCloudGalleryAddMediaEnabled(
-    galleryBusy: Boolean,
-    previewBusy: Boolean,
-    renameBusy: Boolean,
     deleteBusy: Boolean,
     batchDeleteBusy: Boolean
 ): Boolean = !deleteBusy && !batchDeleteBusy
@@ -987,9 +984,6 @@ internal fun TelegramCloudGalleryScreen(
                         Button(
                             modifier = Modifier.heightIn(min = 48.dp),
                             enabled = telegramCloudGalleryAddMediaEnabled(
-                                galleryBusy = busy,
-                                previewBusy = previewBusy,
-                                renameBusy = renameBusy,
                                 deleteBusy = deleteBusy,
                                 batchDeleteBusy = batchDeleteBusy
                             ),
