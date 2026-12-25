@@ -335,7 +335,6 @@ class TelegramCloudFileUploadService(context: Context) {
                     // Do not hold a screen-scoped lease or send the file from this coroutine:
                     // WorkManager owns the actual transfer and its foreground notification.
                     try {
-                        TelegramCloudUploadScheduler.enqueue(appContext, initialJob.jobId)
                         TelegramCloudUploadNotifications.showQueued(
                             appContext,
                             remainingFiles = uploadQueue.getAll().count {
@@ -343,6 +342,7 @@ class TelegramCloudFileUploadService(context: Context) {
                             },
                             totalBytes = initialJob.expectedSizeBytes
                         )
+                        TelegramCloudUploadScheduler.enqueue(appContext, initialJob.jobId)
                         TelegramCloudUploadResult(
                             accountId = account.id,
                             accountName = account.displayName,
@@ -387,15 +387,10 @@ class TelegramCloudFileUploadService(context: Context) {
                     )
                 }
             }.also { uploadResults ->
-                val remaining = uploadQueue.getAll().count {
-                    it.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING)
-                }
                 if (uploadResults.any { !it.success }) {
                     TelegramCloudUploadNotifications.showNeedsAttention(
                         appContext, uploadResults.filterNot { it.success }.joinToString("; ") { it.message }.take(240)
                     )
-                } else {
-                    TelegramCloudUploadNotifications.showQueued(appContext, remainingFiles = remaining)
                 }
             }
         } catch (cancelled: CancellationException) {
