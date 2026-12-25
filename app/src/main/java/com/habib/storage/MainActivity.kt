@@ -310,7 +310,10 @@ class MainActivity : FragmentActivity() {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {
                     lockCheckPending -> CircularProgressIndicator()
-                    appUnlocked -> HabibStorageApp(isAppLocked = false, openUploadManagerOnStart = openUploadManagerFromNotification, onUploadManagerNotificationConsumed = { openUploadManagerFromNotification = false }, onAppLockDisabled = { markAppUnlocked() })
+                    appUnlocked -> HabibStorageApp(isAppLocked = false, openUploadManagerOnStart = openUploadManagerFromNotification, onUploadManagerNotificationConsumed = {
+                        openUploadManagerFromNotification = false
+                        intent.removeExtra(EXTRA_OPEN_UPLOAD_MANAGER)
+                    }, onAppLockDisabled = { markAppUnlocked() })
                     else -> {
                         // Dispose the previous screen and any open dialogs while App Lock is active.
                         BackHandler(enabled = true) { }
