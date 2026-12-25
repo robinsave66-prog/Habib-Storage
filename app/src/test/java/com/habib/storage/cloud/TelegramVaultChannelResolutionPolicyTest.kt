@@ -79,11 +79,20 @@ class TelegramVaultChannelResolutionPolicyTest {
                 candidateCount = 1
             )
         )
+        assertFalse(
+            canCreateReplacementTelegramVaultChannel(
+                explicitlyAuthorized = true,
+                discoveryComplete = true,
+                candidateCount = 0,
+                cachedChannelAvailable = true
+            )
+        )
         assertTrue(
             canCreateReplacementTelegramVaultChannel(
                 explicitlyAuthorized = true,
                 discoveryComplete = true,
-                candidateCount = 0
+                candidateCount = 0,
+                cachedChannelAvailable = false
             )
         )
     }
