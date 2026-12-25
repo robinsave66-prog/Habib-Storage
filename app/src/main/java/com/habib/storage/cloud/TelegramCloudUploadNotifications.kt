@@ -5,6 +5,9 @@ import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
+import android.app.PendingIntent
+import com.habib.storage.MainActivity
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.provider.Settings
@@ -16,7 +19,6 @@ import com.habib.storage.AppUserPreferences
 /** Posts foreground upload progress and reports the actual Android notification state. */
 internal object TelegramCloudUploadNotifications {
     const val CHANNEL_ID = "telegram_cloud_upload_alerts_v2"
-    private const val MANUAL_NOTIFICATION_ID = 71001
 
     fun permissionStatus(context: Context): String {
         ensureChannel(context)
@@ -60,37 +62,77 @@ internal object TelegramCloudUploadNotifications {
     }
 
     @SuppressLint("MissingPermission")
-    fun showProgress(context: Context, message: String) {
-        ensureChannel(context)
-        if (!canPost(context)) return
-        val percent = Regex("(\\d{1,3})%").find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Habib Storage · Telegram Cloud")
-            .setContentText(message.take(180))
-            .setProgress(100, percent?.coerceIn(0, 100) ?: 0, percent == null)
-            .setOngoing(true).setOnlyAlertOnce(true)
-            .setSilent(!AppUserPreferences(context).areUploadNotificationAlertsEnabled())
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT).also { builder ->
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) builder.setSound(Settings.System.DEFAULT_NOTIFICATION_URI)
-            }.build()
-        runCatching { NotificationManagerCompat.from(context).notify(MANUAL_NOTIFICATION_ID, notification) }
+    fun showQueued(context: Context, remainingFiles: Int = 1, totalBytes: Long? = null) {
+        val details = buildString {
+            totalBytes?.takeIf { it > 0L }?.let { append("Total ${formatBytes(it)}") }
+            if (remainingFiles > 1) { if (isNotEmpty()) append(" · "); append("$remainingFiles files remaining") }
+        }.ifBlank { null }
+        post(context, "Habib Storage · Telegram Cloud", "Waiting to upload · 0%", 0, true, details)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showProgress(context: Context, message: String, progressPercent: Int, uploadedBytes: Long? = null, totalBytes: Long? = null, remainingFiles: Int = 1) {
+        val details = buildString {
+            if (uploadedBytes != null && totalBytes != null && totalBytes > 0L) append("${formatBytes(uploadedBytes.coerceIn(0L, totalBytes))} / ${formatBytes(totalBytes)}")
+            if (remainingFiles > 1) { if (isNotEmpty()) append(" · "); append("$remainingFiles files remaining") }
+        }.ifBlank { null }
+        post(context, "Habib Storage · Telegram Cloud", message.take(180), progressPercent.coerceIn(0, 100), true, details)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showComplete(context: Context, remainingFiles: Int = 0) {
+        val details = if (remainingFiles > 0) "$remainingFiles files remaining" else "Telegram received the encrypted file. Cloud Gallery catalogue publication may still be pending."
+        post(context, "Habib Storage · Telegram Cloud", "Upload complete · 100%", 100, false, details)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showNeedsAttention(context: Context, reason: String) {
+        post(context, "Upload needs attention", reason.take(240).ifBlank { "Open Upload Manager to review the upload." }, null, false, null)
     }
 
     @SuppressLint("MissingPermission")
     fun showResult(context: Context, title: String, message: String) {
-        ensureChannel(context)
-        if (!canPost(context)) return
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        showNeedsAttention(context, message.ifBlank { title })
+    }
+
+    internal fun buildProgressNotification(context: Context, title: String, text: String, progress: Int?, ongoing: Boolean, subText: String? = null) =
+        NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle(title).setContentText(message.take(180))
-            .setOngoing(false).setAutoCancel(true)
+            .setContentTitle(title)
+            .setContentText(text.take(240))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text.take(240)))
+            .setSubText(subText)
+            .setContentIntent(uploadManagerPendingIntent(context))
+            .setProgress(100, progress?.coerceIn(0, 100) ?: 0, false)
+            .setOngoing(ongoing)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(!ongoing)
             .setSilent(!AppUserPreferences(context).areUploadNotificationAlertsEnabled())
             .setPriority(NotificationCompat.PRIORITY_DEFAULT).also { builder ->
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) builder.setSound(Settings.System.DEFAULT_NOTIFICATION_URI)
             }.build()
-        runCatching { NotificationManagerCompat.from(context).notify(MANUAL_NOTIFICATION_ID, notification) }
+
+    private fun post(context: Context, title: String, text: String, progress: Int?, ongoing: Boolean, subText: String?) {
+        ensureChannel(context)
+        if (!canPost(context)) return
+        val notification = buildProgressNotification(context, title, text, progress, ongoing, subText)
+        runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification) }
     }
+
+    private fun uploadManagerPendingIntent(context: Context): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_OPEN_UPLOAD_MANAGER, true)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        return PendingIntent.getActivity(context, NOTIFICATION_ID, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        val mb = bytes.toDouble() / (1024.0 * 1024.0)
+        return if (mb >= 1.0) String.format(java.util.Locale.US, "%.1f MB", mb) else "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+    }
+
+    internal const val NOTIFICATION_ID = 71001
 
     private fun canPost(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
