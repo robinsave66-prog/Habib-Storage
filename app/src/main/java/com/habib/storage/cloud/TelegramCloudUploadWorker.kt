@@ -114,6 +114,7 @@ internal class TelegramCloudUploadWorker(
             } catch (timeout: TimeoutCancellationException) {
                 // Keep the old queue identity pending until Telegram can be reached
                 // and every stale channel message can be removed safely.
+                showQueuedNotification(store)
                 return@withContext Result.retry()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -136,6 +137,7 @@ internal class TelegramCloudUploadWorker(
                 }
                 // A network/session failure never falls back to the old name. WorkManager
                 // retries this same preflight until cleanup is verified.
+                showQueuedNotification(store)
                 return@withContext Result.retry()
             }
         }
@@ -338,6 +340,7 @@ internal class TelegramCloudUploadWorker(
                 )
                 Result.failure(workDataOf(KEY_ERROR to (failed.lastError ?: "Upload retry limit reached.")))
             } else {
+                showQueuedNotification(store)
                 Result.retry()
             }
         } catch (cancelled: CancellationException) {
@@ -345,6 +348,7 @@ internal class TelegramCloudUploadWorker(
                 store, jobId, owner, TelegramCloudUploadJobState.QUEUED,
                 "Upload worker was interrupted; encrypted staging was retained."
             )
+            showQueuedNotification(store)
             throw cancelled
         } catch (failure: Exception) {
             val reason = failure.message ?: "Telegram Cloud upload recovery failed."
@@ -368,7 +372,10 @@ internal class TelegramCloudUploadWorker(
                         )
                         Result.failure(workDataOf(KEY_ERROR to (failed.lastError ?: "Upload retry limit reached.")))
                     }
-                    else -> Result.retry()
+                    else -> {
+                        showQueuedNotification(store)
+                        Result.retry()
+                    }
                 }
             }
         } finally {
@@ -399,6 +406,13 @@ internal class TelegramCloudUploadWorker(
 
     private fun ensureNotificationChannel() {
         TelegramCloudUploadNotifications.ensureChannel(applicationContext)
+    }
+
+    private fun showQueuedNotification(store: TelegramCloudUploadQueueStore) {
+        val remaining = store.getAll().count {
+            it.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING)
+        }
+        TelegramCloudUploadNotifications.showQueued(applicationContext, remainingFiles = remaining)
     }
 
     private fun createForegroundInfo(accountName: String, percent: Int, uploadedBytes: Long, totalBytes: Long, remainingFiles: Int): ForegroundInfo {
