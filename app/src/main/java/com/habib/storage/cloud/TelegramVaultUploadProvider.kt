@@ -47,7 +47,10 @@ class TelegramVaultChannelRepository(context: Context) {
     fun saveChannelId(accountId: String, channelId: Long) {
         require(accountId.isNotBlank())
         require(channelId != 0L)
-        check(preferences.edit().putString(key(accountId), channelId.toString()).commit()) {
+        check(preferences.edit()
+            .putString(key(accountId), channelId.toString())
+            .putBoolean(everKey(accountId), true)
+            .commit()) {
             "Could not save the Telegram Vault channel reference."
         }
     }
@@ -59,6 +62,18 @@ class TelegramVaultChannelRepository(context: Context) {
             "Could not clear the Telegram Vault channel reference."
         }
     }
+
+    /** True when this account has ever had a saved Vault destination reference. */
+    @Synchronized
+    fun hasEverSavedChannelReference(accountId: String): Boolean {
+        require(accountId.isNotBlank())
+        return preferences.getBoolean(everKey(accountId), false) ||
+            preferences.contains(key(accountId))
+    }
+
+    private fun everKey(accountId: String) = "ever_channel_" + UUID.nameUUIDFromBytes(
+        accountId.toByteArray(Charsets.UTF_8)
+    ).toString()
 
     private fun key(accountId: String) = "channel_" + UUID.nameUUIDFromBytes(
         accountId.toByteArray(Charsets.UTF_8)
@@ -204,6 +219,19 @@ class TelegramVaultUploadProvider(
 }
 
 
+internal enum class CachedTelegramVaultChannelDecision { USE_SAVED, RETAIN_REFERENCE_AND_FAIL }
+
+internal fun cachedTelegramVaultChannelDecision(isAvailable: Boolean): CachedTelegramVaultChannelDecision =
+    if (isAvailable) CachedTelegramVaultChannelDecision.USE_SAVED
+    else CachedTelegramVaultChannelDecision.RETAIN_REFERENCE_AND_FAIL
+
+internal fun canCreateFirstTelegramVaultChannel(
+    hasEverSavedReference: Boolean,
+    hasSavedReference: Boolean,
+    discoveryComplete: Boolean,
+    candidateCount: Int
+): Boolean = discoveryComplete && !hasEverSavedReference && !hasSavedReference && candidateCount == 0
+
 internal fun selectUniqueTelegramVaultChannelId(matchingChatIds: List<Long>): Long? {
     require(matchingChatIds.distinct().size == matchingChatIds.size) {
         "Telegram Vault discovery returned duplicate channel references."
@@ -229,15 +257,32 @@ private fun resolveOrCreateTelegramVaultChannel(
         val stillAvailable = runBlocking(Dispatchers.IO) {
             client.isPrivateVaultChannelAvailable(cachedChannelId)
         }
-        if (stillAvailable) return cachedChannelId
-        // Only a confirmed missing/inaccessible chat clears the cached ID. Transient
-        // Telegram/network failures are rethrown and must not discard a valid reference.
-        channels.clearChannelId(accountId)
+        if (cachedTelegramVaultChannelDecision(stillAvailable) == CachedTelegramVaultChannelDecision.USE_SAVED) {
+            return cachedChannelId
+        }
+        // A failed revalidation is never permission to forget the reference or create
+        // another channel. Keep the saved ID so a later retry can revalidate it.
+        error(
+            "The saved Telegram Vault channel could not be verified right now. " +
+                "Its reference was retained; no new channel was created. Retry when Telegram access is restored."
+        )
     }
+    val hadPreviousReference = channels.hasEverSavedChannelReference(accountId)
     return runBlocking(Dispatchers.IO) {
         client.awaitReady()
+        // The TDLib discovery method throws if any chat/channel cannot be inspected.
+        // An empty list is therefore meaningful only after a complete scan.
         val candidates = client.discoverPrivateVaultManifestChannels()
         if (candidates.isEmpty()) {
+            check(canCreateFirstTelegramVaultChannel(
+                hasEverSavedReference = hadPreviousReference,
+                hasSavedReference = channels.getChannelId(accountId) != null,
+                discoveryComplete = true,
+                candidateCount = candidates.size
+            )) {
+                "Telegram Vault discovery found no verifiable channel, but a previous channel reference exists. " +
+                    "No new channel was created; retry or restore access to the existing channel."
+            }
             return@runBlocking client.createPrivateVaultChannel()
                 .also { channels.saveChannelId(accountId, it) }
         }
