@@ -103,7 +103,7 @@ internal object TelegramCloudUploadNotifications {
             .setStyle(NotificationCompat.BigTextStyle().bigText(text.take(240)))
             .setSubText(subText)
             .setContentIntent(uploadManagerPendingIntent(context))
-            .setProgress(100, progress?.coerceIn(0, 100) ?: 0, false)
+            .apply { if (progress != null) setProgress(100, progress.coerceIn(0, 100), false) }
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
             .setAutoCancel(!ongoing)
