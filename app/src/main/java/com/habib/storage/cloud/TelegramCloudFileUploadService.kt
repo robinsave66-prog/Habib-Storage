@@ -100,8 +100,9 @@ class TelegramCloudFileUploadService(context: Context) {
         var originalSizeBytes = 0L
         var sourceSha256 = ""
         fun reportProgress(message: String) {
+            // Preparation/encryption messages remain in Upload Manager; the durable
+            // queue and WorkManager worker own the single system notification.
             onProgress(message)
-            TelegramCloudUploadNotifications.showProgress(appContext, message)
         }
         try {
             val targetFolderPath = normalizeTelegramCloudFolderPath(folderPath)
@@ -335,7 +336,13 @@ class TelegramCloudFileUploadService(context: Context) {
                     // WorkManager owns the actual transfer and its foreground notification.
                     try {
                         TelegramCloudUploadScheduler.enqueue(appContext, initialJob.jobId)
-                        reportProgress("Queued encrypted upload for " + account.displayName + "…")
+                        TelegramCloudUploadNotifications.showQueued(
+                            appContext,
+                            remainingFiles = uploadQueue.getAll().count {
+                                it.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING)
+                            },
+                            totalBytes = initialJob.expectedSizeBytes
+                        )
                         TelegramCloudUploadResult(
                             accountId = account.id,
                             accountName = account.displayName,
@@ -380,18 +387,20 @@ class TelegramCloudFileUploadService(context: Context) {
                     )
                 }
             }.also { uploadResults ->
-                val succeeded = uploadResults.isNotEmpty() && uploadResults.all { it.success }
-                TelegramCloudUploadNotifications.showResult(
-                    appContext,
-                    if (succeeded) "Telegram upload queued" else "Telegram upload needs attention",
-                    if (succeeded) "Encrypted files were saved to the durable background upload queue."
-                    else "One or more encrypted files could not be scheduled for background upload."
-                )
+                val remaining = uploadQueue.getAll().count {
+                    it.state in setOf(TelegramCloudUploadJobState.QUEUED, TelegramCloudUploadJobState.UPLOADING)
+                }
+                if (uploadResults.any { !it.success }) {
+                    TelegramCloudUploadNotifications.showNeedsAttention(
+                        appContext, uploadResults.filterNot { it.success }.joinToString("; ") { it.message }.take(240)
+                    )
+                } else {
+                    TelegramCloudUploadNotifications.showQueued(appContext, remainingFiles = remaining)
+                }
             }
         } catch (cancelled: CancellationException) {
-            TelegramCloudUploadNotifications.showResult(
+            TelegramCloudUploadNotifications.showNeedsAttention(
                 appContext,
-                "Telegram upload stopped",
                 "The current operation was interrupted. Unfinished encrypted staging is retained for recovery."
             )
             throw cancelled
