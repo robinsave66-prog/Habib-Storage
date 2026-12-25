@@ -6,12 +6,9 @@ import org.junit.Test
 
 class TelegramCloudGalleryPreviewInteractionTest {
     @Test
-    fun addMediaRemainsEnabledDuringGalleryPreviewAndRenameWork() {
+    fun addMediaRemainsEnabledWhenNoDeleteIsRunning() {
         assertTrue(
             telegramCloudGalleryAddMediaEnabled(
-                galleryBusy = true,
-                previewBusy = true,
-                renameBusy = true,
                 deleteBusy = false,
                 batchDeleteBusy = false
             )
@@ -22,18 +19,12 @@ class TelegramCloudGalleryPreviewInteractionTest {
     fun addMediaIsDisabledDuringSingleOrBatchDelete() {
         assertFalse(
             telegramCloudGalleryAddMediaEnabled(
-                galleryBusy = false,
-                previewBusy = false,
-                renameBusy = false,
                 deleteBusy = true,
                 batchDeleteBusy = false
             )
         )
         assertFalse(
             telegramCloudGalleryAddMediaEnabled(
-                galleryBusy = false,
-                previewBusy = false,
-                renameBusy = false,
                 deleteBusy = false,
                 batchDeleteBusy = true
             )
