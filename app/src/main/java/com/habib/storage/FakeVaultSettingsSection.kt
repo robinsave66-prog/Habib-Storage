@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedTextField
@@ -68,7 +72,13 @@ internal fun FakeVaultSettingsSection(
                 fontSize = 11.sp,
                 color = androidx.compose.ui.graphics.Color.White.copy(alpha = .75f)
             )
-            TextButton(onClick = { showSettings = true }, enabled = enabled) { Text("Open Settings") }
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { showSettings = true },
+                enabled = enabled,
+                colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFF0B63E5), contentColor = androidx.compose.ui.graphics.Color.White),
+                shape = RoundedCornerShape(50)
+            ) { Text("Open Settings") }
         }
     }
 
