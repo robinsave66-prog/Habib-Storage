@@ -82,7 +82,7 @@ internal object TelegramCloudUploadNotifications {
     @SuppressLint("MissingPermission")
     fun showComplete(context: Context, remainingFiles: Int = 0) {
         val details = if (remainingFiles > 0) "$remainingFiles files remaining" else "Telegram received the encrypted file. Cloud Gallery catalogue publication may still be pending."
-        post(context, "Habib Storage · Telegram Cloud", "Upload complete · 100%", 100, false, details)
+        post(context, "Habib Storage · Telegram Cloud", "Upload complete · 100%", 100, remainingFiles > 0, details)
     }
 
     @SuppressLint("MissingPermission")
