@@ -1,10 +1,45 @@
 package com.habib.storage
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TelegramCloudGalleryPreviewInteractionTest {
+    @Test
+    fun vaultGalleryAddMediaForwardsExactAccountAndBothCategories() {
+        listOf("vault-account-01", "vault-account-02").forEach { accountId ->
+            listOf("Photos", "Videos").forEach { category ->
+                var received: Pair<String, String>? = null
+                val callback: (String, String) -> Unit = { selectedAccount, selectedCategory ->
+                    received = selectedAccount to selectedCategory
+                }
+
+                // The Vault screen passes this callback to Cloud Gallery; the button dispatches it.
+                telegramCloudGalleryRequestAddMedia(accountId, category, callback)
+
+                assertEquals(accountId to category, received)
+            }
+        }
+    }
+
+    @Test
+    fun mainGalleryAddMediaKeepsAccountTabAndNavigationRoutingOrder() {
+        val events = mutableListOf<String>()
+        val callback = telegramCloudGalleryCreateAddMediaHandler(
+            selectTargetAccount = { events += "account:$it" },
+            setPickerTab = { events += "tab:$it" },
+            navigateTo = { events += "navigate:$it" }
+        )
+
+        callback("main-account-02", "Videos")
+
+        assertEquals(
+            listOf("account:main-account-02", "tab:Videos", "navigate:Upload Manager"),
+            events
+        )
+    }
+
     @Test
     fun addMediaRemainsEnabledWhenNoDeleteIsRunning() {
         assertTrue(

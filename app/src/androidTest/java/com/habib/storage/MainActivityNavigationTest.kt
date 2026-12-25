@@ -112,7 +112,7 @@ class MainActivityNavigationTest {
     fun cloudGalleryScreenCanOpenWithoutConnectedAccounts() {
         composeRule.setContent {
             HabibStorageTheme(AppAccent.PURPLE) {
-                TelegramCloudGalleryScreen()
+                TelegramCloudGalleryScreen(onAddMedia = { _, _ -> })
             }
         }
         composeRule.waitForIdle()
