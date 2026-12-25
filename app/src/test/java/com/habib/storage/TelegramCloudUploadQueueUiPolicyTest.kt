@@ -2,13 +2,69 @@ package com.habib.storage
 
 import com.habib.storage.cloud.TelegramCloudUploadJob
 import com.habib.storage.cloud.TelegramCloudUploadJobState
+import com.habib.storage.cloud.TelegramCloudUploadResult
+import com.habib.storage.cloud.TelegramCloudUploadResultStage
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TelegramCloudUploadQueueUiPolicyTest {
+    @Test
+    fun galleryUploadCanOnlyUseItsOriginatingConnectedAccount() {
+        val selected = setOf("telegram-a", "telegram-b")
+        val connected = setOf("telegram-a", "telegram-b")
+
+        assertEquals(
+            setOf("telegram-a"),
+            resolveTelegramUploadAccountSelection("telegram-a", selected, connected)
+        )
+        assertTrue(
+            resolveTelegramUploadAccountSelection("telegram-a", selected, setOf("telegram-b")).isEmpty()
+        )
+        assertEquals(
+            selected,
+            resolveTelegramUploadAccountSelection(null, selected, connected)
+        )
+    }
+
+    @Test
+    fun galleryAccountScopeClearsOnNavigationAndIsNotRestoredInANewProcess() {
+        val currentProcess = TelegramCloudUploadTargetSession()
+        currentProcess.select("telegram-a")
+        assertEquals("telegram-a", currentProcess.accountId)
+
+        currentProcess.onNavigate("Gallery")
+        assertNull(currentProcess.accountId)
+
+        // remember-created state is process-local; a recreated process gets a fresh session.
+        val recreatedProcess = TelegramCloudUploadTargetSession()
+        assertNull(recreatedProcess.accountId)
+    }
+
+    @Test
+    fun queueOnlyResultNeverClaimsTelegramUploadOrCataloguePublicationIsVerified() {
+        val summary = telegramUploadBatchSummary(
+            results = listOf(
+                TelegramCloudUploadResult(
+                    accountId = "telegram-a",
+                    accountName = "Account A",
+                    success = true,
+                    message = "Encrypted file queued.",
+                    stage = TelegramCloudUploadResultStage.QUEUED
+                )
+            ),
+            failure = null,
+            stoppedAfterCurrentFile = false
+        )
+
+        assertTrue(summary.contains("queued", ignoreCase = true))
+        assertTrue(summary.contains("catalogue publication", ignoreCase = true))
+        assertFalse(summary.contains("uploaded and verified", ignoreCase = true))
+    }
+
     @Test
     fun catalogPendingUploadIsVisibleAlongsideFailedAndStalledJobs() {
         assertTrue(isRecoverableUploadQueueState(TelegramCloudUploadJobState.CATALOG_PENDING))
