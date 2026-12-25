@@ -6,6 +6,38 @@ import org.junit.Test
 
 class TelegramCloudGalleryPreviewInteractionTest {
     @Test
+    fun addMediaRemainsEnabledWhenNoDeleteIsRunning() {
+        assertTrue(
+            telegramCloudGalleryAddMediaEnabled(
+                deleteBusy = false,
+                batchDeleteBusy = false
+            )
+        )
+    }
+
+    @Test
+    fun addMediaIsDisabledDuringSingleOrBatchDelete() {
+        assertFalse(
+            telegramCloudGalleryAddMediaEnabled(
+                deleteBusy = true,
+                batchDeleteBusy = false
+            )
+        )
+        assertFalse(
+            telegramCloudGalleryAddMediaEnabled(
+                deleteBusy = false,
+                batchDeleteBusy = true
+            )
+        )
+    }
+
+    @Test
+    fun addMediaLabelMatchesPhotosAndVideosCategory() {
+        assertTrue(telegramCloudGalleryAddMediaLabel("Photos") == "+ Add Photos")
+        assertTrue(telegramCloudGalleryAddMediaLabel("Videos") == "+ Add Videos")
+    }
+
+    @Test
     fun cacheHitChoosesDirectViewerPath() {
         assertTrue(telegramCloudGalleryShouldOpenPreviewDirectly(hasCachedFile = true))
     }
