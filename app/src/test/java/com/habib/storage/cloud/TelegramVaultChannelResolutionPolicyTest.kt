@@ -89,13 +89,54 @@ class TelegramVaultChannelResolutionPolicyTest {
     }
 
     @Test
-    fun duplicateMatchingChannelsStopUploadWithExplicitDuplicateError() {
-        val failure = runCatching {
-            selectUniqueTelegramVaultChannelId(listOf(100L, 200L))
-        }.exceptionOrNull()
+    fun reachableCachedChannelIsBypassedOnlyWhenRecoveryIsAuthorized() {
+        assertTrue(shouldUseCachedTelegramVaultChannel(isAvailable = true, recoveryAuthorized = false))
+        assertFalse(shouldUseCachedTelegramVaultChannel(isAvailable = true, recoveryAuthorized = true))
+        assertFalse(shouldUseCachedTelegramVaultChannel(isAvailable = false, recoveryAuthorized = true))
+    }
 
-        assertTrue(failure is IllegalArgumentException)
-        assertTrue(failure?.message.orEmpty().contains("duplicate", ignoreCase = true))
-        assertTrue(failure?.message.orEmpty().contains("More than one", ignoreCase = true))
+    @Test
+    fun recoverySelectsOriginalChannelByMostFilesThenOldestManifest() {
+        val selected = selectPreferredTelegramVaultChannelId(
+            listOf(
+                TelegramVaultChannelMatch(chatId = 200L, fileCount = 7, manifestDateEpochSeconds = 2_000L),
+                TelegramVaultChannelMatch(chatId = 100L, fileCount = 12, manifestDateEpochSeconds = 3_000L),
+                TelegramVaultChannelMatch(chatId = 300L, fileCount = 7, manifestDateEpochSeconds = 1_000L)
+            )
+        )
+
+        // The resolved ID is the only destination returned to the uploader;
+        // the duplicate channel IDs are not eligible upload destinations.
+        assertEquals(100L, selected)
+    }
+
+    @Test
+    fun oldestManifestBreaksTieWhenMatchingVaultsContainSameNumberOfFiles() {
+        assertEquals(
+            300L,
+            selectPreferredTelegramVaultChannelId(
+                listOf(
+                    TelegramVaultChannelMatch(100L, 9, 2_000L),
+                    TelegramVaultChannelMatch(300L, 9, 1_000L)
+                )
+            )
+        )
+    }
+
+    @Test
+    fun noPasswordMatchingChannelIsSelectedAndNoDuplicateCanBecomeUploadTarget() {
+        assertEquals(
+            null,
+            selectPreferredTelegramVaultChannelId(emptyList())
+        )
+        assertEquals(
+            100L,
+            selectPreferredTelegramVaultChannelId(
+                listOf(
+                    TelegramVaultChannelMatch(100L, 5, 1_000L),
+                    TelegramVaultChannelMatch(200L, 4, 2_000L)
+                )
+            )
+        )
     }
 }
