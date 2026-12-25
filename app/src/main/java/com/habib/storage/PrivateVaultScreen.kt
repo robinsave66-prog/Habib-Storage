@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1270,6 +1271,8 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         error = null
     }
     var showLockConfirmation by remember { mutableStateOf(false) }
+    var showFolderBarMenu by remember { mutableStateOf(false) }
+    var showBackupDetailsDialog by remember { mutableStateOf(false) }
     var permissionDialogStartedAt by remember { mutableStateOf(0L) }
     var galleryCopyPermissionToken by rememberSaveable { mutableStateOf<String?>(null) }
     var galleryMovePermissionToken by rememberSaveable { mutableStateOf<String?>(null) }
@@ -2062,6 +2065,8 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         selectedCloudGalleryAccountId = null
         showDestinationDialog = false
         showCreateFolderDialog = false
+        showFolderBarMenu = false
+        showBackupDetailsDialog = false
         showExistingLocalBackupWarning = false
         showLocalBackupSetupPrompt = false
         showPasswordDialog = false
@@ -6272,12 +6277,58 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         )
     }
 
+    if (showBackupDetailsDialog && catalog != null && sessionVaultKind == VaultKind.ORIGINAL) {
+        val backupConfigured = LocalVaultBackupConfiguration(context).isConfigured()
+        AlertDialog(
+            onDismissRequest = { showBackupDetailsDialog = false },
+            title = { Text("Phone-local automatic backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Status: " + vaultBackupStatusLabel(localBackupState))
+                    if (!backupConfigured) {
+                        Text("Backup চালু নেই — অ্যাপ মুছলে বা Clear Data দিলে সব ফাইল হারাবে।")
+                    } else if (localBackupState != LocalVaultBackupStatus.STATE_UP_TO_DATE) {
+                        Text(
+                            if (localBackupState == LocalVaultBackupStatus.STATE_ERROR) {
+                                "Backup needs attention. Do not clear app storage until the issue is fixed and backup is up to date."
+                            } else {
+                                "Do not clear app storage until backup shows Up to date. Pending changes are still only on this phone."
+                            }
+                        )
+                    }
+                    localBackupError?.let { reason ->
+                        Text("Backup reason: $reason")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        showBackupDetailsDialog = false
+                        launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) }
+                    }
+                ) { Text(if (backupConfigured) "Change Auto Backup Folder" else "Enable Backup") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBackupDetailsDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    // Inside an opened folder the big root header/backup chrome is hidden so
+    // the file list gets almost the whole screen; root stays exactly as before.
+    val vaultFolderOpen = catalog != null && currentFolder != null &&
+        !showRecycleBin && selectedCloudGalleryAccountId == null
+    val vaultLayout = vaultFolderLayout(vaultFolderOpen)
+
     Column(
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color(0xFF09295F), Color(0xFF03163B)))
         ).padding(
             when {
                 selectedCloudGalleryAccountId != null -> 8.dp
+                vaultFolderOpen -> 8.dp
                 catalog != null -> 16.dp
                 else -> 18.dp
             }
@@ -6302,7 +6353,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         if (busy || visibleVaultMessage != null) {
             val cloudGalleryOpen = selectedCloudGalleryAccountId != null
             Card(
-                modifier = Modifier.fillMaxWidth().padding(bottom = if (cloudGalleryOpen) 4.dp else 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = if (cloudGalleryOpen) 4.dp else if (vaultFolderOpen) 8.dp else 12.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF173B70)),
                 shape = RoundedCornerShape(if (cloudGalleryOpen) 10.dp else 14.dp)
             ) {
@@ -6335,7 +6386,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                         CompactExpandableMessage(
                             text = it,
                             color = if (error != null) Color(0xFFFFB4AB) else Color(0xFFB7F7D0),
-                            maxLines = 2,
+                            maxLines = vaultLayout.messageMaxLines,
                             fontSize = 12.sp,
                             onDismiss = ::dismissVisibleVaultNotices
                         )
@@ -6457,126 +6508,130 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
             }
 
         } else {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF12264D)),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF1D3A6E)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Lock, null, tint = Color(0xFF22D3EE), modifier = Modifier.size(22.dp))
+            if (vaultLayout.showRootHeader) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF12264D)),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF1D3A6E)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Lock, null, tint = Color(0xFF22D3EE), modifier = Modifier.size(22.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("${catalog!!.files.size} private file(s)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Encrypted and stored privately", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
+                            }
+                            Row(
+                                Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF14532D)).padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Color(0xFF22C55E)))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Vault unlocked", color = Color(0xFF86EFAC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("${catalog!!.files.size} private file(s)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Encrypted and stored privately", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
-                        }
-                        Row(
-                            Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF14532D)).padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Color(0xFF22C55E)))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Vault unlocked", color = Color(0xFF86EFAC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        VaultHeaderAction(
-                            label = if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})",
-                            icon = Icons.Default.Delete,
-                            enabled = !busy,
-                            modifier = Modifier.weight(1f)
-                        ) { showRecycleBin = !showRecycleBin; currentFolder = null }
-                        if (!showRecycleBin) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             VaultHeaderAction(
-                                label = "New Folder",
-                                icon = Icons.Default.Add,
+                                label = if (showRecycleBin) "Back to Vault" else "Recycle Bin (${catalog!!.recycleBin.size})",
+                                icon = Icons.Default.Delete,
                                 enabled = !busy,
                                 modifier = Modifier.weight(1f)
-                            ) { showCreateFolderDialog = true }
+                            ) { showRecycleBin = !showRecycleBin; currentFolder = null }
+                            if (!showRecycleBin) {
+                                VaultHeaderAction(
+                                    label = "New Folder",
+                                    icon = Icons.Default.Add,
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1f)
+                                ) { showCreateFolderDialog = true }
+                            }
+                            if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL) {
+                                VaultHeaderAction(
+                                    label = "Restore",
+                                    icon = Icons.Default.Refresh,
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1f)
+                                ) { launchVaultExternalPicker("private-vault-local-recovery-folder", "Could not open the Vault backup-folder picker", { localRecoveryFolderPickerToken = it }) { localRecoveryFolderLauncher.launch(null) } }
+                                VaultHeaderAction(
+                                    label = "Recovery ZIP",
+                                    icon = Icons.Default.Backup,
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1f)
+                                ) { launchVaultExternalPicker("private-vault-recovery-restore", "Could not open the recovery ZIP picker", { recoveryRestorePickerToken = it }) { recoveryRestoreLauncher.launch(arrayOf("*/*")) } }
+                            }
                         }
-                        if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL) {
-                            VaultHeaderAction(
-                                label = "Restore",
-                                icon = Icons.Default.Refresh,
-                                enabled = !busy,
-                                modifier = Modifier.weight(1f)
-                            ) { launchVaultExternalPicker("private-vault-local-recovery-folder", "Could not open the Vault backup-folder picker", { localRecoveryFolderPickerToken = it }) { localRecoveryFolderLauncher.launch(null) } }
-                            VaultHeaderAction(
-                                label = "Recovery ZIP",
-                                icon = Icons.Default.Backup,
-                                enabled = !busy,
-                                modifier = Modifier.weight(1f)
-                            ) { launchVaultExternalPicker("private-vault-recovery-restore", "Could not open the recovery ZIP picker", { recoveryRestorePickerToken = it }) { recoveryRestoreLauncher.launch(arrayOf("*/*")) } }
-                        }
-                    }
-                    if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL &&
-                        LocalVaultBackupConfiguration(context).isConfigured()
-                    ) {
-                        TextButton(
-                            onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
-                            enabled = !busy
+                        if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL &&
+                            LocalVaultBackupConfiguration(context).isConfigured()
                         ) {
-                            Text("Change Auto Backup Folder", color = Color(0xFF7DD3FC), fontSize = 12.sp)
+                            TextButton(
+                                onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
+                                enabled = !busy
+                            ) {
+                                Text("Change Auto Backup Folder", color = Color(0xFF7DD3FC), fontSize = 12.sp)
+                            }
                         }
-                    }
-                    if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL &&
-                        localBackupReconnectUri != null
-                    ) {
-                        TextButton(
-                            onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
-                            enabled = !busy
+                        if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL &&
+                            localBackupReconnectUri != null
                         ) {
-                            Text("Retry Backup Connection", color = Color(0xFFFFD18A), fontSize = 12.sp)
+                            TextButton(
+                                onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
+                                enabled = !busy
+                            ) {
+                                Text("Retry Backup Connection", color = Color(0xFFFFD18A), fontSize = 12.sp)
+                            }
                         }
                     }
                 }
             }
-            if (sessionVaultKind == VaultKind.ORIGINAL) {
-                Text(
-                    "Phone-local automatic backup: " + when (localBackupState) {
-                        LocalVaultBackupStatus.STATE_PENDING -> "Pending"
-                        LocalVaultBackupStatus.STATE_RUNNING -> "Backing up"
-                        LocalVaultBackupStatus.STATE_UP_TO_DATE -> "Up to date"
-                        LocalVaultBackupStatus.STATE_ERROR -> "Backup error"
-                        else -> "Not configured"
-                    },
-                    color = Color.White.copy(alpha = .82f),
-                    fontSize = 11.sp
-                )
-                if (!LocalVaultBackupConfiguration(context).isConfigured()) {
+            if (vaultLayout.showBackupStatusText) {
+                if (sessionVaultKind == VaultKind.ORIGINAL) {
                     Text(
-                        "Backup চালু নেই — অ্যাপ মুছলে বা Clear Data দিলে সব ফাইল হারাবে।",
-                        color = Color(0xFFFFD18A),
+                        "Phone-local automatic backup: " + when (localBackupState) {
+                            LocalVaultBackupStatus.STATE_PENDING -> "Pending"
+                            LocalVaultBackupStatus.STATE_RUNNING -> "Backing up"
+                            LocalVaultBackupStatus.STATE_UP_TO_DATE -> "Up to date"
+                            LocalVaultBackupStatus.STATE_ERROR -> "Backup error"
+                            else -> "Not configured"
+                        },
+                        color = Color.White.copy(alpha = .82f),
                         fontSize = 11.sp
                     )
-                    TextButton(
-                        onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
-                        enabled = !busy
-                    ) { Text("Enable Backup", color = Color.White) }
-                } else if (localBackupState != LocalVaultBackupStatus.STATE_UP_TO_DATE) {
-                    Text(
-                        if (localBackupState == LocalVaultBackupStatus.STATE_ERROR) {
-                            "Backup needs attention. Do not clear app storage until the issue is fixed and backup is up to date."
-                        } else {
-                            "Do not clear app storage until backup shows Up to date. Pending changes are still only on this phone."
-                        },
-                        color = Color(0xFFFFD18A),
-                        fontSize = 10.sp
-                    )
+                    if (!LocalVaultBackupConfiguration(context).isConfigured()) {
+                        Text(
+                            "Backup চালু নেই — অ্যাপ মুছলে বা Clear Data দিলে সব ফাইল হারাবে।",
+                            color = Color(0xFFFFD18A),
+                            fontSize = 11.sp
+                        )
+                        TextButton(
+                            onClick = { launchVaultExternalPicker("private-vault-recovery-backup", "Could not open the backup-folder picker", { recoveryBackupPickerToken = it }) { recoveryBackupLauncher.launch(null) } },
+                            enabled = !busy
+                        ) { Text("Enable Backup", color = Color.White) }
+                    } else if (localBackupState != LocalVaultBackupStatus.STATE_UP_TO_DATE) {
+                        Text(
+                            if (localBackupState == LocalVaultBackupStatus.STATE_ERROR) {
+                                "Backup needs attention. Do not clear app storage until the issue is fixed and backup is up to date."
+                            } else {
+                                "Do not clear app storage until backup shows Up to date. Pending changes are still only on this phone."
+                            },
+                            color = Color(0xFFFFD18A),
+                            fontSize = 10.sp
+                        )
+                    }
+                    localBackupError?.let { reason ->
+                        Text(
+                            "Backup reason: $reason",
+                            color = Color(0xFFFFD18A),
+                            fontSize = 10.sp
+                        )
+                    }
                 }
-                localBackupError?.let { reason ->
-                    Text(
-                        "Backup reason: $reason",
-                        color = Color(0xFFFFD18A),
-                        fontSize = 10.sp
-                    )
-                }
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(8.dp))
             if (showRecycleBin) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -6758,18 +6813,74 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
             } else {
                 val activeFolder = currentFolder!!
                 val parentFolder = activeFolder.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { currentFolder = parentFolder }) { Text("‹ Back", color = Color.White) }
-                    Text(activeFolder, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { launchVaultGallery(activeFolder) }, enabled = !busy) {
-                        Icon(Icons.Default.Add, null, tint = Color.White); Text("Add", color = Color.White)
-                    }
-                }
                 val prefix = "$activeFolder/"
                 val childFolders = catalog!!.folders.filter { it.startsWith(prefix) && !it.removePrefix(prefix).contains('/') }.sorted()
                 val visibleVaultFiles = catalog!!.files.filter { file ->
                     file.encryptedFolder == activeFolder || (activeFolder == "Pictures" && file.encryptedFolder == "Photos")
+                }
+                // Slim one-line folder bar; root-only actions live in the menu.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { currentFolder = parentFolder }) { Text("‹ Back", color = Color.White) }
+                    Text(
+                        vaultFolderBarTitle(activeFolder, childFolders.size + visibleVaultFiles.size),
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (vaultBackupWarningVisible(
+                            sessionVaultKind,
+                            LocalVaultBackupConfiguration(context).isConfigured(),
+                            localBackupState
+                        )
+                    ) {
+                        IconButton(onClick = { showBackupDetailsDialog = true }) {
+                            Icon(
+                                Icons.Default.Warning,
+                                contentDescription = "Backup needs attention",
+                                tint = Color(0xFFFFD18A)
+                            )
+                        }
+                    }
+                    TextButton(onClick = { launchVaultGallery(activeFolder) }, enabled = !busy) {
+                        Icon(Icons.Default.Add, null, tint = Color.White); Text("Add", color = Color.White)
+                    }
+                    Box {
+                        IconButton(onClick = { showFolderBarMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Folder options", tint = Color.White)
+                        }
+                        DropdownMenu(
+                            expanded = showFolderBarMenu,
+                            onDismissRequest = { showFolderBarMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("New Folder") },
+                                enabled = !busy,
+                                onClick = {
+                                    showFolderBarMenu = false
+                                    showCreateFolderDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Recycle Bin (${catalog!!.recycleBin.size})") },
+                                enabled = !busy,
+                                onClick = {
+                                    showFolderBarMenu = false
+                                    showRecycleBin = true
+                                    currentFolder = null
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Lock Vault") },
+                                enabled = !busy,
+                                onClick = {
+                                    showFolderBarMenu = false
+                                    showLockConfirmation = true
+                                }
+                            )
+                        }
+                    }
                 }
                 LazyColumn(
                     modifier = Modifier.weight(1f),
@@ -6874,7 +6985,9 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                     }
                 }
             }
-            TextButton(onClick = { showLockConfirmation = true }, enabled = !busy) { Text("Lock Vault", color = Color.White) }
+            if (vaultLayout.showBottomLockButton) {
+                TextButton(onClick = { showLockConfirmation = true }, enabled = !busy) { Text("Lock Vault", color = Color.White) }
+            }
         }
 
         if (showCreateFolderDialog && catalog != null) {
