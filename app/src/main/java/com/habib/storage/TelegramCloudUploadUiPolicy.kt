@@ -59,7 +59,7 @@ internal fun telegramUploadBatchSummary(
     val stages = results.map { it.stage }.toSet()
     return when {
         stages == setOf(TelegramCloudUploadResultStage.QUEUED) ->
-            "Encrypted files are queued for background upload. Telegram transfer and Cloud Gallery catalogue publication are still pending; these files are not yet uploaded and verified."
+            "Encrypted files are queued for background upload. Telegram transfer and Cloud Gallery catalogue publication are still pending; these files are not yet available in Cloud Gallery."
         stages == setOf(TelegramCloudUploadResultStage.ALREADY_PRESENT) ->
             "All selected files were already present and verified in the selected Telegram Cloud Gallery."
         else ->
