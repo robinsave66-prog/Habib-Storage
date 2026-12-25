@@ -20,6 +20,40 @@ class TelegramCloudPostUnlockRecoveryPolicyTest {
         assertFalse(telegramCloudUploadRequiresPostUnlockRecovery(TelegramCloudUploadJobState.CANCELLED))
     }
 
+
+    @Test
+    fun recoveryPollingWaitsForLiveCataloguePublicationLeaseButNotExpiredLease() {
+        val now = 10_000L
+        val base = TelegramCloudUploadJob(
+            accountId = "account",
+            channelId = 123L,
+            opaqueFileName = "0123456789abcdef.hsv",
+            stagingPath = "/tmp/encrypted.hsv",
+            expectedSizeBytes = 10L,
+            state = TelegramCloudUploadJobState.CATALOG_PENDING
+        )
+        val live = base.copy(leaseOwner = "catalog-sync", leaseExpiresAtEpochMillis = now + 5_000L)
+        val expired = base.copy(leaseOwner = "catalog-sync", leaseExpiresAtEpochMillis = now - 1L)
+
+        assertTrue(telegramCloudUploadRecoveryIsActive(live, now))
+        assertFalse(telegramCloudUploadRecoveryIsActive(expired, now))
+        assertFalse(telegramCloudUploadRecoveryIsActive(base, now))
+    }
+
+    @Test
+    fun queuedAndUploadingJobsRemainActiveUntilWorkerFinishes() {
+        val base = TelegramCloudUploadJob(
+            accountId = "account",
+            channelId = 123L,
+            opaqueFileName = "0123456789abcdef.hsv",
+            stagingPath = "/tmp/encrypted.hsv",
+            expectedSizeBytes = 10L
+        )
+        assertTrue(telegramCloudUploadRecoveryIsActive(base.copy(state = TelegramCloudUploadJobState.QUEUED)))
+        assertTrue(telegramCloudUploadRecoveryIsActive(base.copy(state = TelegramCloudUploadJobState.UPLOADING)))
+        assertFalse(telegramCloudUploadRecoveryIsActive(base.copy(state = TelegramCloudUploadJobState.FAILED)))
+    }
+
     @Test
     fun onlyFailedAndCataloguePendingJobsNeedUserAttention() {
         assertTrue(telegramCloudUploadNeedsRecoveryAttention(TelegramCloudUploadJobState.FAILED))
