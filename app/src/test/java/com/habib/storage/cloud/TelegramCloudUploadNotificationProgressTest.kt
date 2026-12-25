@@ -77,7 +77,8 @@ class TelegramCloudUploadNotificationProgressTest {
         )
 
         assertEquals("Telegram account needs sign-in.", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-        assertTrue(!notification.extras.containsKey(Notification.EXTRA_PROGRESS_MAX))
+        assertEquals(0, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0))
+        assertEquals(0, notification.extras.getInt(Notification.EXTRA_PROGRESS, 0))
         assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT == 0)
     }
 
