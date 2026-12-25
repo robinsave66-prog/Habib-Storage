@@ -88,7 +88,7 @@ import com.habib.storage.cloud.TelegramCloudFilePreviewService
 import com.habib.storage.cloud.TelegramCloudGallerySessionHolder
 import com.habib.storage.cloud.TelegramCloudCatalogEntry
 import com.habib.storage.cloud.TelegramCloudUploadQueueStore
-import com.habib.storage.cloud.TelegramCloudUploadJobState
+import com.habib.storage.cloud.telegramCloudUploadRequiresPostUnlockRecovery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
@@ -333,12 +333,7 @@ internal fun TelegramCloudGalleryScreen(
                 postUnlockRecoveryPendingCount = withContext(Dispatchers.IO) {
                     runCatching {
                         TelegramCloudUploadQueueStore(context).getAll().count { job ->
-                            job.accountId == recoveryAccountId && job.state in setOf(
-                                TelegramCloudUploadJobState.QUEUED,
-                                TelegramCloudUploadJobState.UPLOADING,
-                                TelegramCloudUploadJobState.FAILED,
-                                TelegramCloudUploadJobState.CATALOG_PENDING
-                            )
+                            job.accountId == recoveryAccountId && telegramCloudUploadRequiresPostUnlockRecovery(job.state)
                         }
                     }.getOrDefault(0)
                 }
