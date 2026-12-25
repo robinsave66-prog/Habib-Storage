@@ -105,7 +105,7 @@ internal object TelegramCloudUploadNotifications {
             .setContentIntent(uploadManagerPendingIntent(context))
             .apply { if (progress != null) setProgress(100, progress.coerceIn(0, 100), false) }
             .setOngoing(ongoing)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(ongoing)
             .setAutoCancel(!ongoing)
             .setSilent(!AppUserPreferences(context).areUploadNotificationAlertsEnabled())
             .setPriority(NotificationCompat.PRIORITY_DEFAULT).also { builder ->
