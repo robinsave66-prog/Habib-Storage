@@ -523,7 +523,8 @@ class TdLibTelegramPersonalAccountClient(
         val candidates = mutableListOf<TelegramVaultChannelCandidate>()
         for (chatId in chatIds) {
             try {
-                val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
+                val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat
+                    ?: error("Telegram did not return a chat during Vault discovery.")
                 val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
                 if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId, failOnInaccessible = true)) continue
 
@@ -534,7 +535,8 @@ class TdLibTelegramPersonalAccountClient(
                 while (manifestMessage == null) {
                     val history = sendRequest(
                         TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
-                    ) as? TdApi.Messages ?: break
+                    ) as? TdApi.Messages
+                        ?: error("Telegram did not return Vault chat history during discovery.")
                     if (history.messages.isEmpty()) break
                     manifestMessage = history.messages.firstOrNull { message ->
                         val content = message.content as? TdApi.MessageDocument
@@ -556,7 +558,9 @@ class TdLibTelegramPersonalAccountClient(
                     continue
                 }
                 val document = (foundManifest.content as TdApi.MessageDocument).document
-                if (document.document.size <= 0L) continue
+                check(document.document.size > 0L) {
+                    "A Telegram Vault manifest locator was found, but its encrypted manifest is empty. No replacement channel was created."
+                }
                 candidates += TelegramVaultChannelCandidate(
                     chatId = chatId,
                     title = chat.title,
