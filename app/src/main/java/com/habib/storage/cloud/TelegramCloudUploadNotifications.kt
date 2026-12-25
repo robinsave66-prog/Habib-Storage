@@ -114,7 +114,16 @@ internal object TelegramCloudUploadNotifications {
 
     private fun post(context: Context, title: String, text: String, progress: Int?, ongoing: Boolean, subText: String?) {
         ensureChannel(context)
-        if (!canPost(context)) return
+        // Keep the runtime permission check in this method so Android Lint can
+        // verify the guarded notify() call. A permission can be revoked at any time.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = context.getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL_ID)
+            if (channel == null || channel.importance == NotificationManager.IMPORTANCE_NONE) return
+        }
         val notification = buildProgressNotification(context, title, text, progress, ongoing, subText)
         runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification) }
     }
