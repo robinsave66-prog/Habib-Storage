@@ -893,7 +893,7 @@ internal fun vaultGalleryCancelMessage(cause: VaultPickerExpiryCause?): String =
 }
 
 @Composable
-fun VaultScreen() {
+fun VaultScreen(onAddMedia: (String, String) -> Unit) {
     val context = LocalContext.current
     val factory = remember(context) { AndroidVaultImportServiceFactory(context) }
     val scope = rememberCoroutineScope()
@@ -6349,6 +6349,7 @@ fun VaultScreen() {
                 modifier = Modifier.weight(1f),
                 accountId = selectedCloudGalleryAccountId,
                 onBack = { selectedCloudGalleryAccountId = null },
+                onAddMedia = onAddMedia,
                 screenOffSignal = ::currentVaultScreenOffSignal,
                 onScreenOffDuringOperation = { lockVaultIfScreenOffDuringOperation(it) },
                 onSaveToVault = { entry, plaintextFile, reportProgress, complete ->

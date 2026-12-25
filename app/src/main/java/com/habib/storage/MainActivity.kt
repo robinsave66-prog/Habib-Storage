@@ -1119,6 +1119,12 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             }
         }
     }
+    // Both entry points into Cloud Gallery share one account/category routing callback.
+    val onCloudGalleryAddMedia = telegramCloudGalleryCreateAddMediaHandler(
+        selectTargetAccount = uploadTargetSession::select,
+        setPickerTab = { uploadPickerTab = it },
+        navigateTo = navigateTo
+    )
     HabibStorageTheme(selectedAccent) {
         BackHandler {
             if (UploadNavigationPolicy.shouldShowNavigationWarning(uploadInProgress)) {
@@ -1299,11 +1305,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                                 page = backStack.last()
                             } else navigateTo("Cloud Accounts")
                         },
-                        onAddMedia = { targetAccountId, category ->
-                            uploadTargetSession.select(targetAccountId)
-                            uploadPickerTab = category
-                            navigateTo("Upload Manager")
-                        }
+                        onAddMedia = onCloudGalleryAddMedia
                     )
                     page == "Cloud Download Location" -> CloudDownloadLocationScreen()
                     page == "Upload Manager" -> TelegramCloudUploadScreen(
@@ -1328,7 +1330,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                             } else (activityContext as? ComponentActivity)?.finish()
                         }
                     )
-                    page == "Private Vault" -> VaultScreen()
+                    page == "Private Vault" -> VaultScreen(onAddMedia = onCloudGalleryAddMedia)
                     else -> HomeScreen(
                         phoneStorage = retainedHomePhoneStorage,
                         onPhoneStorageChanged = { retainedHomePhoneStorage = it },

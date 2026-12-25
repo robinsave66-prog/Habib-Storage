@@ -193,11 +193,29 @@ internal fun telegramCloudGalleryShouldDecodeFullSizeVideoPoster(
     cachedPosterIsThumbnail: Boolean
 ): Boolean = !hasCachedPoster || cachedPosterIsThumbnail
 
+internal fun telegramCloudGalleryRequestAddMedia(
+    accountId: String,
+    category: String,
+    onAddMedia: (String, String) -> Unit
+) {
+    onAddMedia(accountId, category)
+}
+
+internal fun telegramCloudGalleryCreateAddMediaHandler(
+    selectTargetAccount: (String) -> Unit,
+    setPickerTab: (String) -> Unit,
+    navigateTo: (String) -> Unit
+): (String, String) -> Unit = { targetAccountId, category ->
+    selectTargetAccount(targetAccountId)
+    setPickerTab(category)
+    navigateTo("Upload Manager")
+}
+
 @Composable
 internal fun TelegramCloudGalleryScreen(
     accountId: String? = null,
     onBack: (() -> Unit)? = null,
-    onAddMedia: (String, String) -> Unit = { _, _ -> },
+    onAddMedia: (String, String) -> Unit,
     screenOffSignal: () -> Int = { 0 },
     onScreenOffDuringOperation: (Int) -> Unit = {},
     onSaveToVault: (
@@ -987,7 +1005,7 @@ internal fun TelegramCloudGalleryScreen(
                                 deleteBusy = deleteBusy,
                                 batchDeleteBusy = batchDeleteBusy
                             ),
-                            onClick = { onAddMedia(selectedAccountId, addMediaCategory) },
+                            onClick = { telegramCloudGalleryRequestAddMedia(selectedAccountId, addMediaCategory, onAddMedia) },
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFF1769E0),
