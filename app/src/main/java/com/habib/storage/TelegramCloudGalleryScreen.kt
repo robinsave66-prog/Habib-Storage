@@ -236,7 +236,10 @@ internal fun TelegramCloudGalleryScreen(
     val previewService = remember(context) { TelegramCloudGallerySessionHolder.previewService(context) }
     val downloadLocationRepository = remember(context) { CloudDownloadLocationRepository(context) }
     val downloadExportService = remember(context) { CloudDownloadExportService(context) }
-    var accounts by remember { mutableStateOf(repository.getAccounts()) }
+    var accounts by remember { mutableStateOf(emptyList<com.habib.storage.cloud.CloudAccount>()) }
+    LaunchedEffect(repository) {
+        accounts = withContext(Dispatchers.IO) { repository.getAccounts() }
+    }
     val connectedAccounts = accounts.filter {
         it.provider == CloudProvider.TELEGRAM &&
             it.enabled &&
@@ -492,7 +495,7 @@ internal fun TelegramCloudGalleryScreen(
             var operationSecret: CharArray? = null
             var passwordToRemember: CharArray? = null
             try {
-                val location = downloadLocationRepository.getLocation()
+                val location = withContext(Dispatchers.IO) { downloadLocationRepository.getLocation() }
                     ?: error("Choose a Download Folder in Settings > Cloud Download Location before saving files.")
                 operationSecret = if (secret.isEmpty()) TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret else secret
                 passwordToRemember = operationSecret?.takeIf { it.isNotEmpty() }?.copyOf()
@@ -567,7 +570,9 @@ internal fun TelegramCloudGalleryScreen(
             var passwordToRemember: CharArray? = null
             var handedOffToVault = false
             try {
-                val cached = previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
+                val cached = withContext(Dispatchers.IO) {
+                    previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
+                }
                 val plaintextFile = if (cached != null) {
                     cached
                 } else {
@@ -842,18 +847,21 @@ internal fun TelegramCloudGalleryScreen(
                         enabled = !cloudGalleryBusy,
                         onClick = {
                             if (catalog == null) {
-                                accounts = repository.getAccounts()
-                                if (accounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
-                                    TelegramCloudGallerySessionHolder.clear(context)
-                                    catalog = null
-                                    previewFile = null
-                                    previewCacheEntryId = null
-                                    previewEntry = null
-                                    selectedAccountId = accountId ?: accounts.firstOrNull {
-                                        it.provider == CloudProvider.TELEGRAM && it.enabled &&
-                                            it.connectionState == CloudConnectionState.CONNECTED
-                                    }?.id.orEmpty()
-                                    catalog = null
+                                scope.launch {
+                                    val refreshedAccounts = withContext(Dispatchers.IO) { repository.getAccounts() }
+                                    accounts = refreshedAccounts
+                                    if (refreshedAccounts.none { it.id == selectedAccountId && it.enabled && it.connectionState == CloudConnectionState.CONNECTED }) {
+                                        TelegramCloudGallerySessionHolder.clear(context)
+                                        catalog = null
+                                        previewFile = null
+                                        previewCacheEntryId = null
+                                        previewEntry = null
+                                        selectedAccountId = accountId ?: refreshedAccounts.firstOrNull {
+                                            it.provider == CloudProvider.TELEGRAM && it.enabled &&
+                                                it.connectionState == CloudConnectionState.CONNECTED
+                                        }?.id.orEmpty()
+                                        catalog = null
+                                    }
                                 }
                             } else {
                                 showRefreshPassword = true
@@ -1244,29 +1252,36 @@ internal fun TelegramCloudGalleryScreen(
                             if (selectionMode) {
                                 selectedEntryIds = if (entry.entryId in selectedEntryIds) selectedEntryIds - entry.entryId else selectedEntryIds + entry.entryId
                             } else {
-                                val cachedFile = previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
                                 previewDisplayName = entry.displayName
                                 previewDisplayMimeType = entry.mimeType
                                 previewCacheEntryId = entry.entryId
                                 previewError = null
                                 previewPassword = ""
-                                if (cachedFile != null) {
-                                    previewEntry = null
-                                    previewFile = cachedFile
-                                } else if (telegramCloudGalleryShouldOpenPreviewDirectly(
-                                        hasCachedFile = false,
-                                        hasSessionPassword = sessionPasswordAvailable
-                                    )) {
-                                    previewFile = null
-                                    previewEntry = null
-                                    if (telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType) == null) {
-                                        startPreview(entry, charArrayOf())
+                                val previewAccountId = selectedAccountId
+                                val previewGeneration = currentScreenOffGeneration
+                                scope.launch {
+                                    val cachedFile = withContext(Dispatchers.IO) {
+                                        previewService.getCachedPreviewFile(previewAccountId, entry, previewGeneration)
+                                    }
+                                    if (selectedAccountId != previewAccountId || screenOffSignal() != previewGeneration) return@launch
+                                    if (cachedFile != null) {
+                                        previewEntry = null
+                                        previewFile = cachedFile
+                                    } else if (telegramCloudGalleryShouldOpenPreviewDirectly(
+                                            hasCachedFile = false,
+                                            hasSessionPassword = TelegramCloudGallerySessionHolder.hasPassword(previewAccountId, previewGeneration)
+                                        )) {
+                                        previewFile = null
+                                        previewEntry = null
+                                        if (telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType) == null) {
+                                            startPreview(entry, charArrayOf())
+                                        } else {
+                                            previewEntry = entry
+                                        }
                                     } else {
+                                        previewFile = null
                                         previewEntry = entry
                                     }
-                                } else {
-                                    previewFile = null
-                                    previewEntry = entry
                                 }
                             }
                         },
@@ -1294,17 +1309,22 @@ internal fun TelegramCloudGalleryScreen(
                             previewPassword = ""
                             previewError = null
                             previewSuccess = null
-                            val hasCachedFile = previewService.getCachedPreviewFile(
-                                selectedAccountId, entry, currentScreenOffGeneration
-                            ) != null
-                            if (!previewBusy && telegramCloudGalleryCanSaveToVaultWithoutPassword(
-                                    sessionPasswordAvailable, hasCachedFile
-                                )
-                            ) {
-                                telegramCloudGalleryRequestSaveToVault(entry, startSaveToVault)
-                            } else if (!previewBusy) {
-                                // The password prompt is shown only when neither a verified session
-                                // password nor this entry's authenticated cache file is available.
+                            val vaultAccountId = selectedAccountId
+                            val vaultGeneration = currentScreenOffGeneration
+                            scope.launch {
+                                val hasCachedFile = withContext(Dispatchers.IO) {
+                                    previewService.getCachedPreviewFile(vaultAccountId, entry, vaultGeneration) != null
+                                }
+                                if (selectedAccountId != vaultAccountId || screenOffSignal() != vaultGeneration) return@launch
+                                if (!previewBusy && telegramCloudGalleryCanSaveToVaultWithoutPassword(
+                                        TelegramCloudGallerySessionHolder.hasPassword(vaultAccountId, vaultGeneration), hasCachedFile
+                                    )
+                                ) {
+                                    telegramCloudGalleryRequestSaveToVault(entry, startSaveToVault)
+                                } else if (!previewBusy) {
+                                    // The password prompt is shown only when neither a verified session
+                                    // password nor this entry's authenticated cache file is available.
+                                }
                             }
                         }
                     )
