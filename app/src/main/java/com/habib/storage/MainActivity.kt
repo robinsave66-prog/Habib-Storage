@@ -203,6 +203,7 @@ internal fun launchExternalPickerWithCleanup(
 
 class MainActivity : FragmentActivity() {
     private var appUnlocked by mutableStateOf(false)
+    private var openUploadManagerFromNotification by mutableStateOf(false)
     private var appUnlockGenerationState = 0
 
     /** Live App Lock state, readable at report-completion time. */
@@ -248,6 +249,10 @@ class MainActivity : FragmentActivity() {
     internal val isExternalPickerInProgress: Boolean
         get() = externalPickerStartedAtElapsedRealtime > 0L
 
+    companion object {
+        const val EXTRA_OPEN_UPLOAD_MANAGER = "com.habib.storage.OPEN_UPLOAD_MANAGER"
+    }
+
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
@@ -273,6 +278,7 @@ class MainActivity : FragmentActivity() {
         CloudGalleryCrashLog.install(this)
         super.onCreate(savedInstanceState)
         restoreExternalPickerSession()
+        openUploadManagerFromNotification = intent.getBooleanExtra(EXTRA_OPEN_UPLOAD_MANAGER, false)
         // Remove decrypted Vault previews once per process, not on configuration-driven Activity recreation.
         if (!vaultPreviewCacheCleanedForProcess) {
             AndroidVaultImportServiceFactory(this).clearPreviewCache()
@@ -304,7 +310,10 @@ class MainActivity : FragmentActivity() {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {
                     lockCheckPending -> CircularProgressIndicator()
-                    appUnlocked -> HabibStorageApp(isAppLocked = false, onAppLockDisabled = { markAppUnlocked() })
+                    appUnlocked -> HabibStorageApp(isAppLocked = false, openUploadManagerOnStart = openUploadManagerFromNotification, onUploadManagerNotificationConsumed = {
+                        openUploadManagerFromNotification = false
+                        intent.removeExtra(EXTRA_OPEN_UPLOAD_MANAGER)
+                    }, onAppLockDisabled = { markAppUnlocked() })
                     else -> {
                         // Dispose the previous screen and any open dialogs while App Lock is active.
                         BackHandler(enabled = true) { }
@@ -312,6 +321,14 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_UPLOAD_MANAGER, false)) {
+            openUploadManagerFromNotification = true
         }
     }
 
@@ -1005,9 +1022,18 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
 }
 
 @Composable
-private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () -> Unit = {}) {
-    val backStack = remember { mutableStateListOf("Home") }
-    var page by remember { mutableStateOf("Home") }
+private fun HabibStorageApp(isAppLocked: Boolean = false, openUploadManagerOnStart: Boolean = false, onUploadManagerNotificationConsumed: () -> Unit = {}, onAppLockDisabled: () -> Unit = {}) {
+    val initialPage = if (openUploadManagerOnStart) "Upload Manager" else "Home"
+    val backStack = remember { mutableStateListOf(initialPage) }
+    var page by remember { mutableStateOf(initialPage) }
+    LaunchedEffect(openUploadManagerOnStart) {
+        if (openUploadManagerOnStart) {
+            backStack.clear()
+            backStack.add("Upload Manager")
+            page = "Upload Manager"
+            onUploadManagerNotificationConsumed()
+        }
+    }
     var galleryInitialTab by rememberSaveable { mutableStateOf("Photos") }
     // Gallery-origin account scope is process-local, not saveable. A fresh process
     // must always reopen the ordinary Upload Manager with all connected accounts.
