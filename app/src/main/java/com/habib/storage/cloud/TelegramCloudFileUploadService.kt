@@ -48,11 +48,20 @@ internal class TelegramCloudLegacyChannelRepository(context: Context) {
         "channel_" + UUID.nameUUIDFromBytes(accountId.toByteArray(Charsets.UTF_8)).toString()
 }
 
+enum class TelegramCloudUploadResultStage {
+    QUEUED,
+    ALREADY_PRESENT,
+    FAILED
+}
+
 data class TelegramCloudUploadResult(
     val accountId: String,
     val accountName: String,
+    /** True means the request was accepted or already present, not necessarily Gallery-published. */
     val success: Boolean,
-    val message: String
+    val message: String,
+    val stage: TelegramCloudUploadResultStage =
+        if (success) TelegramCloudUploadResultStage.QUEUED else TelegramCloudUploadResultStage.FAILED
 )
 
 /**
@@ -182,9 +191,7 @@ class TelegramCloudFileUploadService(context: Context) {
             destinations.map { account ->
                 currentCoroutineContext().ensureActive()
                 var queuedJob: TelegramCloudUploadJob? = null
-                val leaseOwner = "foreground-" + UUID.randomUUID().toString()
                 var destinationCopy: File? = null
-                var uploadLeaseHeartbeat: kotlinx.coroutines.Job? = null
                 try {
                     reportProgress("Preparing " + account.displayName + "…")
                     val client = TelegramTdLibSessionRegistry.getOrCreate(appContext, account.id)
@@ -267,6 +274,7 @@ class TelegramCloudFileUploadService(context: Context) {
                             accountId = account.id,
                             accountName = account.displayName,
                             success = true,
+                            stage = TelegramCloudUploadResultStage.ALREADY_PRESENT,
                             message = "This file is already present in this Telegram account. No duplicate was uploaded." +
                                 (catalogueWarning?.let { " Cloud list warning: $it" } ?: "")
                         )
@@ -321,196 +329,63 @@ class TelegramCloudFileUploadService(context: Context) {
                     )
                     val initialJob = jobIdentity.copy(catalogMetadataPath = encryptedMetadataPath)
                     uploadQueue.save(initialJob)
-                    queuedJob = uploadQueue.claim(
-                        initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
-                    ) ?: error("This upload is already being processed by another task.")
-                    uploadLeaseHeartbeat = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).launch {
-                        while (true) {
-                            delay(60_000L)
-                            check(uploadQueue.renewLease(
-                                initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
-                            ) != null) {
-                                "The foreground upload lost its processing lease; encrypted staging was retained."
-                            }
-                        }
+                    queuedJob = initialJob
+                    // The encrypted file and password-encrypted catalogue metadata are now durable.
+                    // Do not hold a screen-scoped lease or send the file from this coroutine:
+                    // WorkManager owns the actual transfer and its foreground notification.
+                    try {
+                        TelegramCloudUploadScheduler.enqueue(appContext, initialJob.jobId)
+                        reportProgress("Queued encrypted upload for " + account.displayName + "…")
+                        TelegramCloudUploadResult(
+                            accountId = account.id,
+                            accountName = account.displayName,
+                            success = true,
+                            message = "Encrypted copy is queued for background upload. Telegram transfer and Cloud Gallery catalogue publication are still pending. Progress will appear in the notification. The original phone file was not changed."
+                        )
+                    } catch (error: Exception) {
+                        uploadQueue.recordEnqueueFailure(
+                            initialJob.jobId,
+                            error.message ?: "WorkManager enqueue failed."
+                        )
+                        TelegramCloudUploadResult(
+                            accountId = account.id,
+                            accountName = account.displayName,
+                            success = false,
+                            message = "The encrypted copy is safely saved in the upload queue, but Android could not schedule background upload yet. Reopen Upload Manager to retry scheduling."
+                        )
                     }
-                    // The worker is durable recovery; the foreground upload keeps the lease.
-                    // If the process dies, the worker resumes after the lease expires.
-                    runCatching { TelegramCloudUploadScheduler.enqueue(appContext, initialJob.jobId) }
-                        .onFailure { failure ->
-                            if (failure is CancellationException) throw failure
-                            uploadQueue.recordEnqueueFailure(
-                                initialJob.jobId,
-                                failure.message ?: "WorkManager enqueue failed."
-                            )
-                        }
-                    reportProgress("Uploading encrypted copy to " + account.displayName + "…")
-                    val remote = client.uploadEncryptedDocument(
-                        channelId,
-                        accountStagingFile,
-                        opaqueName,
-                        onMessageQueued = { messageId ->
-                            val current = queuedJob ?: initialJob
-                            val updated = current.copy(
-                                messageId = messageId,
-                                state = TelegramCloudUploadJobState.UPLOADING,
-                                updatedAtEpochMillis = System.currentTimeMillis()
-                            )
-                            uploadQueue.save(updated)
-                            queuedJob = updated
-                        },
-                        onProgress = { uploaded, total ->
-                            val current = uploadQueue.renewLease(initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L)
-                                ?: error("The upload processing lease was lost; the encrypted staging file was retained.")
-                            val safeTotal = total.coerceAtLeast(1L)
-                            val updated = current.copy(
-                                uploadedBytes = uploaded.coerceIn(0L, current.expectedSizeBytes),
-                                state = TelegramCloudUploadJobState.UPLOADING,
-                                updatedAtEpochMillis = System.currentTimeMillis()
-                            )
-                            uploadQueue.save(updated)
-                            queuedJob = updated
-                            val percent = (uploaded * 100L / safeTotal).coerceIn(0L, 100L)
-                            reportProgress("Uploading to " + account.displayName + "… " + percent + "%")
-                        }
-                    )
-
-                    check(remote.chatId == channelId && remote.sizeBytes == encryptedSource!!.length()) {
-                        "Telegram upload verification did not match the encrypted source."
-                    }
-                    check(remote.remoteFileId.isNotBlank() && remote.messageId > 0L) {
-                        "Telegram did not return a verified remote file reference."
-                    }
-                    // Publish the account-scoped encrypted catalogue only after the file copy
-                    // is confirmed by Telegram. If this fails, keep the durable upload job and
-                    // encrypted staging copy so a retry can reconcile the same remote message.
-                    val catalogEntry = TelegramCloudCatalogEntry(
-                        // Stable for this durable job (including catalogue recovery), but
-                        // different for a later user-initiated upload of the same content.
-                        entryId = UUID.nameUUIDFromBytes(
-                            (account.id + ":" + initialJob.jobId).toByteArray(Charsets.UTF_8)
-                        ).toString(),
-                        displayName = catalogDisplayName,
-                        mimeType = catalogMimeType,
-                        folderPath = targetFolderPath,
-                        originalSizeBytes = originalSizeBytes,
-                        encryptedSizeBytes = remote.sizeBytes,
-                        opaqueFileName = opaqueName,
-                        messageId = remote.messageId,
-                        remoteFileId = remote.remoteFileId,
-                        uploadedAtEpochMillis = System.currentTimeMillis(),
-                        contentFingerprint = sourceSha256
-                    )
-                    check(uploadQueue.renewLease(
-                        initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
-                    ) != null) {
-                        "The upload processing lease was lost before catalogue publication; encrypted staging was retained."
-                    }
-                    catalogStore.appendEntry(
-                        client = client,
-                        channelId = channelId,
-                        accountId = account.id,
-                        entry = catalogEntry,
-                        password = password.copyOf(),
-                        beforePublish = {
-                            uploadQueue.isLeaseOwned(initialJob.jobId, leaseOwner)
-                        }
-                    )
-                    check(uploadQueue.renewLease(
-                        initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
-                    ) != null) {
-                        "The upload processing lease was lost after catalogue publication; retry will reconcile the same entry."
-                    }
-                    // The staging file is released only after both the remote file and
-                    // its encrypted catalogue entry have been verified.
-                    // encrypted remote copy. Interrupted/failed sends keep their source.
-                    queuedJob?.let { job ->
-                        uploadQueue.save(job.copy(
-                            uploadedBytes = job.expectedSizeBytes,
-                            state = TelegramCloudUploadJobState.VERIFIED,
-                            lastError = null,
-                            updatedAtEpochMillis = System.currentTimeMillis()
-                        ))
-                    }
-                    check(destinationCopy!!.delete() || !destinationCopy!!.exists()) {
-                        "The verified encrypted staging copy could not be cleaned up."
-                    }
-                    check(destinationCopy!!.parentFile?.delete() != false) {
-                        "The isolated encrypted staging directory could not be cleaned up."
-                    }
-                    uploadLeaseHeartbeat?.cancel()
-                    check(uploadQueue.renewLease(
-                        initialJob.jobId, leaseOwner, leaseDurationMillis = 15L * 60L * 1000L
-                    ) != null) {
-                        "The upload processing lease was lost before queue finalization."
-                    }
-                    queuedJob?.let { job ->
-                        check(uploadQueue.removeOwned(
-                            job.jobId, leaseOwner, TelegramCloudUploadJobState.VERIFIED
-                        )) {
-                            "The verified upload could not be finalized under its original lease."
-                        }
-                        catalogMetadataStore.delete(job.catalogMetadataPath, job.jobId)
-                    }
-                    TelegramCloudUploadResult(
-                        accountId = account.id,
-                        accountName = account.displayName,
-                        success = true,
-                        message = "Encrypted copy uploaded and verified. The original phone file was not changed." +
-                            (catalogueWarning?.let { " Cloud list warning: $it" } ?: "")
-                    )
                 } catch (cancelled: CancellationException) {
-                    uploadLeaseHeartbeat?.cancel()
-                    queuedJob?.let { job ->
-                        uploadQueue.save(job.copy(
-                            state = TelegramCloudUploadJobState.QUEUED,
-                            lastError = "Upload interrupted; encrypted staging copy retained.",
-                            updatedAtEpochMillis = System.currentTimeMillis()
-                        ))
-                        uploadQueue.release(job.jobId, leaseOwner)
-                    }
-                    throw cancelled
-                } catch (error: Exception) {
-                    uploadLeaseHeartbeat?.cancel()
-                    if (queuedJob == null) {
+                    if (queuedJob != null) {
+                        runCatching { TelegramCloudUploadScheduler.enqueue(appContext, queuedJob!!.jobId) }
+                    } else {
                         destinationCopy?.delete()
                         destinationCopy?.parentFile?.delete()
                     }
-                    queuedJob?.let { job ->
-                        val failureReason = error.message ?: "Upload failed."
-                        val failed = uploadQueue.recordFailure(job.jobId, leaseOwner, failureReason)
-                        if (failed?.state == TelegramCloudUploadJobState.QUEUED) {
-                            runCatching { TelegramCloudUploadScheduler.enqueue(appContext, job.jobId) }
-                                .onFailure { failure ->
-                                    if (failure is CancellationException) throw failure
-                                    uploadQueue.recordEnqueueFailure(
-                                        job.jobId,
-                                        failure.message ?: "WorkManager enqueue failed."
-                                    )
-                                }
-                        } else if (failed?.state == TelegramCloudUploadJobState.FAILED) {
-                            TelegramCloudUploadNotifications.showResult(
-                                appContext, "Telegram upload stopped",
-                                failed.lastError ?: failureReason
-                            )
-                        }
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (queuedJob == null) {
+                        destinationCopy?.delete()
+                        destinationCopy?.parentFile?.delete()
+                    } else {
+                        uploadQueue.recordEnqueueFailure(
+                            queuedJob!!.jobId,
+                            error.message ?: "Background upload scheduling failed."
+                        )
                     }
                     TelegramCloudUploadResult(
                         accountId = account.id,
                         accountName = account.displayName,
                         success = false,
-                        message = error.message ?: "Upload failed."
+                        message = error.message ?: "Could not prepare the encrypted background upload."
                     )
-                } finally {
-                    uploadLeaseHeartbeat?.cancel()
                 }
             }.also { uploadResults ->
                 val succeeded = uploadResults.isNotEmpty() && uploadResults.all { it.success }
                 TelegramCloudUploadNotifications.showResult(
                     appContext,
-                    if (succeeded) "Telegram upload complete" else "Telegram upload finished",
-                    if (succeeded) "All selected encrypted files were uploaded and verified."
-                    else "Upload finished with one or more destination errors."
+                    if (succeeded) "Telegram upload queued" else "Telegram upload needs attention",
+                    if (succeeded) "Encrypted files were saved to the durable background upload queue."
+                    else "One or more encrypted files could not be scheduled for background upload."
                 )
             }
         } catch (cancelled: CancellationException) {

@@ -80,6 +80,7 @@ import com.habib.storage.cloud.TelegramCloudUploadJob
 import com.habib.storage.cloud.TelegramCloudUploadJobState
 import com.habib.storage.cloud.TelegramCloudUploadScheduler
 import com.habib.storage.cloud.TelegramCloudUploadResult
+import com.habib.storage.cloud.TelegramCloudUploadResultStage
 import com.habib.storage.cloud.catalogPendingFallbackError
 import com.habib.storage.cloud.hasLiveLease
 import com.habib.storage.cloud.uploadLeaseBlockedReason
@@ -153,6 +154,9 @@ internal suspend fun deleteTelegramCloudUploadJob(
 @Composable
 internal fun TelegramCloudUploadScreen(
     initialFileUris: List<Uri> = emptyList(),
+    lockedAccountId: String? = null,
+    initialPickerTab: String = "Photos",
+    openPickerOnStart: Boolean = false,
     onInitialFilesConsumed: () -> Unit = {},
     onPendingFilesChanged: (List<Uri>) -> Unit = {},
     onUploadStateChanged: (Boolean) -> Unit = {},
@@ -173,9 +177,9 @@ internal fun TelegramCloudUploadScreen(
     var recoveryCodeConfirmed by remember { mutableStateOf(false) }
     var recoveryCodeInput by remember { mutableStateOf("") }
     var accounts by remember { mutableStateOf(accountRepository.getAccounts()) }
-    var selectedAccountIds by remember { mutableStateOf(emptySet<String>()) }
+    var selectedAccountIds by remember(lockedAccountId) { mutableStateOf(lockedAccountId?.let { setOf(it) } ?: emptySet()) }
     var selectedFiles by remember { mutableStateOf(emptyList<TelegramUploadSelection>()) }
-    var showGalleryPicker by remember { mutableStateOf(false) }
+    var showGalleryPicker by remember { mutableStateOf(openPickerOnStart) }
     var folderPath by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordConfirmation by remember { mutableStateOf("") }
@@ -701,8 +705,14 @@ internal fun TelegramCloudUploadScreen(
     val availableAccounts = accounts.filter {
         it.provider == CloudProvider.TELEGRAM &&
             it.enabled &&
-            it.connectionState == CloudConnectionState.CONNECTED
+            it.connectionState == CloudConnectionState.CONNECTED &&
+            (lockedAccountId == null || it.id == lockedAccountId)
     }
+    val effectiveSelectedAccountIds = resolveTelegramUploadAccountSelection(
+        lockedAccountId = lockedAccountId,
+        selectedAccountIds = selectedAccountIds,
+        availableAccountIds = availableAccounts.map { it.id }.toSet()
+    )
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -1001,13 +1011,17 @@ internal fun TelegramCloudUploadScreen(
                 Text("Telegram Destinations", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 TextButton(
                     onClick = {
-                        accounts = accountRepository.getAccounts()
-                        selectedAccountIds = selectedAccountIds.intersect(
-                            accountRepository.getAccounts().filter {
-                                it.provider == CloudProvider.TELEGRAM && it.enabled &&
-                                    it.connectionState == CloudConnectionState.CONNECTED
-                            }.map { it.id }.toSet()
-                        )
+                        val refreshedAccounts = accountRepository.getAccounts()
+                        accounts = refreshedAccounts
+                        val connectedIds = refreshedAccounts.filter {
+                            it.provider == CloudProvider.TELEGRAM && it.enabled &&
+                                it.connectionState == CloudConnectionState.CONNECTED
+                        }.map { it.id }.toSet()
+                        selectedAccountIds = if (lockedAccountId != null) {
+                            setOf(lockedAccountId)
+                        } else {
+                            selectedAccountIds.intersect(connectedIds)
+                        }
                     },
                     enabled = !uploading
                 ) {
@@ -1024,7 +1038,7 @@ internal fun TelegramCloudUploadScreen(
             } else {
                 availableAccounts.forEach { account ->
                     Row(
-                        Modifier.fillMaxWidth().clickable(enabled = !uploading) {
+                        Modifier.fillMaxWidth().clickable(enabled = !uploading && lockedAccountId == null) {
                             selectedAccountIds = if (account.id in selectedAccountIds) {
                                 selectedAccountIds - account.id
                             } else {
@@ -1039,11 +1053,16 @@ internal fun TelegramCloudUploadScreen(
                                 selectedAccountIds = if (checked) selectedAccountIds + account.id
                                 else selectedAccountIds - account.id
                             },
-                            enabled = !uploading
+                            enabled = !uploading && lockedAccountId == null
                         )
                         Column(Modifier.weight(1f)) {
                             Text(account.displayName, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Connected Telegram account", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+                            Text(
+                                if (lockedAccountId != null) "Fixed destination from Cloud Gallery"
+                                else "Connected Telegram account",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 10.sp
+                            )
                         }
                         TextButton(
                             onClick = {
@@ -1070,7 +1089,7 @@ internal fun TelegramCloudUploadScreen(
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
                 Text("Failed, Paused, Queued & Stalled Uploads", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 Text(
-                    "These encrypted upload tasks remain saved until you retry or delete them.",
+                    "Queued = waiting for Telegram transfer. Cloud catalogue sync pending = Telegram received and verified the encrypted file, but it is not yet published in Cloud Gallery.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp
                 )
@@ -1679,7 +1698,7 @@ internal fun TelegramCloudUploadScreen(
                     message = null
                     results = emptyList()
                     val filesToUpload = selectedFiles.toList()
-                    val destinations = selectedAccountIds.toSet()
+                    val destinations = effectiveSelectedAccountIds.toSet()
                     val credential = password
                     scope.launch {
                         val collected = mutableListOf<TelegramCloudUploadResult>()
@@ -1697,7 +1716,7 @@ internal fun TelegramCloudUploadScreen(
                                     if (cancelAfterCurrentFile) break
                                     while (uploadPaused && !cancelAfterCurrentFile) delay(250)
                                     if (cancelAfterCurrentFile) break
-                                    progress = "Encrypting and uploading file ${index + 1} of ${filesToUpload.size}…"
+                                    progress = "Encrypting and queueing file ${index + 1} of ${filesToUpload.size}…"
                                     try {
                                         val fileResults = uploadService.upload(
                                         sourceUri = file.uri,
@@ -1737,15 +1756,11 @@ internal fun TelegramCloudUploadScreen(
                             onPendingFilesChanged(selectedFiles.map { it.uri })
                         }
                         results = collected
-                        message = failure ?: if (cancelAfterCurrentFile) {
-                            "Upload stopped after the current file. Remaining files were not started."
-                        } else if (collected.isNotEmpty() && collected.all { it.success }) {
-                            "All selected files were uploaded and verified."
-                        } else if (collected.isEmpty()) {
-                            "No files were uploaded."
-                        } else {
-                            "Upload finished with one or more destination errors."
-                        }
+                        message = telegramUploadBatchSummary(
+                            results = collected,
+                            failure = failure,
+                            stoppedAfterCurrentFile = cancelAfterCurrentFile
+                        )
                         if (exitAfterUpload) {
                             exitAfterUpload = false
                             onBack()
@@ -1753,7 +1768,7 @@ internal fun TelegramCloudUploadScreen(
                     }
                 },
                 enabled = !uploading && passwordConfigured && selectedFiles.isNotEmpty() &&
-                    selectedAccountIds.isNotEmpty() && password.length >= 6,
+                    effectiveSelectedAccountIds.isNotEmpty() && password.length >= 6,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (uploading) {
@@ -1793,7 +1808,16 @@ internal fun TelegramCloudUploadScreen(
                     )
                 ) {
                     Column(Modifier.padding(10.dp)) {
-                        Text(result.accountName, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text(
+                            "${when (result.stage) {
+                                TelegramCloudUploadResultStage.QUEUED -> "Queued"
+                                TelegramCloudUploadResultStage.ALREADY_PRESENT -> "Already present"
+                                TelegramCloudUploadResultStage.FAILED -> "Not queued"
+                            }} • ${result.accountName}",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
                         Text(result.message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                     }
                 }
@@ -1809,6 +1833,7 @@ internal fun TelegramCloudUploadScreen(
     }
     if (showGalleryPicker) {
         DeviceGalleryScreen(
+            initialTab = initialPickerTab,
             startInSelectionMode = true,
             onUploadSelected = { uris ->
                 if (uris.isNotEmpty()) {

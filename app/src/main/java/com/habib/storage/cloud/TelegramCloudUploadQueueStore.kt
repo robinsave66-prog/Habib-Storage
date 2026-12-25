@@ -24,6 +24,19 @@ enum class TelegramCloudUploadJobState {
  * Contains no source filename, source URI, password, or plaintext file content.
  * stagingPath must point to an opaque encrypted .hsv file in app-private storage.
  */
+internal data class TelegramCloudUploadWorkerTarget(
+    val accountId: String,
+    val channelId: Long
+)
+
+/** Immutable destination copied from the durable queue row and used by the Worker. */
+internal fun telegramCloudUploadWorkerTarget(
+    job: TelegramCloudUploadJob
+): TelegramCloudUploadWorkerTarget = TelegramCloudUploadWorkerTarget(
+    accountId = job.accountId,
+    channelId = job.channelId
+)
+
 data class TelegramCloudUploadJob(
     val jobId: String = UUID.randomUUID().toString(),
     val accountId: String,
@@ -305,6 +318,7 @@ class TelegramCloudUploadQueueStore(context: Context) {
         if (index >= 0) {
             val previous = jobs[index]
             require(previous.accountId == job.accountId &&
+                previous.channelId == job.channelId &&
                 previous.opaqueFileName == job.opaqueFileName &&
                 previous.stagingPath == job.stagingPath &&
                 previous.expectedSizeBytes == job.expectedSizeBytes) {
