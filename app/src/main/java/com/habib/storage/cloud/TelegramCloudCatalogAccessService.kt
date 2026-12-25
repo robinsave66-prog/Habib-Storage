@@ -318,6 +318,9 @@ class TelegramCloudCatalogAccessService(context: Context) {
             }
             val failedCount = unresolvedJobs.size
             val resumedCount = (pendingJobs.size - failedCount).coerceAtLeast(0)
+            if (failedCount > 0 && warning == null) {
+                warning = "$failedCount pending upload(s) still need attention."
+            }
 
             try {
                 onProgress("Checking older Cloud file names for secure migration…")
