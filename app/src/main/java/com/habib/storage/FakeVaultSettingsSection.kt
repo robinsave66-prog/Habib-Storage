@@ -1,6 +1,16 @@
 package com.habib.storage
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -65,7 +75,16 @@ internal fun FakeVaultSettingsSection(
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text("Fake Vault Settings", fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(androidx.compose.ui.graphics.Color(0xFF1D3A6E)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = androidx.compose.ui.graphics.Color(0xFF7DD3FC), modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Text("Fake Vault Settings", fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White)
+            }
             Text(
                 if (factory.hasFakeVault()) "Separate, private fake vault. Never uploaded."
                 else "Create a separate Fake Vault with its own password.",
