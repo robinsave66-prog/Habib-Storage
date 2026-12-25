@@ -180,6 +180,7 @@ internal class TelegramCloudUploadWorker(
         val job = store.claim(
             jobId, owner, leaseDurationMillis = LEASE_MILLIS
         ) ?: return@withContext Result.success()
+        val workerTarget = telegramCloudUploadWorkerTarget(job)
         // Heartbeat: a long upload (or a silent Telegram wait with no
         // progress callbacks) must never lose its lease to recovery.
         val heartbeat = kotlinx.coroutines.CoroutineScope(
@@ -212,12 +213,12 @@ internal class TelegramCloudUploadWorker(
                     workDataOf(KEY_ERROR to inputVerificationFailure.take(240))
                 )
             }
-            if (TelegramAccountDeletionGate.isDeleting(applicationContext, job.accountId)) {
+            if (TelegramAccountDeletionGate.isDeleting(applicationContext, workerTarget.accountId)) {
                 store.release(jobId, owner)
                 return@withContext Result.success()
             }
             val account = SharedPreferencesCloudAccountRepository(applicationContext)
-                .getAccounts().firstOrNull { it.id == job.accountId }
+                .getAccounts().firstOrNull { it.id == workerTarget.accountId }
             if (account == null || account.provider != CloudProvider.TELEGRAM ||
                 !account.enabled || account.connectionState != CloudConnectionState.CONNECTED) {
                 finishOwnedJob(
@@ -251,12 +252,12 @@ internal class TelegramCloudUploadWorker(
             )
             client.start(
                 TelegramApiCredentials.fromBuildConfig(),
-                TelegramSessionLocation.forAccount(account.id)
+                TelegramSessionLocation.forAccount(workerTarget.accountId)
             )
             client.awaitReady()
 
             val remote = client.uploadEncryptedDocument(
-                channelId = job.channelId,
+                channelId = workerTarget.channelId,
                 encryptedFile = stagedFile,
                 opaqueFileName = job.opaqueFileName,
                 existingMessageId = job.messageId,
@@ -288,7 +289,7 @@ internal class TelegramCloudUploadWorker(
                 }
             )
 
-            check(remote.chatId == job.channelId &&
+            check(remote.chatId == workerTarget.channelId &&
                 remote.sizeBytes == job.expectedSizeBytes &&
                 remote.messageId > 0L &&
                 remote.remoteFileId.isNotBlank() &&
@@ -431,9 +432,9 @@ internal class TelegramCloudUploadWorker(
     ) = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
         .setSmallIcon(android.R.drawable.stat_sys_upload)
         .setSilent(!AppUserPreferences(applicationContext).areUploadNotificationAlertsEnabled())
-        .setContentTitle(if (completed) "Telegram upload complete" else "Habib Storage · Telegram Cloud")
+        .setContentTitle(if (completed) "Telegram transfer finished" else "Habib Storage · Telegram Cloud")
         .setContentText(
-            if (completed) "Encrypted file uploaded. Catalogue sync will finish when Habib Storage is unlocked."
+            if (completed) "Telegram received the encrypted file. Cloud Gallery catalogue publication is still pending."
             else "Uploading to $accountName · $percent%"
         )
         .setProgress(100, percent.coerceIn(0, 100), false)
