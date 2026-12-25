@@ -143,8 +143,9 @@ class TelegramCloudCatalogAccessService(context: Context) {
             val selected = matching.single()
             onProgress("Cloud password verified. Loading encrypted file catalogue…")
             runCatching { channelCache.save(account.id, selected.chatId, password.copyOf()) }
+            var uploadRecoveryWarning: String? = null
+            var migrationWarning: String? = null
             if (!deferPostUnlockWork) {
-                var uploadRecoveryWarning: String? = null
                 val pendingJobs = try {
                     TelegramCloudUploadQueueStore(appContext).getAll().filter { job ->
                         job.accountId == account.id && job.state in setOf(
@@ -182,8 +183,6 @@ class TelegramCloudCatalogAccessService(context: Context) {
                         uploadRecoveryWarning = "Cloud Gallery is unlocked. ${pendingJobs.size} pending upload(s) could not be completed now: ${failure.message ?: "upload recovery failed"}. You can retry them later."
                     }
                 }
-                runCatching { channelCache.save(account.id, selected.chatId, password.copyOf()) }
-                var migrationWarning: String? = null
                 try {
                     onProgress("Checking older Cloud file names for secure migration…")
                     catalogStore.migrateLegacyNamedEntries(
