@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -133,6 +135,16 @@ internal fun telegramCloudGalleryShouldOpenPreviewDirectly(
     hasCachedFile: Boolean,
     hasSessionPassword: Boolean = false
 ): Boolean = hasCachedFile || hasSessionPassword
+
+/** Add-media navigation is blocked only while a remote delete is actively running. */
+internal fun telegramCloudGalleryAddMediaEnabled(
+    galleryBusy: Boolean,
+    previewBusy: Boolean,
+    renameBusy: Boolean,
+    deleteBusy: Boolean,
+    batchDeleteBusy: Boolean
+): Boolean = !deleteBusy && !batchDeleteBusy
+
 
 internal fun telegramCloudGalleryShouldInvalidateSessionPassword(failureMessage: String?): Boolean =
     failureMessage?.contains("password is incorrect", ignoreCase = true) == true
@@ -964,11 +976,34 @@ internal fun TelegramCloudGalleryScreen(
                     IconButton(onClick = { newestFirst = !newestFirst }) {
                         Icon(Icons.Default.Sort, contentDescription = "Change sort order")
                     }
-                    if (accountId != null && (mediaCategory == "Photos" || mediaCategory == "Videos")) {
-                        TextButton(
-                            enabled = !cloudGalleryBusy,
-                            onClick = { onAddMedia(selectedAccountId, mediaCategory!!) }
-                        ) { Text("+") }
+                    val addMediaCategory = mediaCategory
+                    if (accountId != null && (addMediaCategory == "Photos" || addMediaCategory == "Videos")) {
+                        Button(
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            enabled = telegramCloudGalleryAddMediaEnabled(
+                                galleryBusy = busy,
+                                previewBusy = previewBusy,
+                                renameBusy = renameBusy,
+                                deleteBusy = deleteBusy,
+                                batchDeleteBusy = batchDeleteBusy
+                            ),
+                            onClick = { onAddMedia(selectedAccountId, addMediaCategory) },
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF1769E0),
+                                contentColor = Color.White,
+                                disabledContainerColor = Color(0xFF8EA6C8),
+                                disabledContentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                if (addMediaCategory == "Photos") "+ Add Photos" else "+ Add Videos",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
                     Text(
                         // Keep the visible label synchronized with the existing sort state.
@@ -976,6 +1011,14 @@ internal fun TelegramCloudGalleryScreen(
                         color = CloudGalleryMuted,
                         fontSize = 11.sp,
                         maxLines = 1
+                    )
+                }
+                if (deleteBusy || batchDeleteBusy) {
+                    Text(
+                        "Finish the current delete before adding media.",
+                        color = CloudGalleryMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 8.dp, top = 2.dp)
                     )
                 }
                 if (selectionMode) {
