@@ -1,11 +1,8 @@
 package com.habib.storage.cloud
 
-import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
-import android.provider.Settings
-import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -16,8 +13,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.habib.storage.R
-import com.habib.storage.AppUserPreferences
 import com.habib.storage.telegram.TelegramApiCredentials
 import com.habib.storage.telegram.TelegramSessionLocation
 import com.habib.storage.telegram.TelegramTdLibSessionRegistry
