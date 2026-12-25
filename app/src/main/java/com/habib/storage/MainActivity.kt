@@ -310,7 +310,7 @@ class MainActivity : FragmentActivity() {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {
                     lockCheckPending -> CircularProgressIndicator()
-                    appUnlocked -> HabibStorageApp(isAppLocked = false, openUploadManagerOnStart = openUploadManagerFromNotification, onAppLockDisabled = { markAppUnlocked() })
+                    appUnlocked -> HabibStorageApp(isAppLocked = false, openUploadManagerOnStart = openUploadManagerFromNotification, onUploadManagerNotificationConsumed = { openUploadManagerFromNotification = false }, onAppLockDisabled = { markAppUnlocked() })
                     else -> {
                         // Dispose the previous screen and any open dialogs while App Lock is active.
                         BackHandler(enabled = true) { }
@@ -1019,7 +1019,7 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
 }
 
 @Composable
-private fun HabibStorageApp(isAppLocked: Boolean = false, openUploadManagerOnStart: Boolean = false, onAppLockDisabled: () -> Unit = {}) {
+private fun HabibStorageApp(isAppLocked: Boolean = false, openUploadManagerOnStart: Boolean = false, onUploadManagerNotificationConsumed: () -> Unit = {}, onAppLockDisabled: () -> Unit = {}) {
     val initialPage = if (openUploadManagerOnStart) "Upload Manager" else "Home"
     val backStack = remember { mutableStateListOf(initialPage) }
     var page by remember { mutableStateOf(initialPage) }
@@ -1028,6 +1028,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, openUploadManagerOnSta
             backStack.clear()
             backStack.add("Upload Manager")
             page = "Upload Manager"
+            onUploadManagerNotificationConsumed()
         }
     }
     var galleryInitialTab by rememberSaveable { mutableStateOf("Photos") }
