@@ -1009,7 +1009,10 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
     val backStack = remember { mutableStateListOf("Home") }
     var page by remember { mutableStateOf("Home") }
     var galleryInitialTab by rememberSaveable { mutableStateOf("Photos") }
-    var uploadTargetAccountId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Gallery-origin account scope is process-local, not saveable. A fresh process
+    // must always reopen the ordinary Upload Manager with all connected accounts.
+    val uploadTargetSession = remember { TelegramCloudUploadTargetSession() }
+    val uploadTargetAccountId = uploadTargetSession.accountId
     var uploadPickerTab by rememberSaveable { mutableStateOf("Photos") }
     var tab by remember { mutableIntStateOf(0) }
     var pendingUploadUris by remember { mutableStateOf(emptyList<Uri>()) }
@@ -1075,6 +1078,9 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
             // Keep Upload Manager composed until its current file is safely finished.
             showUploadNavigationWarning = true
         } else {
+            // Leaving a Gallery-launched Upload Manager clears its account-only route.
+            uploadTargetSession.onNavigate(destination)
+            uploadPickerTab = "Photos"
             // Bottom tabs are roots, not a history stack. Repeated taps never add entries.
             backStack.clear()
             backStack.add(destination)
@@ -1091,6 +1097,10 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
         }
     }
     val navigateTo: (String) -> Unit = { destination ->
+        if (destination != "Upload Manager") {
+            uploadTargetSession.onNavigate(destination)
+            uploadPickerTab = "Photos"
+        }
         if (destination == "Home") {
             // Home is the navigation root: discard visited-page history so Back exits the app.
             backStack.clear()
@@ -1115,7 +1125,10 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                 showUploadNavigationWarning = true
             } else if (backStack.size > 1) {
                 backStack.removeAt(backStack.lastIndex)
-                page = backStack.last()
+                val destination = backStack.last()
+                uploadTargetSession.onNavigate(destination)
+                if (destination != "Upload Manager") uploadPickerTab = "Photos"
+                page = destination
                 tab = when (page) {
                     "Home" -> 0
                     "Gallery" -> 1
@@ -1287,7 +1300,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                             } else navigateTo("Cloud Accounts")
                         },
                         onAddMedia = { targetAccountId, category ->
-                            uploadTargetAccountId = targetAccountId
+                            uploadTargetSession.select(targetAccountId)
                             uploadPickerTab = category
                             navigateTo("Upload Manager")
                         }
@@ -1307,7 +1320,7 @@ private fun HabibStorageApp(isAppLocked: Boolean = false, onAppLockDisabled: () 
                         },
                         onUploadStateChanged = { uploadInProgress = it },
                         onBack = {
-                            uploadTargetAccountId = null
+                            uploadTargetSession.clear()
                             uploadPickerTab = "Photos"
                             if (backStack.size > 1) {
                                 backStack.removeAt(backStack.lastIndex)
