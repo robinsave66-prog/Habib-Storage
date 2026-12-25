@@ -67,6 +67,21 @@ class TelegramCloudUploadNotificationProgressTest {
     }
 
     @Test
+    fun failedUploadShowsItsReasonWithoutAProgressBar() {
+        val notification = TelegramCloudUploadNotifications.buildProgressNotification(
+            context = context,
+            title = "Upload needs attention",
+            text = "Telegram account needs sign-in.",
+            progress = null,
+            ongoing = false
+        )
+
+        assertEquals("Telegram account needs sign-in.", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertTrue(!notification.extras.containsKey(Notification.EXTRA_PROGRESS_MAX))
+        assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT == 0)
+    }
+
+    @Test
     fun queueAndWorkerShareTheSameStableNotificationId() {
         assertEquals(71001, TelegramCloudUploadNotifications.NOTIFICATION_ID)
     }
