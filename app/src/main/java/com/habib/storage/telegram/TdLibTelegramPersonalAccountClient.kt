@@ -525,7 +525,7 @@ class TdLibTelegramPersonalAccountClient(
             try {
                 val chat = sendRequest(TdApi.GetChat(chatId)) as? TdApi.Chat ?: continue
                 val channelType = chat.type as? TdApi.ChatTypeSupergroup ?: continue
-                if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId)) continue
+                if (!channelType.isChannel || !isPrivateChannelForDiscovery(chatId, failOnInaccessible = true)) continue
 
                 // The manifest may be buried beneath many file messages. Read history
                 // until the marker is found or Telegram reports the end of history.
@@ -559,7 +559,11 @@ class TdLibTelegramPersonalAccountClient(
                 throw cancelled
             } catch (failure: Exception) {
                 if (!isSkippableChatAccessError(failure)) throw failure
-                // One inaccessible/deleted chat must not abort Vault recovery discovery.
+                throw IllegalStateException(
+                    "Telegram Vault discovery was incomplete because Telegram could not inspect one or more chats. " +
+                        "No new Vault channel was created; restore access and retry.",
+                    failure
+                )
             }
         }
         return candidates.sortedBy { it.title.lowercase(Locale.ROOT) }
