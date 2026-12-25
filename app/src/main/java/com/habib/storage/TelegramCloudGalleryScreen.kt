@@ -346,7 +346,7 @@ internal fun TelegramCloudGalleryScreen(
                     accountId = recoveryAccountId,
                     channelId = recoveryChannelId,
                     password = recoveryPassword,
-                    onProgress = { stage -> postUnlockRecoveryStatus = stage }
+                    onProgress = { stage -> scope.launch { postUnlockRecoveryStatus = stage } }
                 )
                 postUnlockRecoverySuccessCount = result.resumedUploadCount
                 postUnlockRecoveryFailedCount = result.failedUploadCount
@@ -960,7 +960,7 @@ internal fun TelegramCloudGalleryScreen(
                                                 accountId = unlockAccountId,
                                                 password = secret,
                                                 deferPostUnlockWork = true,
-                                                onProgress = { stage -> unlockProgress = stage }
+                                                onProgress = { stage -> scope.launch { unlockProgress = stage } }
                                             )
                                         }
                                         if (screenOffSignal() != screenOffAtStart) {
