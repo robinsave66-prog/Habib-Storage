@@ -17,7 +17,8 @@ import kotlinx.coroutines.sync.withLock
  */
 internal class TelegramCloudPreviewSessionCache(
     private val directory: File,
-    private val maxBytes: Long = DEFAULT_MAX_BYTES
+    private val maxBytes: Long = DEFAULT_MAX_BYTES,
+    private val availableSpace: () -> Long = { directory.usableSpace }
 ) {
     private val entries = LinkedHashMap<String, File>(16, 0.75f, true)
     private class EntryLock {
@@ -67,6 +68,9 @@ internal class TelegramCloudPreviewSessionCache(
         acquireLease: Boolean
     ): File? {
         require(accountId.isNotBlank() && entryId.isNotBlank() && expectedSizeBytes > 0L)
+        require(requiredSpaceBytes >= expectedSizeBytes) {
+            "Required Telegram Cloud preview storage cannot be smaller than its plaintext output."
+        }
         val key = keyFor(accountId, entryId)
         synchronized(entries) {
             val cached = entries[key] ?: activeFilesByKey[key]?.takeIf {
@@ -91,6 +95,7 @@ internal class TelegramCloudPreviewSessionCache(
         entryId: String,
         expectedSizeBytes: Long,
         extension: String,
+        requiredSpaceBytes: Long = expectedSizeBytes,
         validate: () -> Unit = {},
         onLeaseAcquired: (File) -> Unit = {},
         loader: suspend (File, () -> Unit) -> Unit
@@ -162,18 +167,31 @@ internal class TelegramCloudPreviewSessionCache(
             target.delete()
             try {
                 checkpoint()
-                // On low private storage, discard inactive cache entries before retrying a failed write.
-                // Active viewers/exporters keep their leases and are never deleted here.
-                if (directory.usableSpace < expectedSizeBytes) {
-                    synchronized(entries) { evictUnusedForStoragePressureLocked() }
+                // Reserve the complete operation footprint: encrypted staging + plaintext for downloads,
+                // plaintext only for upload seeding.
+                if (availableSpace() < requiredSpaceBytes) {
+                    val recovered = synchronized(entries) { evictOldestUnusedUntilSpace(requiredSpaceBytes) }
+                    if (!recovered) throw insufficientPreviewStorage()
                 }
                 try {
                     loader(target, checkpoint)
-                } catch (storageFailure: IOException) {
+                } catch (writeFailure: IOException) {
                     target.delete()
-                    synchronized(entries) { evictUnusedForStoragePressureLocked() }
+                    if (!isTelegramCloudStorageFull(writeFailure)) throw writeFailure
+                    // The loader's finally block has removed encrypted staging before this catch.
+                    val recovered = synchronized(entries) {
+                        if (availableSpace() >= requiredSpaceBytes) false
+                        else evictOldestUnusedUntilSpace(requiredSpaceBytes)
+                    }
+                    if (!recovered) throw insufficientPreviewStorage(writeFailure)
                     checkpoint()
-                    loader(target, checkpoint)
+                    try {
+                        loader(target, checkpoint)
+                    } catch (retryFailure: IOException) {
+                        target.delete()
+                        if (isTelegramCloudStorageFull(retryFailure)) throw insufficientPreviewStorage(retryFailure)
+                        throw retryFailure
+                    }
                 }
                 checkpoint()
                 check(target.isFile && target.length() == expectedSizeBytes) {
@@ -305,17 +323,19 @@ internal class TelegramCloudPreviewSessionCache(
         }
     }
 
-    private fun evictUnusedForStoragePressureLocked() {
-        val iterator = entries.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if ((activeUses[entry.value] ?: 0) == 0) {
-                entry.value.delete()
-                activeFilesByKey.entries.removeAll { it.value == entry.value }
-                iterator.remove()
-            }
-        }
+    /** Evicts oldest unused LRU files one at a time, stopping as soon as enough space exists. */
+    private fun evictOldestUnusedUntilSpace(requiredSpaceBytes: Long): Boolean {
+        if (availableSpace() >= requiredSpaceBytes) return false
         cleanupUnusedUncachedLocked()
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext() && availableSpace() < requiredSpaceBytes) {
+            val file = iterator.next().value
+            if ((activeUses[file] ?: 0) > 0) continue
+            file.delete()
+            activeFilesByKey.entries.removeAll { it.value == file }
+            iterator.remove()
+        }
+        return availableSpace() >= requiredSpaceBytes
     }
 
     private fun cleanupUnusedUncachedLocked() {
@@ -356,3 +376,18 @@ internal class TelegramCloudPreviewSessionCache(
         const val DEFAULT_MAX_BYTES = 1000L * 1024L * 1024L
     }
 }
+
+internal fun isTelegramCloudStorageFull(failure: IOException): Boolean {
+    var current: Throwable? = failure
+    while (current != null) {
+        val message = current.message.orEmpty().lowercase()
+        if (listOf("no space left on device", "enospc", "disk quota exceeded", "not enough space", "insufficient storage").any(message::contains)) return true
+        current = current.cause
+    }
+    return false
+}
+
+private fun insufficientPreviewStorage(cause: IOException? = null): IOException = IOException(
+    "Not enough free storage to prepare this Cloud preview. Free up phone storage and try again.",
+    cause
+)
