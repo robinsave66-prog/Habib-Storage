@@ -631,7 +631,12 @@ class TelegramCloudFileUploadService(context: Context) {
                         uploadQueue.isCatalogPendingLeaseOwned(
                             pendingJob.jobId, leaseOwner
                         )
-                    }
+                    },
+                    knownPendingMessageIds = pending
+                        .asSequence()
+                        .filter { it.channelId == pendingJob.channelId }
+                        .mapNotNull { it.messageId }
+                        .toSet()
                 )
                 check(uploadQueue.isCatalogPendingLeaseOwned(pendingJob.jobId, leaseOwner)) {
                     "Catalogue publication completed after its lease was lost; retry will reconcile the same entry."
