@@ -376,8 +376,8 @@ class TelegramCloudFilePreviewService(context: Context) {
         password: CharArray,
         allowLargeFiles: Boolean = false,
         sessionGeneration: Int = 0,
-        onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
-        onLeaseAcquired: (File) -> Unit = {}
+        onLeaseAcquired: (File) -> Unit = {},
+        onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File {
         val operationEpoch = captureAuthenticatedSessionEpoch()
         var cacheHitLeaseToTransfer: File? = null
