@@ -176,6 +176,10 @@ internal class TelegramCloudPreviewSessionCache(
     fun retain(file: File) {
         synchronized(entries) {
             if (!file.isFile) return
+            if (file in pendingDeleteFiles) {
+                activeUses[file] = (activeUses[file] ?: 0) + 1
+                return
+            }
             val key = entries.entries.firstOrNull { it.value == file }?.key
                 ?: uncachedEntries.entries.firstOrNull { it.value == file }?.key
                 ?: activeFilesByKey.entries.firstOrNull { it.value == file }?.key
