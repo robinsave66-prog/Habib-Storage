@@ -68,9 +68,6 @@ internal class TelegramCloudPreviewSessionCache(
         acquireLease: Boolean
     ): File? {
         require(accountId.isNotBlank() && entryId.isNotBlank() && expectedSizeBytes > 0L)
-        require(requiredSpaceBytes >= expectedSizeBytes) {
-            "Required Telegram Cloud preview storage cannot be smaller than its plaintext output."
-        }
         val key = keyFor(accountId, entryId)
         synchronized(entries) {
             val cached = entries[key] ?: activeFilesByKey[key]?.takeIf {
@@ -101,6 +98,9 @@ internal class TelegramCloudPreviewSessionCache(
         loader: suspend (File, () -> Unit) -> Unit
     ): File {
         require(accountId.isNotBlank() && entryId.isNotBlank() && expectedSizeBytes > 0L)
+        require(requiredSpaceBytes >= expectedSizeBytes) {
+            "Required Telegram Cloud preview storage cannot be smaller than its plaintext output."
+        }
         val key = keyFor(accountId, entryId)
         // Capture before waiting. An invalidate/clear while queued makes this caller stale.
         val token = synchronized(entries) {
