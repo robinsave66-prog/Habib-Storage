@@ -230,7 +230,6 @@ class TelegramCloudPreviewSessionCacheTest {
             assertTrue(first.exists())
             cache.release(first)
             assertFalse(first.exists())
-            cache.retain(second)
             cache.release(second)
             assertFalse(second.exists())
             assertEquals(0, directory.listFiles()?.size ?: 0)
