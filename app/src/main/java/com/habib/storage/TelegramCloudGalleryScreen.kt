@@ -528,6 +528,10 @@ internal fun TelegramCloudGalleryScreen(
                         duration?.let { thumbnailDurations[entry.entryId] = it }
                         thumbnailRevision++
                     }
+                    if (screenOffSignal() != screenOffAtStart) {
+                        clearGallerySessionForScreenOff(screenOffAtStart)
+                        return@launch
+                    }
                     previewFile = decryptedPreview
                     unshownPreviewFile = null
                     previewEntry = null
