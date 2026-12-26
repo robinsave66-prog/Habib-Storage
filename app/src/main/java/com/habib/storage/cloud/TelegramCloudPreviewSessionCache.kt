@@ -91,6 +91,7 @@ internal class TelegramCloudPreviewSessionCache(
         expectedSizeBytes: Long,
         extension: String,
         validate: () -> Unit = {},
+        onLeaseAcquired: (File) -> Unit = {},
         loader: suspend (File, () -> Unit) -> Unit
     ): File {
         require(accountId.isNotBlank() && entryId.isNotBlank() && expectedSizeBytes > 0L)
@@ -118,6 +119,7 @@ internal class TelegramCloudPreviewSessionCache(
                     if (cached.isFile && cached.length() == expectedSizeBytes) {
                         activeUses[cached] = (activeUses[cached] ?: 0) + 1
                         activeFilesByKey[key] = cached
+                        onLeaseAcquired(cached)
                         return@withEntryLock cached
                     }
                     entries.remove(key)
@@ -144,6 +146,7 @@ internal class TelegramCloudPreviewSessionCache(
                         (activeUses[activeFile] ?: 0) > 0
                     ) {
                         activeUses[activeFile] = (activeUses[activeFile] ?: 0) + 1
+                        onLeaseAcquired(activeFile)
                         return@withEntryLock activeFile
                     }
                     if ((activeUses[activeFile] ?: 0) > 0) pendingDeleteFiles += activeFile
@@ -182,6 +185,7 @@ internal class TelegramCloudPreviewSessionCache(
                         activeFilesByKey[key] = target
                     }
                 }
+                onLeaseAcquired(target)
                 target
             } catch (failure: Exception) {
                 target.delete()
