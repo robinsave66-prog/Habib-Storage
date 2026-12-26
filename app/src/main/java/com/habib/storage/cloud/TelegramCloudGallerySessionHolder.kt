@@ -71,7 +71,8 @@ internal object TelegramCloudGallerySessionHolder {
                 activeService
             }
             return current.seedUploadedPreview(
-                catalog.accountId, entry, generation, encryptedSource, password
+                catalog.accountId, entry, generation, encryptedSource, password,
+                expectedSessionEpoch = expectedSessionEpoch
             ) {
                 val passwordStillMatches = synchronized(this) {
                     passwordAccountId == catalog.accountId &&
@@ -79,7 +80,9 @@ internal object TelegramCloudGallerySessionHolder {
                         sessionPassword?.contentEquals(password) == true &&
                         catalogues[catalog.accountId]?.channelId == catalog.channelId
                 }
-                if (!passwordStillMatches) throw CancellationException(
+                if (activeService.captureAuthenticatedSessionEpoch() != expectedSessionEpoch ||
+                    !passwordStillMatches
+                ) throw CancellationException(
                     "The authenticated Gallery password or account changed during upload preview seeding."
                 )
             }
