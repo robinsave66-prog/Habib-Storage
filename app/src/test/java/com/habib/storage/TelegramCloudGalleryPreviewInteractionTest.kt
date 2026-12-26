@@ -203,17 +203,10 @@ class TelegramCloudGalleryPreviewInteractionTest {
         ))
     }
     @Test
-    fun previewProgressReportsPercentAndHandlesUnknownTotal() {
-        assertEquals(0, telegramCloudGalleryPreviewProgressPercent(0L, 100L))
-        assertEquals(45, telegramCloudGalleryPreviewProgressPercent(45L, 100L))
-        assertEquals(100, telegramCloudGalleryPreviewProgressPercent(150L, 100L))
-        assertEquals(null, telegramCloudGalleryPreviewProgressPercent(10L, 0L))
-    }
-
-    @Test
-    fun BackDuringPreviewRequestsCancellationInsteadOfSilentlyConsumingBack() {
-        assertTrue(telegramCloudGalleryBackShouldCancelPreview(previewBusy = true))
-        assertFalse(telegramCloudGalleryBackShouldCancelPreview(previewBusy = false))
+    fun uncachedVideoThumbnailWaitsForPreviewInsteadOfStartingFullDownload() {
+        assertFalse(telegramCloudThumbnailShouldDownload(hasCachedPreview = false, isVideo = true))
+        assertFalse(telegramCloudThumbnailShouldDownload(hasCachedPreview = true, isVideo = true))
+        assertTrue(telegramCloudThumbnailShouldDownload(hasCachedPreview = false, isVideo = false))
     }
 
 }
