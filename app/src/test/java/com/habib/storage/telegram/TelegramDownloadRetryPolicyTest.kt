@@ -20,6 +20,13 @@ class TelegramDownloadRetryPolicyTest {
         assertFalse(TelegramDownloadRetryPolicy.shouldRetry(TelegramDownloadRetryPolicy.MAX_ATTEMPTS, IOException("network interrupted")))
     }
 
+
+    @Test
+    fun doesNotRetryStorageFullUntilPreviewCacheCanRecoverSpace() {
+        assertFalse(TelegramDownloadRetryPolicy.shouldRetry(1, IOException("ENOSPC: No space left on device")))
+        assertFalse(TelegramDownloadRetryPolicy.shouldRetry(1, IOException("Disk quota exceeded")))
+    }
+
     @Test
     fun usesShortBoundedBackoff() {
         assertEquals(1_000L, TelegramDownloadRetryPolicy.delayMillis(1))
