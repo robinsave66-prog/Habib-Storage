@@ -647,6 +647,96 @@ class TelegramCloudPreviewSessionCacheTest {
     }
 
 
+
+    @Test
+    fun concurrentLoadersReserveTheirFullDiskFootprint() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(
+                directory = directory,
+                availableSpace = { 100L }
+            )
+            val started = CompletableDeferred<Unit>()
+            val continueFirst = CompletableDeferred<Unit>()
+            val first = async {
+                cache.getOrCreate(
+                    "account-1", "reservation-first", 10L, ".bin",
+                    requiredSpaceBytes = 80L
+                ) { target, checkpoint ->
+                    started.complete(Unit)
+                    continueFirst.await()
+                    checkpoint()
+                    target.writeBytes(ByteArray(10))
+                }
+            }
+            started.await()
+            var secondLoaderStarted = false
+            val secondFailure = runCatching {
+                cache.getOrCreate(
+                    "account-1", "reservation-second", 10L, ".bin",
+                    requiredSpaceBytes = 30L
+                ) { target, _ ->
+                    secondLoaderStarted = true
+                    target.writeBytes(ByteArray(10))
+                }
+            }.exceptionOrNull()
+            assertTrue(secondFailure is IOException)
+            assertFalse("The second loader must not start without its reserved space.", secondLoaderStarted)
+            continueFirst.complete(Unit)
+            cache.release(first.await())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun loaderErrorDeletesPartialPlaintextAndClearsCacheLeaseIndexes() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory)
+            val failure = runCatching {
+                cache.getOrCreate("account-1", "error-entry", 4L, ".bin") { target, _ ->
+                    target.writeBytes(byteArrayOf(1, 2))
+                    throw AssertionError("simulated fatal loader failure")
+                }
+            }.exceptionOrNull()
+            assertTrue(failure is AssertionError)
+            assertEquals("Partial plaintext must be removed after Error.", 0, directory.listFiles()?.size ?: 0)
+
+            val recovered = cache.getOrCreate("account-1", "error-entry", 4L, ".bin") { target, _ ->
+                target.writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            assertEquals(4L, recovered.length())
+            cache.release(recovered)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun nonStorageLoaderErrorDoesNotTriggerStorageRetryOrCacheEviction() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 8L)
+            val existing = cache.getOrCreate("account-1", "preserve-entry", 4L, ".bin") { target, _ ->
+                target.writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            cache.release(existing)
+            var attempts = 0
+            val failure = runCatching {
+                cache.getOrCreate("account-1", "network-error", 4L, ".bin") { target, _ ->
+                    attempts++
+                    throw IOException("connection reset by peer")
+                }
+            }.exceptionOrNull()
+            assertTrue(failure is IOException)
+            assertEquals(1, attempts)
+            assertTrue("A non-storage error must not evict unrelated cached content.", existing.isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun previewEntry(entryId: String) = TelegramCloudCatalogEntry(
         entryId = entryId,
         displayName = "$entryId.jpg",
