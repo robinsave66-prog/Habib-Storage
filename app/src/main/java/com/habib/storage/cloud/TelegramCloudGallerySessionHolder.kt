@@ -37,6 +37,31 @@ internal object TelegramCloudGallerySessionHolder {
         passwordAccountId == accountId && passwordGeneration == generation && sessionPassword != null
 
     @Synchronized
+    fun authenticatedGeneration(accountId: String): Int? {
+        if (passwordAccountId != accountId || sessionPassword == null) return null
+        val generation = passwordGeneration ?: return null
+        return generation.takeIf { service?.isSessionAuthenticated(accountId, it) == true }
+    }
+
+    suspend fun seedUploadedPreview(
+        catalog: TelegramCloudAccountCatalog,
+        generation: Int,
+        entry: TelegramCloudCatalogEntry,
+        plaintextSource: java.io.File
+    ): Boolean {
+        val current = synchronized(this) {
+            if (passwordAccountId != catalog.accountId || passwordGeneration != generation ||
+                sessionPassword == null || catalog.snapshot?.entries?.singleOrNull { it.entryId == entry.entryId } != entry
+            ) return false
+            val activeService = service ?: return false
+            if (!activeService.isSessionAuthenticated(catalog.accountId, generation)) return false
+            activeService.establishAuthenticatedSession(catalog, generation)
+            activeService
+        }
+        return current.seedUploadedPreview(catalog.accountId, entry, generation, plaintextSource)
+    }
+
+    @Synchronized
     fun invalidateAuthenticatedSession(accountId: String) {
         service?.invalidateAuthenticatedSession(accountId)
         catalogues.remove(accountId)
