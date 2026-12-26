@@ -200,6 +200,29 @@ class TelegramCloudAuthenticatedPreviewSessionTest {
     }
 
     @Test
+    fun oldEpochCannotAcquireCacheLeaseFromSameTupleReauthenticatedSession() {
+        var leaseRequested = false
+        val lock = Any()
+        val access = runCatching {
+            telegramCloudLookupAndLeasePreview(
+                sessionLock = lock,
+                currentSession = { session() },
+                accountId = "account-1",
+                entry = entry(),
+                generation = 7,
+                expectedEpoch = 20L,
+                currentEpoch = { 21L },
+                acquireCacheLease = {
+                    leaseRequested = true
+                    File("must-not-be-leased")
+                }
+            )
+        }
+        assertTrue(access.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertFalse(leaseRequested)
+    }
+
+    @Test
     fun changedEntryIsRejectedBeforeAnyCacheLeaseCanBeAcquired() {
         val original = entry()
         val changed = entry(displayName = "renamed.jpg")
