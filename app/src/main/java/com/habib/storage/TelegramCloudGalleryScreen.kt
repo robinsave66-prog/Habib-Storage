@@ -526,7 +526,6 @@ internal fun TelegramCloudGalleryScreen(
                         duration?.let { thumbnailDurations[entry.entryId] = it }
                         thumbnailRevision++
                     }
-                    previewService.retainPreviewFile(decryptedPreview)
                     previewFile = decryptedPreview
                     previewEntry = null
                 } catch (timeout: TimeoutCancellationException) {
@@ -607,7 +606,6 @@ internal fun TelegramCloudGalleryScreen(
                     clearGallerySessionForScreenOff(screenOffAtStart)
                     return@launch
                 }
-                previewService.retainPreviewFile(plaintextFile!!)
                 withContext(Dispatchers.IO) {
                     downloadExportService.export(
                         treeUri = location.treeUri,
@@ -711,7 +709,6 @@ internal fun TelegramCloudGalleryScreen(
                 require(plaintextFileVerified) {
                     "The Cloud file size could not be verified before Vault import."
                 }
-                previewService.retainPreviewFile(plaintextFile)
                 retainedPlaintextFile = plaintextFile
                 passwordToRemember?.let {
                     TelegramCloudGallerySessionHolder.rememberPassword(
@@ -849,7 +846,6 @@ internal fun TelegramCloudGalleryScreen(
                                                     sessionGeneration = currentScreenOffGeneration
                                                 )
                                             } else cachedPreview ?: return@withPermit
-                                            previewService.retainPreviewFile(file)
                                             val decoded = try {
                                                 withContext(Dispatchers.IO) { createCloudGalleryThumbnail(file, isCloudVideoEntry(entry)) }
                                             } finally {
