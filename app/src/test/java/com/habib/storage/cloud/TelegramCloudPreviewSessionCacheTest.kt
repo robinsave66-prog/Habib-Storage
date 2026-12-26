@@ -6,7 +6,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFailsWith
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -73,7 +72,13 @@ class TelegramCloudPreviewSessionCacheTest {
             cache.clear()
             allowLoaderToFinish.complete(Unit)
 
-            assertFailsWith<IllegalStateException> { pending.await() }
+            var rejectedAfterClear = false
+            try {
+                pending.await()
+            } catch (_: IllegalStateException) {
+                rejectedAfterClear = true
+            }
+            assertTrue(rejectedAfterClear)
             assertEquals(0, directory.listFiles()?.size ?: 0)
             assertFalse(cache.getIfPresent("account-1", "entry-1", 4L)?.exists() == true)
         } finally {
