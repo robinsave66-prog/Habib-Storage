@@ -178,6 +178,28 @@ internal fun telegramCloudThumbnailShouldDownload(
 internal fun telegramCloudThumbnailCanUseCachedPreview(hasCachedPreview: Boolean): Boolean =
     hasCachedPreview
 
+/**
+ * Owns a thumbnail cache lease from the instant acquisition reports it.
+ * The callback closes the cancellation hand-off gap: even if acquire throws
+ * immediately after obtaining a file, this scope releases that lease once.
+ */
+internal suspend fun <T> withTelegramCloudThumbnailLease(
+    acquire: suspend (onLeaseAcquired: (File) -> Unit) -> File?,
+    release: (File) -> Unit,
+    consume: suspend (File) -> T
+): T? {
+    var leasedFile: File? = null
+    return try {
+        val acquired = acquire { file -> leasedFile = file }
+        if (leasedFile == null) leasedFile = acquired
+        val file = leasedFile ?: return null
+        consume(file)
+    } finally {
+        leasedFile?.let(release)
+        leasedFile = null
+    }
+}
+
 /** Add-media navigation is blocked only while a remote delete is actively running. */
 internal fun telegramCloudGalleryAddMediaEnabled(
     deleteBusy: Boolean,
@@ -861,36 +883,43 @@ internal fun TelegramCloudGalleryScreen(
                                             return@withPermit
                                         }
                                         var secret: CharArray? = null
-                                        var thumbnailLease: File? = null
                                         try {
-                                            val cachedPreview = withContext(Dispatchers.IO) {
-                                                previewService.getLeasedCachedPreviewFileCancellable(selectedAccountId, entry, currentScreenOffGeneration)
-                                            }
-                                            thumbnailLease = cachedPreview
-                                            val shouldDownloadForThumbnail = telegramCloudThumbnailShouldDownload(
-                                                cachedPreview != null,
-                                                isCloudVideoEntry(entry),
-                                                entry.originalSizeBytes
+                                            val decoded = withTelegramCloudThumbnailLease(
+                                                acquire = { onLeaseAcquired ->
+                                                    // Do not add another withContext(Dispatchers.IO) around this
+                                                    // cancellable hand-off. The service already owns its IO
+                                                    // dispatch and closes cancellation before returning the lease.
+                                                    val cachedPreview = previewService.getLeasedCachedPreviewFileCancellable(
+                                                        selectedAccountId, entry, currentScreenOffGeneration
+                                                    )
+                                                    if (cachedPreview != null) onLeaseAcquired(cachedPreview)
+                                                    val shouldDownloadForThumbnail = telegramCloudThumbnailShouldDownload(
+                                                        cachedPreview != null,
+                                                        isCloudVideoEntry(entry),
+                                                        entry.originalSizeBytes
+                                                    )
+                                                    if (shouldDownloadForThumbnail) {
+                                                        secret = TelegramCloudGallerySessionHolder.passwordCopy(
+                                                            selectedAccountId, currentScreenOffGeneration
+                                                        ) ?: return@withTelegramCloudThumbnailLease null
+                                                    }
+                                                    if (cachedPreview == null && shouldDownloadForThumbnail) {
+                                                        previewService.downloadForPreview(
+                                                            accountId = selectedAccountId, entry = entry, password = secret!!,
+                                                            sessionGeneration = currentScreenOffGeneration,
+                                                            onLeaseAcquired = onLeaseAcquired
+                                                        )
+                                                    } else cachedPreview?.takeIf {
+                                                        telegramCloudThumbnailCanUseCachedPreview(it.isFile)
+                                                    }
+                                                },
+                                                release = previewService::releasePreviewFile,
+                                                consume = { file ->
+                                                    withContext(Dispatchers.IO) {
+                                                        createCloudGalleryThumbnail(file, isCloudVideoEntry(entry))
+                                                    }
+                                                }
                                             )
-                                            if (shouldDownloadForThumbnail) {
-                                                secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
-                                                    ?: return@withPermit
-                                            }
-                                            val file = if (cachedPreview == null && shouldDownloadForThumbnail) {
-                                                previewService.downloadForPreview(
-                                                    accountId = selectedAccountId, entry = entry, password = secret!!,
-                                                    sessionGeneration = currentScreenOffGeneration,
-                                                    onLeaseAcquired = { thumbnailLease = it }
-                                                )
-                                            } else cachedPreview?.takeIf {
-                                                telegramCloudThumbnailCanUseCachedPreview(it.isFile)
-                                            } ?: return@withPermit
-                                            val decoded = try {
-                                                withContext(Dispatchers.IO) { createCloudGalleryThumbnail(file, isCloudVideoEntry(entry)) }
-                                            } finally {
-                                                previewService.releasePreviewFile(file)
-                                                thumbnailLease = null
-                                            }
                                             if (decoded != null && TelegramCloudGallerySessionHolder.hasPassword(selectedAccountId, currentScreenOffGeneration)) {
                                                 if (isCloudVideoEntry(entry)) TelegramCloudGallerySessionHolder.putVideoPoster(selectedAccountId, entry.entryId, decoded.first)
                                                 else TelegramCloudGallerySessionHolder.putImageBitmap(selectedAccountId, entry.entryId, decoded.first)
@@ -905,8 +934,6 @@ internal fun TelegramCloudGalleryScreen(
                                         } catch (_: OutOfMemoryError) {
                                             thumbnailAttempts.add(attemptKey)
                                         } finally {
-                                            thumbnailLease?.let(previewService::releasePreviewFile)
-                                            thumbnailLease = null
                                             secret?.fill(Char.MIN_VALUE)
                                         }
                                     }
