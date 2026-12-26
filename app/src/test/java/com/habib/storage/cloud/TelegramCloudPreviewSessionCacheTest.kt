@@ -243,4 +243,84 @@ class TelegramCloudPreviewSessionCacheTest {
         }
     }
 
+
+    @Test
+    fun thumbnailTapAndSaveForSameEntryShareOneConcurrentLoader() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory)
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var loaderCount = 0
+            val thumbnail = async {
+                cache.getOrCreate("account-1", "shared-entry", 4L, ".jpg") { target, checkpoint ->
+                    loaderCount++
+                    started.complete(Unit)
+                    release.await()
+                    checkpoint()
+                    target.writeBytes(byteArrayOf(1, 2, 3, 4))
+                }
+            }
+            started.await()
+            val tap = async {
+                cache.getOrCreate("account-1", "shared-entry", 4L, ".jpg") { target, _ ->
+                    loaderCount++
+                    target.writeBytes(byteArrayOf(5, 6, 7, 8))
+                }
+            }
+            val save = async {
+                cache.getOrCreate("account-1", "shared-entry", 4L, ".jpg") { target, _ ->
+                    loaderCount++
+                    target.writeBytes(byteArrayOf(9, 10, 11, 12))
+                }
+            }
+            kotlinx.coroutines.yield()
+            release.complete(Unit)
+            val first = thumbnail.await()
+            assertSame(first, tap.await())
+            assertSame(first, save.await())
+            assertEquals(1, loaderCount)
+            assertEquals(4L, first.length())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun clearDuringSeedDecryptStopsAndRemovesPartialPlaintext() = runBlocking {
+        supervisorScope {
+            val directory = newCacheDirectory()
+            try {
+                val cache = TelegramCloudPreviewSessionCache(directory)
+                val decryptStarted = CompletableDeferred<Unit>()
+                val continueDecrypt = CompletableDeferred<Unit>()
+                var sessionValid = true
+                val seed = async {
+                    runCatching {
+                        cache.getOrCreate(
+                            "account-1", "seed-entry", 8L, ".png",
+                            validate = { check(sessionValid) }
+                        ) { target, checkpoint ->
+                            target.outputStream().use { output ->
+                                output.write(byteArrayOf(1, 2, 3, 4))
+                                decryptStarted.complete(Unit)
+                                continueDecrypt.await()
+                                checkpoint()
+                                output.write(byteArrayOf(5, 6, 7, 8))
+                            }
+                        }
+                    }
+                }
+                decryptStarted.await()
+                sessionValid = false
+                cache.clear()
+                continueDecrypt.complete(Unit)
+                assertTrue(seed.await().isFailure)
+                assertEquals(0, directory.listFiles()?.size ?: 0)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+    }
+
 }
