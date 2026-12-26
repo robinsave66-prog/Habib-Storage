@@ -836,7 +836,7 @@ internal fun TelegramCloudGalleryScreen(
                                         var secret: CharArray? = null
                                         try {
                                             val cachedPreview = withContext(Dispatchers.IO) {
-                                                previewService.getLeasedCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
+                                                previewService.getLeasedCachedPreviewFileCancellable(selectedAccountId, entry, currentScreenOffGeneration)
                                             }
                                             val shouldDownloadForThumbnail = telegramCloudThumbnailShouldDownload(
                                                 cachedPreview != null, isCloudVideoEntry(entry)
