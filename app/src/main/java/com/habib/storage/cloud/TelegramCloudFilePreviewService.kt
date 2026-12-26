@@ -9,6 +9,14 @@ import java.io.FileOutputStream
 import java.io.FilterOutputStream
 import java.io.OutputStream
 import java.util.UUID
+
+internal const val TELEGRAM_CLOUD_MAX_PREVIEW_BYTES = 1000L * 1024L * 1024L
+
+internal fun telegramCloudPreviewSizeAllowed(sizeBytes: Long): Boolean =
+    sizeBytes in 1L..TELEGRAM_CLOUD_MAX_PREVIEW_BYTES
+
+internal fun telegramCloudPreviewSaveSizeAllowed(sizeBytes: Long, allowLargeFiles: Boolean): Boolean =
+    sizeBytes > 0L && (allowLargeFiles || telegramCloudPreviewSizeAllowed(sizeBytes))
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -395,7 +403,7 @@ class TelegramCloudFilePreviewService(context: Context) {
             withContext(Dispatchers.IO) {
         try {
             require(accountId.isNotBlank()) { "Select a Telegram account." }
-            require(entry.originalSizeBytes > 0L && (allowLargeFiles || entry.originalSizeBytes <= MAX_PREVIEW_BYTES)) {
+            require(telegramCloudPreviewSaveSizeAllowed(entry.originalSizeBytes, allowLargeFiles)) {
                 "This file is too large for secure in-app preview. Use Save to Phone instead."
             }
             val account = accounts.getAccounts().singleOrNull { it.id == accountId }
@@ -548,6 +556,10 @@ class TelegramCloudFilePreviewService(context: Context) {
                 entryId = authenticatedEntry.entryId,
                 expectedSizeBytes = authenticatedEntry.originalSizeBytes,
                 extension = safeExtension,
+                requiredSpaceBytes = Math.addExact(
+                    authenticatedEntry.encryptedSizeBytes,
+                    authenticatedEntry.originalSizeBytes
+                ),
                 validate = ::validateOperationSession,
                 onLeaseAcquired = {
                     cacheHitLeaseToTransfer = it
@@ -702,7 +714,4 @@ class TelegramCloudFilePreviewService(context: Context) {
         }
     }
 
-    private companion object {
-        const val MAX_PREVIEW_BYTES = 512L * 1024L * 1024L
-    }
 }
