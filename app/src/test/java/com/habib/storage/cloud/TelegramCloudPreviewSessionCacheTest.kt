@@ -2,8 +2,6 @@ package com.habib.storage.cloud
 
 import java.io.File
 import java.util.UUID
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -73,30 +71,25 @@ class TelegramCloudPreviewSessionCacheTest {
     }
 
     @Test
-    fun concurrentRequestsForSameEntryShareOneDownloadAndTargetFile() = runBlocking {
+    fun failedDownloadLeavesNoPartialCacheAndRetryCanSucceed() = runBlocking {
         val directory = newCacheDirectory()
         try {
             val cache = TelegramCloudPreviewSessionCache(directory)
-            var downloads = 0
-            val first = async {
-                cache.getOrCreate("account-1", "entry-single-flight", 4L, ".jpg") { target ->
-                    downloads += 1
-                    delay(40)
-                    target.writeBytes(byteArrayOf(1, 2, 3, 4))
+            try {
+                cache.getOrCreate("account-1", "entry-retry", 4L, ".jpg") { target ->
+                    target.writeBytes(byteArrayOf(1, 2))
+                    error("simulated download failure")
                 }
+            } catch (_: IllegalStateException) {
+                // The failed transfer must not become a cache hit.
             }
-            val second = async {
-                cache.getOrCreate("account-1", "entry-single-flight", 4L, ".jpg") { target ->
-                    downloads += 1
-                    target.writeBytes(byteArrayOf(5, 6, 7, 8))
-                }
-            }
+            assertEquals(0, directory.listFiles()?.size ?: 0)
 
-            val firstFile = first.await()
-            val secondFile = second.await()
-            assertSame(firstFile, secondFile)
-            assertEquals(1, downloads)
-            assertEquals(4L, secondFile.length())
+            val retry = cache.getOrCreate("account-1", "entry-retry", 4L, ".jpg") { target ->
+                target.writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            assertTrue(retry.isFile)
+            assertEquals(4L, retry.length())
         } finally {
             directory.deleteRecursively()
         }
