@@ -581,9 +581,7 @@ internal fun TelegramCloudGalleryScreen(
             try {
                 val location = withContext(Dispatchers.IO) { downloadLocationRepository.getLocation() }
                     ?: error("Choose a Download Folder in Settings > Cloud Download Location before saving files.")
-                val cachedPreview = withContext(Dispatchers.IO) {
-                    previewService.getLeasedCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
-                }
+                val cachedPreview = previewService.getLeasedCachedPreviewFileCancellable(selectedAccountId, entry, screenOffAtStart)
                 if (cachedPreview != null) {
                     previewOperationLabel = "Saving cached file to phone"
                     previewDownloadPercent = 100
@@ -675,9 +673,7 @@ internal fun TelegramCloudGalleryScreen(
             var handedOffToVault = false
             var retainedPlaintextFile: File? = null
             try {
-                val cached = withContext(Dispatchers.IO) {
-                    previewService.getLeasedCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
-                }
+                val cached = previewService.getLeasedCachedPreviewFileCancellable(selectedAccountId, entry, screenOffAtStart)
                 val plaintextFile = if (cached != null) {
                     previewOperationLabel = "Preparing cached file for Vault import"
                     previewDownloadPercent = 100
@@ -1414,9 +1410,7 @@ internal fun TelegramCloudGalleryScreen(
                                     startPreview(entry, charArrayOf())
                                 } else {
                                     scope.launch {
-                                        val cachedFile = withContext(Dispatchers.IO) {
-                                            previewService.getLeasedCachedPreviewFile(previewAccountId, entry, previewGeneration)
-                                        }
+                                        val cachedFile = previewService.getLeasedCachedPreviewFileCancellable(previewAccountId, entry, previewGeneration)
                                         if (selectedAccountId != previewAccountId || screenOffSignal() != previewGeneration) {
                                             cachedFile?.let(previewService::releasePreviewFile)
                                             return@launch
