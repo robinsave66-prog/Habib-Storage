@@ -430,7 +430,13 @@ internal fun TelegramCloudGalleryScreen(
                     else -> "Cloud Gallery is up to date."
                 }
                 if (screenOffSignal() == recoveryGeneration && selectedAccountId == recoveryAccountId) {
-                    if (TelegramCloudGallerySessionHolder.establish(result.catalog, recoveryGeneration, recoverySessionEpoch)) {
+                    if (result.catalog.snapshot == null) {
+                        TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(recoveryAccountId)
+                        catalog = result.catalog
+                        postUnlockRecoveryWarning = result.catalog.warning
+                            ?: "The Cloud catalogue could not be verified. Pending uploads were not published; refresh after recovery."
+                        postUnlockRecoveryStatus = "Cloud catalogue needs recovery."
+                    } else if (TelegramCloudGallerySessionHolder.establish(result.catalog, recoveryGeneration, recoverySessionEpoch)) {
                         catalog = result.catalog
                     } else {
                         postUnlockRecoveryWarning = telegramCloudEpochMismatchRetryMessage("Background Cloud recovery")
