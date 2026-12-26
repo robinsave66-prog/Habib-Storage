@@ -7,9 +7,7 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * App-private plaintext preview cache for one Gallery session.
- *
- * Entries are keyed by account + authenticated catalogue entry ID, touched in LRU order,
- * and bounded by [maxBytes]. A new instance starts a new session and wipes stale files.
+ * Entries are keyed by account + authenticated catalogue entry ID and bounded by [maxBytes].
  */
 internal class TelegramCloudPreviewSessionCache(
     private val directory: File,
@@ -20,14 +18,14 @@ internal class TelegramCloudPreviewSessionCache(
         val mutex = Mutex()
         var users: Int = 0
     }
-
-    // Includes callers waiting for the mutex, so an entry lock is never removed
-    // while another operation can still acquire or be waiting on that same lock.
     private val entryLocks = HashMap<String, EntryLock>()
-
-    // Incremented by clear() so an in-flight loader cannot republish plaintext
-    // after a lock, screen-off, or account-change cache purge.
+    private val entryGenerations = HashMap<String, Long>()
     private var cacheEpoch: Long = 0L
+
+    // Oversized originals are intentionally not LRU entries. Track them separately so
+    // they can be removed after their viewer/export/import releases its use.
+    private val uncachedFiles = LinkedHashSet<File>()
+    private val activeUses = HashMap<File, Int>()
 
     init {
         require(maxBytes > 0L)
@@ -54,44 +52,61 @@ internal class TelegramCloudPreviewSessionCache(
         entryId: String,
         expectedSizeBytes: Long,
         extension: String,
+        validate: () -> Unit = {},
         loader: suspend (File) -> Unit
     ): File {
         require(accountId.isNotBlank() && entryId.isNotBlank() && expectedSizeBytes > 0L)
         val key = keyFor(accountId, entryId)
-        // Thumbnail, preview, Save to Phone and Save to Vault all share this
-        // per-entry gate. Only one loader can touch the target plaintext file.
+        // Capture before waiting. An invalidate/clear while queued makes this caller stale.
+        val token = synchronized(entries) {
+            cacheEpoch to (entryGenerations[key] ?: 0L)
+        }
         return withEntryLock(key) {
-            val operationEpoch = synchronized(entries) {
+            val checkpoint = {
+                synchronized(entries) {
+                    check(cacheEpoch == token.first &&
+                        (entryGenerations[key] ?: 0L) == token.second) {
+                        "Telegram Cloud preview was invalidated while the file was being prepared."
+                    }
+                }
+                validate()
+            }
+            checkpoint()
+            synchronized(entries) {
                 entries[key]?.let { cached ->
                     if (cached.isFile && cached.length() == expectedSizeBytes) return@withEntryLock cached
                     entries.remove(key)
                     cached.delete()
                 }
-                cacheEpoch
+                cleanupUnusedUncachedLocked()
             }
 
-            val safeExtension = extension.takeIf { it.matches(Regex("^\\.[a-z0-9]{1,12}$")) }.orEmpty()
+            val safeExtension = extension.takeIf { it.matches(Regex("^\\\\.[a-z0-9]{1,12}$")) }.orEmpty()
             val target = File(directory, key + safeExtension)
             target.delete()
             try {
+                checkpoint()
                 loader(target)
+                checkpoint()
                 check(target.isFile && target.length() == expectedSizeBytes) {
                     "Decrypted Telegram Cloud preview failed its authenticated size check."
                 }
                 synchronized(entries) {
-                    // clear() may have run while loader(target) was suspended or
-                    // writing. Never allow that stale operation to republish data.
-                    check(cacheEpoch == operationEpoch) {
-                        "Telegram Cloud preview cache was cleared while the file was being prepared."
+                    check(cacheEpoch == token.first &&
+                        (entryGenerations[key] ?: 0L) == token.second) {
+                        "Telegram Cloud preview was invalidated before it could be published."
                     }
                     if (target.length() <= maxBytes) {
                         entries[key] = target
                         evictOldestUntilWithinLimit()
+                    } else {
+                        uncachedFiles += target
                     }
                 }
                 target
             } catch (failure: Exception) {
                 target.delete()
+                synchronized(entries) { uncachedFiles.remove(target); activeUses.remove(target) }
                 throw failure
             }
         }
@@ -108,20 +123,39 @@ internal class TelegramCloudPreviewSessionCache(
         } finally {
             synchronized(entryLocks) {
                 entryLock.users -= 1
-                if (entryLock.users == 0 && entryLocks[key] === entryLock) {
-                    entryLocks.remove(key)
-                }
+                if (entryLock.users == 0 && entryLocks[key] === entryLock) entryLocks.remove(key)
             }
+        }
+    }
+
+    fun retain(file: File) {
+        synchronized(entries) {
+            if (file in uncachedFiles && file.isFile) activeUses[file] = (activeUses[file] ?: 0) + 1
+        }
+    }
+
+    fun release(file: File) {
+        synchronized(entries) {
+            val count = activeUses[file] ?: return
+            if (count <= 1) {
+                activeUses.remove(file)
+                if (uncachedFiles.remove(file)) file.delete()
+            } else activeUses[file] = count - 1
         }
     }
 
     fun invalidate(accountId: String, entryId: String) {
         val key = keyFor(accountId, entryId)
         synchronized(entries) {
+            entryGenerations[key] = (entryGenerations[key] ?: 0L) + 1L
             entries.remove(key)?.delete()
             File(directory, key).delete()
             directory.listFiles()?.filter { it.isFile && it.name.startsWith(key + ".") }
-                ?.forEach { it.delete() }
+                ?.forEach {
+                    uncachedFiles.remove(it)
+                    activeUses.remove(it)
+                    it.delete()
+                }
         }
     }
 
@@ -130,7 +164,20 @@ internal class TelegramCloudPreviewSessionCache(
             cacheEpoch += 1L
             entries.values.forEach { it.delete() }
             entries.clear()
+            uncachedFiles.clear()
+            activeUses.clear()
             directory.listFiles()?.forEach { if (it.isFile) it.delete() }
+        }
+    }
+
+    private fun cleanupUnusedUncachedLocked() {
+        val iterator = uncachedFiles.iterator()
+        while (iterator.hasNext()) {
+            val file = iterator.next()
+            if ((activeUses[file] ?: 0) == 0) {
+                file.delete()
+                iterator.remove()
+            }
         }
     }
 
