@@ -1338,28 +1338,23 @@ internal fun TelegramCloudGalleryScreen(
                                 previewPassword = ""
                                 val previewAccountId = selectedAccountId
                                 val previewGeneration = currentScreenOffGeneration
-                                scope.launch {
-                                    val cachedFile = withContext(Dispatchers.IO) {
-                                        previewService.getCachedPreviewFile(previewAccountId, entry, previewGeneration)
-                                    }
-                                    if (selectedAccountId != previewAccountId || screenOffSignal() != previewGeneration) return@launch
-                                    if (cachedFile != null) {
-                                        previewEntry = null
-                                        previewFile = cachedFile
-                                    } else if (telegramCloudGalleryShouldOpenPreviewDirectly(
-                                            hasCachedFile = false,
-                                            hasSessionPassword = TelegramCloudGallerySessionHolder.hasPassword(previewAccountId, previewGeneration)
-                                        )) {
-                                        previewFile = null
-                                        previewEntry = null
-                                        if (telegramCloudPreviewUnsupportedReason(entry.displayName, entry.mimeType) == null) {
-                                            startPreview(entry, charArrayOf())
+                                if (TelegramCloudGallerySessionHolder.hasPassword(previewAccountId, previewGeneration)) {
+                                    // Start the shared cache/download path immediately; the service
+                                    // returns a cache hit without network or verifier work.
+                                    startPreview(entry, charArrayOf())
+                                } else {
+                                    scope.launch {
+                                        val cachedFile = withContext(Dispatchers.IO) {
+                                            previewService.getCachedPreviewFile(previewAccountId, entry, previewGeneration)
+                                        }
+                                        if (selectedAccountId != previewAccountId || screenOffSignal() != previewGeneration) return@launch
+                                        if (cachedFile != null) {
+                                            previewEntry = null
+                                            previewFile = cachedFile
                                         } else {
+                                            previewFile = null
                                             previewEntry = entry
                                         }
-                                    } else {
-                                        previewFile = null
-                                        previewEntry = entry
                                     }
                                 }
                             }
