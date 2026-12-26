@@ -1031,6 +1031,45 @@ class TelegramCloudPreviewSessionCacheTest {
         }
     }
 
+
+    @Test
+    fun thumbnailLeaseIsReleasedExactlyOnceWhenCancellationHitsHandoff() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 2L)
+            val acquired = CompletableDeferred<File>()
+            var thumbnailLease: File? = null
+            var releaseCount = 0
+            val task = async {
+                val job = currentCoroutineContext()[kotlinx.coroutines.Job]
+                try {
+                    cache.getOrCreate(
+                        "account-1", "thumbnail-handoff", 6L, ".jpg",
+                        onLeaseAcquired = {
+                            thumbnailLease = it
+                            acquired.complete(it)
+                            job?.cancel()
+                        }
+                    ) { target, _ -> target.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6)) }
+                    currentCoroutineContext().ensureActive()
+                } finally {
+                    releaseTelegramCloudPreviewLeaseOnCancellation(thumbnailLease) {
+                        releaseCount++
+                        cache.release(it)
+                    }
+                    thumbnailLease = null
+                }
+            }
+            val file = acquired.await()
+            runCatching { task.await() }
+            assertEquals(1, releaseCount)
+            assertFalse(file.exists())
+            assertEquals(0, directory.listFiles()?.size ?: 0)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun cancellationImmediatelyAfterOversizedLeaseAcquisitionReleasesPlaintext() = runBlocking {
         val directory = newCacheDirectory()
