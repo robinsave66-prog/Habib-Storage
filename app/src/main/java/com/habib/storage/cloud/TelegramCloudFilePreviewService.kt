@@ -12,6 +12,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -207,6 +210,29 @@ class TelegramCloudFilePreviewService(context: Context) {
         }
     ).leasedFile
 
+    /** A cancellation at the dispatcher hand-off must not orphan a just-acquired lease. */
+    suspend fun getLeasedCachedPreviewFileCancellable(
+        accountId: String,
+        entry: TelegramCloudCatalogEntry,
+        generation: Int
+    ): File? {
+        var acquired: File? = null
+        try {
+            val result = withContext(Dispatchers.IO) {
+                acquired = getLeasedCachedPreviewFile(accountId, entry, generation)
+                currentCoroutineContext().ensureActive()
+                acquired
+            }
+            acquired = null
+            return result
+        } catch (cancelled: CancellationException) {
+            acquired?.let { file ->
+                withContext(NonCancellable + Dispatchers.IO) { sessionCache.release(file) }
+            }
+            throw cancelled
+        }
+    }
+
     fun hasCachedPreview(
         accountId: String,
         entry: TelegramCloudCatalogEntry,
@@ -302,7 +328,10 @@ class TelegramCloudFilePreviewService(context: Context) {
         allowLargeFiles: Boolean = false,
         sessionGeneration: Int = 0,
         onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
-    ): File = withContext(Dispatchers.IO) {
+    ): File {
+        var cacheHitLeaseToTransfer: File? = null
+        return try {
+            withContext(Dispatchers.IO) {
         val operationEpoch = captureAuthenticatedSessionEpoch()
         try {
             require(accountId.isNotBlank()) { "Select a Telegram account." }
@@ -337,8 +366,11 @@ class TelegramCloudFilePreviewService(context: Context) {
             var authenticated = cacheAccess.session
             when (cacheAccess.decision) {
                 TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_HIT -> {
+                    val leasedFile = checkNotNull(cacheAccess.leasedFile)
+                    cacheHitLeaseToTransfer = leasedFile
+                    currentCoroutineContext().ensureActive()
                     password.fill(Char.MIN_VALUE)
-                    return@withContext checkNotNull(cacheAccess.leasedFile)
+                    return@withContext leasedFile
                 }
                 TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS -> Unit
                 TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION -> Unit
@@ -500,6 +532,13 @@ class TelegramCloudFilePreviewService(context: Context) {
             }
         } finally {
             password.fill('\u0000')
+        }
+            }.also { cacheHitLeaseToTransfer = null }
+        } catch (cancelled: CancellationException) {
+            cacheHitLeaseToTransfer?.let { file ->
+                withContext(NonCancellable + Dispatchers.IO) { sessionCache.release(file) }
+            }
+            throw cancelled
         }
     }
 
