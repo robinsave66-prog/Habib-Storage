@@ -180,6 +180,7 @@ class TelegramCloudCatalogAccessService(context: Context) {
             }
             var uploadRecoveryWarning: String? = null
             var migrationWarning: String? = null
+            var knownPendingMessageIds: Set<Long> = emptySet()
             if (!deferPostUnlockWork) {
                 val pendingJobs = try {
                     TelegramCloudUploadQueueStore(appContext).getAll().filter { job ->
@@ -213,6 +214,16 @@ class TelegramCloudCatalogAccessService(context: Context) {
                         uploadRecoveryWarning = "Cloud Gallery is unlocked. ${pendingJobs.size} pending upload(s) could not be completed now: ${failure.message ?: "upload recovery failed"}. You can retry them later."
                     }
                 }
+                knownPendingMessageIds = runCatching {
+                    TelegramCloudUploadQueueStore(appContext).getAll()
+                        .filter {
+                            it.accountId == account.id &&
+                                it.channelId == selected.chatId &&
+                                it.state == TelegramCloudUploadJobState.CATALOG_PENDING
+                        }
+                        .mapNotNull { it.messageId }
+                        .toSet()
+                }.getOrDefault(emptySet())
                 try {
                     onProgress("Checking older Cloud file names for secure migration…")
                     catalogStore.migrateLegacyNamedEntries(
@@ -220,7 +231,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
                         channelId = selected.chatId,
                         accountId = account.id,
                         password = password.copyOf(),
-                        onProgress = onProgress
+                        onProgress = onProgress,
+                        knownPendingMessageIds = knownPendingMessageIds
                     )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -230,13 +242,28 @@ class TelegramCloudCatalogAccessService(context: Context) {
 
             }
             onProgress("Loading encrypted Cloud file catalogue…")
+            // Also read this in deferred post-unlock mode; no queue-verified message
+            // may be mistaken for an orphaned file while establishing the empty catalogue.
+            if (knownPendingMessageIds.isEmpty()) {
+                knownPendingMessageIds = runCatching {
+                    TelegramCloudUploadQueueStore(appContext).getAll()
+                        .filter {
+                            it.accountId == account.id &&
+                                it.channelId == selected.chatId &&
+                                it.state == TelegramCloudUploadJobState.CATALOG_PENDING
+                        }
+                        .mapNotNull { it.messageId }
+                        .toSet()
+                }.getOrDefault(emptySet())
+            }
             val cataloguePassword = password.copyOf()
             val loadResult = try {
                 catalogStore.loadSnapshotWithStatus(
                     client = client,
                     channelId = selected.chatId,
                     accountId = account.id,
-                    password = cataloguePassword
+                    password = cataloguePassword,
+                    knownPendingMessageIds = knownPendingMessageIds
                 )
             } finally {
                 cataloguePassword.fill('\u0000')
@@ -359,6 +386,16 @@ class TelegramCloudCatalogAccessService(context: Context) {
                 warning = "$failedCount pending upload(s) still need attention."
             }
 
+            val knownPendingMessageIds = runCatching {
+                queueStore.getAll()
+                    .filter {
+                        it.accountId == account.id &&
+                            it.channelId == channelId &&
+                            it.state == TelegramCloudUploadJobState.CATALOG_PENDING
+                    }
+                    .mapNotNull { it.messageId }
+                    .toSet()
+            }.getOrDefault(emptySet())
             try {
                 onProgress("Checking older Cloud file names for secure migration…")
                 val migrationPassword = password.copyOf()
@@ -368,7 +405,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
                         channelId = channelId,
                         accountId = account.id,
                         password = migrationPassword,
-                        onProgress = onProgress
+                        onProgress = onProgress,
+                        knownPendingMessageIds = knownPendingMessageIds
                     )
                 } finally {
                     migrationPassword.fill('\u0000')
@@ -389,7 +427,8 @@ class TelegramCloudCatalogAccessService(context: Context) {
                     client = client,
                     channelId = channelId,
                     accountId = account.id,
-                    password = cataloguePassword
+                    password = cataloguePassword,
+                    knownPendingMessageIds = knownPendingMessageIds
                 )
             } finally {
                 cataloguePassword.fill('\u0000')

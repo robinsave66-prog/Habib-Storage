@@ -5,10 +5,37 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
 class TelegramCloudCatalogRecoveryTest {
+
+    @Test
+    fun emptyChannelWithoutFilesProducesValidEmptyCatalogue() {
+        val result = emptyTelegramCloudCatalogLoadResult(
+            hasOrdinaryFiles = false,
+            nowEpochMillis = 1234L
+        )
+        assertNotNull(result.snapshot)
+        assertEquals(0L, result.snapshot?.revision)
+        assertEquals(1234L, result.snapshot?.updatedAtEpochMillis)
+        assertEquals(emptyList<TelegramCloudCatalogEntry>(), result.snapshot?.entries)
+        assertNull(result.warning)
+    }
+
+    @Test
+    fun ordinaryFilesWithoutCatalogueProduceExplicitDamageWarning() {
+        val result = emptyTelegramCloudCatalogLoadResult(
+            hasOrdinaryFiles = true,
+            nowEpochMillis = 1234L
+        )
+        assertNull(result.snapshot)
+        assertNotNull(result.warning)
+        assertTrue(result.warning!!.contains("damaged"))
+        assertTrue(result.warning!!.contains("Do not upload or delete"))
+    }
+
     @Test
     fun fallsBackToPreviousSnapshotWhenNewestCannotBeRead() = runBlocking {
         val result = recoverFirstReadableCloudSnapshot(listOf("newest", "previous", "oldest")) { candidate ->

@@ -95,6 +95,7 @@ class TelegramCloudFileUploadService(context: Context) {
         folderPath: String = "",
         onProgress: (String) -> Unit = {}
     ): List<TelegramCloudUploadResult> = withContext(Dispatchers.IO) {
+        val uploadSessionEpoch = TelegramCloudGallerySessionHolder.captureSessionEpoch(appContext)
         var encryptedSource: File? = null
         var remoteVerifier: ByteArray? = null
         var originalSizeBytes = 0L
@@ -129,7 +130,7 @@ class TelegramCloudFileUploadService(context: Context) {
                 "Every selected Telegram account must be enabled and connected."
             }
 
-            reconcilePendingCatalogEntries(configuredAccounts, remoteVerifier!!, password)
+            reconcilePendingCatalogEntries(configuredAccounts, remoteVerifier!!, password, uploadSessionEpoch)
             currentCoroutineContext().ensureActive()
             val resolver = appContext.contentResolver
             val displayName = resolver.query(
@@ -488,7 +489,9 @@ class TelegramCloudFileUploadService(context: Context) {
      * when the user opens/unlocks Cloud Gallery. Each catalogue job is isolated so one
      * corrupt or unavailable item cannot prevent the remaining jobs from reconciling.
      */
-    suspend fun resumePendingUploads(accountId: String, password: CharArray) = withContext(Dispatchers.IO) {
+    suspend fun resumePendingUploads(accountId: String, password: CharArray) {
+        val uploadSessionEpoch = TelegramCloudGallerySessionHolder.captureSessionEpoch(appContext)
+        return withContext(Dispatchers.IO) {
         try {
             val account = accountRepository.getAccounts().singleOrNull { it.id == accountId }
                 ?: error("The selected Telegram account is no longer available.")
@@ -528,19 +531,21 @@ class TelegramCloudFileUploadService(context: Context) {
             }
             val remoteVerifier = passwordManager.exportRemoteVerifier()
             try {
-                reconcilePendingCatalogEntries(listOf(account), remoteVerifier, password.copyOf())
+                reconcilePendingCatalogEntries(listOf(account), remoteVerifier, password.copyOf(), uploadSessionEpoch)
             } finally {
                 remoteVerifier.fill(0)
             }
         } finally {
             password.fill('\u0000')
         }
+        }
     }
 
     private suspend fun reconcilePendingCatalogEntries(
         accounts: List<CloudAccount>,
         remoteVerifier: ByteArray,
-        password: CharArray
+        password: CharArray,
+        uploadSessionEpoch: Long
     ) {
         val accountById = accounts.filter {
             it.provider == CloudProvider.TELEGRAM && it.enabled &&
@@ -620,13 +625,18 @@ class TelegramCloudFileUploadService(context: Context) {
                 ) != null && uploadQueue.isCatalogPendingLeaseOwned(pendingJob.jobId, leaseOwner)) {
                     "Catalogue publication lost its processing lease; the pending record was retained."
                 }
-                catalogStore.appendEntry(
+                val publishedSnapshot = catalogStore.appendEntry(
                     client, pendingJob.channelId, account.id, entry, password.copyOf(),
                     beforePublish = {
                         uploadQueue.isCatalogPendingLeaseOwned(
                             pendingJob.jobId, leaseOwner
                         )
-                    }
+                    },
+                    knownPendingMessageIds = pending
+                        .asSequence()
+                        .filter { it.channelId == pendingJob.channelId }
+                        .mapNotNull { it.messageId }
+                        .toSet()
                 )
                 check(uploadQueue.isCatalogPendingLeaseOwned(pendingJob.jobId, leaseOwner)) {
                     "Catalogue publication completed after its lease was lost; retry will reconcile the same entry."
@@ -639,6 +649,34 @@ class TelegramCloudFileUploadService(context: Context) {
                     stagedParent.name == "job-${pendingJob.jobId}"
                 check((validLegacyPath || validJobPath) && staged.name == pendingJob.opaqueFileName) {
                     "Pending encrypted upload staging path failed validation."
+                }
+                // Seed only while the exact Gallery account and lock generation
+                // remain authenticated. Decryption writes directly into the bounded
+                // app-private preview cache; no extra plaintext staging copy is kept.
+                val seedGeneration = TelegramCloudGallerySessionHolder.authenticatedGeneration(account.id)
+                if (seedGeneration != null &&
+                    entry.originalSizeBytes <= TelegramCloudPreviewSessionCache.DEFAULT_MAX_BYTES
+                ) {
+                    try {
+                        TelegramCloudGallerySessionHolder.seedUploadedPreview(
+                            catalog = TelegramCloudAccountCatalog(
+                                accountId = account.id,
+                                accountName = account.displayName,
+                                snapshot = publishedSnapshot,
+                                channelId = pendingJob.channelId
+                            ),
+                            generation = seedGeneration,
+                            entry = entry,
+                            encryptedSource = staged,
+                            password = password.copyOf(),
+                            expectedSessionEpoch = uploadSessionEpoch
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Seeding is optional and must never change the verified
+                        // catalogue publication or upload-queue result.
+                    }
                 }
                 check(staged.delete() || !staged.exists()) {
                     "Catalogue was synced, but encrypted staging cleanup failed. Retry to finish cleanup."

@@ -3,6 +3,7 @@ package com.habib.storage.cloud
 import android.content.Context
 import android.graphics.Bitmap
 import java.util.LinkedHashMap
+import kotlinx.coroutines.CancellationException
 
 /** Process-local Cloud Gallery state retained for the unlocked Private Vault session. */
 internal object TelegramCloudGallerySessionHolder {
@@ -35,6 +36,60 @@ internal object TelegramCloudGallerySessionHolder {
     @Synchronized
     fun hasPassword(accountId: String, generation: Int): Boolean =
         passwordAccountId == accountId && passwordGeneration == generation && sessionPassword != null
+
+    @Synchronized
+    fun authenticatedGeneration(accountId: String): Int? {
+        if (passwordAccountId != accountId || sessionPassword == null) return null
+        val generation = passwordGeneration ?: return null
+        return generation.takeIf { service?.isSessionAuthenticated(accountId, it) == true }
+    }
+
+    @Synchronized
+    fun captureSessionEpoch(context: Context): Long =
+        previewService(context).captureAuthenticatedSessionEpoch()
+
+    suspend fun seedUploadedPreview(
+        catalog: TelegramCloudAccountCatalog,
+        generation: Int,
+        entry: TelegramCloudCatalogEntry,
+        encryptedSource: java.io.File,
+        password: CharArray,
+        expectedSessionEpoch: Long
+    ): Boolean {
+        try {
+            val current = synchronized(this) {
+                val activeService = service ?: return false
+                if (activeService.captureAuthenticatedSessionEpoch() != expectedSessionEpoch) return false
+                if (passwordAccountId != catalog.accountId || passwordGeneration != generation ||
+                    sessionPassword?.contentEquals(password) != true ||
+                    catalogues[catalog.accountId]?.channelId != catalog.channelId ||
+                    catalog.snapshot?.entries?.singleOrNull { it.entryId == entry.entryId } != entry
+                ) return false
+                if (!activeService.isSessionAuthenticated(catalog.accountId, generation)) return false
+                if (!activeService.establishAuthenticatedSession(catalog, generation, expectedSessionEpoch)) return false
+                catalogues[catalog.accountId] = catalog
+                activeService
+            }
+            return current.seedUploadedPreview(
+                catalog.accountId, entry, generation, encryptedSource, password,
+                expectedSessionEpoch = expectedSessionEpoch
+            ) {
+                val passwordStillMatches = synchronized(this) {
+                    passwordAccountId == catalog.accountId &&
+                        passwordGeneration == generation &&
+                        sessionPassword?.contentEquals(password) == true &&
+                        catalogues[catalog.accountId]?.channelId == catalog.channelId
+                }
+                if (current.captureAuthenticatedSessionEpoch() != expectedSessionEpoch ||
+                    !passwordStillMatches
+                ) throw CancellationException(
+                    "The authenticated Gallery password or account changed during upload preview seeding."
+                )
+            }
+        } finally {
+            password.fill(Char.MIN_VALUE)
+        }
+    }
 
     @Synchronized
     fun invalidateAuthenticatedSession(accountId: String) {
@@ -102,18 +157,25 @@ internal object TelegramCloudGallerySessionHolder {
     }
 
     @Synchronized
-    fun establish(catalog: TelegramCloudAccountCatalog, generation: Int) {
+    fun establish(
+        catalog: TelegramCloudAccountCatalog,
+        generation: Int,
+        expectedEpoch: Long
+    ): Boolean {
+        val current = service ?: return false
+        val previous = catalogues[catalog.accountId]
+        val epoch = expectedEpoch
+        if (current.captureAuthenticatedSessionEpoch() != epoch) return false
         if (passwordAccountId != null &&
             (passwordAccountId != catalog.accountId || passwordGeneration != generation)
         ) clearPasswordLocked()
-        val current = service ?: return
-        val previous = catalogues[catalog.accountId]
-        current.establishAuthenticatedSession(catalog, generation)
+        if (!current.establishAuthenticatedSession(catalog, generation, epoch)) return false
         val next = catalog.snapshot?.entries.orEmpty().associateBy { it.entryId }
         previous?.snapshot?.entries.orEmpty().forEach { old ->
             if (next[old.entryId] != old) invalidateMediaLocked(catalog.accountId, old.entryId)
         }
         catalogues[catalog.accountId] = catalog
+        return true
     }
 
     fun imageBitmap(accountId: String, entryId: String): Bitmap? =

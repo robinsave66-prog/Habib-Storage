@@ -10,7 +10,7 @@ object TelegramDownloadRetryPolicy {
     const val MAX_ATTEMPTS = 3
 
     fun shouldRetry(attempt: Int, failure: Exception): Boolean {
-        if (attempt >= MAX_ATTEMPTS) return false
+        if (attempt >= MAX_ATTEMPTS || isStorageFull(failure)) return false
         if (failure is IOException) return true
         val code = TELEGRAM_ERROR_CODE.find(failure.message.orEmpty())
             ?.groupValues
@@ -23,6 +23,20 @@ object TelegramDownloadRetryPolicy {
     fun delayMillis(attempt: Int): Long = when (attempt) {
         1 -> 1_000L
         else -> 2_000L
+    }
+
+    private fun isStorageFull(failure: Throwable): Boolean {
+        var current: Throwable? = failure
+        while (current != null) {
+            val message = current.message.orEmpty().lowercase()
+            if (listOf(
+                    "no space left on device", "enospc", "disk quota exceeded",
+                    "not enough space", "insufficient storage"
+                ).any(message::contains)
+            ) return true
+            current = current.cause
+        }
+        return false
     }
 
     private val TELEGRAM_ERROR_CODE = Regex("Telegram request failed \\((\\d+)\\)")

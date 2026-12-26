@@ -18,6 +18,25 @@ data class TelegramCloudCatalogLoadResult(
     val warning: String?
 )
 
+internal fun emptyTelegramCloudCatalogLoadResult(
+    hasOrdinaryFiles: Boolean,
+    nowEpochMillis: Long
+): TelegramCloudCatalogLoadResult = if (hasOrdinaryFiles) {
+    TelegramCloudCatalogLoadResult(
+        snapshot = null,
+        warning = "Cloud files are present, but no readable file list was found. The catalogue may be damaged; your files were not deleted. Do not upload or delete until recovery."
+    )
+} else {
+    TelegramCloudCatalogLoadResult(
+        snapshot = TelegramCloudCatalogSnapshot(
+            revision = 0L,
+            updatedAtEpochMillis = maxOf(1L, nowEpochMillis),
+            entries = emptyList()
+        ),
+        warning = null
+    )
+}
+
 internal data class CloudSnapshotRecoveryResult<T>(
     val value: T?,
     val successfulCandidateIndex: Int?,
@@ -74,22 +93,24 @@ class TelegramCloudCatalogRemoteStore(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
         accountId: String,
-        password: CharArray
+        password: CharArray,
+        knownPendingMessageIds: Set<Long> = emptySet()
     ): TelegramCloudCatalogSnapshot? = loadSnapshotWithStatus(
-        client, channelId, accountId, password
+        client, channelId, accountId, password, knownPendingMessageIds
     ).snapshot
 
     suspend fun loadSnapshotWithStatus(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
         accountId: String,
-        password: CharArray
+        password: CharArray,
+        knownPendingMessageIds: Set<Long> = emptySet()
     ): TelegramCloudCatalogLoadResult {
         require(channelId != 0L && accountId.isNotBlank())
         try {
             val accountLock = accountLocks.computeIfAbsent(accountId) { Mutex() }
             return accountLock.withLock {
-                loadSnapshotOutcome(client, channelId, password.copyOf())
+                loadSnapshotOutcome(client, channelId, password.copyOf(), knownPendingMessageIds)
             }
         } finally {
             password.fill('\u0000')
@@ -197,13 +218,16 @@ class TelegramCloudCatalogRemoteStore(
         // Re-checked inside the account lock immediately before the
         // remote publish; false means the publisher lost its lease
         // and nothing may be published.
-        beforePublish: (() -> Boolean)? = null
+        beforePublish: (() -> Boolean)? = null,
+        knownPendingMessageIds: Set<Long> = setOf(entry.messageId)
     ): TelegramCloudCatalogSnapshot {
         require(channelId != 0L && accountId.isNotBlank())
         try {
             val accountLock = accountLocks.computeIfAbsent(accountId) { Mutex() }
             return accountLock.withLock {
-                val current = loadLatestSnapshot(client, channelId, password.copyOf())
+                val current = loadLatestSnapshot(
+                    client, channelId, password.copyOf(), knownPendingMessageIds
+                )
                 val duplicate = current?.entries?.firstOrNull {
                     it.messageId == entry.messageId || it.opaqueFileName == entry.opaqueFileName
                 }
@@ -262,7 +286,8 @@ class TelegramCloudCatalogRemoteStore(
         channelId: Long,
         accountId: String,
         password: CharArray,
-        onProgress: (String) -> Unit = {}
+        onProgress: (String) -> Unit = {},
+        knownPendingMessageIds: Set<Long> = emptySet()
     ): TelegramCloudCatalogSnapshot? {
         require(channelId != 0L && accountId.isNotBlank())
         try {
@@ -283,8 +308,9 @@ class TelegramCloudCatalogRemoteStore(
                 accountTempDirectory.listFiles()?.forEach { stale ->
                     if (stale.isFile) stale.delete()
                 }
-                var current = loadLatestSnapshot(client, channelId, password.copyOf())
-                    ?: return@withLock null
+                var current = loadLatestSnapshot(
+                    client, channelId, password.copyOf(), knownPendingMessageIds
+                ) ?: return@withLock null
                 // Persist checkpoints for remaining legacy entries before starting work.
                 val legacyEntries = current.entries.filter { isLegacyCloudOpaqueFileName(it.opaqueFileName) }
                 for (entry in legacyEntries) {
@@ -510,16 +536,18 @@ class TelegramCloudCatalogRemoteStore(
     private suspend fun loadLatestSnapshot(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
-        password: CharArray
+        password: CharArray,
+        knownPendingMessageIds: Set<Long> = emptySet()
     ): TelegramCloudCatalogSnapshot? {
-        val result = loadSnapshotOutcome(client, channelId, password)
+        val result = loadSnapshotOutcome(client, channelId, password, knownPendingMessageIds)
         return requireSafeCloudCatalogForMutation(result)
     }
 
     private suspend fun loadSnapshotOutcome(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
-        password: CharArray
+        password: CharArray,
+        knownPendingMessageIds: Set<Long> = emptySet()
     ): TelegramCloudCatalogLoadResult {
         try {
             // Read the complete append-only history. A second device may have published
@@ -532,19 +560,15 @@ class TelegramCloudCatalogRemoteStore(
             )
             documents.firstOrNull()?.messageId?.let { saveCatalogPosition(channelId, it) }
             if (documents.isEmpty()) {
-                val hasFiles = client.hasOrdinaryCloudDocuments(channelId)
-                return TelegramCloudCatalogLoadResult(
-                    snapshot = null,
-                    warning = if (hasFiles) {
-                        "Cloud files are present, but no readable file list was found. Do not upload or delete files until the catalogue is recovered."
-                    } else null
+                return emptyTelegramCloudCatalogLoadResult(
+                    hasOrdinaryFiles = client.hasOrdinaryCloudDocuments(channelId, knownPendingMessageIds),
+                    nowEpochMillis = System.currentTimeMillis()
                 )
             }
 
             ensureStagingDirectory()
             val readableSnapshots = mutableListOf<TelegramCloudCatalogSnapshot>()
             var unreadableCount = 0
-            var lastFailure: Exception? = null
             documents.sortedByDescending { it.messageId }.forEach { document ->
                 val downloaded = File(stagingDirectory, "catalog-read-" + UUID.randomUUID() + ".tmp")
                 try {
@@ -564,22 +588,15 @@ class TelegramCloudCatalogRemoteStore(
                     throw cancelled
                 } catch (failure: Exception) {
                     unreadableCount += 1
-                    lastFailure = failure
                 } finally {
                     downloaded.delete()
                 }
             }
 
             if (readableSnapshots.isEmpty()) {
-                val hasFiles = client.hasOrdinaryCloudDocuments(channelId)
-                if (hasFiles) {
-                    return TelegramCloudCatalogLoadResult(
-                        snapshot = null,
-                        warning = "Cloud files are present, but every saved file list is damaged or unreadable. Your files were not deleted; avoid changing Cloud contents until recovery."
-                    )
-                }
-                throw lastFailure ?: IllegalStateException(
-                    "No readable Telegram Cloud catalogue snapshot was found."
+                return TelegramCloudCatalogLoadResult(
+                    snapshot = null,
+                    warning = "Every saved Cloud file-list version is damaged or unreadable. Your files and remote catalogue copies were not deleted; do not upload, rename or delete until recovery."
                 )
             }
 

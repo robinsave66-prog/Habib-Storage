@@ -1,5 +1,7 @@
 package com.habib.storage
 
+import kotlinx.coroutines.runBlocking
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -202,4 +204,158 @@ class TelegramCloudGalleryPreviewInteractionTest {
             hasCachedPoster = true, cachedPosterIsThumbnail = true
         ))
     }
+    @Test
+    fun uncachedVideoThumbnailWaitsForPreviewInsteadOfStartingFullDownload() {
+        assertFalse(telegramCloudThumbnailShouldDownload(hasCachedPreview = false, isVideo = true))
+        assertFalse(telegramCloudThumbnailShouldDownload(hasCachedPreview = true, isVideo = true))
+        assertTrue(telegramCloudThumbnailShouldDownload(hasCachedPreview = false, isVideo = false))
+    }
+
+    @Test
+    fun largePhotoDoesNotDownloadOriginalOnlyToMakeThumbnail() {
+        val largePhotoBytes = 600L * 1024L * 1024L
+        assertFalse(
+            telegramCloudThumbnailShouldDownload(
+                hasCachedPreview = false,
+                isVideo = false,
+                originalSizeBytes = largePhotoBytes
+            )
+        )
+    }
+
+    @Test
+    fun cachedLargePhotoCanStillGenerateThumbnailWithoutDownloadingAgain() {
+        val largePhotoBytes = 900L * 1024L * 1024L
+        assertFalse(
+            telegramCloudThumbnailShouldDownload(
+                hasCachedPreview = true,
+                isVideo = false,
+                originalSizeBytes = largePhotoBytes
+            )
+        )
+        assertTrue(telegramCloudThumbnailCanUseCachedPreview(hasCachedPreview = true))
+        assertFalse(telegramCloudThumbnailCanUseCachedPreview(hasCachedPreview = false))
+    }
+
+    @Test
+    fun smallUncachedPhotoMayDownloadWithinSeparateThumbnailLimit() {
+        assertTrue(
+            telegramCloudThumbnailShouldDownload(
+                hasCachedPreview = false,
+                isVideo = false,
+                originalSizeBytes = TELEGRAM_CLOUD_GALLERY_THUMBNAIL_MAX_DOWNLOAD_BYTES
+            )
+        )
+        assertFalse(
+            telegramCloudThumbnailShouldDownload(
+                hasCachedPreview = false,
+                isVideo = false,
+                originalSizeBytes = TELEGRAM_CLOUD_GALLERY_THUMBNAIL_MAX_DOWNLOAD_BYTES + 1L
+            )
+        )
+    }
+
+
+    @Test
+    fun epochMismatchForGalleryMutationsAlwaysOffersRefreshAndRetry() {
+        listOf("Cloud Gallery unlock", "Refresh", "Rename", "Delete", "Batch delete").forEach { operation ->
+            val message = telegramCloudEpochMismatchRetryMessage(operation)
+            assertTrue(message.contains(operation))
+            assertTrue(message.contains("Refresh Cloud Gallery"))
+            assertTrue(message.contains("retry"))
+        }
+    }
+
+
+    @Test
+    fun authenticatedGridTapStartsPreviewProgressImmediately() {
+        assertTrue(telegramCloudGalleryShouldStartPreviewImmediately(hasSessionPassword = true))
+        assertFalse(telegramCloudGalleryShouldStartPreviewImmediately(hasSessionPassword = false))
+    }
+
+    @Test
+    fun failedPreviewOffersRetryAction() {
+        assertEquals("Retry", telegramCloudGalleryPreviewActionLabel(hasError = true))
+        assertEquals("Preview", telegramCloudGalleryPreviewActionLabel(hasError = false))
+    }
+
+
+    @Test
+    fun busyPreviewDialogBackAndDismissRequestCancelTheSameOperation() {
+        assertEquals(
+            TelegramCloudPreviewBackAction.CANCEL,
+            telegramCloudGalleryPreviewBackAction(
+                isBusy = true, vaultImportHandedOff = false, cancelAlreadyRequested = false
+            )
+        )
+    }
+
+    @Test
+    fun repeatedBackDoesNotRequestAnotherCancelOperation() {
+        assertEquals(
+            TelegramCloudPreviewBackAction.NONE,
+            telegramCloudGalleryPreviewBackAction(
+                isBusy = true, vaultImportHandedOff = false, cancelAlreadyRequested = true
+            )
+        )
+    }
+
+    @Test
+    fun BackDuringVaultHandoffShowsWorkingInsteadOfFalseCancellation() {
+        assertEquals(
+            TelegramCloudPreviewBackAction.SHOW_WORKING,
+            telegramCloudGalleryPreviewBackAction(
+                isBusy = true, vaultImportHandedOff = true, cancelAlreadyRequested = false
+            )
+        )
+    }
+
+    @Test
+    fun screenThumbnailLeaseReleasesExactlyOnceWhenCancellationHitsAcquisitionHandoff() = runBlocking {
+        val file = java.io.File.createTempFile("gallery-thumbnail-lease", ".tmp")
+        var releases = 0
+        try {
+            val failure = runCatching {
+                withTelegramCloudThumbnailLease(
+                    acquire = { onLeaseAcquired ->
+                        onLeaseAcquired(file)
+                        throw kotlinx.coroutines.CancellationException("cancel at thumbnail hand-off")
+                    },
+                    release = {
+                        assertEquals(file, it)
+                        releases++
+                    },
+                    consume = { error("A cancelled acquisition must never decode the file.") }
+                )
+            }.exceptionOrNull()
+            assertTrue(failure is kotlinx.coroutines.CancellationException)
+            assertEquals("The thumbnail screen must release the handed-off cache lease once.", 1, releases)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun screenThumbnailLeaseReleasesReturnedFileOnceAfterDecode() = runBlocking {
+        val file = java.io.File.createTempFile("gallery-thumbnail-decode", ".tmp")
+        var releases = 0
+        try {
+            val decoded = withTelegramCloudThumbnailLease(
+                acquire = { onLeaseAcquired ->
+                    onLeaseAcquired(file)
+                    file
+                },
+                release = {
+                    assertEquals(file, it)
+                    releases++
+                },
+                consume = { it.name }
+            )
+            assertEquals(file.name, decoded)
+            assertEquals(1, releases)
+        } finally {
+            file.delete()
+        }
+    }
+
 }
