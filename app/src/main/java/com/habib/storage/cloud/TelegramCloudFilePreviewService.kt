@@ -154,7 +154,7 @@ class TelegramCloudFilePreviewService(context: Context) {
     fun establishAuthenticatedSession(
         catalog: TelegramCloudAccountCatalog,
         generation: Int,
-        expectedEpoch: Long = captureAuthenticatedSessionEpoch()
+        expectedEpoch: Long
     ): Boolean {
         return synchronized(authenticatedSessionLock) {
             if (authenticatedSessionEpoch != expectedEpoch) return@synchronized false
@@ -260,9 +260,11 @@ class TelegramCloudFilePreviewService(context: Context) {
         generation: Int
     ): Boolean = getCachedPreviewFile(accountId, entry, generation) != null
 
-    fun updateAuthenticatedCatalogue(catalog: TelegramCloudAccountCatalog, generation: Int) {
-        establishAuthenticatedSession(catalog, generation)
-    }
+    fun updateAuthenticatedCatalogue(
+        catalog: TelegramCloudAccountCatalog,
+        generation: Int,
+        expectedEpoch: Long
+    ): Boolean = establishAuthenticatedSession(catalog, generation, expectedEpoch)
 
     /**
      * Seeds a newly published upload only into the already-authenticated Gallery
