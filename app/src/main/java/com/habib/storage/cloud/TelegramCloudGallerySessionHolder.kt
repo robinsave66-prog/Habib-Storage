@@ -44,6 +44,10 @@ internal object TelegramCloudGallerySessionHolder {
         return generation.takeIf { service?.isSessionAuthenticated(accountId, it) == true }
     }
 
+    @Synchronized
+    fun captureSessionEpoch(context: Context): Long =
+        previewService(context).captureAuthenticatedSessionEpoch()
+
     suspend fun seedUploadedPreview(
         catalog: TelegramCloudAccountCatalog,
         generation: Int,
@@ -60,7 +64,8 @@ internal object TelegramCloudGallerySessionHolder {
                 ) return false
                 val activeService = service ?: return false
                 if (!activeService.isSessionAuthenticated(catalog.accountId, generation)) return false
-                activeService.establishAuthenticatedSession(catalog, generation)
+                val seedEpoch = activeService.captureAuthenticatedSessionEpoch()
+                if (!activeService.establishAuthenticatedSession(catalog, generation, seedEpoch)) return false
                 catalogues[catalog.accountId] = catalog
                 activeService
             }
@@ -148,18 +153,24 @@ internal object TelegramCloudGallerySessionHolder {
     }
 
     @Synchronized
-    fun establish(catalog: TelegramCloudAccountCatalog, generation: Int) {
+    fun establish(
+        catalog: TelegramCloudAccountCatalog,
+        generation: Int,
+        expectedEpoch: Long? = null
+    ): Boolean {
         if (passwordAccountId != null &&
             (passwordAccountId != catalog.accountId || passwordGeneration != generation)
         ) clearPasswordLocked()
         val current = service ?: return
         val previous = catalogues[catalog.accountId]
-        current.establishAuthenticatedSession(catalog, generation)
+        val epoch = expectedEpoch ?: current.captureAuthenticatedSessionEpoch()
+        if (!current.establishAuthenticatedSession(catalog, generation, epoch)) return false
         val next = catalog.snapshot?.entries.orEmpty().associateBy { it.entryId }
         previous?.snapshot?.entries.orEmpty().forEach { old ->
             if (next[old.entryId] != old) invalidateMediaLocked(catalog.accountId, old.entryId)
         }
         catalogues[catalog.accountId] = catalog
+        return true
     }
 
     fun imageBitmap(accountId: String, entryId: String): Bitmap? =
