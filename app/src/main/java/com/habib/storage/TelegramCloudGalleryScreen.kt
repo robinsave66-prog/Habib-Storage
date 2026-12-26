@@ -516,23 +516,36 @@ internal fun TelegramCloudGalleryScreen(
             try {
                 val location = withContext(Dispatchers.IO) { downloadLocationRepository.getLocation() }
                     ?: error("Choose a Download Folder in Settings > Cloud Download Location before saving files.")
-                operationSecret = if (secret.isEmpty()) TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret else secret
-                passwordToRemember = operationSecret?.takeIf { it.isNotEmpty() }?.copyOf()
-                plaintextFile = withTimeout(180_000L) {
-                    previewService.downloadForPreview(
-                        accountId = selectedAccountId,
-                        entry = entry,
-                        password = operationSecret ?: secret,
-                        allowLargeFiles = true,
-                        sessionGeneration = screenOffAtStart
-                    ) { downloaded, total ->
-                    withContext(Dispatchers.Main.immediate) {
-                        previewDownloadedBytes = downloaded
-                        previewTotalBytes = total
-                        previewDownloadPercent = if (total > 0L) {
-                            ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
-                        } else null
-                    }
+                val cachedPreview = withContext(Dispatchers.IO) {
+                    previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
+                }
+                if (cachedPreview != null) {
+                    previewOperationLabel = "Saving cached file to phone"
+                    previewDownloadPercent = 100
+                    previewDownloadedBytes = cachedPreview.length()
+                    previewTotalBytes = entry.originalSizeBytes
+                    plaintextFile = cachedPreview
+                } else {
+                    previewOperationLabel = "Downloading original to phone"
+                    previewTotalBytes = entry.encryptedSizeBytes
+                    operationSecret = if (secret.isEmpty()) TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret else secret
+                    passwordToRemember = operationSecret?.takeIf { it.isNotEmpty() }?.copyOf()
+                    plaintextFile = withTimeout(180_000L) {
+                        previewService.downloadForPreview(
+                            accountId = selectedAccountId,
+                            entry = entry,
+                            password = operationSecret ?: secret,
+                            allowLargeFiles = true,
+                            sessionGeneration = screenOffAtStart
+                        ) { downloaded, total ->
+                            withContext(Dispatchers.Main.immediate) {
+                                previewDownloadedBytes = downloaded
+                                previewTotalBytes = total
+                                previewDownloadPercent = if (total > 0L) {
+                                    ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
+                                } else null
+                            }
+                        }
                     }
                 }
                 if (screenOffSignal() != screenOffAtStart) {
@@ -1294,9 +1307,12 @@ internal fun TelegramCloudGalleryScreen(
                     CloudGalleryGridCell(
                         entry = entry, thumbnail = thumbnail, videoDuration = thumbnailDurations[entry.entryId],
                         isPreviewBusy = previewBusy && previewCacheEntryId == entry.entryId,
+                        actionsEnabled = !cloudGalleryBusy,
                         selectionMode = selectionMode, selected = entry.entryId in selectedEntryIds,
                         onClick = {
-                            if (selectionMode) {
+                            if (cloudGalleryBusy) {
+                                error = "Another Cloud Gallery operation is running. Wait for it to finish or cancel it first."
+                            } else if (selectionMode) {
                                 selectedEntryIds = if (entry.entryId in selectedEntryIds) selectedEntryIds - entry.entryId else selectedEntryIds + entry.entryId
                             } else {
                                 previewDisplayName = entry.displayName
@@ -1967,6 +1983,7 @@ private fun CloudGalleryCategoryCard(
 private fun CloudGalleryGridCell(
     entry: TelegramCloudCatalogEntry, thumbnail: Bitmap?, videoDuration: String?,
     isPreviewBusy: Boolean = false,
+    actionsEnabled: Boolean = true,
     selectionMode: Boolean, selected: Boolean, onClick: () -> Unit, onLongPress: () -> Unit,
     onToggleSelection: (Boolean) -> Unit, onRename: () -> Unit, onDelete: () -> Unit,
     onSaveToPhone: () -> Unit,
@@ -2009,13 +2026,13 @@ private fun CloudGalleryGridCell(
                             modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(50)).padding(4.dp))
                     }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        DropdownMenuItem(text = { Text("Rename") }, onClick = { menuExpanded = false; onRename() },
+                        DropdownMenuItem(enabled = actionsEnabled, text = { Text("Rename") }, onClick = { menuExpanded = false; onRename() },
                             leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) })
-                        DropdownMenuItem(text = { Text("Delete") }, onClick = { menuExpanded = false; onDelete() },
+                        DropdownMenuItem(enabled = actionsEnabled, text = { Text("Delete") }, onClick = { menuExpanded = false; onDelete() },
                             leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) })
-                        DropdownMenuItem(text = { Text("Save to Phone") }, onClick = { menuExpanded = false; onSaveToPhone() },
+                        DropdownMenuItem(enabled = actionsEnabled, text = { Text("Save to Phone") }, onClick = { menuExpanded = false; onSaveToPhone() },
                             leadingIcon = { Icon(Icons.Default.CloudDownload, contentDescription = null) })
-                        DropdownMenuItem(text = { Text("Save to Vault") }, onClick = { menuExpanded = false; onSaveToVault() },
+                        DropdownMenuItem(enabled = actionsEnabled, text = { Text("Save to Vault") }, onClick = { menuExpanded = false; onSaveToVault() },
                             leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) })
                     }
                 }
