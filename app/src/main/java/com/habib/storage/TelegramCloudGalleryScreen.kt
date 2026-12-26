@@ -500,6 +500,10 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     val startSaveToPhone: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
+        previewEntry = entry
+        previewDisplayName = entry.displayName
+        previewDisplayMimeType = entry.mimeType
+        previewCacheEntryId = entry.entryId
         previewBusy = true
         previewCancelRequested = false
         previewDownloadPercent = null
@@ -592,6 +596,10 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     val startSaveToVault: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
+        previewEntry = entry
+        previewDisplayName = entry.displayName
+        previewDisplayMimeType = entry.mimeType
+        previewCacheEntryId = entry.entryId
         previewBusy = true
         previewCancelRequested = false
         previewDownloadPercent = null
@@ -610,6 +618,10 @@ internal fun TelegramCloudGalleryScreen(
                     previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
                 }
                 val plaintextFile = if (cached != null) {
+                    previewOperationLabel = "Preparing cached file for Vault import"
+                    previewDownloadPercent = 100
+                    previewDownloadedBytes = cached.length()
+                    previewTotalBytes = entry.originalSizeBytes
                     cached
                 } else {
                     operationSecret = if (secret.isEmpty()) {
