@@ -159,11 +159,13 @@ class TelegramCloudFilePreviewService(context: Context) {
         return synchronized(authenticatedSessionLock) {
             if (authenticatedSessionEpoch != expectedEpoch) return@synchronized false
             val snapshot = catalog.snapshot ?: run {
+                authenticatedSessionEpoch++
                 authenticatedSessions.remove(catalog.accountId)
                 sessionCache.clear()
                 return@synchronized false
             }
             val channelId = catalog.channelId ?: run {
+                authenticatedSessionEpoch++
                 authenticatedSessions.remove(catalog.accountId)
                 sessionCache.clear()
                 return@synchronized false
