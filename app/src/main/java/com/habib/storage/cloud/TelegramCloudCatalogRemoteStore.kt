@@ -93,22 +93,24 @@ class TelegramCloudCatalogRemoteStore(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
         accountId: String,
-        password: CharArray
+        password: CharArray,
+        knownPendingMessageIds: Set<Long> = emptySet()
     ): TelegramCloudCatalogSnapshot? = loadSnapshotWithStatus(
-        client, channelId, accountId, password
+        client, channelId, accountId, password, knownPendingMessageIds
     ).snapshot
 
     suspend fun loadSnapshotWithStatus(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
         accountId: String,
-        password: CharArray
+        password: CharArray,
+        knownPendingMessageIds: Set<Long> = emptySet()
     ): TelegramCloudCatalogLoadResult {
         require(channelId != 0L && accountId.isNotBlank())
         try {
             val accountLock = accountLocks.computeIfAbsent(accountId) { Mutex() }
             return accountLock.withLock {
-                loadSnapshotOutcome(client, channelId, password.copyOf())
+                loadSnapshotOutcome(client, channelId, password.copyOf(), knownPendingMessageIds)
             }
         } finally {
             password.fill('\u0000')
@@ -216,13 +218,16 @@ class TelegramCloudCatalogRemoteStore(
         // Re-checked inside the account lock immediately before the
         // remote publish; false means the publisher lost its lease
         // and nothing may be published.
-        beforePublish: (() -> Boolean)? = null
+        beforePublish: (() -> Boolean)? = null,
+        knownPendingMessageIds: Set<Long> = setOf(entry.messageId)
     ): TelegramCloudCatalogSnapshot {
         require(channelId != 0L && accountId.isNotBlank())
         try {
             val accountLock = accountLocks.computeIfAbsent(accountId) { Mutex() }
             return accountLock.withLock {
-                val current = loadLatestSnapshot(client, channelId, password.copyOf())
+                val current = loadLatestSnapshot(
+                    client, channelId, password.copyOf(), knownPendingMessageIds
+                )
                 val duplicate = current?.entries?.firstOrNull {
                     it.messageId == entry.messageId || it.opaqueFileName == entry.opaqueFileName
                 }
@@ -529,16 +534,18 @@ class TelegramCloudCatalogRemoteStore(
     private suspend fun loadLatestSnapshot(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
-        password: CharArray
+        password: CharArray,
+        knownPendingMessageIds: Set<Long> = emptySet()
     ): TelegramCloudCatalogSnapshot? {
-        val result = loadSnapshotOutcome(client, channelId, password)
+        val result = loadSnapshotOutcome(client, channelId, password, knownPendingMessageIds)
         return requireSafeCloudCatalogForMutation(result)
     }
 
     private suspend fun loadSnapshotOutcome(
         client: TdLibTelegramPersonalAccountClient,
         channelId: Long,
-        password: CharArray
+        password: CharArray,
+        knownPendingMessageIds: Set<Long> = emptySet()
     ): TelegramCloudCatalogLoadResult {
         try {
             // Read the complete append-only history. A second device may have published
@@ -552,7 +559,7 @@ class TelegramCloudCatalogRemoteStore(
             documents.firstOrNull()?.messageId?.let { saveCatalogPosition(channelId, it) }
             if (documents.isEmpty()) {
                 return emptyTelegramCloudCatalogLoadResult(
-                    hasOrdinaryFiles = client.hasOrdinaryCloudDocuments(channelId),
+                    hasOrdinaryFiles = client.hasOrdinaryCloudDocuments(channelId, knownPendingMessageIds),
                     nowEpochMillis = System.currentTimeMillis()
                 )
             }
