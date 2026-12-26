@@ -872,12 +872,20 @@ internal fun TelegramCloudGalleryScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) {
-                    IconButton(enabled = !cloudGalleryBusy, onClick = {
-                        if (catalog != null && (
+                    IconButton(enabled = previewBusy || !cloudGalleryBusy, onClick = {
+                        when {
+                            previewBusy -> {
+                                previewCancelRequested = true
+                                previewError = "Cloud file preview was cancelled. Temporary preview files are being cleaned up."
+                                previewJob?.cancel()
+                            }
+                            cloudGalleryBusy -> error = previewBackMessage
+                            catalog != null && (
                                 selectionMode || normalizedSearch.isNotEmpty() ||
                                     recentOnly || currentFolder.isNotEmpty() || mediaCategory != null
-                            )
-                        ) navigateBackWithinGallery() else onBack?.invoke()
+                            ) -> navigateBackWithinGallery()
+                            else -> onBack?.invoke()
+                        }
                     }) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.primary)
                     }
