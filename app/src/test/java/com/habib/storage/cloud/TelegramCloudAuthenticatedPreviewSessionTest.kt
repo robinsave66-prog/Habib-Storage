@@ -280,6 +280,26 @@ class TelegramCloudAuthenticatedPreviewSessionTest {
     }
 
     @Test
+    fun oldPreviewIsRejectedAfterClearEvenWhenSameTupleIsReauthenticated() {
+        val activeEntry = entry()
+        val oldSession = session(entries = listOf(activeEntry))
+        val oldEpoch = 12L
+        val newEpoch = 13L
+        val sameTupleNewSession = session(entries = listOf(activeEntry, entry(entryId = "new-entry")))
+
+        assertTrue(telegramCloudPreviewOperationMatchesEpoch(
+            oldEpoch, oldEpoch, oldSession, "account-1", 9001L, 7, activeEntry
+        ))
+        assertFalse(telegramCloudPreviewOperationMatchesEpoch(
+            newEpoch, oldEpoch, sameTupleNewSession, "account-1", 9001L, 7, activeEntry
+        ))
+        assertTrue("A same-epoch refresh adding another entry must not cancel the active preview.",
+            telegramCloudPreviewOperationMatchesEpoch(
+                oldEpoch, oldEpoch, sameTupleNewSession, "account-1", 9001L, 7, activeEntry
+            ))
+    }
+
+    @Test
     fun newUnlockAfterClearCapturesNewEpochAndCanEstablishNormally() {
         val lock = Any()
         var epoch = 0L
