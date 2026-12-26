@@ -172,6 +172,9 @@ internal fun telegramCloudThumbnailShouldDownload(
 ): Boolean = !hasCachedPreview && !isVideo &&
     originalSizeBytes in 1L..TELEGRAM_CLOUD_GALLERY_THUMBNAIL_MAX_DOWNLOAD_BYTES
 
+internal fun telegramCloudThumbnailCanUseCachedPreview(hasCachedPreview: Boolean): Boolean =
+    hasCachedPreview
+
 /** Add-media navigation is blocked only while a remote delete is actively running. */
 internal fun telegramCloudGalleryAddMediaEnabled(
     deleteBusy: Boolean,
@@ -864,7 +867,9 @@ internal fun TelegramCloudGalleryScreen(
                                                     sessionGeneration = currentScreenOffGeneration,
                                                     onLeaseAcquired = { thumbnailLease = it }
                                                 )
-                                            } else cachedPreview ?: return@withPermit
+                                            } else cachedPreview?.takeIf {
+                                                telegramCloudThumbnailCanUseCachedPreview(it.isFile)
+                                            } ?: return@withPermit
                                             val decoded = try {
                                                 withContext(Dispatchers.IO) { createCloudGalleryThumbnail(file, isCloudVideoEntry(entry)) }
                                             } finally {
