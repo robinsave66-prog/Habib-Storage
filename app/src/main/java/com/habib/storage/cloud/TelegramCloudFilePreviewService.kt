@@ -376,7 +376,8 @@ class TelegramCloudFilePreviewService(context: Context) {
         password: CharArray,
         allowLargeFiles: Boolean = false,
         sessionGeneration: Int = 0,
-        onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+        onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        onLeaseAcquired: (File) -> Unit = {}
     ): File {
         val operationEpoch = captureAuthenticatedSessionEpoch()
         var cacheHitLeaseToTransfer: File? = null
@@ -419,6 +420,8 @@ class TelegramCloudFilePreviewService(context: Context) {
                     cacheHitLeaseToTransfer = leasedFile
                     currentCoroutineContext().ensureActive()
                     password.fill(Char.MIN_VALUE)
+                    onLeaseAcquired(leasedFile)
+                    cacheHitLeaseToTransfer = null
                     return@withContext leasedFile
                 }
                 TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS -> Unit
@@ -534,7 +537,11 @@ class TelegramCloudFilePreviewService(context: Context) {
                 expectedSizeBytes = authenticatedEntry.originalSizeBytes,
                 extension = safeExtension,
                 validate = ::validateOperationSession,
-                onLeaseAcquired = { cacheHitLeaseToTransfer = it }
+                onLeaseAcquired = {
+                    cacheHitLeaseToTransfer = it
+                    onLeaseAcquired(it)
+                    cacheHitLeaseToTransfer = null
+                }
             ) { plaintextFile, checkpoint ->
                 var encryptedFile: File? = null
                 try {
