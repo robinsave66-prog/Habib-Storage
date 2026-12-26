@@ -89,4 +89,26 @@ class TelegramCloudAuthenticatedPreviewSessionTest {
             session().decide("account-1", entry(displayName = "changed.jpg"), 7, cacheHit = true)
         )
     }
+    @Test
+    fun uploadedEntryCanUseSeedOnlyAfterExactPublishedCatalogueAndGenerationMatch() {
+        val uploaded = entry(entryId = "uploaded-entry", displayName = "new-photo.jpg")
+        assertEquals(
+            TelegramCloudPreviewSessionDecision.REJECT_ENTRY,
+            session().decide("account-1", uploaded, 7, cacheHit = false)
+        )
+        val published = session(entries = listOf(entry(), uploaded))
+        assertEquals(
+            TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS,
+            published.decide("account-1", uploaded, 7, cacheHit = false)
+        )
+        assertEquals(
+            TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION,
+            published.decide("account-1", uploaded, 8, cacheHit = false)
+        )
+        assertEquals(
+            TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION,
+            published.decide("other-account", uploaded, 7, cacheHit = false)
+        )
+    }
+
 }
