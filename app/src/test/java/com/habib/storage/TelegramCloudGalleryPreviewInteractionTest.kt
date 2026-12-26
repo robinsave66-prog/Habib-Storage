@@ -221,4 +221,35 @@ class TelegramCloudGalleryPreviewInteractionTest {
         assertEquals("Preview", telegramCloudGalleryPreviewActionLabel(hasError = false))
     }
 
+
+    @Test
+    fun busyPreviewDialogBackAndDismissRequestCancelTheSameOperation() {
+        assertEquals(
+            TelegramCloudPreviewBackAction.CANCEL,
+            telegramCloudGalleryPreviewBackAction(
+                isBusy = true, vaultImportHandedOff = false, cancelAlreadyRequested = false
+            )
+        )
+    }
+
+    @Test
+    fun repeatedBackDoesNotRequestAnotherCancelOperation() {
+        assertEquals(
+            TelegramCloudPreviewBackAction.NONE,
+            telegramCloudGalleryPreviewBackAction(
+                isBusy = true, vaultImportHandedOff = false, cancelAlreadyRequested = true
+            )
+        )
+    }
+
+    @Test
+    fun BackDuringVaultHandoffShowsWorkingInsteadOfFalseCancellation() {
+        assertEquals(
+            TelegramCloudPreviewBackAction.SHOW_WORKING,
+            telegramCloudGalleryPreviewBackAction(
+                isBusy = true, vaultImportHandedOff = true, cancelAlreadyRequested = false
+            )
+        )
+    }
+
 }
