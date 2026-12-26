@@ -165,6 +165,9 @@ internal fun telegramCloudGalleryShouldStartPreviewImmediately(hasSessionPasswor
 internal fun telegramCloudGalleryPreviewActionLabel(hasError: Boolean): String =
     if (hasError) "Retry" else "Preview"
 
+internal fun telegramCloudEpochMismatchRetryMessage(operation: String): String =
+    "$operation could not update this Gallery session because it changed during the operation. Refresh Cloud Gallery and retry."
+
 internal fun telegramCloudThumbnailShouldDownload(
     hasCachedPreview: Boolean,
     isVideo: Boolean,
@@ -429,6 +432,9 @@ internal fun TelegramCloudGalleryScreen(
                 if (screenOffSignal() == recoveryGeneration && selectedAccountId == recoveryAccountId) {
                     if (TelegramCloudGallerySessionHolder.establish(result.catalog, recoveryGeneration, recoverySessionEpoch)) {
                         catalog = result.catalog
+                    } else {
+                        postUnlockRecoveryWarning = telegramCloudEpochMismatchRetryMessage("Background Cloud recovery")
+                        postUnlockRecoveryStatus = "Cloud recovery needs a refresh."
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -1133,25 +1139,36 @@ internal fun TelegramCloudGalleryScreen(
                                             return@launch
                                         }
                                         if (selectedAccountId == unlockAccountId) {
-                                            val sessionEstablished = TelegramCloudGallerySessionHolder.establish(
-                                                unlockedCatalog, screenOffAtStart, unlockSessionEpoch
-                                            )
-                                            if (sessionEstablished) {
+                                            if (unlockedCatalog.snapshot == null) {
+                                                // The password marker was valid, but every catalogue copy was damaged.
+                                                // Show the explicit warning without establishing a writable session or publishing uploads.
                                                 catalog = unlockedCatalog
-                                                val recoveryPassword = retainedPassword?.copyOf()
-                                                retainedPassword?.let { TelegramCloudGallerySessionHolder.rememberPassword(unlockAccountId, screenOffAtStart, it, verificationSucceeded = true) }
+                                                error = unlockedCatalog.warning
+                                                    ?: "The Cloud catalogue could not be verified. Your files were not changed; refresh after recovery."
                                                 retainedPassword?.fill(Char.MIN_VALUE)
                                                 retainedPassword = null
-                                                currentFolder = ""
-                                                val recoveryChannelId = unlockedCatalog.channelId
-                                                if (recoveryPassword != null && recoveryChannelId != null) {
-                                                    startPostUnlockRecovery(unlockAccountId, recoveryChannelId, recoveryPassword)
-                                                } else {
-                                                    recoveryPassword?.fill(Char.MIN_VALUE)
-                                                }
                                             } else {
-                                                retainedPassword?.fill(Char.MIN_VALUE)
-                                                retainedPassword = null
+                                                val sessionEstablished = TelegramCloudGallerySessionHolder.establish(
+                                                    unlockedCatalog, screenOffAtStart, unlockSessionEpoch
+                                                )
+                                                if (sessionEstablished) {
+                                                    catalog = unlockedCatalog
+                                                    val recoveryPassword = retainedPassword?.copyOf()
+                                                    retainedPassword?.let { TelegramCloudGallerySessionHolder.rememberPassword(unlockAccountId, screenOffAtStart, it, verificationSucceeded = true) }
+                                                    retainedPassword?.fill(Char.MIN_VALUE)
+                                                    retainedPassword = null
+                                                    currentFolder = ""
+                                                    val recoveryChannelId = unlockedCatalog.channelId
+                                                    if (recoveryPassword != null && recoveryChannelId != null) {
+                                                        startPostUnlockRecovery(unlockAccountId, recoveryChannelId, recoveryPassword)
+                                                    } else {
+                                                        recoveryPassword?.fill(Char.MIN_VALUE)
+                                                    }
+                                                } else {
+                                                    error = telegramCloudEpochMismatchRetryMessage("Cloud Gallery unlock")
+                                                    retainedPassword?.fill(Char.MIN_VALUE)
+                                                    retainedPassword = null
+                                                }
                                             }
                                         }
                                     } catch (timeout: TimeoutCancellationException) {
@@ -1576,18 +1593,24 @@ internal fun TelegramCloudGalleryScreen(
                                     val sessionEstablished = TelegramCloudGallerySessionHolder.establish(
                                         result.catalog, screenOffSignal(), batchDeleteSessionEpoch
                                     )
-                                    if (sessionEstablished) catalog = result.catalog
+                                    if (sessionEstablished) {
+                                        catalog = result.catalog
+                                    } else {
+                                        batchDeleteError = telegramCloudEpochMismatchRetryMessage("Batch delete")
+                                    }
                                     selectedEntryIds = selectedEntryIds - result.deletedEntryIds
                                     if (result.failures.isNotEmpty()) {
                                         TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
                                     }
                                     if (result.wasCancelled) {
                                         batchDeleteError = "Delete cancelled after the current file finished. Deleted ${result.deletedEntryIds.size} of ${targets.size}; remaining files were not started."
-                                    } else if (result.failures.isEmpty()) {
+                                    } else if (result.failures.isEmpty() && sessionEstablished) {
                                         batchDeleteDialog = false
                                         batchDeleteError = null
                                         selectionMode = false
                                         selectedEntryIds = emptySet()
+                                    } else if (result.failures.isEmpty()) {
+                                        batchDeleteError = telegramCloudEpochMismatchRetryMessage("Batch delete")
                                     } else {
                                         batchDeleteError = "Deleted ${result.deletedEntryIds.size} of ${targets.size}. Remaining items were not confirmed deleted. Retry after checking the connection. " + result.failures.joinToString("; ")
                                     }
@@ -1680,11 +1703,19 @@ internal fun TelegramCloudGalleryScreen(
                                     return@launch
                                 }
                                 if (selectedAccountId == refreshAccountId) {
-                                    if (TelegramCloudGallerySessionHolder.establish(refreshed, screenOffAtStart, refreshSessionEpoch)) {
+                                    if (refreshed.snapshot == null) {
+                                        TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(refreshAccountId)
+                                        catalog = refreshed
+                                        error = refreshed.warning
+                                            ?: "The Cloud catalogue could not be verified. Your files were not changed."
+                                        showRefreshPassword = false
+                                    } else if (TelegramCloudGallerySessionHolder.establish(refreshed, screenOffAtStart, refreshSessionEpoch)) {
                                         catalog = refreshed
                                         TelegramCloudGallerySessionHolder.rememberPassword(refreshAccountId, screenOffAtStart, retainedPassword, verificationSucceeded = true)
                                         selectedEntryIds = emptySet()
                                         showRefreshPassword = false
+                                    } else {
+                                        error = telegramCloudEpochMismatchRetryMessage("Cloud Gallery refresh")
                                     }
                                 }
                             } catch (timeout: TimeoutCancellationException) {
@@ -1882,9 +1913,11 @@ internal fun TelegramCloudGalleryScreen(
                                 if (TelegramCloudGallerySessionHolder.establish(result, screenOffSignal(), renameSessionEpoch)) {
                                     catalog = result
                                     renameEntry = null
+                                    renameName = ""
+                                    renameError = null
+                                } else {
+                                    renameError = telegramCloudEpochMismatchRetryMessage("Rename")
                                 }
-                                renameName = ""
-                                renameError = null
                             } catch (timeout: TimeoutCancellationException) {
                                 renameError = "Rename timed out after 90 seconds. No success was confirmed; refresh before retrying."
                             } catch (cancelled: CancellationException) {
@@ -1975,8 +2008,10 @@ internal fun TelegramCloudGalleryScreen(
                                 if (TelegramCloudGallerySessionHolder.establish(deletedCatalog, screenOffSignal(), deleteSessionEpoch)) {
                                     catalog = deletedCatalog
                                     deleteEntry = null
+                                    deleteError = null
+                                } else {
+                                    deleteError = telegramCloudEpochMismatchRetryMessage("Delete")
                                 }
-                                deleteError = null
                             } catch (timeout: TimeoutCancellationException) {
                                 deleteError = "Cloud file deletion timed out after 120 seconds. Telegram may already have processed the delete; refresh the gallery before retrying."
                             } catch (cancelled: CancellationException) {
