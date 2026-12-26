@@ -80,9 +80,6 @@ internal class TelegramCloudPreviewSessionCache(
                     if (target.length() <= maxBytes) {
                         entries[key] = target
                         evictOldestUntilWithinLimit()
-                    } else {
-                        target.delete()
-                        error("This file exceeds the private preview cache limit.")
                     }
                 }
                 target
