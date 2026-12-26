@@ -80,7 +80,7 @@ internal object TelegramCloudGallerySessionHolder {
                         sessionPassword?.contentEquals(password) == true &&
                         catalogues[catalog.accountId]?.channelId == catalog.channelId
                 }
-                if (activeService.captureAuthenticatedSessionEpoch() != expectedSessionEpoch ||
+                if (current.captureAuthenticatedSessionEpoch() != expectedSessionEpoch ||
                     !passwordStillMatches
                 ) throw CancellationException(
                     "The authenticated Gallery password or account changed during upload preview seeding."
