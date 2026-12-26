@@ -19,7 +19,7 @@ class TelegramCloudPreviewSessionCacheTest {
         try {
             val cache = TelegramCloudPreviewSessionCache(directory)
             var downloads = 0
-            val first = cache.getOrCreate("account-1", "entry-1", 4L, ".jpg") { target ->
+            val first = cache.getOrCreate("account-1", "entry-1", 4L, ".jpg") { target, _ ->
                 downloads += 1
                 target.writeBytes(byteArrayOf(1, 2, 3, 4))
             }
