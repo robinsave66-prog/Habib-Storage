@@ -495,6 +495,7 @@ internal fun TelegramCloudGalleryScreen(
             previewJob = scope.launch {
                 var operationSecret: CharArray? = null
                 var passwordToRemember: CharArray? = null
+                var unshownPreviewFile: File? = null
                 try {
                     operationSecret = if (secret.isEmpty()) TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: secret else secret
                     passwordToRemember = operationSecret?.takeIf { it.isNotEmpty() }?.copyOf()
@@ -512,6 +513,7 @@ internal fun TelegramCloudGalleryScreen(
                             }
                         }
                     }
+                    unshownPreviewFile = decryptedPreview
                     if (screenOffSignal() != screenOffAtStart) {
                         clearGallerySessionForScreenOff(screenOffAtStart)
                         return@launch
@@ -527,6 +529,7 @@ internal fun TelegramCloudGalleryScreen(
                         thumbnailRevision++
                     }
                     previewFile = decryptedPreview
+                    unshownPreviewFile = null
                     previewEntry = null
                 } catch (timeout: TimeoutCancellationException) {
                     previewError = "Cloud file preview timed out while downloading or decrypting. Check your connection and try again."
@@ -543,6 +546,7 @@ internal fun TelegramCloudGalleryScreen(
                     passwordToRemember?.fill(Char.MIN_VALUE)
                     operationSecret?.fill(Char.MIN_VALUE)
                     secret.fill('\u0000')
+                    unshownPreviewFile?.let(previewService::releasePreviewFile)
                     previewBusy = false
                     previewJob = null
                     previewCancelRequested = false
@@ -701,6 +705,7 @@ internal fun TelegramCloudGalleryScreen(
                         }
                     }
                 }
+                retainedPlaintextFile = plaintextFile
                 if (screenOffSignal() != screenOffAtStart) {
                     clearGallerySessionForScreenOff(screenOffAtStart)
                     return@launch
@@ -711,7 +716,6 @@ internal fun TelegramCloudGalleryScreen(
                 require(plaintextFileVerified) {
                     "The Cloud file size could not be verified before Vault import."
                 }
-                retainedPlaintextFile = plaintextFile
                 passwordToRemember?.let {
                     TelegramCloudGallerySessionHolder.rememberPassword(
                         selectedAccountId, screenOffAtStart, it, verificationSucceeded = true
