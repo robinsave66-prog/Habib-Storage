@@ -1653,11 +1653,16 @@ internal fun TelegramCloudGalleryScreen(
                                 )
                                 if (previewTotalBytes > 0L) {
                                     Text(
-                                        "${formatCloudBytes(previewDownloadedBytes)} / ${formatCloudBytes(previewTotalBytes)}",
+                                        "${formatCloudBytes(previewDownloadedBytes)} / ${formatCloudBytes(previewTotalBytes)} transferred",
                                         fontSize = 11.sp,
                                         color = CloudGalleryMuted
                                     )
                                 }
+                                Text(
+                                    "Original file: ${formatCloudBytes(selected.originalSizeBytes)}",
+                                    fontSize = 11.sp,
+                                    color = CloudGalleryMuted
+                                )
                             }
                             TextButton(onClick = {
                                 previewCancelRequested = true
