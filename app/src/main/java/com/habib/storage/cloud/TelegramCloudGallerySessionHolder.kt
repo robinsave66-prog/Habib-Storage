@@ -50,16 +50,20 @@ internal object TelegramCloudGallerySessionHolder {
         encryptedSource: java.io.File,
         password: CharArray
     ): Boolean {
-        val current = synchronized(this) {
-            if (passwordAccountId != catalog.accountId || passwordGeneration != generation ||
-                sessionPassword == null || catalog.snapshot?.entries?.singleOrNull { it.entryId == entry.entryId } != entry
-            ) return false
-            val activeService = service ?: return false
-            if (!activeService.isSessionAuthenticated(catalog.accountId, generation)) return false
-            activeService.establishAuthenticatedSession(catalog, generation)
-            activeService
+        try {
+            val current = synchronized(this) {
+                if (passwordAccountId != catalog.accountId || passwordGeneration != generation ||
+                    sessionPassword == null || catalog.snapshot?.entries?.singleOrNull { it.entryId == entry.entryId } != entry
+                ) return false
+                val activeService = service ?: return false
+                if (!activeService.isSessionAuthenticated(catalog.accountId, generation)) return false
+                activeService.establishAuthenticatedSession(catalog, generation)
+                activeService
+            }
+            return current.seedUploadedPreview(catalog.accountId, entry, generation, encryptedSource, password)
+        } finally {
+            password.fill(Char.MIN_VALUE)
         }
-        return current.seedUploadedPreview(catalog.accountId, entry, generation, encryptedSource, password)
     }
 
     @Synchronized
