@@ -70,33 +70,36 @@ class TelegramCloudPreviewSessionCacheTest {
         }
     }
 
+    private fun newCacheDirectory(): File =
+        File(System.getProperty("java.io.tmpdir"), "telegram-preview-cache-${UUID.randomUUID()}").apply {
+            check(mkdirs())
+        }
     @Test
-    fun failedDownloadLeavesNoPartialCacheAndRetryCanSucceed() = runBlocking {
+    fun uploadSeededOriginalIsAnImmediateCacheHitWithoutAnotherDownload() = runBlocking {
         val directory = newCacheDirectory()
+        val original = File(directory, "original.tmp")
         try {
-            val cache = TelegramCloudPreviewSessionCache(directory)
-            try {
-                cache.getOrCreate("account-1", "entry-retry", 4L, ".jpg") { target ->
-                    target.writeBytes(byteArrayOf(1, 2))
-                    error("simulated download failure")
+            original.writeBytes(byteArrayOf(9, 8, 7, 6))
+            val cache = TelegramCloudPreviewSessionCache(File(directory, "session"))
+            val seeded = cache.getOrCreate("account-1", "published-entry", 4L, ".jpg") { target ->
+                original.inputStream().use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
                 }
-            } catch (_: IllegalStateException) {
-                // The failed transfer must not become a cache hit.
             }
-            assertEquals(0, directory.listFiles()?.size ?: 0)
+            var downloads = 0
+            val preview = cache.getOrCreate("account-1", "published-entry", 4L, ".jpg") {
+                downloads += 1
+                error("A seeded upload preview must not download again.")
+            }
 
-            val retry = cache.getOrCreate("account-1", "entry-retry", 4L, ".jpg") { target ->
-                target.writeBytes(byteArrayOf(1, 2, 3, 4))
-            }
-            assertTrue(retry.isFile)
-            assertEquals(4L, retry.length())
+            assertSame(seeded, preview)
+            assertEquals(0, downloads)
+            assertEquals(4L, preview.length())
+            cache.clear()
+            assertFalse(preview.exists())
         } finally {
             directory.deleteRecursively()
         }
     }
 
-    private fun newCacheDirectory(): File =
-        File(System.getProperty("java.io.tmpdir"), "telegram-preview-cache-${UUID.randomUUID()}").apply {
-            check(mkdirs())
-        }
 }
