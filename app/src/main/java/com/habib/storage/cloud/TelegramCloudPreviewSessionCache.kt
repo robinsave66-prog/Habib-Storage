@@ -166,7 +166,9 @@ internal class TelegramCloudPreviewSessionCache(
             val count = activeUses[file] ?: return
             if (count <= 1) {
                 activeUses.remove(file)
-                if (pendingDeleteFiles.remove(file) || uncachedFiles.remove(file)) {
+                val pendingDelete = pendingDeleteFiles.remove(file)
+                val wasUncached = uncachedFiles.remove(file)
+                if (pendingDelete || wasUncached) {
                     uncachedEntries.entries.removeAll { it.value == file }
                     file.delete()
                 }
