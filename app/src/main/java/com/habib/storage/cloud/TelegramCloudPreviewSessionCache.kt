@@ -2,6 +2,9 @@ package com.habib.storage.cloud
 
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * App-private plaintext preview cache for one Gallery session.
@@ -14,6 +17,7 @@ internal class TelegramCloudPreviewSessionCache(
     private val maxBytes: Long = DEFAULT_MAX_BYTES
 ) {
     private val entries = LinkedHashMap<String, File>(16, 0.75f, true)
+    private val entryLocks = ConcurrentHashMap<String, Mutex>()
 
     init {
         require(maxBytes > 0L)
@@ -44,32 +48,36 @@ internal class TelegramCloudPreviewSessionCache(
     ): File {
         require(accountId.isNotBlank() && entryId.isNotBlank() && expectedSizeBytes > 0L)
         val key = keyFor(accountId, entryId)
-        synchronized(entries) {
-            entries[key]?.let { cached ->
-                if (cached.isFile && cached.length() == expectedSizeBytes) return cached
-                entries.remove(key)
-                cached.delete()
-            }
-        }
-
-        val safeExtension = extension.takeIf { it.matches(Regex("^\\.[a-z0-9]{1,12}$")) }.orEmpty()
-        val target = File(directory, key + safeExtension)
-        target.delete()
-        try {
-            loader(target)
-            check(target.isFile && target.length() == expectedSizeBytes) {
-                "Decrypted Telegram Cloud preview failed its authenticated size check."
-            }
+        // Thumbnail, preview, Save to Phone and Save to Vault all share this
+        // per-entry gate. Only one loader can touch the target plaintext file.
+        return entryLocks.getOrPut(key) { Mutex() }.withLock {
             synchronized(entries) {
-                if (target.length() <= maxBytes) {
-                    entries[key] = target
-                    evictOldestUntilWithinLimit()
+                entries[key]?.let { cached ->
+                    if (cached.isFile && cached.length() == expectedSizeBytes) return@withLock cached
+                    entries.remove(key)
+                    cached.delete()
                 }
             }
-            return target
-        } catch (failure: Exception) {
+
+            val safeExtension = extension.takeIf { it.matches(Regex("^\\\\.[a-z0-9]{1,12}$")) }.orEmpty()
+            val target = File(directory, key + safeExtension)
             target.delete()
-            throw failure
+            try {
+                loader(target)
+                check(target.isFile && target.length() == expectedSizeBytes) {
+                    "Decrypted Telegram Cloud preview failed its authenticated size check."
+                }
+                synchronized(entries) {
+                    if (target.length() <= maxBytes) {
+                        entries[key] = target
+                        evictOldestUntilWithinLimit()
+                    }
+                }
+                target
+            } catch (failure: Exception) {
+                target.delete()
+                throw failure
+            }
         }
     }
 
