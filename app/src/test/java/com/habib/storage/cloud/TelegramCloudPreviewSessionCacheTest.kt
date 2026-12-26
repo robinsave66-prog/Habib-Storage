@@ -115,6 +115,36 @@ class TelegramCloudPreviewSessionCacheTest {
 
 
 
+
+    @Test
+    fun lruSkipsOlderActiveFileAndEvictsNextOldestUnusedFile() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 6L)
+            val activeOldest = cache.getOrCreate("account-1", "active-oldest", 4L, ".mp4") { target, _ ->
+                target.writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            val unusedNext = cache.getOrCreate("account-1", "unused-next", 4L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(5, 6, 7, 8))
+            }
+            cache.release(unusedNext)
+            val newestActive = cache.getOrCreate("account-1", "newest-active", 4L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(9, 10, 11, 12))
+            }
+
+            assertTrue("The older active player file must remain leased and present.", activeOldest.exists())
+            assertFalse("The next-oldest unused cache entry should be evicted first.", unusedNext.exists())
+            assertTrue(newestActive.exists())
+
+            cache.release(activeOldest)
+            assertFalse("Once released, the oldest active file can be evicted to restore the limit.", activeOldest.exists())
+            assertTrue(newestActive.exists())
+            cache.release(newestActive)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun storageWriteFailureEvictsOnlyUnusedCacheAndRetriesSafely() = runBlocking {
         val directory = newCacheDirectory()
