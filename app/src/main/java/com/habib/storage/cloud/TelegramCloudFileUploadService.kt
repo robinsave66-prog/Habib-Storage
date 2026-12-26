@@ -95,6 +95,7 @@ class TelegramCloudFileUploadService(context: Context) {
         folderPath: String = "",
         onProgress: (String) -> Unit = {}
     ): List<TelegramCloudUploadResult> = withContext(Dispatchers.IO) {
+        val uploadSessionEpoch = TelegramCloudGallerySessionHolder.captureSessionEpoch(appContext)
         var encryptedSource: File? = null
         var remoteVerifier: ByteArray? = null
         var originalSizeBytes = 0L
@@ -129,7 +130,7 @@ class TelegramCloudFileUploadService(context: Context) {
                 "Every selected Telegram account must be enabled and connected."
             }
 
-            reconcilePendingCatalogEntries(configuredAccounts, remoteVerifier!!, password)
+            reconcilePendingCatalogEntries(configuredAccounts, remoteVerifier!!, password, uploadSessionEpoch)
             currentCoroutineContext().ensureActive()
             val resolver = appContext.contentResolver
             val displayName = resolver.query(
@@ -530,7 +531,7 @@ class TelegramCloudFileUploadService(context: Context) {
             }
             val remoteVerifier = passwordManager.exportRemoteVerifier()
             try {
-                reconcilePendingCatalogEntries(listOf(account), remoteVerifier, password.copyOf())
+                reconcilePendingCatalogEntries(listOf(account), remoteVerifier, password.copyOf(), uploadSessionEpoch)
             } finally {
                 remoteVerifier.fill(0)
             }
@@ -543,7 +544,8 @@ class TelegramCloudFileUploadService(context: Context) {
     private suspend fun reconcilePendingCatalogEntries(
         accounts: List<CloudAccount>,
         remoteVerifier: ByteArray,
-        password: CharArray
+        password: CharArray,
+        uploadSessionEpoch: Long
     ) {
         val accountById = accounts.filter {
             it.provider == CloudProvider.TELEGRAM && it.enabled &&
