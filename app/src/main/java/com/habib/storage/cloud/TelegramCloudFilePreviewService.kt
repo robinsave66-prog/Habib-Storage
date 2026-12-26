@@ -120,9 +120,14 @@ internal fun telegramCloudLookupAndLeasePreview(
     accountId: String,
     entry: TelegramCloudCatalogEntry,
     generation: Int,
+    expectedEpoch: Long? = null,
+    currentEpoch: () -> Long = { 0L },
     acquireCacheLease: () -> File?,
     onFullAuthentication: (TelegramCloudAuthenticatedPreviewSession?) -> Unit = {}
 ): TelegramCloudPreviewCacheAccess = synchronized(sessionLock) {
+    if (expectedEpoch != null && currentEpoch() != expectedEpoch) {
+        throw CancellationException("The authenticated Gallery session changed before its cache lease was acquired.")
+    }
     val session = currentSession()
     val decision = session?.decide(accountId, entry, generation, cacheHit = true)
         ?: TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION
@@ -234,16 +239,21 @@ class TelegramCloudFilePreviewService(context: Context) {
         accountId: String,
         entry: TelegramCloudCatalogEntry,
         generation: Int
-    ): File? = telegramCloudLookupAndLeasePreview(
+    ): File? {
+        val operationEpoch = captureAuthenticatedSessionEpoch()
+        return telegramCloudLookupAndLeasePreview(
         sessionLock = authenticatedSessionLock,
         currentSession = { authenticatedSessions[accountId] },
         accountId = accountId,
         entry = entry,
         generation = generation,
+        expectedEpoch = operationEpoch,
+        currentEpoch = { authenticatedSessionEpoch },
         acquireCacheLease = {
             sessionCache.getLeasedIfPresent(accountId, entry.entryId, entry.originalSizeBytes)
         }
     ).leasedFile
+    }
 
     /** A cancellation at the dispatcher hand-off must not orphan a just-acquired lease. */
     suspend fun getLeasedCachedPreviewFileCancellable(
@@ -403,6 +413,8 @@ class TelegramCloudFilePreviewService(context: Context) {
                 accountId = account.id,
                 entry = entry,
                 generation = sessionGeneration,
+                expectedEpoch = operationEpoch,
+                currentEpoch = { authenticatedSessionEpoch },
                 acquireCacheLease = {
                     sessionCache.getLeasedIfPresent(account.id, entry.entryId, entry.originalSizeBytes)
                 },
