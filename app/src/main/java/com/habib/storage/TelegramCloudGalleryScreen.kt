@@ -581,10 +581,9 @@ internal fun TelegramCloudGalleryScreen(
                 val location = withContext(Dispatchers.IO) { downloadLocationRepository.getLocation() }
                     ?: error("Choose a Download Folder in Settings > Cloud Download Location before saving files.")
                 val cachedPreview = withContext(Dispatchers.IO) {
-                    previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
+                    previewService.getLeasedCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
                 }
                 if (cachedPreview != null) {
-                    previewService.retainPreviewFile(cachedPreview)
                     previewOperationLabel = "Saving cached file to phone"
                     previewDownloadPercent = 100
                     previewDownloadedBytes = cachedPreview.length()
@@ -676,10 +675,9 @@ internal fun TelegramCloudGalleryScreen(
             var retainedPlaintextFile: File? = null
             try {
                 val cached = withContext(Dispatchers.IO) {
-                    previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
+                    previewService.getLeasedCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
                 }
                 val plaintextFile = if (cached != null) {
-                    previewService.retainPreviewFile(cached)
                     previewOperationLabel = "Preparing cached file for Vault import"
                     previewDownloadPercent = 100
                     previewDownloadedBytes = cached.length()
@@ -841,7 +839,7 @@ internal fun TelegramCloudGalleryScreen(
                                         var secret: CharArray? = null
                                         try {
                                             val cachedPreview = withContext(Dispatchers.IO) {
-                                                previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
+                                                previewService.getLeasedCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
                                             }
                                             val shouldDownloadForThumbnail = telegramCloudThumbnailShouldDownload(
                                                 cachedPreview != null, isCloudVideoEntry(entry)
@@ -856,7 +854,6 @@ internal fun TelegramCloudGalleryScreen(
                                                     sessionGeneration = currentScreenOffGeneration
                                                 )
                                             } else cachedPreview ?: return@withPermit
-                                            if (cachedPreview != null) previewService.retainPreviewFile(file)
                                             val decoded = try {
                                                 withContext(Dispatchers.IO) { createCloudGalleryThumbnail(file, isCloudVideoEntry(entry)) }
                                             } finally {
@@ -1416,11 +1413,13 @@ internal fun TelegramCloudGalleryScreen(
                                 } else {
                                     scope.launch {
                                         val cachedFile = withContext(Dispatchers.IO) {
-                                            previewService.getCachedPreviewFile(previewAccountId, entry, previewGeneration)
+                                            previewService.getLeasedCachedPreviewFile(previewAccountId, entry, previewGeneration)
                                         }
-                                        if (selectedAccountId != previewAccountId || screenOffSignal() != previewGeneration) return@launch
+                                        if (selectedAccountId != previewAccountId || screenOffSignal() != previewGeneration) {
+                                            cachedFile?.let(previewService::releasePreviewFile)
+                                            return@launch
+                                        }
                                         if (cachedFile != null) {
-                                            previewService.retainPreviewFile(cachedFile)
                                             previewEntry = null
                                             previewFile = cachedFile
                                         } else {
