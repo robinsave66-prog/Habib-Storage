@@ -244,8 +244,8 @@ class TelegramCloudAuthenticatedPreviewSessionTest {
     }
 
     @Test
-    fun clearBeforeRefreshOrRecoveryEstablishPreventsStaleCatalogueRestore() {
-        for (operation in listOf("refresh", "recovery", "rename", "delete")) {
+    fun clearBeforeRefreshRecoveryMutationOrUploadSeedEstablishPreventsStaleCatalogueRestore() {
+        for (operation in listOf("refresh", "recovery", "rename", "delete", "upload-seed")) {
             val lock = Any()
             var epoch = 4L
             var restored = false
