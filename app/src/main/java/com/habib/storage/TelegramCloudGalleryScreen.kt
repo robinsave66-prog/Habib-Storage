@@ -465,6 +465,15 @@ internal fun TelegramCloudGalleryScreen(
                         return@launch
                     }
                     passwordToRemember?.let { TelegramCloudGallerySessionHolder.rememberPassword(selectedAccountId, screenOffAtStart, it, verificationSucceeded = true) }
+                    val decodedThumbnail = withContext(Dispatchers.IO) {
+                        createCloudGalleryThumbnail(decryptedPreview, isCloudVideoEntry(entry))
+                    }
+                    decodedThumbnail?.let { (bitmap, duration) ->
+                        if (isCloudVideoEntry(entry)) TelegramCloudGallerySessionHolder.putVideoPoster(selectedAccountId, entry.entryId, bitmap)
+                        else TelegramCloudGallerySessionHolder.putImageBitmap(selectedAccountId, entry.entryId, bitmap)
+                        duration?.let { thumbnailDurations[entry.entryId] = it }
+                        thumbnailRevision++
+                    }
                     previewFile = decryptedPreview
                     previewEntry = null
                 } catch (timeout: TimeoutCancellationException) {
@@ -743,14 +752,18 @@ internal fun TelegramCloudGalleryScreen(
                                             val cachedPreview = withContext(Dispatchers.IO) {
                                                 previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
                                             }
-                                            val file = if (telegramCloudThumbnailNeedsDownload(cachedPreview != null)) {
+                                            val shouldDownloadForThumbnail = telegramCloudThumbnailNeedsDownload(cachedPreview != null) &&
+                                                !isCloudVideoEntry(entry)
+                                            if (shouldDownloadForThumbnail) {
                                                 secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
                                                     ?: return@withPermit
+                                            }
+                                            val file = if (cachedPreview == null && shouldDownloadForThumbnail) {
                                                 previewService.downloadForPreview(
                                                     accountId = selectedAccountId, entry = entry, password = secret!!,
                                                     sessionGeneration = currentScreenOffGeneration
                                                 )
-                                            } else checkNotNull(cachedPreview)
+                                            } else cachedPreview ?: return@withPermit
                                             val decoded = withContext(Dispatchers.IO) { createCloudGalleryThumbnail(file, isCloudVideoEntry(entry)) }
                                             if (decoded != null && TelegramCloudGallerySessionHolder.hasPassword(selectedAccountId, currentScreenOffGeneration)) {
                                                 if (isCloudVideoEntry(entry)) TelegramCloudGallerySessionHolder.putVideoPoster(selectedAccountId, entry.entryId, decoded.first)
