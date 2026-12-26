@@ -144,6 +144,18 @@ internal fun telegramCloudGalleryPreviewProgressPercent(downloadedBytes: Long, t
         ((downloadedBytes.coerceIn(0L, totalBytes) * 100L) / totalBytes).toInt()
     } else null
 
+internal enum class TelegramCloudPreviewBackAction { NONE, CANCEL, SHOW_WORKING }
+
+internal fun telegramCloudGalleryPreviewBackAction(
+    isBusy: Boolean,
+    vaultImportHandedOff: Boolean,
+    cancelAlreadyRequested: Boolean
+): TelegramCloudPreviewBackAction = when {
+    !isBusy || cancelAlreadyRequested -> TelegramCloudPreviewBackAction.NONE
+    vaultImportHandedOff -> TelegramCloudPreviewBackAction.SHOW_WORKING
+    else -> TelegramCloudPreviewBackAction.CANCEL
+}
+
 internal fun telegramCloudGalleryBackShouldCancelPreview(previewBusy: Boolean): Boolean = previewBusy
 
 internal fun telegramCloudGalleryShouldStartPreviewImmediately(hasSessionPassword: Boolean): Boolean =
@@ -339,14 +351,16 @@ internal fun TelegramCloudGalleryScreen(
     val cloudGalleryBusy = busy || previewBusy || renameBusy || deleteBusy || batchDeleteBusy
     val previewBackMessage = "Cloud file operation is running. Cancel it below before leaving this screen."
     val cancelPreviewOperation: () -> Unit = {
-        if (previewBusy) {
-            if (vaultImportHandedOff) {
-                previewError = "Working… Private Vault import is already in progress and cannot be cancelled here. Wait for it to finish."
-            } else if (!previewCancelRequested) {
+        when (telegramCloudGalleryPreviewBackAction(previewBusy, vaultImportHandedOff, previewCancelRequested)) {
+            TelegramCloudPreviewBackAction.CANCEL -> {
                 previewCancelRequested = true
                 previewError = "Cancellation requested. The Cloud file operation is stopping and temporary files will be cleaned up."
                 previewJob?.cancel()
             }
+            TelegramCloudPreviewBackAction.SHOW_WORKING -> {
+                previewError = "Working… Private Vault import is already in progress and cannot be cancelled here. Wait for it to finish."
+            }
+            TelegramCloudPreviewBackAction.NONE -> Unit
         }
     }
     val dismissPreviewDialog: () -> Unit = {
