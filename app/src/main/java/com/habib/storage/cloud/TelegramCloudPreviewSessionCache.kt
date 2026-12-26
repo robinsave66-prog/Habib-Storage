@@ -161,7 +161,6 @@ internal class TelegramCloudPreviewSessionCache(
                     if ((activeUses[activeFile] ?: 0) > 0) pendingDeleteFiles += activeFile
                     activeFilesByKey.remove(key)
                 }
-                cleanupUnusedUncachedLocked()
             }
 
             val safeExtension = extension.takeIf { it.matches(Regex("^\\.[a-z0-9]{1,12}$")) }.orEmpty()
@@ -352,19 +351,6 @@ internal class TelegramCloudPreviewSessionCache(
             iterator.remove()
         }
         return availableSpace() >= requiredSpaceBytes
-    }
-
-    private fun cleanupUnusedUncachedLocked() {
-        val iterator = uncachedFiles.iterator()
-        while (iterator.hasNext()) {
-            val file = iterator.next()
-            if ((activeUses[file] ?: 0) == 0) {
-                file.delete()
-                uncachedEntries.entries.removeAll { it.value == file }
-                activeFilesByKey.entries.removeAll { it.value == file }
-                iterator.remove()
-            }
-        }
     }
 
     private fun evictOldestUntilWithinLimit() {
