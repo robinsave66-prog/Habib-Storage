@@ -227,7 +227,6 @@ class TelegramCloudPreviewSessionCacheTest {
             val first = cache.getOrCreate("account-1", "large-1", 6L, ".mp4") { target, _ ->
                 target.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6))
             }
-            cache.retain(first)
             val second = cache.getOrCreate("account-1", "large-2", 6L, ".mp4") { target, _ ->
                 target.writeBytes(byteArrayOf(7, 8, 9, 10, 11, 12))
             }
