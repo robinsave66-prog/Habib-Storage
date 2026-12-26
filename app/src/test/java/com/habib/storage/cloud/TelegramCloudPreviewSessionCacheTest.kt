@@ -150,12 +150,12 @@ class TelegramCloudPreviewSessionCacheTest {
         val directory = newCacheDirectory()
         try {
             var storageFull = false
-            lateinit var unusedFile: File
+            var unusedFile: File? = null
             val cache = TelegramCloudPreviewSessionCache(
                 directory,
                 maxBytes = 32L,
                 availableSpace = {
-                    if (!storageFull) 64L else if (unusedFile.exists()) 0L else 4L
+                    if (!storageFull) 64L else if (unusedFile?.exists() == true) 0L else 4L
                 }
             )
             val activeFile = cache.getOrCreate("account-1", "active-player", 4L, ".mp4") { target, _ ->
@@ -254,7 +254,7 @@ class TelegramCloudPreviewSessionCacheTest {
     fun lowStorageEvictionNeverDeletesActivePlayerOrSaveFile() = runBlocking {
         val directory = newCacheDirectory()
         try {
-            lateinit var unused: File
+            var unused: File? = null
             val cache = TelegramCloudPreviewSessionCache(
                 directory,
                 maxBytes = 64L,
