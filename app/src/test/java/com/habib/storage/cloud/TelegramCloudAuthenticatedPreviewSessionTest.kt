@@ -260,6 +260,26 @@ class TelegramCloudAuthenticatedPreviewSessionTest {
     }
 
     @Test
+    fun uploadSeedFromClearedSessionCannotUseSameTupleAfterReauthentication() {
+        val lock = Any()
+        var epoch = 10L
+        val staleSeedEpoch = synchronized(lock) { epoch }
+        var session = session()
+
+        // The seed authenticated the old session, then Gallery clear invalidated it.
+        synchronized(lock) { epoch++ }
+        session = session() // same account/channel/generation/password/entry after a new unlock
+
+        assertTrue(telegramCloudPreviewSessionMatchesOperation(
+            session, "account-1", 9001L, 7, entry()
+        ))
+        assertFalse("The old seed must still be fenced by its original session epoch.",
+            telegramCloudSessionEpochMatches(epoch, staleSeedEpoch))
+        assertTrue("A fresh seed may use the newly authenticated epoch.",
+            telegramCloudSessionEpochMatches(epoch, epoch))
+    }
+
+    @Test
     fun newUnlockAfterClearCapturesNewEpochAndCanEstablishNormally() {
         val lock = Any()
         var epoch = 0L
