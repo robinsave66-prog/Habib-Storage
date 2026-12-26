@@ -430,7 +430,10 @@ internal fun TelegramCloudGalleryScreen(
                     else -> "Cloud Gallery is up to date."
                 }
                 if (screenOffSignal() == recoveryGeneration && selectedAccountId == recoveryAccountId) {
-                    if (result.catalog.snapshot == null) {
+                    if (TelegramCloudGallerySessionHolder.captureSessionEpoch(context) != recoverySessionEpoch) {
+                        postUnlockRecoveryWarning = telegramCloudEpochMismatchRetryMessage("Background Cloud recovery")
+                        postUnlockRecoveryStatus = "Cloud recovery needs a refresh."
+                    } else if (result.catalog.snapshot == null) {
                         TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(recoveryAccountId)
                         catalog = result.catalog
                         postUnlockRecoveryWarning = result.catalog.warning
@@ -1145,7 +1148,11 @@ internal fun TelegramCloudGalleryScreen(
                                             return@launch
                                         }
                                         if (selectedAccountId == unlockAccountId) {
-                                            if (unlockedCatalog.snapshot == null) {
+                                            if (TelegramCloudGallerySessionHolder.captureSessionEpoch(context) != unlockSessionEpoch) {
+                                                error = telegramCloudEpochMismatchRetryMessage("Cloud Gallery unlock")
+                                                retainedPassword?.fill(Char.MIN_VALUE)
+                                                retainedPassword = null
+                                            } else if (unlockedCatalog.snapshot == null) {
                                                 // The password marker was valid, but every catalogue copy was damaged.
                                                 // Show the explicit warning without establishing a writable session or publishing uploads.
                                                 catalog = unlockedCatalog
@@ -1599,24 +1606,21 @@ internal fun TelegramCloudGalleryScreen(
                                     val sessionEstablished = TelegramCloudGallerySessionHolder.establish(
                                         result.catalog, screenOffSignal(), batchDeleteSessionEpoch
                                     )
-                                    if (sessionEstablished) {
-                                        catalog = result.catalog
-                                    } else {
-                                        batchDeleteError = telegramCloudEpochMismatchRetryMessage("Batch delete")
-                                    }
+                                    if (sessionEstablished) catalog = result.catalog
                                     selectedEntryIds = selectedEntryIds - result.deletedEntryIds
                                     if (result.failures.isNotEmpty()) {
                                         TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
                                     }
-                                    if (result.wasCancelled) {
+                                    if (!sessionEstablished) {
+                                        batchDeleteError = telegramCloudEpochMismatchRetryMessage("Batch delete") +
+                                            " ${result.deletedEntryIds.size} of ${targets.size} deletion(s) may already have completed; refresh before retrying."
+                                    } else if (result.wasCancelled) {
                                         batchDeleteError = "Delete cancelled after the current file finished. Deleted ${result.deletedEntryIds.size} of ${targets.size}; remaining files were not started."
-                                    } else if (result.failures.isEmpty() && sessionEstablished) {
+                                    } else if (result.failures.isEmpty()) {
                                         batchDeleteDialog = false
                                         batchDeleteError = null
                                         selectionMode = false
                                         selectedEntryIds = emptySet()
-                                    } else if (result.failures.isEmpty()) {
-                                        batchDeleteError = telegramCloudEpochMismatchRetryMessage("Batch delete")
                                     } else {
                                         batchDeleteError = "Deleted ${result.deletedEntryIds.size} of ${targets.size}. Remaining items were not confirmed deleted. Retry after checking the connection. " + result.failures.joinToString("; ")
                                     }
@@ -1709,7 +1713,9 @@ internal fun TelegramCloudGalleryScreen(
                                     return@launch
                                 }
                                 if (selectedAccountId == refreshAccountId) {
-                                    if (refreshed.snapshot == null) {
+                                    if (TelegramCloudGallerySessionHolder.captureSessionEpoch(context) != refreshSessionEpoch) {
+                                        error = telegramCloudEpochMismatchRetryMessage("Cloud Gallery refresh")
+                                    } else if (refreshed.snapshot == null) {
                                         TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(refreshAccountId)
                                         catalog = refreshed
                                         error = refreshed.warning
