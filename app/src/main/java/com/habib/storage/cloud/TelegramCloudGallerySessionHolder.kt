@@ -53,19 +53,20 @@ internal object TelegramCloudGallerySessionHolder {
         generation: Int,
         entry: TelegramCloudCatalogEntry,
         encryptedSource: java.io.File,
-        password: CharArray
+        password: CharArray,
+        expectedSessionEpoch: Long
     ): Boolean {
         try {
             val current = synchronized(this) {
+                val activeService = service ?: return false
+                if (activeService.captureAuthenticatedSessionEpoch() != expectedSessionEpoch) return false
                 if (passwordAccountId != catalog.accountId || passwordGeneration != generation ||
                     sessionPassword?.contentEquals(password) != true ||
                     catalogues[catalog.accountId]?.channelId != catalog.channelId ||
                     catalog.snapshot?.entries?.singleOrNull { it.entryId == entry.entryId } != entry
                 ) return false
-                val activeService = service ?: return false
                 if (!activeService.isSessionAuthenticated(catalog.accountId, generation)) return false
-                val seedEpoch = activeService.captureAuthenticatedSessionEpoch()
-                if (!activeService.establishAuthenticatedSession(catalog, generation, seedEpoch)) return false
+                if (!activeService.establishAuthenticatedSession(catalog, generation, expectedSessionEpoch)) return false
                 catalogues[catalog.accountId] = catalog
                 activeService
             }
