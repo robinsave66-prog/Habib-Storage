@@ -3,6 +3,9 @@ package com.habib.storage.cloud
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -64,8 +67,10 @@ internal class TelegramCloudPreviewSessionCache(
         val token = synchronized(entries) {
             cacheEpoch to (entryGenerations[key] ?: 0L)
         }
+        val operationJob: Job? = currentCoroutineContext()[Job]
         return withEntryLock(key) {
             val checkpoint = {
+                operationJob?.ensureActive()
                 synchronized(entries) {
                     check(cacheEpoch == token.first &&
                         (entryGenerations[key] ?: 0L) == token.second) {
