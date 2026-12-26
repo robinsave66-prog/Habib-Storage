@@ -1434,7 +1434,10 @@ class TdLibTelegramPersonalAccountClient(
      * Returns whether the verified Cloud channel still contains ordinary user documents.
      * Used to warn when every encrypted catalogue snapshot is missing or unreadable.
      */
-    suspend fun hasOrdinaryCloudDocuments(channelId: Long): Boolean {
+    suspend fun hasOrdinaryCloudDocuments(
+        channelId: Long,
+        knownPendingMessageIds: Set<Long> = emptySet()
+    ): Boolean {
         awaitReady()
         require(channelId != 0L)
         requirePrivateChannel(channelId)
@@ -1447,7 +1450,8 @@ class TdLibTelegramPersonalAccountClient(
             if (history.messages.isEmpty()) return false
             val hasFiles = history.messages.any { message ->
                 val document = (message.content as? TdApi.MessageDocument)?.document ?: return@any false
-                !TelegramCloudCatalogLocator.isCatalogFileName(document.fileName) &&
+                message.id !in knownPendingMessageIds &&
+                    !TelegramCloudCatalogLocator.isCatalogFileName(document.fileName) &&
                     document.fileName != TelegramCloudPasswordVerifierLocator.OPAQUE_FILE_NAME
             }
             if (hasFiles) return true
