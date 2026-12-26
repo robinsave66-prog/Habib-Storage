@@ -762,5 +762,4 @@ class TelegramCloudPreviewSessionCacheTest {
             directory.deleteRecursively()
         }
     }
-
-
+}
