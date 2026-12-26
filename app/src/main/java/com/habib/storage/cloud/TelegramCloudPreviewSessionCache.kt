@@ -46,9 +46,11 @@ internal class TelegramCloudPreviewSessionCache(
         require(accountId.isNotBlank() && entryId.isNotBlank() && expectedSizeBytes > 0L)
         val key = keyFor(accountId, entryId)
         synchronized(entries) {
-            val cached = entries[key] ?: return null
+            val cached = entries[key] ?: activeFilesByKey[key]?.takeIf {
+                (activeUses[it] ?: 0) > 0
+            } ?: return null
             if (cached.isFile && cached.length() == expectedSizeBytes) return cached
-            entries.remove(key)
+            if (entries[key] === cached) entries.remove(key)
             activeFilesByKey.remove(key)
             if ((activeUses[cached] ?: 0) > 0) pendingDeleteFiles += cached else cached.delete()
             return null
