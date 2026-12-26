@@ -381,6 +381,7 @@ internal fun TelegramCloudGalleryScreen(
     // participate in cloudGalleryBusy, so it never blocks Gallery interaction.
     val startPostUnlockRecovery: (String, Long, CharArray) -> Unit = { recoveryAccountId, recoveryChannelId, recoveryPassword ->
         val recoveryGeneration = screenOffSignal()
+        val recoverySessionEpoch = TelegramCloudGallerySessionHolder.captureSessionEpoch(context)
         postUnlockRecoveryJob?.cancel()
         postUnlockRecoveryBusy = true
         postUnlockRecoveryPendingCount = 0
@@ -419,7 +420,7 @@ internal fun TelegramCloudGalleryScreen(
                 }
                 if (screenOffSignal() == recoveryGeneration && selectedAccountId == recoveryAccountId) {
                     catalog = result.catalog
-                    TelegramCloudGallerySessionHolder.establish(result.catalog, recoveryGeneration)
+                    TelegramCloudGallerySessionHolder.establish(result.catalog, recoveryGeneration, recoverySessionEpoch)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1096,6 +1097,7 @@ internal fun TelegramCloudGalleryScreen(
                                 val screenOffAtStart = screenOffSignal()
                                 val secret = password.toCharArray()
                                 password = ""
+                                val unlockSessionEpoch = TelegramCloudGallerySessionHolder.captureSessionEpoch(context)
                                 unlockCancelRequested = false
                                 unlockJob = scope.launch {
                                     var retainedPassword: CharArray? = secret.copyOf()
@@ -1114,7 +1116,7 @@ internal fun TelegramCloudGalleryScreen(
                                         }
                                         if (selectedAccountId == unlockAccountId) {
                                             catalog = unlockedCatalog
-                                            TelegramCloudGallerySessionHolder.establish(unlockedCatalog, screenOffAtStart)
+                                            TelegramCloudGallerySessionHolder.establish(unlockedCatalog, screenOffAtStart, unlockSessionEpoch)
                                             val recoveryPassword = retainedPassword?.copyOf()
                                             retainedPassword?.let { TelegramCloudGallerySessionHolder.rememberPassword(unlockAccountId, screenOffAtStart, it, verificationSucceeded = true) }
                                             retainedPassword?.fill(Char.MIN_VALUE)
@@ -1529,6 +1531,7 @@ internal fun TelegramCloudGalleryScreen(
                             batchDeleteBusy = true
                             batchDeleteCancelSignal.set(false)
                             val secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: batchDeletePassword.toCharArray()
+                            val batchDeleteSessionEpoch = TelegramCloudGallerySessionHolder.captureSessionEpoch(context)
                             batchDeletePassword = ""
                             scope.launch {
                                 try {
@@ -1548,7 +1551,7 @@ internal fun TelegramCloudGalleryScreen(
                                         TelegramCloudGallerySessionHolder.invalidateEntry(selectedAccountId, entryId)
                                     }
                                     catalog = result.catalog
-                                    TelegramCloudGallerySessionHolder.establish(result.catalog, screenOffSignal())
+                                    TelegramCloudGallerySessionHolder.establish(result.catalog, screenOffSignal(), batchDeleteSessionEpoch)
                                     selectedEntryIds = selectedEntryIds - result.deletedEntryIds
                                     if (result.failures.isNotEmpty()) {
                                         TelegramCloudGallerySessionHolder.invalidateAuthenticatedSession(selectedAccountId)
@@ -1634,6 +1637,7 @@ internal fun TelegramCloudGalleryScreen(
                         refreshPassword = ""
                         val refreshAccountId = selectedAccountId
                         val screenOffAtStart = screenOffSignal()
+                        val refreshSessionEpoch = TelegramCloudGallerySessionHolder.captureSessionEpoch(context)
                         busy = true
                         isRefreshing = true
                         refreshCancelRequested = false
@@ -1651,7 +1655,7 @@ internal fun TelegramCloudGalleryScreen(
                                     return@launch
                                 }
                                 if (selectedAccountId == refreshAccountId) {
-                                    TelegramCloudGallerySessionHolder.establish(refreshed, screenOffAtStart)
+                                    TelegramCloudGallerySessionHolder.establish(refreshed, screenOffAtStart, refreshSessionEpoch)
                                     catalog = refreshed
                                     TelegramCloudGallerySessionHolder.rememberPassword(refreshAccountId, screenOffAtStart, retainedPassword, verificationSucceeded = true)
                                     selectedEntryIds = emptySet()
@@ -1831,6 +1835,7 @@ internal fun TelegramCloudGalleryScreen(
                         renameBusy = true
                         val screenOffAtStart = screenOffSignal()
                         val secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: renamePassword.toCharArray()
+                        val renameSessionEpoch = TelegramCloudGallerySessionHolder.captureSessionEpoch(context)
                         renamePassword = ""
                         renameCancelRequested = false
                         renameJob = scope.launch {
@@ -1849,7 +1854,7 @@ internal fun TelegramCloudGalleryScreen(
                                 }
                                 TelegramCloudGallerySessionHolder.invalidateEntry(selectedAccountId, selected.entryId)
                                 catalog = result
-                                TelegramCloudGallerySessionHolder.establish(result, screenOffSignal())
+                                TelegramCloudGallerySessionHolder.establish(result, screenOffSignal(), renameSessionEpoch)
                                 renameEntry = null
                                 renameName = ""
                                 renameError = null
@@ -1923,6 +1928,7 @@ internal fun TelegramCloudGalleryScreen(
                         deleteBusy = true
                         val screenOffAtStart = screenOffSignal()
                         val secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, screenOffAtStart) ?: deletePassword.toCharArray()
+                        val deleteSessionEpoch = TelegramCloudGallerySessionHolder.captureSessionEpoch(context)
                         deletePassword = ""
                         deleteCancelRequested = false
                         deleteJob = scope.launch {
@@ -1940,7 +1946,7 @@ internal fun TelegramCloudGalleryScreen(
                                 }
                                 TelegramCloudGallerySessionHolder.invalidateEntry(selectedAccountId, selected.entryId)
                                 catalog = deletedCatalog
-                                TelegramCloudGallerySessionHolder.establish(deletedCatalog, screenOffSignal())
+                                TelegramCloudGallerySessionHolder.establish(deletedCatalog, screenOffSignal(), deleteSessionEpoch)
                                 deleteEntry = null
                                 deleteError = null
                             } catch (timeout: TimeoutCancellationException) {
