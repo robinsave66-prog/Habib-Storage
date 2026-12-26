@@ -28,6 +28,8 @@ internal class TelegramCloudPreviewSessionCache(
     private val entryLocks = HashMap<String, EntryLock>()
     private val entryGenerations = HashMap<String, Long>()
     private var cacheEpoch: Long = 0L
+    // Space promised to concurrent loaders; each operation releases its reservation in finally.
+    private var reservedSpaceBytes: Long = 0L
 
     // Oversized originals are intentionally not LRU entries. Track them separately so
     // they can be removed after their viewer/export/import releases its use.
@@ -165,23 +167,31 @@ internal class TelegramCloudPreviewSessionCache(
             val safeExtension = extension.takeIf { it.matches(Regex("^\\.[a-z0-9]{1,12}$")) }.orEmpty()
             val target = File(directory, key + "-" + UUID.randomUUID() + safeExtension)
             target.delete()
+            var reservationHeld = false
             try {
                 checkpoint()
-                // Reserve the complete operation footprint: encrypted staging + plaintext for downloads,
-                // plaintext only for upload seeding.
-                if (availableSpace() < requiredSpaceBytes) {
-                    val recovered = synchronized(entries) { evictOldestUnusedUntilSpace(requiredSpaceBytes) }
-                    if (!recovered) throw insufficientPreviewStorage()
+                // Reserve the full physical footprint against other simultaneous loaders.
+                synchronized(entries) {
+                    val otherReservations = reservedSpaceBytes
+                    val requiredWithOthers = safeAdd(requiredSpaceBytes, otherReservations)
+                    if (availableSpace() < requiredWithOthers &&
+                        !evictOldestUnusedUntilSpace(requiredWithOthers)
+                    ) throw insufficientPreviewStorage()
+                    reservedSpaceBytes = safeAdd(reservedSpaceBytes, requiredSpaceBytes)
+                    reservationHeld = true
                 }
                 try {
                     loader(target, checkpoint)
                 } catch (writeFailure: IOException) {
                     target.delete()
                     if (!isTelegramCloudStorageFull(writeFailure)) throw writeFailure
-                    // The loader's finally block has removed encrypted staging before this catch.
+                    // Retry once when the failed attempt has left enough room, or after
+                    // evicting only the oldest unused LRU entries needed to make room.
                     val recovered = synchronized(entries) {
-                        if (availableSpace() >= requiredSpaceBytes) false
-                        else evictOldestUnusedUntilSpace(requiredSpaceBytes)
+                        val otherReservations = (reservedSpaceBytes - requiredSpaceBytes).coerceAtLeast(0L)
+                        val requiredWithOthers = safeAdd(requiredSpaceBytes, otherReservations)
+                        availableSpace() >= requiredWithOthers ||
+                            evictOldestUnusedUntilSpace(requiredWithOthers)
                     }
                     if (!recovered) throw insufficientPreviewStorage(writeFailure)
                     checkpoint()
@@ -219,15 +229,22 @@ internal class TelegramCloudPreviewSessionCache(
                 }
                 onLeaseAcquired(target)
                 target
-            } catch (failure: Exception) {
+            } catch (failure: Throwable) {
+                // Error (including OOM/linkage errors) must not strand plaintext or a lease/index.
                 target.delete()
                 synchronized(entries) {
+                    entries.entries.removeAll { it.value == target }
                     uncachedFiles.remove(target)
                     uncachedEntries.entries.removeAll { it.value == target }
                     activeUses.remove(target)
                     activeFilesByKey.entries.removeAll { it.value == target }
+                    pendingDeleteFiles.remove(target)
                 }
                 throw failure
+            } finally {
+                if (reservationHeld) synchronized(entries) {
+                    reservedSpaceBytes = (reservedSpaceBytes - requiredSpaceBytes).coerceAtLeast(0L)
+                }
             }
         }
     }
@@ -325,8 +342,7 @@ internal class TelegramCloudPreviewSessionCache(
 
     /** Evicts oldest unused LRU files one at a time, stopping as soon as enough space exists. */
     private fun evictOldestUnusedUntilSpace(requiredSpaceBytes: Long): Boolean {
-        if (availableSpace() >= requiredSpaceBytes) return false
-        cleanupUnusedUncachedLocked()
+        if (availableSpace() >= requiredSpaceBytes) return true
         val iterator = entries.entries.iterator()
         while (iterator.hasNext() && availableSpace() < requiredSpaceBytes) {
             val file = iterator.next().value
@@ -365,6 +381,9 @@ internal class TelegramCloudPreviewSessionCache(
             iterator.remove()
         }
     }
+
+    private fun safeAdd(left: Long, right: Long): Long =
+        if (Long.MAX_VALUE - left < right) Long.MAX_VALUE else left + right
 
     private fun keyFor(accountId: String, entryId: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
