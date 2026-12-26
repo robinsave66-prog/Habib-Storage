@@ -49,7 +49,8 @@ internal class TelegramCloudPreviewSessionCache(
             val cached = entries[key] ?: return null
             if (cached.isFile && cached.length() == expectedSizeBytes) return cached
             entries.remove(key)
-            cached.delete()
+            activeFilesByKey.remove(key)
+            if ((activeUses[cached] ?: 0) > 0) pendingDeleteFiles += cached else cached.delete()
             return null
         }
     }
@@ -89,7 +90,8 @@ internal class TelegramCloudPreviewSessionCache(
                         return@withEntryLock cached
                     }
                     entries.remove(key)
-                    cached.delete()
+                    activeFilesByKey.remove(key)
+                    if ((activeUses[cached] ?: 0) > 0) pendingDeleteFiles += cached else cached.delete()
                 }
                 uncachedEntries[key]?.let { cached ->
                     if (cached.isFile && cached.length() == expectedSizeBytes) {
@@ -98,9 +100,13 @@ internal class TelegramCloudPreviewSessionCache(
                         return@withEntryLock cached
                     }
                     uncachedEntries.remove(key)
-                    uncachedFiles.remove(cached)
-                    activeUses.remove(cached)
-                    cached.delete()
+                    activeFilesByKey.remove(key)
+                    if ((activeUses[cached] ?: 0) > 0) pendingDeleteFiles += cached
+                    else {
+                        uncachedFiles.remove(cached)
+                        activeUses.remove(cached)
+                        cached.delete()
+                    }
                 }
                 activeFilesByKey[key]?.let { activeFile ->
                     if (activeFile.isFile && activeFile.length() == expectedSizeBytes &&
