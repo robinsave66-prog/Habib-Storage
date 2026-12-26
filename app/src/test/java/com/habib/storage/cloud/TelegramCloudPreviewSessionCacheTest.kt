@@ -23,7 +23,7 @@ class TelegramCloudPreviewSessionCacheTest {
                 downloads += 1
                 target.writeBytes(byteArrayOf(1, 2, 3, 4))
             }
-            val second = cache.getOrCreate("account-1", "entry-1", 4L, ".jpg") { target ->
+            val second = cache.getOrCreate("account-1", "entry-1", 4L, ".jpg") { target, _ ->
                 downloads += 1
                 target.writeBytes(byteArrayOf(5, 6, 7, 8))
             }
@@ -41,7 +41,7 @@ class TelegramCloudPreviewSessionCacheTest {
         val directory = newCacheDirectory()
         try {
             val cache = TelegramCloudPreviewSessionCache(directory)
-            val preview = cache.getOrCreate("account-1", "entry-1", 3L, ".png") { target ->
+            val preview = cache.getOrCreate("account-1", "entry-1", 3L, ".png") { target, _ ->
                 target.writeBytes(byteArrayOf(1, 2, 3))
             }
 
@@ -63,7 +63,7 @@ class TelegramCloudPreviewSessionCacheTest {
             val loaderStarted = CompletableDeferred<Unit>()
             val allowLoaderToFinish = CompletableDeferred<Unit>()
             val pending = async {
-                cache.getOrCreate("account-1", "entry-1", 4L, ".jpg") { target ->
+                cache.getOrCreate("account-1", "entry-1", 4L, ".jpg") { target, _ ->
                     loaderStarted.complete(Unit)
                     allowLoaderToFinish.await()
                     target.writeBytes(byteArrayOf(1, 2, 3, 4))
@@ -94,10 +94,10 @@ class TelegramCloudPreviewSessionCacheTest {
         val directory = newCacheDirectory()
         try {
             val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 6L)
-            val first = cache.getOrCreate("account-1", "entry-1", 4L, ".jpg") { target ->
+            val first = cache.getOrCreate("account-1", "entry-1", 4L, ".jpg") { target, _ ->
                 target.writeBytes(byteArrayOf(1, 2, 3, 4))
             }
-            val second = cache.getOrCreate("account-1", "entry-2", 4L, ".jpg") { target ->
+            val second = cache.getOrCreate("account-1", "entry-2", 4L, ".jpg") { target, _ ->
                 target.writeBytes(byteArrayOf(5, 6, 7, 8))
             }
 
@@ -119,13 +119,13 @@ class TelegramCloudPreviewSessionCacheTest {
         try {
             original.writeBytes(byteArrayOf(9, 8, 7, 6))
             val cache = TelegramCloudPreviewSessionCache(File(directory, "session"))
-            val seeded = cache.getOrCreate("account-1", "published-entry", 4L, ".jpg") { target ->
+            val seeded = cache.getOrCreate("account-1", "published-entry", 4L, ".jpg") { target, _ ->
                 original.inputStream().use { input ->
                     target.outputStream().use { output -> input.copyTo(output) }
                 }
             }
             var downloads = 0
-            val preview = cache.getOrCreate("account-1", "published-entry", 4L, ".jpg") {
+            val preview = cache.getOrCreate("account-1", "published-entry", 4L, ".jpg") { _, _ ->
                 downloads += 1
                 error("A seeded upload preview must not download again.")
             }
