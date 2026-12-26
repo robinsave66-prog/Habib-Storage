@@ -406,7 +406,7 @@ internal fun isTelegramCloudStorageFull(failure: Throwable): Boolean {
     return false
 }
 
-private fun insufficientPreviewStorage(cause: IOException? = null): IOException = IOException(
+private fun insufficientPreviewStorage(cause: Throwable? = null): IOException = IOException(
     "Not enough free storage to prepare this Cloud preview. Free up phone storage and try again.",
     cause
 )
