@@ -430,8 +430,6 @@ class TelegramCloudFilePreviewService(context: Context) {
         sessionCache.invalidate(accountId, entryId)
     }
 
-    fun retainPreviewFile(file: File) = sessionCache.retain(file)
-
     fun releasePreviewFile(file: File) = sessionCache.release(file)
 
     private val stagingDirectory: File
