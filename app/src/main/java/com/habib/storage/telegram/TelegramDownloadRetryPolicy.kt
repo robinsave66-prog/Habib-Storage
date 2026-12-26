@@ -1,5 +1,6 @@
 package com.habib.storage.telegram
 
+import com.habib.storage.cloud.isTelegramCloudStorageFull
 import java.io.IOException
 
 /**
@@ -10,7 +11,7 @@ object TelegramDownloadRetryPolicy {
     const val MAX_ATTEMPTS = 3
 
     fun shouldRetry(attempt: Int, failure: Exception): Boolean {
-        if (attempt >= MAX_ATTEMPTS) return false
+        if (attempt >= MAX_ATTEMPTS || isTelegramCloudStorageFull(failure)) return false
         if (failure is IOException) return true
         val code = TELEGRAM_ERROR_CODE.find(failure.message.orEmpty())
             ?.groupValues
