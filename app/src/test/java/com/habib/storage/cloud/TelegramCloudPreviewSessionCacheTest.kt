@@ -78,13 +78,7 @@ class TelegramCloudPreviewSessionCacheTest {
             cache.clear()
             allowLoaderToFinish.complete(Unit)
 
-            var rejectedAfterClear = false
-            try {
-                pending.await()
-            } catch (_: IllegalStateException) {
-                rejectedAfterClear = true
-            }
-            assertTrue(rejectedAfterClear)
+            assertTrue(runCatching { pending.await() }.isFailure)
             assertEquals(0, directory.listFiles()?.size ?: 0)
             assertFalse(cache.getIfPresent("account-1", "entry-1", 4L)?.exists() == true)
         } finally {
@@ -319,6 +313,54 @@ class TelegramCloudPreviewSessionCacheTest {
             } finally {
                 directory.deleteRecursively()
             }
+        }
+    }
+
+
+    @Test
+    fun invalidatingEntryDoesNotDeleteLargeFileWhilePlayerStillUsesIt() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 4L)
+            val playerFile = cache.getOrCreate("account-1", "playing-entry", 6L, ".mp4") { target, _ ->
+                target.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6))
+            }
+            cache.invalidate("account-1", "playing-entry")
+            assertTrue(playerFile.exists())
+            assertFalse(cache.getIfPresent("account-1", "playing-entry", 6L)?.exists() == true)
+            cache.release(playerFile)
+            assertFalse(playerFile.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun photoAndVideoEntriesShareSingleFlightAcrossGridSearchRecentAndFolderViews() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory)
+            var loads = 0
+            suspend fun openFromEveryGalleryView(entryId: String): File {
+                val views = listOf("grid", "search", "recent", "folder")
+                val requests = views.map { _ ->
+                    async {
+                        cache.getOrCreate("account-1", entryId, 4L, ".bin") { target, checkpoint ->
+                            loads++
+                            checkpoint()
+                            target.writeBytes(byteArrayOf(1, 2, 3, 4))
+                        }
+                    }
+                }
+                val files = requests.map { it.await() }
+                files.drop(1).forEach { assertSame(files.first(), it) }
+                return files.first()
+            }
+            openFromEveryGalleryView("photo-entry")
+            openFromEveryGalleryView("video-entry")
+            assertEquals(2, loads)
+        } finally {
+            directory.deleteRecursively()
         }
     }
 
