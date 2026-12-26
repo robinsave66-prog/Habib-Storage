@@ -115,6 +115,7 @@ private val CloudGalleryInk = Color(0xFF17243A)
 private val CloudGalleryMuted = Color(0xFF5B6B82)
 private val CloudGalleryMutedIcon = Color(0xFF718096)
 internal const val TELEGRAM_CLOUD_GALLERY_THUMBNAIL_PARALLELISM = 1
+internal const val TELEGRAM_CLOUD_GALLERY_THUMBNAIL_MAX_DOWNLOAD_BYTES = 20L * 1024L * 1024L
 private val CloudGalleryThumbnailSemaphore = Semaphore(TELEGRAM_CLOUD_GALLERY_THUMBNAIL_PARALLELISM)
 
 /** Returns a user-facing reason when a Cloud file cannot be rendered in the in-app viewer. */
@@ -164,8 +165,12 @@ internal fun telegramCloudGalleryShouldStartPreviewImmediately(hasSessionPasswor
 internal fun telegramCloudGalleryPreviewActionLabel(hasError: Boolean): String =
     if (hasError) "Retry" else "Preview"
 
-internal fun telegramCloudThumbnailShouldDownload(hasCachedPreview: Boolean, isVideo: Boolean): Boolean =
-    !hasCachedPreview && !isVideo
+internal fun telegramCloudThumbnailShouldDownload(
+    hasCachedPreview: Boolean,
+    isVideo: Boolean,
+    originalSizeBytes: Long = 1L
+): Boolean = !hasCachedPreview && !isVideo &&
+    originalSizeBytes in 1L..TELEGRAM_CLOUD_GALLERY_THUMBNAIL_MAX_DOWNLOAD_BYTES
 
 /** Add-media navigation is blocked only while a remote delete is actively running. */
 internal fun telegramCloudGalleryAddMediaEnabled(
@@ -845,7 +850,9 @@ internal fun TelegramCloudGalleryScreen(
                                             }
                                             thumbnailLease = cachedPreview
                                             val shouldDownloadForThumbnail = telegramCloudThumbnailShouldDownload(
-                                                cachedPreview != null, isCloudVideoEntry(entry)
+                                                cachedPreview != null,
+                                                isCloudVideoEntry(entry),
+                                                entry.originalSizeBytes
                                             )
                                             if (shouldDownloadForThumbnail) {
                                                 secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
