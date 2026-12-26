@@ -164,7 +164,7 @@ class TelegramCloudPreviewSessionCacheTest {
             unusedFile = cache.getOrCreate("account-1", "unused-cache", 4L, ".jpg") { target, _ ->
                 target.writeBytes(byteArrayOf(5, 6, 7, 8))
             }
-            cache.release(unusedFile)
+            cache.release(checkNotNull(unusedFile))
 
             var writeAttempts = 0
             val recovered = cache.getOrCreate("account-1", "write-retry", 4L, ".jpg") { target, _ ->
@@ -178,7 +178,7 @@ class TelegramCloudPreviewSessionCacheTest {
 
             assertEquals(2, writeAttempts)
             assertTrue("A player-held file must not be evicted during storage recovery.", activeFile.exists())
-            assertFalse("Only the unused cache entry should be released to make room for retry.", unusedFile.exists())
+            assertFalse("Only the unused cache entry should be released to make room for retry.", checkNotNull(unusedFile).exists())
             assertTrue(recovered.isFile)
             cache.release(activeFile)
             cache.release(recovered)
@@ -195,7 +195,7 @@ class TelegramCloudPreviewSessionCacheTest {
             val unused = cache.getOrCreate("account-1", "keep-cache", 4L, ".jpg") { target, _ ->
                 target.writeBytes(byteArrayOf(1, 2, 3, 4))
             }
-            cache.release(unused)
+            cache.release(checkNotNull(unused))
             var attempts = 0
             val result = runCatching {
                 cache.getOrCreate("account-1", "permission-failure", 4L, ".jpg") { _, _ ->
@@ -275,7 +275,7 @@ class TelegramCloudPreviewSessionCacheTest {
             }
 
             assertTrue("An active player/Save lease must never be evicted.", active.exists())
-            assertFalse("The unused entry is released to make the required space.", unused.exists())
+            assertFalse("The unused entry is released to make the required space.", checkNotNull(unused).exists())
             assertTrue(recovered.isFile)
             cache.release(active)
             cache.release(recovered)
