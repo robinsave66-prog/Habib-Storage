@@ -243,7 +243,7 @@ class TelegramCloudFilePreviewService(context: Context) {
                 ?: TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION) {
                 TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_HIT -> {
                     password.fill('\u0000')
-                    return@withContext checkNotNull(cachedPreview)
+                    return@withContext checkNotNull(cachedPreview).also(sessionCache::retain)
                 }
                 TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS -> Unit
                 TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION -> {
