@@ -576,6 +576,7 @@ internal fun TelegramCloudGalleryScreen(
                     previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
                 }
                 if (cachedPreview != null) {
+                    previewService.retainPreviewFile(cachedPreview)
                     previewOperationLabel = "Saving cached file to phone"
                     previewDownloadPercent = 100
                     previewDownloadedBytes = cachedPreview.length()
@@ -670,6 +671,7 @@ internal fun TelegramCloudGalleryScreen(
                     previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
                 }
                 val plaintextFile = if (cached != null) {
+                    previewService.retainPreviewFile(cached)
                     previewOperationLabel = "Preparing cached file for Vault import"
                     previewDownloadPercent = 100
                     previewDownloadedBytes = cached.length()
@@ -846,6 +848,7 @@ internal fun TelegramCloudGalleryScreen(
                                                     sessionGeneration = currentScreenOffGeneration
                                                 )
                                             } else cachedPreview ?: return@withPermit
+                                            if (cachedPreview != null) previewService.retainPreviewFile(file)
                                             val decoded = try {
                                                 withContext(Dispatchers.IO) { createCloudGalleryThumbnail(file, isCloudVideoEntry(entry)) }
                                             } finally {
@@ -1409,6 +1412,7 @@ internal fun TelegramCloudGalleryScreen(
                                         }
                                         if (selectedAccountId != previewAccountId || screenOffSignal() != previewGeneration) return@launch
                                         if (cachedFile != null) {
+                                            previewService.retainPreviewFile(cachedFile)
                                             previewEntry = null
                                             previewFile = cachedFile
                                         } else {
