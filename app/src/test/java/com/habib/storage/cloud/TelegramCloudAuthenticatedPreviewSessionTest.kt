@@ -220,4 +220,53 @@ class TelegramCloudAuthenticatedPreviewSessionTest {
         assertFalse(cacheLeaseRequested)
     }
 
+
+    @Test
+    fun clearDuringFullAuthenticationPreventsOldSessionFromBeingPublished() {
+        val lock = Any()
+        var epoch = 0L
+        var published = false
+        val operationEpoch = synchronized(lock) { epoch }
+        synchronized(lock) { epoch++ } // clearPreviewCache / invalidateAuthenticatedSession
+        val established = telegramCloudEstablishIfEpochMatches(
+            sessionLock = lock,
+            currentEpoch = { epoch },
+            expectedEpoch = operationEpoch
+        ) { published = true }
+
+        assertFalse(established)
+        assertFalse(published)
+    }
+
+    @Test
+    fun clearBeforeRefreshOrRecoveryEstablishPreventsStaleCatalogueRestore() {
+        for (operation in listOf("refresh", "recovery", "rename", "delete")) {
+            val lock = Any()
+            var epoch = 4L
+            var restored = false
+            val workEpoch = synchronized(lock) { epoch }
+            synchronized(lock) { epoch++ }
+            assertFalse(
+                operation,
+                telegramCloudEstablishIfEpochMatches(lock, { epoch }, workEpoch) { restored = true }
+            )
+            assertFalse(operation, restored)
+        }
+    }
+
+    @Test
+    fun newUnlockAfterClearCapturesNewEpochAndCanEstablishNormally() {
+        val lock = Any()
+        var epoch = 0L
+        synchronized(lock) { epoch++ } // prior session was cleared
+        val newUnlockEpoch = synchronized(lock) { epoch }
+        var established = false
+        assertTrue(
+            telegramCloudEstablishIfEpochMatches(lock, { epoch }, newUnlockEpoch) {
+                established = true
+            }
+        )
+        assertTrue(established)
+    }
+
 }
