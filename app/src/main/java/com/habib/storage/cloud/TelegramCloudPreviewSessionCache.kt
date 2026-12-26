@@ -396,7 +396,7 @@ internal class TelegramCloudPreviewSessionCache(
     }
 }
 
-internal fun isTelegramCloudStorageFull(failure: IOException): Boolean {
+internal fun isTelegramCloudStorageFull(failure: Throwable): Boolean {
     var current: Throwable? = failure
     while (current != null) {
         val message = current.message.orEmpty().lowercase()
