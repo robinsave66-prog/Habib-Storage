@@ -609,6 +609,40 @@ class TelegramCloudPreviewSessionCacheTest {
     }
 
     @Test
+    fun cancellationAtGetOrCreateLeaseHandoffReleasesExactlyOneLease() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 2L)
+            val acquired = CompletableDeferred<File>()
+            val task = async {
+                var pendingLease: File? = null
+                val taskJob = currentCoroutineContext()[kotlinx.coroutines.Job]
+                try {
+                    val result = cache.getOrCreate(
+                        "account-1", "handoff-cancel", 6L, ".mp4",
+                        onLeaseAcquired = { file ->
+                            pendingLease = file
+                            acquired.complete(file)
+                            taskJob?.cancel()
+                        }
+                    ) { target, _ -> target.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6)) }
+                    currentCoroutineContext().ensureActive()
+                    pendingLease = null
+                    result
+                } finally {
+                    releaseTelegramCloudPreviewLeaseOnCancellation(pendingLease, cache::release)
+                }
+            }
+            val file = acquired.await()
+            runCatching { task.await() }
+            assertFalse("The lease recorded before cancellation must be released exactly once.", file.exists())
+            assertEquals(0, directory.listFiles()?.size ?: 0)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun cancellationImmediatelyAfterOversizedLeaseAcquisitionReleasesPlaintext() = runBlocking {
         val directory = newCacheDirectory()
         try {
