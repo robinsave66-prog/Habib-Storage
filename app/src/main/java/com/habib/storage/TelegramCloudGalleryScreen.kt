@@ -1732,7 +1732,10 @@ internal fun TelegramCloudGalleryScreen(
                                     color = CloudGalleryMuted
                                 )
                             }
-                            TextButton(onClick = { cancelPreviewOperation() }) { Text("Cancel") }
+                            TextButton(
+                                enabled = !vaultImportHandedOff,
+                                onClick = { cancelPreviewOperation() }
+                            ) { Text(if (vaultImportHandedOff) "Working…" else "Cancel") }
                         }
                     }
                     telegramCloudPreviewUnsupportedReason(selected.displayName, selected.mimeType)?.let {
