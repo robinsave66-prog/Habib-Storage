@@ -230,13 +230,27 @@ class TelegramCloudCatalogAccessService(context: Context) {
 
             }
             onProgress("Loading encrypted Cloud file catalogue…")
+            // Pending uploads already have Telegram messages but are not catalogue entries yet.
+            // Exclude only those queue-verified message IDs when deciding whether an empty
+            // catalogue is damaged; every other ordinary document still raises a warning.
+            val knownPendingMessageIds = runCatching {
+                TelegramCloudUploadQueueStore(appContext).getAll()
+                    .filter {
+                        it.accountId == account.id &&
+                            it.channelId == selected.chatId &&
+                            it.state == TelegramCloudUploadJobState.CATALOG_PENDING
+                    }
+                    .mapNotNull { it.messageId }
+                    .toSet()
+            }.getOrDefault(emptySet())
             val cataloguePassword = password.copyOf()
             val loadResult = try {
                 catalogStore.loadSnapshotWithStatus(
                     client = client,
                     channelId = selected.chatId,
                     accountId = account.id,
-                    password = cataloguePassword
+                    password = cataloguePassword,
+                    knownPendingMessageIds = knownPendingMessageIds
                 )
             } finally {
                 cataloguePassword.fill('\u0000')
@@ -383,13 +397,24 @@ class TelegramCloudCatalogAccessService(context: Context) {
             }
 
             onProgress("Refreshing the Cloud file catalogue…")
+            val knownPendingMessageIds = runCatching {
+                queueStore.getAll()
+                    .filter {
+                        it.accountId == account.id &&
+                            it.channelId == channelId &&
+                            it.state == TelegramCloudUploadJobState.CATALOG_PENDING
+                    }
+                    .mapNotNull { it.messageId }
+                    .toSet()
+            }.getOrDefault(emptySet())
             val cataloguePassword = password.copyOf()
             val loadResult = try {
                 catalogStore.loadSnapshotWithStatus(
                     client = client,
                     channelId = channelId,
                     accountId = account.id,
-                    password = cataloguePassword
+                    password = cataloguePassword,
+                    knownPendingMessageIds = knownPendingMessageIds
                 )
             } finally {
                 cataloguePassword.fill('\u0000')
