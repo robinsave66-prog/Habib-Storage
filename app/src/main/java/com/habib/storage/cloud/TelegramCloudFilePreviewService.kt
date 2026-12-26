@@ -163,13 +163,26 @@ class TelegramCloudFilePreviewService(context: Context) {
                 accountId = accountId,
                 entryId = entry.entryId,
                 expectedSizeBytes = entry.originalSizeBytes,
-                extension = extension
+                extension = extension,
+                validate = {
+                    check(authenticatedSessions[accountId] === session &&
+                        session.decide(accountId, entry, generation, cacheHit = false) ==
+                        TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS) {
+                        "The authenticated Gallery session changed during upload preview seeding."
+                    }
+                }
             ) { target ->
                 val seedPassword = password.copyOf()
                 try {
                     encryptedSource.inputStream().use { input ->
                         FileOutputStream(target).use { raw ->
-                            val bounded = BoundedOutputStream(raw, entry.originalSizeBytes)
+                            val bounded = BoundedOutputStream(raw, entry.originalSizeBytes) {
+                                check(authenticatedSessions[accountId] === session &&
+                                    session.decide(accountId, entry, generation, cacheHit = false) ==
+                                    TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS) {
+                                    "The authenticated Gallery session changed during upload preview seeding."
+                                }
+                            }
                             crypto.decrypt(input, bounded, seedPassword)
                             raw.fd.sync()
                             check(bounded.bytesWritten == entry.originalSizeBytes) {
@@ -321,6 +334,15 @@ class TelegramCloudFilePreviewService(context: Context) {
                 }
             }
 
+            val operationSession = authenticated ?: error("The authenticated Gallery session is unavailable.")
+            fun validateOperationSession() {
+                check(authenticatedSessions[account.id] === operationSession &&
+                    operationSession.accountId == account.id &&
+                    operationSession.generation == sessionGeneration &&
+                    operationSession.entries[authenticatedEntry.entryId] == authenticatedEntry) {
+                    "The authenticated Gallery account, file, or lock generation changed during download."
+                }
+            }
             val safeExtension = authenticatedEntry.displayName.substringAfterLast('.', "")
                 .lowercase()
                 .takeIf { it.matches(Regex("^[a-z0-9]{1,12}$")) }
@@ -330,7 +352,8 @@ class TelegramCloudFilePreviewService(context: Context) {
                 accountId = account.id,
                 entryId = authenticatedEntry.entryId,
                 expectedSizeBytes = authenticatedEntry.originalSizeBytes,
-                extension = safeExtension
+                extension = safeExtension,
+                validate = ::validateOperationSession
             ) { plaintextFile ->
                 var encryptedFile: File? = null
                 try {
@@ -342,9 +365,13 @@ class TelegramCloudFilePreviewService(context: Context) {
                         expectedRemoteFileId = authenticatedEntry.remoteFileId,
                         expectedEncryptedSizeBytes = authenticatedEntry.encryptedSizeBytes,
                         destination = encryptedFile!!,
-                        onProgress = onProgress,
+                        onProgress = { downloadedBytes, totalBytes ->
+                            validateOperationSession()
+                            onProgress(downloadedBytes, totalBytes)
+                        },
                         cancelRemoteDownloadOnCancellation = true
                     )
+                    validateOperationSession()
                     check(downloaded == authenticatedEntry.encryptedSizeBytes &&
                         encryptedFile!!.length() == authenticatedEntry.encryptedSizeBytes) {
                         "Downloaded Telegram Cloud file failed its encrypted size check."
@@ -352,10 +379,12 @@ class TelegramCloudFilePreviewService(context: Context) {
 
                     ensureTelegramCloudPreviewDirectory(previewDirectory)
                     FileOutputStream(plaintextFile).use { raw ->
-                        val bounded = BoundedOutputStream(raw, authenticatedEntry.originalSizeBytes)
+                        val bounded = BoundedOutputStream(raw, authenticatedEntry.originalSizeBytes, ::validateOperationSession)
                         encryptedFile!!.inputStream().use { input ->
+                            validateOperationSession()
                             crypto.decrypt(input, bounded, password.copyOf())
                         }
+                        validateOperationSession()
                         raw.fd.sync()
                         check(bounded.bytesWritten == authenticatedEntry.originalSizeBytes) {
                             "Decrypted Telegram Cloud file size does not match its authenticated catalogue entry."
@@ -392,6 +421,10 @@ class TelegramCloudFilePreviewService(context: Context) {
         sessionCache.invalidate(accountId, entryId)
     }
 
+    fun retainPreviewFile(file: File) = sessionCache.retain(file)
+
+    fun releasePreviewFile(file: File) = sessionCache.release(file)
+
     private val stagingDirectory: File
         get() = File(appContext.cacheDir, "telegram_cloud_file_preview")
 
@@ -400,18 +433,21 @@ class TelegramCloudFilePreviewService(context: Context) {
 
     private class BoundedOutputStream(
         output: OutputStream,
-        private val maximumBytes: Long
+        private val maximumBytes: Long,
+        private val checkpoint: () -> Unit = {}
     ) : FilterOutputStream(output) {
         var bytesWritten: Long = 0L
             private set
 
         override fun write(value: Int) {
+            checkpoint()
             check(bytesWritten < maximumBytes) { "Decrypted Cloud file exceeded its authenticated size limit." }
             out.write(value)
             bytesWritten++
         }
 
         override fun write(buffer: ByteArray, offset: Int, length: Int) {
+            checkpoint()
             require(offset >= 0 && length >= 0 && offset + length <= buffer.size)
             check(length.toLong() <= maximumBytes - bytesWritten) {
                 "Decrypted Cloud file exceeded its authenticated size limit."
