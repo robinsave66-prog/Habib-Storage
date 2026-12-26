@@ -297,6 +297,8 @@ internal fun TelegramCloudGalleryScreen(
     var previewDownloadPercent by remember { mutableStateOf<Int?>(null) }
     var previewDownloadedBytes by remember { mutableStateOf(0L) }
     var previewTotalBytes by remember { mutableStateOf(0L) }
+    var thumbnailRevision by remember { mutableStateOf(0) }
+    val thumbnailDurations = remember { mutableStateMapOf<String, String>() }
     var previewOperationLabel by remember { mutableStateOf("Downloading encrypted file") }
     var previewSuccess by remember { mutableStateOf<String?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
@@ -751,9 +753,7 @@ internal fun TelegramCloudGalleryScreen(
         }.distinct().sorted()
     }
     val gridState = rememberLazyGridState()
-    var thumbnailRevision by remember { mutableStateOf(0) }
     val thumbnailAttempts = remember { mutableSetOf<String>() }
-    val thumbnailDurations = remember { mutableStateMapOf<String, String>() }
     LaunchedEffect(selectedAccountId, currentScreenOffGeneration, sessionPasswordAvailable, visibleEntries) {
         if (!telegramCloudThumbnailShouldGenerate(sessionPasswordAvailable)) return@LaunchedEffect
         coroutineScope {
