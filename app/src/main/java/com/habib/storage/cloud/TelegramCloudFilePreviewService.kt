@@ -409,7 +409,11 @@ class TelegramCloudFilePreviewService(context: Context) {
 
     /** Drops authentication after a failed session-password operation so the next attempt must verify again. */
     fun invalidateAuthenticatedSession(accountId: String) {
-        authenticatedSessions.remove(accountId)
+        if (authenticatedSessions.remove(accountId) != null) {
+            // Plaintext from a session that no longer has authenticated credentials
+            // must not remain available for a later re-authentication attempt.
+            sessionCache.clear()
+        }
     }
 
     /** Wipes cached preview plaintext when the gallery/session is closed. */
