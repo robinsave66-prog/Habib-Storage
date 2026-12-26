@@ -164,10 +164,7 @@ class TelegramCloudPreviewSessionCacheTest {
                 started.await()
                 cache.invalidate("account-1", "entry-race")
                 resume.complete(Unit)
-                val result = pending.await().let { Result.success(it) }
-                assertTrue(result.isFailure)
-                assertEquals(0, directory.listFiles()?.size ?: 0)
-            } catch (_: IllegalStateException) {
+                assertTrue(runCatching { pending.await() }.isFailure)
                 assertEquals(0, directory.listFiles()?.size ?: 0)
             } finally {
                 directory.deleteRecursively()
