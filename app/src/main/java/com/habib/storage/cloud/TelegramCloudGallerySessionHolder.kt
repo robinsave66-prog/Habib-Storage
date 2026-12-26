@@ -157,11 +157,11 @@ internal object TelegramCloudGallerySessionHolder {
     fun establish(
         catalog: TelegramCloudAccountCatalog,
         generation: Int,
-        expectedEpoch: Long? = null
+        expectedEpoch: Long
     ): Boolean {
         val current = service ?: return false
         val previous = catalogues[catalog.accountId]
-        val epoch = expectedEpoch ?: current.captureAuthenticatedSessionEpoch()
+        val epoch = expectedEpoch
         if (current.captureAuthenticatedSessionEpoch() != epoch) return false
         if (passwordAccountId != null &&
             (passwordAccountId != catalog.accountId || passwordGeneration != generation)
