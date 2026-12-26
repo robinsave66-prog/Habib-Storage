@@ -144,39 +144,53 @@ class TelegramCloudFilePreviewService(context: Context) {
         accountId: String,
         entry: TelegramCloudCatalogEntry,
         generation: Int,
-        plaintextSource: File
+        encryptedSource: File,
+        password: CharArray
     ): Boolean = withContext(Dispatchers.IO) {
-        if (entry.originalSizeBytes > TelegramCloudPreviewSessionCache.DEFAULT_MAX_BYTES ||
-            !plaintextSource.isFile || plaintextSource.length() != entry.originalSizeBytes
-        ) return@withContext false
-        val session = authenticatedSessions[accountId] ?: return@withContext false
-        if (session.decide(accountId, entry, generation, cacheHit = false) !=
-            TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS
-        ) return@withContext false
-        val extension = entry.displayName.substringAfterLast('.', "")
-            .lowercase()
-            .takeIf { it.matches(Regex("^[a-z0-9]{1,12}$")) }
-            ?.let { ".$it" }.orEmpty()
-        sessionCache.getOrCreate(
-            accountId = accountId,
-            entryId = entry.entryId,
-            expectedSizeBytes = entry.originalSizeBytes,
-            extension = extension
-        ) { target ->
-            plaintextSource.inputStream().use { input ->
-                FileOutputStream(target).use { output ->
-                    input.copyTo(output)
-                    output.fd.sync()
+        try {
+            if (entry.originalSizeBytes > TelegramCloudPreviewSessionCache.DEFAULT_MAX_BYTES ||
+                !encryptedSource.isFile || encryptedSource.length() != entry.encryptedSizeBytes
+            ) return@withContext false
+            val session = authenticatedSessions[accountId] ?: return@withContext false
+            if (session.decide(accountId, entry, generation, cacheHit = false) !=
+                TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS
+            ) return@withContext false
+            val extension = entry.displayName.substringAfterLast('.', "")
+                .lowercase()
+                .takeIf { it.matches(Regex("^[a-z0-9]{1,12}$")) }
+                ?.let { ".$it" }.orEmpty()
+            sessionCache.getOrCreate(
+                accountId = accountId,
+                entryId = entry.entryId,
+                expectedSizeBytes = entry.originalSizeBytes,
+                extension = extension
+            ) { target ->
+                val seedPassword = password.copyOf()
+                try {
+                    encryptedSource.inputStream().use { input ->
+                        FileOutputStream(target).use { raw ->
+                            val bounded = BoundedOutputStream(raw, entry.originalSizeBytes)
+                            crypto.decrypt(input, bounded, seedPassword)
+                            raw.fd.sync()
+                            check(bounded.bytesWritten == entry.originalSizeBytes) {
+                                "Decrypted upload preview size does not match its authenticated catalogue entry."
+                            }
+                        }
+                    }
+                } finally {
+                    seedPassword.fill(Char.MIN_VALUE)
                 }
             }
+            if (authenticatedSessions[accountId] !== session ||
+                session.decide(accountId, entry, generation, cacheHit = true) !=
+                TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_HIT
+            ) {
+                sessionCache.invalidate(accountId, entry.entryId)
+                false
+            } else true
+        } finally {
+            password.fill(Char.MIN_VALUE)
         }
-        if (authenticatedSessions[accountId] !== session ||
-            session.decide(accountId, entry, generation, cacheHit = true) !=
-            TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_HIT
-        ) {
-            sessionCache.invalidate(accountId, entry.entryId)
-            false
-        } else true
     }
 
     /**
