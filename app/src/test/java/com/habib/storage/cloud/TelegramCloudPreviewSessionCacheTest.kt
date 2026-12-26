@@ -268,7 +268,7 @@ class TelegramCloudPreviewSessionCacheTest {
             unused = cache.getOrCreate("account-1", "unused-oldest", 4L, ".jpg") { target, _ ->
                 target.writeBytes(byteArrayOf(5, 6, 7, 8))
             }
-            cache.release(unused)
+            cache.release(checkNotNull(unused))
 
             val recovered = cache.getOrCreate("account-1", "new-entry", 4L, ".jpg") { target, _ ->
                 target.writeBytes(byteArrayOf(9, 10, 11, 12))
