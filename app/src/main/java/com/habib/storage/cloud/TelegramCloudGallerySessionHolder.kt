@@ -58,6 +58,7 @@ internal object TelegramCloudGallerySessionHolder {
                 val activeService = service ?: return false
                 if (!activeService.isSessionAuthenticated(catalog.accountId, generation)) return false
                 activeService.establishAuthenticatedSession(catalog, generation)
+                catalogues[catalog.accountId] = catalog
                 activeService
             }
             return current.seedUploadedPreview(catalog.accountId, entry, generation, encryptedSource, password)
