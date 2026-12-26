@@ -638,4 +638,34 @@ class TelegramCloudPreviewSessionCacheTest {
         }
     }
 
+
+    @Test
+    fun timeoutImmediatelyAfterOversizedLeaseAcquisitionReleasesPlaintext() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 2L)
+            val acquired = CompletableDeferred<File>()
+            val task = async {
+                var lease: File? = null
+                try {
+                    lease = cache.getOrCreate("account-1", "timeout-at-handoff", 6L, ".mp4") { target, _ ->
+                        target.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6))
+                    }
+                    acquired.complete(checkNotNull(lease))
+                    kotlinx.coroutines.withTimeout(20L) { kotlinx.coroutines.awaitCancellation() }
+                } finally {
+                    releaseTelegramCloudPreviewLeaseOnCancellation(lease, cache::release)
+                }
+            }
+
+            val oversized = acquired.await()
+            assertTrue(oversized.isFile)
+            runCatching { task.await() }
+            assertFalse("Timed-out oversized plaintext must be deleted after its lease is released.", oversized.exists())
+            assertEquals(0, directory.listFiles()?.size ?: 0)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
