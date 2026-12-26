@@ -5,6 +5,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TelegramCloudCatalogLocatorTest {
+
+    @Test
+    fun onlyQueueVerifiedPendingMessagesAreExcludedFromMissingCatalogueWarning() {
+        val pending = setOf(100L, 200L)
+        assertFalse(isUntrackedCloudOrdinaryMessage(100L, pending))
+        assertFalse(isUntrackedCloudOrdinaryMessage(200L, pending))
+        assertTrue(isUntrackedCloudOrdinaryMessage(300L, pending))
+    }
+
     @Test
     fun generatedCatalogNameUsesReservedOpaqueNamespace() {
         val name = TelegramCloudCatalogLocator.newOpaqueFileName()
