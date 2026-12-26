@@ -54,6 +54,7 @@ internal object TelegramCloudGallerySessionHolder {
             val current = synchronized(this) {
                 if (passwordAccountId != catalog.accountId || passwordGeneration != generation ||
                     sessionPassword?.contentEquals(password) != true ||
+                    catalogues[catalog.accountId]?.channelId != catalog.channelId ||
                     catalog.snapshot?.entries?.singleOrNull { it.entryId == entry.entryId } != entry
                 ) return false
                 val activeService = service ?: return false
