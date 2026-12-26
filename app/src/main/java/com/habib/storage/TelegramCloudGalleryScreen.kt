@@ -146,6 +146,12 @@ internal fun telegramCloudGalleryPreviewProgressPercent(downloadedBytes: Long, t
 
 internal fun telegramCloudGalleryBackShouldCancelPreview(previewBusy: Boolean): Boolean = previewBusy
 
+internal fun telegramCloudGalleryShouldStartPreviewImmediately(hasSessionPassword: Boolean): Boolean =
+    hasSessionPassword
+
+internal fun telegramCloudGalleryPreviewActionLabel(hasError: Boolean): String =
+    if (hasError) "Retry" else "Preview"
+
 internal fun telegramCloudThumbnailShouldDownload(hasCachedPreview: Boolean, isVideo: Boolean): Boolean =
     !hasCachedPreview && !isVideo
 
@@ -1342,7 +1348,9 @@ internal fun TelegramCloudGalleryScreen(
                                 previewPassword = ""
                                 val previewAccountId = selectedAccountId
                                 val previewGeneration = currentScreenOffGeneration
-                                if (TelegramCloudGallerySessionHolder.hasPassword(previewAccountId, previewGeneration)) {
+                                if (telegramCloudGalleryShouldStartPreviewImmediately(
+                                        TelegramCloudGallerySessionHolder.hasPassword(previewAccountId, previewGeneration)
+                                    )) {
                                     // Start the shared cache/download path immediately; the service
                                     // returns a cache hit without network or verifier work.
                                     startPreview(entry, charArrayOf())
@@ -1693,7 +1701,7 @@ internal fun TelegramCloudGalleryScreen(
                         }
                     ) {
                         if (previewBusy && previewOperationLabel == "Downloading for preview") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        else Text(if (previewError != null) "Retry" else "Preview")
+                        else Text(telegramCloudGalleryPreviewActionLabel(previewError != null))
                     }
                     TextButton(
                         enabled = !previewBusy && (sessionAuthenticated || sessionPasswordAvailable || previewPassword.isNotBlank()),

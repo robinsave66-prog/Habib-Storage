@@ -209,4 +209,16 @@ class TelegramCloudGalleryPreviewInteractionTest {
         assertTrue(telegramCloudThumbnailShouldDownload(hasCachedPreview = false, isVideo = false))
     }
 
+    @Test
+    fun authenticatedGridTapStartsPreviewProgressImmediately() {
+        assertTrue(telegramCloudGalleryShouldStartPreviewImmediately(hasSessionPassword = true))
+        assertFalse(telegramCloudGalleryShouldStartPreviewImmediately(hasSessionPassword = false))
+    }
+
+    @Test
+    fun failedPreviewOffersRetryAction() {
+        assertEquals("Retry", telegramCloudGalleryPreviewActionLabel(hasError = true))
+        assertEquals("Preview", telegramCloudGalleryPreviewActionLabel(hasError = false))
+    }
+
 }
