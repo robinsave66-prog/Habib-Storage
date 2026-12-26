@@ -10,6 +10,7 @@ import java.io.FilterOutputStream
 import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -56,6 +57,19 @@ internal data class TelegramCloudAuthenticatedPreviewSession(
         else TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS
     }
 }
+
+internal fun telegramCloudPreviewSessionMatchesOperation(
+    currentSession: TelegramCloudAuthenticatedPreviewSession?,
+    accountId: String,
+    channelId: Long,
+    generation: Int,
+    entry: TelegramCloudCatalogEntry
+): Boolean = currentSession?.let {
+    it.accountId == accountId &&
+        it.channelId == channelId &&
+        it.generation == generation &&
+        it.entries[entry.entryId] == entry
+} == true
 
 class TelegramCloudFilePreviewService(context: Context) {
     private val appContext = context.applicationContext
@@ -123,7 +137,20 @@ class TelegramCloudFilePreviewService(context: Context) {
         if (session.decide(accountId, entry, generation, cacheHit = true) !=
             TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_HIT
         ) return null
-        return sessionCache.getIfPresent(accountId, entry.entryId, entry.originalSizeBytes)
+        return sessionCache.peekIfPresent(accountId, entry.entryId, entry.originalSizeBytes)
+    }
+
+    /** Returns an authenticated cache hit with its reader lease acquired atomically. */
+    fun getLeasedCachedPreviewFile(
+        accountId: String,
+        entry: TelegramCloudCatalogEntry,
+        generation: Int
+    ): File? {
+        val session = authenticatedSessions[accountId] ?: return null
+        if (session.decide(accountId, entry, generation, cacheHit = true) !=
+            TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_HIT
+        ) return null
+        return sessionCache.getLeasedIfPresent(accountId, entry.entryId, entry.originalSizeBytes)
     }
 
     fun hasCachedPreview(
@@ -145,7 +172,8 @@ class TelegramCloudFilePreviewService(context: Context) {
         entry: TelegramCloudCatalogEntry,
         generation: Int,
         encryptedSource: File,
-        password: CharArray
+        password: CharArray,
+        validatePassword: () -> Unit = {}
     ): Boolean = withContext(Dispatchers.IO) {
         var seededPreview: File? = null
         try {
@@ -153,9 +181,11 @@ class TelegramCloudFilePreviewService(context: Context) {
                 !encryptedSource.isFile || encryptedSource.length() != entry.encryptedSizeBytes
             ) return@withContext false
             val session = authenticatedSessions[accountId] ?: return@withContext false
-            if (session.decide(accountId, entry, generation, cacheHit = false) !=
-                TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS
+            if (!telegramCloudPreviewSessionMatchesOperation(
+                    session, accountId, session.channelId, generation, entry
+                )
             ) return@withContext false
+            validatePassword()
             val extension = entry.displayName.substringAfterLast('.', "")
                 .lowercase()
                 .takeIf { it.matches(Regex("^[a-z0-9]{1,12}$")) }
@@ -166,11 +196,13 @@ class TelegramCloudFilePreviewService(context: Context) {
                 expectedSizeBytes = entry.originalSizeBytes,
                 extension = extension,
                 validate = {
-                    check(authenticatedSessions[accountId] === session &&
-                        session.decide(accountId, entry, generation, cacheHit = false) ==
-                        TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS) {
-                        "The authenticated Gallery session changed during upload preview seeding."
-                    }
+                    if (!telegramCloudPreviewSessionMatchesOperation(
+                            authenticatedSessions[accountId], accountId, session.channelId, generation, entry
+                        )
+                    ) throw CancellationException(
+                        "The authenticated Gallery account, channel, file, or lock generation changed during upload preview seeding."
+                    )
+                    validatePassword()
                 }
             ) { target, checkpoint ->
                 val seedPassword = password.copyOf()
@@ -179,11 +211,13 @@ class TelegramCloudFilePreviewService(context: Context) {
                         FileOutputStream(target).use { raw ->
                             val bounded = BoundedOutputStream(raw, entry.originalSizeBytes) {
                                 checkpoint()
-                                check(authenticatedSessions[accountId] === session &&
-                                    session.decide(accountId, entry, generation, cacheHit = false) ==
-                                    TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS) {
-                                    "The authenticated Gallery session changed during upload preview seeding."
-                                }
+                                if (!telegramCloudPreviewSessionMatchesOperation(
+                                        authenticatedSessions[accountId], accountId, session.channelId, generation, entry
+                                    )
+                                ) throw CancellationException(
+                                    "The authenticated Gallery account, channel, file, or lock generation changed during upload preview seeding."
+                                )
+                                validatePassword()
                             }
                             crypto.decrypt(input, bounded, seedPassword)
                             raw.fd.sync()
@@ -196,10 +230,10 @@ class TelegramCloudFilePreviewService(context: Context) {
                     seedPassword.fill(Char.MIN_VALUE)
                 }
             }
-            if (authenticatedSessions[accountId] !== session ||
-                session.decide(accountId, entry, generation, cacheHit = true) !=
-                TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_HIT
-            ) {
+            val stillValid = telegramCloudPreviewSessionMatchesOperation(
+                authenticatedSessions[accountId], accountId, session.channelId, generation, entry
+            ) && runCatching { validatePassword() }.isSuccess
+            if (!stillValid) {
                 sessionCache.invalidate(accountId, entry.entryId)
                 false
             } else true
@@ -236,14 +270,17 @@ class TelegramCloudFilePreviewService(context: Context) {
             // A session cache hit is usable only after this exact account/entry was
             // authenticated in the current Gallery lock generation.
             var authenticated = authenticatedSessions[account.id]
-            val cachedPreview = authenticated?.let {
-                sessionCache.getIfPresent(account.id, entry.entryId, entry.originalSizeBytes)
-            }
-            when (authenticated?.decide(account.id, entry, sessionGeneration, cachedPreview != null)
+            when (authenticated?.decide(account.id, entry, sessionGeneration, cacheHit = true)
                 ?: TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION) {
                 TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_HIT -> {
-                    password.fill('\u0000')
-                    return@withContext checkNotNull(cachedPreview).also(sessionCache::retain)
+                    val leasedPreview = sessionCache.getLeasedIfPresent(
+                        account.id, entry.entryId, entry.originalSizeBytes
+                    )
+                    if (leasedPreview != null) {
+                        password.fill('\u0000')
+                        return@withContext leasedPreview
+                    }
+                    // The authenticated entry remains valid; a cache miss simply downloads it.
                 }
                 TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS -> Unit
                 TelegramCloudPreviewSessionDecision.FULL_AUTHENTICATION -> {
@@ -339,12 +376,12 @@ class TelegramCloudFilePreviewService(context: Context) {
 
             val operationSession = authenticated ?: error("The authenticated Gallery session is unavailable.")
             fun validateOperationSession() {
-                check(authenticatedSessions[account.id] === operationSession &&
-                    operationSession.accountId == account.id &&
-                    operationSession.generation == sessionGeneration &&
-                    operationSession.entries[authenticatedEntry.entryId] == authenticatedEntry) {
-                    "The authenticated Gallery account, file, or lock generation changed during download."
-                }
+                if (!telegramCloudPreviewSessionMatchesOperation(
+                        authenticatedSessions[account.id], account.id, channelId, sessionGeneration, authenticatedEntry
+                    )
+                ) throw CancellationException(
+                    "The authenticated Gallery account, channel, file, or lock generation changed during download."
+                )
             }
             val safeExtension = authenticatedEntry.displayName.substringAfterLast('.', "")
                 .lowercase()
