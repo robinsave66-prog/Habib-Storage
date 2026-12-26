@@ -533,12 +533,23 @@ class TelegramCloudCatalogRemoteStore(
             documents.firstOrNull()?.messageId?.let { saveCatalogPosition(channelId, it) }
             if (documents.isEmpty()) {
                 val hasFiles = client.hasOrdinaryCloudDocuments(channelId)
-                return TelegramCloudCatalogLoadResult(
-                    snapshot = null,
-                    warning = if (hasFiles) {
-                        "Cloud files are present, but no readable file list was found. Do not upload or delete files until the catalogue is recovered."
-                    } else null
-                )
+                return if (hasFiles) {
+                    TelegramCloudCatalogLoadResult(
+                        snapshot = null,
+                        warning = "Cloud files are present, but no readable file list was found. The catalogue may be damaged; your files were not deleted. Do not upload or delete until recovery."
+                    )
+                } else {
+                    // No catalogue document and no ordinary files is a valid first-use state,
+                    // not a damaged or missing catalogue. Persisted mutations can start at revision 0.
+                    TelegramCloudCatalogLoadResult(
+                        snapshot = TelegramCloudCatalogSnapshot(
+                            revision = 0L,
+                            updatedAtEpochMillis = maxOf(1L, System.currentTimeMillis()),
+                            entries = emptyList()
+                        ),
+                        warning = null
+                    )
+                }
             }
 
             ensureStagingDirectory()
