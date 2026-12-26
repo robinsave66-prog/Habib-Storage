@@ -336,11 +336,11 @@ internal class TelegramCloudPreviewSessionCache(
         val iterator = entries.entries.iterator()
         while (totalBytes > maxBytes && iterator.hasNext()) {
             val eldest = iterator.next()
-            totalBytes -= if (eldest.value.isFile) eldest.value.length() else 0L
             if ((activeUses[eldest.value] ?: 0) > 0) {
-                // Skip active player/export/save files and evict the next oldest unused entry.
+                // Keep active bytes counted and evict the next oldest unused entry instead.
                 continue
             }
+            totalBytes -= if (eldest.value.isFile) eldest.value.length() else 0L
             eldest.value.delete()
             iterator.remove()
         }
