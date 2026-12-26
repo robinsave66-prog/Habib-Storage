@@ -2,7 +2,6 @@ package com.habib.storage.cloud
 
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -17,7 +16,15 @@ internal class TelegramCloudPreviewSessionCache(
     private val maxBytes: Long = DEFAULT_MAX_BYTES
 ) {
     private val entries = LinkedHashMap<String, File>(16, 0.75f, true)
-    private val entryLocks = ConcurrentHashMap<String, Mutex>()
+    private class EntryLock {
+        val mutex = Mutex()
+        var users: Int = 0
+    }
+
+    // Includes callers waiting for the mutex, so an entry lock is never removed
+    // while another operation can still acquire or be waiting on that same lock.
+    private val entryLocks = HashMap<String, EntryLock>()
+
     // Incremented by clear() so an in-flight loader cannot republish plaintext
     // after a lock, screen-off, or account-change cache purge.
     private var cacheEpoch: Long = 0L
@@ -53,17 +60,17 @@ internal class TelegramCloudPreviewSessionCache(
         val key = keyFor(accountId, entryId)
         // Thumbnail, preview, Save to Phone and Save to Vault all share this
         // per-entry gate. Only one loader can touch the target plaintext file.
-        return entryLocks.getOrPut(key) { Mutex() }.withLock {
+        return withEntryLock(key) {
             val operationEpoch = synchronized(entries) {
                 entries[key]?.let { cached ->
-                    if (cached.isFile && cached.length() == expectedSizeBytes) return@withLock cached
+                    if (cached.isFile && cached.length() == expectedSizeBytes) return@withEntryLock cached
                     entries.remove(key)
                     cached.delete()
                 }
                 cacheEpoch
             }
 
-            val safeExtension = extension.takeIf { it.matches(Regex("^\\.[a-z0-9]{1,12}$")) }.orEmpty()
+            val safeExtension = extension.takeIf { it.matches(Regex("^\\\\.[a-z0-9]{1,12}$")) }.orEmpty()
             val target = File(directory, key + safeExtension)
             target.delete()
             try {
@@ -86,6 +93,24 @@ internal class TelegramCloudPreviewSessionCache(
             } catch (failure: Exception) {
                 target.delete()
                 throw failure
+            }
+        }
+    }
+
+    private suspend fun <T> withEntryLock(key: String, block: suspend () -> T): T {
+        val entryLock = synchronized(entryLocks) {
+            val lock = entryLocks.getOrPut(key) { EntryLock() }
+            lock.users += 1
+            lock
+        }
+        try {
+            return entryLock.mutex.withLock { block() }
+        } finally {
+            synchronized(entryLocks) {
+                entryLock.users -= 1
+                if (entryLock.users == 0 && entryLocks[key] === entryLock) {
+                    entryLocks.remove(key)
+                }
             }
         }
     }
