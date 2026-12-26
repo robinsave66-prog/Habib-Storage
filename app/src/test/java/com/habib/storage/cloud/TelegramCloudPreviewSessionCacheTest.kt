@@ -614,6 +614,7 @@ class TelegramCloudPreviewSessionCacheTest {
         try {
             val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 2L)
             val acquired = CompletableDeferred<File>()
+            var releaseCount = 0
             val task = async {
                 var pendingLease: File? = null
                 val taskJob = currentCoroutineContext()[kotlinx.coroutines.Job]
@@ -630,12 +631,16 @@ class TelegramCloudPreviewSessionCacheTest {
                     pendingLease = null
                     result
                 } finally {
-                    releaseTelegramCloudPreviewLeaseOnCancellation(pendingLease, cache::release)
+                    releaseTelegramCloudPreviewLeaseOnCancellation(pendingLease) {
+                        releaseCount++
+                        cache.release(it)
+                    }
                 }
             }
             val file = acquired.await()
             runCatching { task.await() }
             assertFalse("The lease recorded before cancellation must be released exactly once.", file.exists())
+            assertEquals(1, releaseCount)
             assertEquals(0, directory.listFiles()?.size ?: 0)
         } finally {
             directory.deleteRecursively()
