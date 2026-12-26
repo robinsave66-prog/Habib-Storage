@@ -59,7 +59,7 @@ internal class TelegramCloudPreviewSessionCache(
                 }
             }
 
-            val safeExtension = extension.takeIf { it.matches(Regex("^\\\\.[a-z0-9]{1,12}$")) }.orEmpty()
+            val safeExtension = extension.takeIf { it.matches(Regex("^\\.[a-z0-9]{1,12}$")) }.orEmpty()
             val target = File(directory, key + safeExtension)
             target.delete()
             try {
