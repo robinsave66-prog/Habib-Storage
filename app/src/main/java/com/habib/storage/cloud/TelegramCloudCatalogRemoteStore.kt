@@ -560,7 +560,6 @@ class TelegramCloudCatalogRemoteStore(
             ensureStagingDirectory()
             val readableSnapshots = mutableListOf<TelegramCloudCatalogSnapshot>()
             var unreadableCount = 0
-            var lastFailure: Exception? = null
             documents.sortedByDescending { it.messageId }.forEach { document ->
                 val downloaded = File(stagingDirectory, "catalog-read-" + UUID.randomUUID() + ".tmp")
                 try {
@@ -580,7 +579,6 @@ class TelegramCloudCatalogRemoteStore(
                     throw cancelled
                 } catch (failure: Exception) {
                     unreadableCount += 1
-                    lastFailure = failure
                 } finally {
                     downloaded.delete()
                 }
