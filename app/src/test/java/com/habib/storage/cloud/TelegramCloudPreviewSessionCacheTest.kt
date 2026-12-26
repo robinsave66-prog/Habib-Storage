@@ -690,13 +690,13 @@ class TelegramCloudPreviewSessionCacheTest {
             val task = async(kotlinx.coroutines.Dispatchers.Default) {
                 var pendingLease: File? = null
                 try {
-                    kotlinx.coroutines.withTimeout(10L) {
+                    kotlinx.coroutines.withTimeout(1_500L) {
                         val result = cache.getOrCreate(
                             "account-1", "handoff-timeout", 6L, ".mp4",
                             onLeaseAcquired = { file ->
                                 pendingLease = file
                                 acquired.complete(file)
-                                Thread.sleep(40L)
+                                Thread.sleep(1_700L)
                             }
                         ) { target, _ -> target.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6)) }
                         currentCoroutineContext().ensureActive()
@@ -710,7 +710,7 @@ class TelegramCloudPreviewSessionCacheTest {
                     }
                 }
             }
-            val file = acquired.await()
+            val file = kotlinx.coroutines.withTimeout(5_000L) { acquired.await() }
             runCatching { task.await() }
             assertFalse("A timeout at the lease hand-off must release the oversized plaintext.", file.exists())
             assertEquals(1, releaseCount)
