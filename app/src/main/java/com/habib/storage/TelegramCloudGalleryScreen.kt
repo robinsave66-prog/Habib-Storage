@@ -139,6 +139,13 @@ internal fun telegramCloudGalleryShouldOpenPreviewDirectly(
     hasSessionPassword: Boolean = false
 ): Boolean = hasCachedFile || hasSessionPassword
 
+internal fun telegramCloudGalleryPreviewProgressPercent(downloadedBytes: Long, totalBytes: Long): Int? =
+    if (totalBytes > 0L) {
+        ((downloadedBytes.coerceIn(0L, totalBytes) * 100L) / totalBytes).toInt()
+    } else null
+
+internal fun telegramCloudGalleryBackShouldCancelPreview(previewBusy: Boolean): Boolean = previewBusy
+
 /** Add-media navigation is blocked only while a remote delete is actively running. */
 internal fun telegramCloudGalleryAddMediaEnabled(
     deleteBusy: Boolean,
@@ -456,7 +463,7 @@ internal fun TelegramCloudGalleryScreen(
                             withContext(Dispatchers.Main.immediate) {
                                 previewDownloadedBytes = downloaded
                                 previewTotalBytes = total
-                                previewDownloadPercent = if (total > 0L) ((downloaded.coerceIn(0L, total) * 100L) / total).toInt() else null
+                                previewDownloadPercent = telegramCloudGalleryPreviewProgressPercent(downloaded, total)
                             }
                         }
                     }
@@ -545,9 +552,7 @@ internal fun TelegramCloudGalleryScreen(
                             withContext(Dispatchers.Main.immediate) {
                                 previewDownloadedBytes = downloaded
                                 previewTotalBytes = total
-                                previewDownloadPercent = if (total > 0L) {
-                                    ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
-                                } else null
+                                previewDownloadPercent = telegramCloudGalleryPreviewProgressPercent(downloaded, total)
                             }
                         }
                     }
@@ -642,9 +647,7 @@ internal fun TelegramCloudGalleryScreen(
                             withContext(Dispatchers.Main.immediate) {
                                 previewDownloadedBytes = downloaded
                                 previewTotalBytes = total
-                                previewDownloadPercent = if (total > 0L) {
-                                    ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
-                                } else null
+                                previewDownloadPercent = telegramCloudGalleryPreviewProgressPercent(downloaded, total)
                             }
                         }
                     }
@@ -833,7 +836,7 @@ internal fun TelegramCloudGalleryScreen(
                 recentOnly || currentFolder.isNotEmpty() || mediaCategory != null))
     ) {
         when {
-            previewBusy -> {
+            telegramCloudGalleryBackShouldCancelPreview(previewBusy) -> {
                 previewCancelRequested = true
                 previewError = "Cloud file preview was cancelled. Temporary preview files are being cleaned up."
                 previewJob?.cancel()
