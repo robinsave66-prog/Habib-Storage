@@ -182,7 +182,7 @@ internal class TelegramCloudPreviewSessionCache(
                 }
                 try {
                     loader(target, checkpoint)
-                } catch (writeFailure: IOException) {
+                } catch (writeFailure: Throwable) {
                     target.delete()
                     if (!isTelegramCloudStorageFull(writeFailure)) throw writeFailure
                     // Retry once when the failed attempt has left enough room, or after
@@ -197,7 +197,7 @@ internal class TelegramCloudPreviewSessionCache(
                     checkpoint()
                     try {
                         loader(target, checkpoint)
-                    } catch (retryFailure: IOException) {
+                    } catch (retryFailure: Throwable) {
                         target.delete()
                         if (isTelegramCloudStorageFull(retryFailure)) throw insufficientPreviewStorage(retryFailure)
                         throw retryFailure
