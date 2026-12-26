@@ -2,6 +2,7 @@ package com.habib.storage.cloud
 
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -395,4 +396,215 @@ class TelegramCloudPreviewSessionCacheTest {
         }
     }
 
+
+    private fun previewEntry(entryId: String) = TelegramCloudCatalogEntry(
+        entryId = entryId,
+        displayName = "$entryId.jpg",
+        mimeType = "image/jpeg",
+        folderPath = "",
+        originalSizeBytes = 2L,
+        encryptedSizeBytes = 4L,
+        opaqueFileName = "opaque-$entryId",
+        messageId = 42L,
+        remoteFileId = "remote-$entryId",
+        uploadedAtEpochMillis = 1000L
+    )
+
+    private fun authenticatedSession(
+        entries: List<TelegramCloudCatalogEntry>,
+        generation: Int = 7,
+        channelId: Long = 9001L
+    ) = TelegramCloudAuthenticatedPreviewSession(
+        accountId = "account-1",
+        channelId = channelId,
+        generation = generation,
+        snapshot = TelegramCloudCatalogSnapshot(
+            revision = 1L,
+            updatedAtEpochMillis = 1000L,
+            entries = entries
+        )
+    )
+
+    @Test
+    fun previewDownloadAndUploadSeedSurviveSameGenerationSessionReplacementWithNewEntry() = runBlocking {
+        supervisorScope {
+            val directory = newCacheDirectory()
+            try {
+                val cache = TelegramCloudPreviewSessionCache(directory)
+                val preview = previewEntry("preview-running")
+                val seed = previewEntry("seed-running")
+                val added = previewEntry("newly-added")
+                var currentSession = authenticatedSession(listOf(preview, seed))
+                val previewStarted = CompletableDeferred<Unit>()
+                val seedStarted = CompletableDeferred<Unit>()
+                val resume = CompletableDeferred<Unit>()
+
+                suspend fun runOperation(entry: TelegramCloudCatalogEntry, started: CompletableDeferred<Unit>) =
+                    cache.getOrCreate(
+                        "account-1", entry.entryId, entry.originalSizeBytes, ".jpg",
+                        validate = {
+                            if (!telegramCloudPreviewSessionMatchesOperation(
+                                    currentSession, "account-1", 9001L, 7, entry
+                                )
+                            ) throw CancellationException("Authenticated preview session changed.")
+                        }
+                    ) { target, checkpoint ->
+                        target.outputStream().use { output ->
+                            output.write(1)
+                            started.complete(Unit)
+                            resume.await()
+                            checkpoint()
+                            output.write(2)
+                        }
+                    }
+
+                val previewTask = async { runOperation(preview, previewStarted) }
+                val seedTask = async { runOperation(seed, seedStarted) }
+                previewStarted.await()
+                seedStarted.await()
+                currentSession = authenticatedSession(listOf(preview, seed, added))
+                resume.complete(Unit)
+
+                val previewFile = previewTask.await()
+                val seedFile = seedTask.await()
+                assertTrue(previewFile.isFile)
+                assertTrue(seedFile.isFile)
+                assertEquals(2L, previewFile.length())
+                assertEquals(2L, seedFile.length())
+                cache.release(previewFile)
+                cache.release(seedFile)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun changingOrRemovingEntryStopsRunningOperationAndDeletesPartialPlaintext() = runBlocking {
+        supervisorScope {
+            for (removeEntry in listOf(false, true)) {
+                val directory = newCacheDirectory()
+                try {
+                    val cache = TelegramCloudPreviewSessionCache(directory)
+                    val original = previewEntry("entry-changing")
+                    var currentSession = authenticatedSession(listOf(original))
+                    val started = CompletableDeferred<Unit>()
+                    val resume = CompletableDeferred<Unit>()
+                    val pending = async {
+                        cache.getOrCreate(
+                            "account-1", original.entryId, original.originalSizeBytes, ".jpg",
+                            validate = {
+                                if (!telegramCloudPreviewSessionMatchesOperation(
+                                        currentSession, "account-1", 9001L, 7, original
+                                    )
+                                ) throw CancellationException("Entry changed.")
+                            }
+                        ) { target, checkpoint ->
+                            target.outputStream().use { output ->
+                                output.write(1)
+                                started.complete(Unit)
+                                resume.await()
+                                checkpoint()
+                                output.write(2)
+                            }
+                        }
+                    }
+                    started.await()
+                    currentSession = authenticatedSession(
+                        if (removeEntry) emptyList() else listOf(original.copy(displayName = "changed.jpg"))
+                    )
+                    cache.invalidate("account-1", original.entryId)
+                    resume.complete(Unit)
+                    assertTrue(runCatching { pending.await() }.isFailure)
+                    assertEquals(0, directory.listFiles()?.size ?: 0)
+                } finally {
+                    directory.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun generationChangeAndSessionInvalidationStopRunningSeedAndRemovePartialPlaintext() = runBlocking {
+        supervisorScope {
+            for (invalidateSession in listOf(false, true)) {
+                val directory = newCacheDirectory()
+                try {
+                    val cache = TelegramCloudPreviewSessionCache(directory)
+                    val entry = previewEntry("seed-being-prepared")
+                    var currentSession: TelegramCloudAuthenticatedPreviewSession? =
+                        authenticatedSession(listOf(entry))
+                    val started = CompletableDeferred<Unit>()
+                    val resume = CompletableDeferred<Unit>()
+                    val pending = async {
+                        cache.getOrCreate(
+                            "account-1", entry.entryId, entry.originalSizeBytes, ".jpg",
+                            validate = {
+                                if (!telegramCloudPreviewSessionMatchesOperation(
+                                        currentSession, "account-1", 9001L, 7, entry
+                                    )
+                                ) throw CancellationException("Session invalidated.")
+                            }
+                        ) { target, checkpoint ->
+                            target.outputStream().use { output ->
+                                output.write(1)
+                                started.complete(Unit)
+                                resume.await()
+                                checkpoint()
+                                output.write(2)
+                            }
+                        }
+                    }
+                    started.await()
+                    currentSession = if (invalidateSession) null else authenticatedSession(
+                        listOf(entry), generation = 8
+                    )
+                    cache.clear()
+                    resume.complete(Unit)
+                    assertTrue(runCatching { pending.await() }.isFailure)
+                    assertEquals(0, directory.listFiles()?.size ?: 0)
+                } finally {
+                    directory.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun peekDoesNotLeaseButAtomicLeasedHitAddsExactlyOneReader() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 2L)
+            val first = cache.getOrCreate("account-1", "peek-entry", 2L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(1, 2))
+            }
+            cache.getOrCreate("account-1", "evictor", 2L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(3, 4))
+            }
+            assertSame(first, cache.peekIfPresent("account-1", "peek-entry", 2L))
+            cache.release(first)
+            assertFalse("Peek must not add a lease.", first.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+
+        val leasedDirectory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(leasedDirectory, maxBytes = 2L)
+            val firstReader = cache.getOrCreate("account-1", "leased-entry", 2L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(5, 6))
+            }
+            cache.getOrCreate("account-1", "evictor", 2L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(7, 8))
+            }
+            val secondReader = cache.getLeasedIfPresent("account-1", "leased-entry", 2L)
+            assertSame(firstReader, secondReader)
+            cache.release(firstReader)
+            assertTrue("The second reader's atomic lease must keep the file alive.", firstReader.exists())
+            cache.release(checkNotNull(secondReader))
+            assertFalse("The final reader release must delete the evicted file.", firstReader.exists())
+        } finally {
+            leasedDirectory.deleteRecursively()
+        }
+    }
 }
