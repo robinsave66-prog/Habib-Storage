@@ -115,6 +115,7 @@ internal class TelegramCloudPreviewSessionCache(
                         activeUses[activeFile] = (activeUses[activeFile] ?: 0) + 1
                         return@withEntryLock activeFile
                     }
+                    if ((activeUses[activeFile] ?: 0) > 0) pendingDeleteFiles += activeFile
                     activeFilesByKey.remove(key)
                 }
                 cleanupUnusedUncachedLocked()
