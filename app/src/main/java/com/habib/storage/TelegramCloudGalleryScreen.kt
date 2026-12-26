@@ -285,6 +285,8 @@ internal fun TelegramCloudGalleryScreen(
     var previewJob by remember { mutableStateOf<Job?>(null) }
     var previewCancelRequested by remember { mutableStateOf(false) }
     var previewDownloadPercent by remember { mutableStateOf<Int?>(null) }
+    var previewDownloadedBytes by remember { mutableStateOf(0L) }
+    var previewTotalBytes by remember { mutableStateOf(0L) }
     var previewOperationLabel by remember { mutableStateOf("Downloading encrypted file") }
     var previewSuccess by remember { mutableStateOf<String?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
@@ -316,6 +318,7 @@ internal fun TelegramCloudGalleryScreen(
     // Consume Back while any Cloud Gallery operation is active so the parent
     // Vault screen cannot be dismissed underneath an in-flight operation.
     val cloudGalleryBusy = busy || previewBusy || renameBusy || deleteBusy || batchDeleteBusy
+    val previewBackMessage = "Cloud file operation is running. Cancel it below before leaving this screen."
     var batchDeleteError by remember { mutableStateOf<String?>(null) }
     var observedScreenOffGeneration by remember { mutableStateOf(screenOffSignal()) }
     var observedAccountParameter by remember { mutableStateOf(accountId) }
@@ -419,6 +422,7 @@ internal fun TelegramCloudGalleryScreen(
     }
 
     val startPreview: (TelegramCloudCatalogEntry, CharArray) -> Unit = { entry, secret ->
+        previewEntry = entry
         previewDisplayName = entry.displayName
         previewDisplayMimeType = entry.mimeType
         previewCacheEntryId = entry.entryId
@@ -430,6 +434,8 @@ internal fun TelegramCloudGalleryScreen(
             previewBusy = true
             previewCancelRequested = false
             previewDownloadPercent = null
+            previewDownloadedBytes = 0L
+            previewTotalBytes = entry.encryptedSizeBytes
             previewOperationLabel = "Downloading for preview"
             previewSuccess = null
             previewError = null
@@ -448,6 +454,8 @@ internal fun TelegramCloudGalleryScreen(
                             sessionGeneration = screenOffAtStart
                         ) { downloaded, total ->
                             withContext(Dispatchers.Main.immediate) {
+                                previewDownloadedBytes = downloaded
+                                previewTotalBytes = total
                                 previewDownloadPercent = if (total > 0L) ((downloaded.coerceIn(0L, total) * 100L) / total).toInt() else null
                             }
                         }
@@ -486,6 +494,8 @@ internal fun TelegramCloudGalleryScreen(
         previewBusy = true
         previewCancelRequested = false
         previewDownloadPercent = null
+        previewDownloadedBytes = 0L
+        previewTotalBytes = entry.encryptedSizeBytes
         previewOperationLabel = "Saving to phone"
         previewSuccess = null
         previewError = null
@@ -508,6 +518,8 @@ internal fun TelegramCloudGalleryScreen(
                         sessionGeneration = screenOffAtStart
                     ) { downloaded, total ->
                     withContext(Dispatchers.Main.immediate) {
+                        previewDownloadedBytes = downloaded
+                        previewTotalBytes = total
                         previewDownloadPercent = if (total > 0L) {
                             ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
                         } else null
@@ -561,6 +573,8 @@ internal fun TelegramCloudGalleryScreen(
         previewBusy = true
         previewCancelRequested = false
         previewDownloadPercent = null
+        previewDownloadedBytes = 0L
+        previewTotalBytes = entry.encryptedSizeBytes
         previewOperationLabel = "Preparing Vault import"
         previewSuccess = null
         previewError = null
@@ -592,6 +606,8 @@ internal fun TelegramCloudGalleryScreen(
                             sessionGeneration = screenOffAtStart
                         ) { downloaded, total ->
                             withContext(Dispatchers.Main.immediate) {
+                                previewDownloadedBytes = downloaded
+                                previewTotalBytes = total
                                 previewDownloadPercent = if (total > 0L) {
                                     ((downloaded.coerceIn(0L, total) * 100L) / total).toInt()
                                 } else null
@@ -778,7 +794,15 @@ internal fun TelegramCloudGalleryScreen(
             (selectionMode || normalizedSearch.isNotEmpty() ||
                 recentOnly || currentFolder.isNotEmpty() || mediaCategory != null))
     ) {
-        if (!cloudGalleryBusy) navigateBackWithinGallery()
+        when {
+            previewBusy -> {
+                previewCancelRequested = true
+                previewError = "Cloud file preview was cancelled. Temporary preview files are being cleaned up."
+                previewJob?.cancel()
+            }
+            cloudGalleryBusy -> error = previewBackMessage
+            else -> navigateBackWithinGallery()
+        }
     }
 
     Column(
@@ -847,9 +871,15 @@ internal fun TelegramCloudGalleryScreen(
                     }
                 }
                     IconButton(
-                        enabled = !cloudGalleryBusy,
+                        enabled = previewBusy || !cloudGalleryBusy,
                         onClick = {
-                            if (catalog == null) {
+                            if (previewBusy) {
+                                previewCancelRequested = true
+                                previewError = "Cloud file preview was cancelled. Temporary preview files are being cleaned up."
+                                previewJob?.cancel()
+                            } else if (cloudGalleryBusy) {
+                                error = previewBackMessage
+                            } else if (catalog == null) {
                                 scope.launch {
                                     val refreshedAccounts = withContext(Dispatchers.IO) { repository.getAccounts() }
                                     accounts = refreshedAccounts
@@ -1250,6 +1280,7 @@ internal fun TelegramCloudGalleryScreen(
                     val thumbnailRevisionSnapshot = thumbnailRevision
                     CloudGalleryGridCell(
                         entry = entry, thumbnail = thumbnail, videoDuration = thumbnailDurations[entry.entryId],
+                        isPreviewBusy = previewBusy && previewCacheEntryId == entry.entryId,
                         selectionMode = selectionMode, selected = entry.entryId in selectedEntryIds,
                         onClick = {
                             if (selectionMode) {
@@ -1259,6 +1290,7 @@ internal fun TelegramCloudGalleryScreen(
                                 previewDisplayMimeType = entry.mimeType
                                 previewCacheEntryId = entry.entryId
                                 previewError = null
+                                previewEntry = entry
                                 previewPassword = ""
                                 val previewAccountId = selectedAccountId
                                 val previewGeneration = currentScreenOffGeneration
@@ -1570,12 +1602,20 @@ internal fun TelegramCloudGalleryScreen(
                     if (previewBusy) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text(
-                                previewDownloadPercent?.let { "$previewOperationLabel: $it%" } ?: "Preparing secure download…",
-                                fontSize = 12.sp,
-                                color = CloudGalleryMuted,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    previewDownloadPercent?.let { "$previewOperationLabel: $it%" } ?: "Preparing secure download…",
+                                    fontSize = 12.sp,
+                                    color = CloudGalleryMuted
+                                )
+                                if (previewTotalBytes > 0L) {
+                                    Text(
+                                        "${formatCloudBytes(previewDownloadedBytes)} / ${formatCloudBytes(previewTotalBytes)}",
+                                        fontSize = 11.sp,
+                                        color = CloudGalleryMuted
+                                    )
+                                }
+                            }
                             TextButton(onClick = {
                                 previewCancelRequested = true
                                 previewError = "Cancelling Cloud file operation…"
@@ -1913,6 +1953,7 @@ private fun CloudGalleryCategoryCard(
 @Composable
 private fun CloudGalleryGridCell(
     entry: TelegramCloudCatalogEntry, thumbnail: Bitmap?, videoDuration: String?,
+    isPreviewBusy: Boolean = false,
     selectionMode: Boolean, selected: Boolean, onClick: () -> Unit, onLongPress: () -> Unit,
     onToggleSelection: (Boolean) -> Unit, onRename: () -> Unit, onDelete: () -> Unit,
     onSaveToPhone: () -> Unit,
@@ -1937,6 +1978,13 @@ private fun CloudGalleryGridCell(
                     Text(duration, color = Color.White, fontSize = 10.sp,
                         modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 2.dp))
                 }
+            }
+            if (isPreviewBusy) {
+                CircularProgressIndicator(
+                    Modifier.align(Alignment.Center).size(30.dp),
+                    strokeWidth = 3.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
             if (selectionMode) {
                 Checkbox(checked = selected, onCheckedChange = onToggleSelection,
