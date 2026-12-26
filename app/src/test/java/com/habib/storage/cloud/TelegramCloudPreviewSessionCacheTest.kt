@@ -363,4 +363,35 @@ class TelegramCloudPreviewSessionCacheTest {
         }
     }
 
+
+    @Test
+    fun activeEntryResultIsReusedAfterLruEvictionUntilLastReaderReleases() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 4L)
+            var loads = 0
+            val first = cache.getOrCreate("account-1", "entry-active", 4L, ".jpg") { target, _ ->
+                loads++
+                target.writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            val second = cache.getOrCreate("account-1", "entry-other", 4L, ".jpg") { target, _ ->
+                loads++
+                target.writeBytes(byteArrayOf(5, 6, 7, 8))
+            }
+            val sameActiveFile = cache.getOrCreate("account-1", "entry-active", 4L, ".jpg") { target, _ ->
+                loads++
+                target.writeBytes(byteArrayOf(9, 10, 11, 12))
+            }
+            assertSame(first, sameActiveFile)
+            assertEquals(2, loads)
+            cache.release(first)
+            assertTrue(first.exists())
+            cache.release(sameActiveFile)
+            assertFalse(first.exists())
+            cache.release(second)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
