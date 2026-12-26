@@ -173,7 +173,7 @@ class TelegramCloudFilePreviewService(context: Context) {
         generation: Int,
         encryptedSource: File,
         password: CharArray,
-        validatePassword: () -> Unit = {}
+        validatePassword: () -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
         var seededPreview: File? = null
         try {
