@@ -18,6 +18,9 @@ internal class TelegramCloudPreviewSessionCache(
 ) {
     private val entries = LinkedHashMap<String, File>(16, 0.75f, true)
     private val entryLocks = ConcurrentHashMap<String, Mutex>()
+    // Incremented by clear() so an in-flight loader cannot republish plaintext
+    // after a lock, screen-off, or account-change cache purge.
+    private var cacheEpoch: Long = 0L
 
     init {
         require(maxBytes > 0L)
@@ -51,12 +54,13 @@ internal class TelegramCloudPreviewSessionCache(
         // Thumbnail, preview, Save to Phone and Save to Vault all share this
         // per-entry gate. Only one loader can touch the target plaintext file.
         return entryLocks.getOrPut(key) { Mutex() }.withLock {
-            synchronized(entries) {
+            val operationEpoch = synchronized(entries) {
                 entries[key]?.let { cached ->
                     if (cached.isFile && cached.length() == expectedSizeBytes) return@withLock cached
                     entries.remove(key)
                     cached.delete()
                 }
+                cacheEpoch
             }
 
             val safeExtension = extension.takeIf { it.matches(Regex("^\\.[a-z0-9]{1,12}$")) }.orEmpty()
@@ -68,9 +72,17 @@ internal class TelegramCloudPreviewSessionCache(
                     "Decrypted Telegram Cloud preview failed its authenticated size check."
                 }
                 synchronized(entries) {
+                    // clear() may have run while loader(target) was suspended or
+                    // writing. Never allow that stale operation to republish data.
+                    check(cacheEpoch == operationEpoch) {
+                        "Telegram Cloud preview cache was cleared while the file was being prepared."
+                    }
                     if (target.length() <= maxBytes) {
                         entries[key] = target
                         evictOldestUntilWithinLimit()
+                    } else {
+                        target.delete()
+                        error("This file exceeds the private preview cache limit.")
                     }
                 }
                 target
@@ -93,6 +105,7 @@ internal class TelegramCloudPreviewSessionCache(
 
     fun clear() {
         synchronized(entries) {
+            cacheEpoch += 1L
             entries.values.forEach { it.delete() }
             entries.clear()
             directory.listFiles()?.forEach { if (it.isFile) it.delete() }
