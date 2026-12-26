@@ -1693,7 +1693,7 @@ internal fun TelegramCloudGalleryScreen(
                         }
                     ) {
                         if (previewBusy && previewOperationLabel == "Downloading for preview") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        else Text("Preview")
+                        else Text(if (previewError != null) "Retry" else "Preview")
                     }
                     TextButton(
                         enabled = !previewBusy && (sessionAuthenticated || sessionPasswordAvailable || previewPassword.isNotBlank()),
