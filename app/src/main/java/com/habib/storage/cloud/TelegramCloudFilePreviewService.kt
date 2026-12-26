@@ -123,18 +123,28 @@ class TelegramCloudFilePreviewService(context: Context) {
     )
     private val authenticatedSessions = ConcurrentHashMap<String, TelegramCloudAuthenticatedPreviewSession>()
     private val authenticatedSessionLock = Any()
+    private var authenticatedSessionEpoch = 0L
 
-    fun establishAuthenticatedSession(catalog: TelegramCloudAccountCatalog, generation: Int) {
-        synchronized(authenticatedSessionLock) {
+    fun captureAuthenticatedSessionEpoch(): Long = synchronized(authenticatedSessionLock) {
+        authenticatedSessionEpoch
+    }
+
+    fun establishAuthenticatedSession(
+        catalog: TelegramCloudAccountCatalog,
+        generation: Int,
+        expectedEpoch: Long = captureAuthenticatedSessionEpoch()
+    ): Boolean {
+        return synchronized(authenticatedSessionLock) {
+            if (authenticatedSessionEpoch != expectedEpoch) return@synchronized false
             val snapshot = catalog.snapshot ?: run {
                 authenticatedSessions.remove(catalog.accountId)
                 sessionCache.clear()
-                return@synchronized
+                return@synchronized false
             }
             val channelId = catalog.channelId ?: run {
                 authenticatedSessions.remove(catalog.accountId)
                 sessionCache.clear()
-                return@synchronized
+                return@synchronized false
             }
             val previous = authenticatedSessions[catalog.accountId]
             val nextEntries = snapshot.entries.associateBy { it.entryId }
@@ -158,6 +168,7 @@ class TelegramCloudFilePreviewService(context: Context) {
                 snapshot = snapshot,
                 entries = nextEntries
             )
+            true
         }
     }
 
@@ -292,6 +303,7 @@ class TelegramCloudFilePreviewService(context: Context) {
         sessionGeneration: Int = 0,
         onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
+        val operationEpoch = captureAuthenticatedSessionEpoch()
         try {
             require(accountId.isNotBlank()) { "Select a Telegram account." }
             require(entry.originalSizeBytes > 0L && (allowLargeFiles || entry.originalSizeBytes <= MAX_PREVIEW_BYTES)) {
@@ -396,13 +408,23 @@ class TelegramCloudFilePreviewService(context: Context) {
                 check(authenticatedEntry == entry) {
                     "This Cloud file changed after the gallery was loaded. Refresh before previewing it."
                 }
-                authenticated = TelegramCloudAuthenticatedPreviewSession(
+                val newlyAuthenticated = TelegramCloudAuthenticatedPreviewSession(
                     accountId = account.id,
                     channelId = channelId,
                     generation = sessionGeneration,
                     snapshot = latest
                 )
-                synchronized(authenticatedSessionLock) { authenticatedSessions[account.id] = authenticated }
+                val established = synchronized(authenticatedSessionLock) {
+                    if (authenticatedSessionEpoch != operationEpoch) false
+                    else {
+                        authenticatedSessions[account.id] = newlyAuthenticated
+                        true
+                    }
+                }
+                if (!established) throw CancellationException(
+                    "The Cloud Gallery session was cleared while authentication was in progress."
+                )
+                authenticated = newlyAuthenticated
             } else {
                 channelId = authenticated.channelId
                 authenticatedEntry = authenticated.entries[entry.entryId]
@@ -495,6 +517,7 @@ class TelegramCloudFilePreviewService(context: Context) {
     /** Drops authentication after a failed session-password operation so the next attempt must verify again. */
     fun invalidateAuthenticatedSession(accountId: String) {
         synchronized(authenticatedSessionLock) {
+            authenticatedSessionEpoch++
             authenticatedSessions.remove(accountId)
             // Plaintext from a session that no longer has authenticated credentials
             // must not remain available for a later re-authentication attempt.
@@ -505,6 +528,7 @@ class TelegramCloudFilePreviewService(context: Context) {
     /** Wipes cached preview plaintext when the gallery/session is closed. */
     fun clearPreviewCache() {
         synchronized(authenticatedSessionLock) {
+            authenticatedSessionEpoch++
             authenticatedSessions.clear()
             sessionCache.clear()
         }
