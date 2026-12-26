@@ -80,6 +80,25 @@ internal data class TelegramCloudPreviewCacheAccess(
     val leasedFile: File?
 )
 
+internal fun telegramCloudEstablishIfEpochMatches(
+    sessionLock: Any,
+    currentEpoch: () -> Long,
+    expectedEpoch: Long,
+    establish: () -> Unit
+): Boolean = synchronized(sessionLock) {
+    if (currentEpoch() != expectedEpoch) false else {
+        establish()
+        true
+    }
+}
+
+internal suspend fun releaseTelegramCloudPreviewLeaseOnCancellation(
+    file: File?,
+    release: (File) -> Unit
+) {
+    if (file != null) withContext(NonCancellable) { release(file) }
+}
+
 /** Serializes authenticated entry validation and lease acquisition against session writers. */
 internal fun telegramCloudLookupAndLeasePreview(
     sessionLock: Any,
@@ -446,12 +465,12 @@ class TelegramCloudFilePreviewService(context: Context) {
                     generation = sessionGeneration,
                     snapshot = latest
                 )
-                val established = synchronized(authenticatedSessionLock) {
-                    if (authenticatedSessionEpoch != operationEpoch) false
-                    else {
-                        authenticatedSessions[account.id] = newlyAuthenticated
-                        true
-                    }
+                val established = telegramCloudEstablishIfEpochMatches(
+                    sessionLock = authenticatedSessionLock,
+                    currentEpoch = { authenticatedSessionEpoch },
+                    expectedEpoch = operationEpoch
+                ) {
+                    authenticatedSessions[account.id] = newlyAuthenticated
                 }
                 if (!established) throw CancellationException(
                     "The Cloud Gallery session was cleared while authentication was in progress."
@@ -538,9 +557,7 @@ class TelegramCloudFilePreviewService(context: Context) {
         }
             }.also { cacheHitLeaseToTransfer = null }
         } catch (cancelled: CancellationException) {
-            cacheHitLeaseToTransfer?.let { file ->
-                withContext(NonCancellable + Dispatchers.IO) { sessionCache.release(file) }
-            }
+            releaseTelegramCloudPreviewLeaseOnCancellation(cacheHitLeaseToTransfer, sessionCache::release)
             throw cancelled
         }
     }
