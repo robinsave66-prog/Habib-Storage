@@ -149,11 +149,19 @@ class TelegramCloudPreviewSessionCacheTest {
     fun storageWriteFailureEvictsOnlyUnusedCacheAndRetriesSafely() = runBlocking {
         val directory = newCacheDirectory()
         try {
-            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 32L)
+            var storageFull = false
+            lateinit var unusedFile: File
+            val cache = TelegramCloudPreviewSessionCache(
+                directory,
+                maxBytes = 32L,
+                availableSpace = {
+                    if (!storageFull) 64L else if (unusedFile.exists()) 0L else 4L
+                }
+            )
             val activeFile = cache.getOrCreate("account-1", "active-player", 4L, ".mp4") { target, _ ->
                 target.writeBytes(byteArrayOf(1, 2, 3, 4))
             }
-            val unusedFile = cache.getOrCreate("account-1", "unused-cache", 4L, ".jpg") { target, _ ->
+            unusedFile = cache.getOrCreate("account-1", "unused-cache", 4L, ".jpg") { target, _ ->
                 target.writeBytes(byteArrayOf(5, 6, 7, 8))
             }
             cache.release(unusedFile)
@@ -161,19 +169,129 @@ class TelegramCloudPreviewSessionCacheTest {
             var writeAttempts = 0
             val recovered = cache.getOrCreate("account-1", "write-retry", 4L, ".jpg") { target, _ ->
                 writeAttempts++
-                if (writeAttempts == 1) throw java.io.IOException("Simulated private-storage exhaustion")
+                if (writeAttempts == 1) {
+                    storageFull = true
+                    throw java.io.IOException("No space left on device (ENOSPC)")
+                }
                 target.writeBytes(byteArrayOf(9, 10, 11, 12))
             }
 
             assertEquals(2, writeAttempts)
             assertTrue("A player-held file must not be evicted during storage recovery.", activeFile.exists())
-            assertFalse("Unused cache should be released to make room for a retry.", unusedFile.exists())
+            assertFalse("Only the unused cache entry should be released to make room for retry.", unusedFile.exists())
             assertTrue(recovered.isFile)
             cache.release(activeFile)
             cache.release(recovered)
         } finally {
             directory.deleteRecursively()
         }
+    }
+
+    @Test
+    fun nonStorageIOExceptionDoesNotEvictCacheOrRetryLoader() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 32L)
+            val unused = cache.getOrCreate("account-1", "keep-cache", 4L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            cache.release(unused)
+            var attempts = 0
+            val result = runCatching {
+                cache.getOrCreate("account-1", "permission-failure", 4L, ".jpg") { _, _ ->
+                    attempts++
+                    throw java.io.IOException("Permission denied while opening destination")
+                }
+            }
+            assertTrue(result.isFailure)
+            assertEquals(1, attempts)
+            assertTrue("A non-storage IOException must leave existing cache intact.", unused.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun lowStorageEvictsOnlyAsManyOldestUnusedEntriesAsNeeded() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(
+                directory,
+                maxBytes = 64L,
+                availableSpace = {
+                    12L - (directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L)
+                }
+            )
+            val oldest = cache.getOrCreate("account-1", "oldest", 4L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            cache.release(oldest)
+            val middle = cache.getOrCreate("account-1", "middle", 4L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(5, 6, 7, 8))
+            }
+            cache.release(middle)
+            val newest = cache.getOrCreate("account-1", "newest", 4L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(9, 10, 11, 12))
+            }
+            cache.release(newest)
+
+            val recovered = cache.getOrCreate(
+                "account-1", "new-download", 4L, ".jpg", requiredSpaceBytes = 8L
+            ) { target, _ -> target.writeBytes(byteArrayOf(13, 14, 15, 16)) }
+
+            assertFalse("The oldest unused file is evicted first.", oldest.exists())
+            assertFalse("A second oldest file is evicted only because 4 bytes were insufficient.", middle.exists())
+            assertTrue("The newest entry remains after the required 8 bytes are available.", newest.exists())
+            assertTrue(recovered.isFile)
+            cache.release(newest)
+            cache.release(recovered)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun lowStorageEvictionNeverDeletesActivePlayerOrSaveFile() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            lateinit var unused: File
+            val cache = TelegramCloudPreviewSessionCache(
+                directory,
+                maxBytes = 64L,
+                availableSpace = {
+                    8L - (directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L)
+                }
+            )
+            val active = cache.getOrCreate("account-1", "active-save", 4L, ".mp4") { target, _ ->
+                target.writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            unused = cache.getOrCreate("account-1", "unused-oldest", 4L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(5, 6, 7, 8))
+            }
+            cache.release(unused)
+
+            val recovered = cache.getOrCreate("account-1", "new-entry", 4L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(9, 10, 11, 12))
+            }
+
+            assertTrue("An active player/Save lease must never be evicted.", active.exists())
+            assertFalse("The unused entry is released to make the required space.", unused.exists())
+            assertTrue(recovered.isFile)
+            cache.release(active)
+            cache.release(recovered)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun previewAccepts600And1000MbButRejectsLargerFilesWhileSaveCanStillProceed() {
+        val mb = 1024L * 1024L
+        assertTrue(telegramCloudPreviewSizeAllowed(600L * mb))
+        assertTrue(telegramCloudPreviewSizeAllowed(1000L * mb))
+        assertFalse(telegramCloudPreviewSizeAllowed(1000L * mb + 1L))
+        assertFalse(telegramCloudPreviewSaveSizeAllowed(1000L * mb + 1L, allowLargeFiles = false))
+        assertTrue(telegramCloudPreviewSaveSizeAllowed(1000L * mb + 1L, allowLargeFiles = true))
     }
 
     @Test
