@@ -111,4 +111,41 @@ class TelegramCloudAuthenticatedPreviewSessionTest {
         )
     }
 
+
+    @Test
+    fun operationValidationAcceptsReplacementSessionWithSameTupleAndExactEntry() {
+        val activeEntry = entry()
+        val replacement = session(entries = listOf(activeEntry, entry(entryId = "new-entry")))
+        assertEquals(
+            true,
+            telegramCloudPreviewSessionMatchesOperation(
+                replacement, "account-1", 9001L, 7, activeEntry
+            )
+        )
+    }
+
+    @Test
+    fun operationValidationRejectsAccountChannelGenerationAndEntryChanges() {
+        val activeEntry = entry()
+        val current = session(entries = listOf(activeEntry))
+        assertEquals(false, telegramCloudPreviewSessionMatchesOperation(
+            current, "other-account", 9001L, 7, activeEntry
+        ))
+        assertEquals(false, telegramCloudPreviewSessionMatchesOperation(
+            current, "account-1", 9002L, 7, activeEntry
+        ))
+        assertEquals(false, telegramCloudPreviewSessionMatchesOperation(
+            current, "account-1", 9001L, 8, activeEntry
+        ))
+        assertEquals(false, telegramCloudPreviewSessionMatchesOperation(
+            session(entries = listOf(entry(displayName = "changed.jpg"))),
+            "account-1", 9001L, 7, activeEntry
+        ))
+        assertEquals(false, telegramCloudPreviewSessionMatchesOperation(
+            session(entries = emptyList()), "account-1", 9001L, 7, activeEntry
+        ))
+        assertEquals(false, telegramCloudPreviewSessionMatchesOperation(
+            null, "account-1", 9001L, 7, activeEntry
+        ))
+    }
 }
