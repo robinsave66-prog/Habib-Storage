@@ -80,6 +80,9 @@ internal data class TelegramCloudPreviewCacheAccess(
     val leasedFile: File?
 )
 
+internal fun telegramCloudSessionEpochMatches(currentEpoch: Long, expectedEpoch: Long): Boolean =
+    currentEpoch == expectedEpoch
+
 internal fun telegramCloudEstablishIfEpochMatches(
     sessionLock: Any,
     currentEpoch: () -> Long,
@@ -157,7 +160,7 @@ class TelegramCloudFilePreviewService(context: Context) {
         expectedEpoch: Long
     ): Boolean {
         return synchronized(authenticatedSessionLock) {
-            if (authenticatedSessionEpoch != expectedEpoch) return@synchronized false
+            if (!telegramCloudSessionEpochMatches(authenticatedSessionEpoch, expectedEpoch)) return@synchronized false
             val snapshot = catalog.snapshot ?: run {
                 authenticatedSessionEpoch++
                 authenticatedSessions.remove(catalog.accountId)
@@ -276,6 +279,7 @@ class TelegramCloudFilePreviewService(context: Context) {
         generation: Int,
         encryptedSource: File,
         password: CharArray,
+        expectedSessionEpoch: Long,
         validatePassword: () -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
         var seededPreview: File? = null
@@ -283,8 +287,12 @@ class TelegramCloudFilePreviewService(context: Context) {
             if (entry.originalSizeBytes > TelegramCloudPreviewSessionCache.DEFAULT_MAX_BYTES ||
                 !encryptedSource.isFile || encryptedSource.length() != entry.encryptedSizeBytes
             ) return@withContext false
-            val session = synchronized(authenticatedSessionLock) { authenticatedSessions[accountId] }
-                ?: return@withContext false
+            val session = synchronized(authenticatedSessionLock) {
+                if (!telegramCloudSessionEpochMatches(authenticatedSessionEpoch, expectedSessionEpoch)) {
+                    return@synchronized null
+                }
+                authenticatedSessions[accountId]
+            } ?: return@withContext false
             if (!telegramCloudPreviewSessionMatchesOperation(
                     session, accountId, session.channelId, generation, entry
                 )
@@ -300,7 +308,9 @@ class TelegramCloudFilePreviewService(context: Context) {
                 expectedSizeBytes = entry.originalSizeBytes,
                 extension = extension,
                 validate = {
-                    if (!isOperationSessionValid(accountId, session.channelId, generation, entry)) throw CancellationException(
+                    if (!isOperationSessionValidAtEpoch(
+                            accountId, session.channelId, generation, entry, expectedSessionEpoch
+                        )) throw CancellationException(
                         "The authenticated Gallery account, channel, file, or lock generation changed during upload preview seeding."
                     )
                     validatePassword()
@@ -312,7 +322,9 @@ class TelegramCloudFilePreviewService(context: Context) {
                         FileOutputStream(target).use { raw ->
                             val bounded = BoundedOutputStream(raw, entry.originalSizeBytes) {
                                 checkpoint()
-                                if (!isOperationSessionValid(accountId, session.channelId, generation, entry)) throw CancellationException(
+                                if (!isOperationSessionValidAtEpoch(
+                                        accountId, session.channelId, generation, entry, expectedSessionEpoch
+                                    )) throw CancellationException(
                                     "The authenticated Gallery account, channel, file, or lock generation changed during upload preview seeding."
                                 )
                                 validatePassword()
@@ -328,7 +340,9 @@ class TelegramCloudFilePreviewService(context: Context) {
                     seedPassword.fill(Char.MIN_VALUE)
                 }
             }
-            val stillValid = isOperationSessionValid(accountId, session.channelId, generation, entry) &&
+            val stillValid = isOperationSessionValidAtEpoch(
+                accountId, session.channelId, generation, entry, expectedSessionEpoch
+            ) &&
                 runCatching { validatePassword() }.isSuccess
             if (!stillValid) {
                 sessionCache.invalidate(accountId, entry.entryId)
@@ -564,6 +578,19 @@ class TelegramCloudFilePreviewService(context: Context) {
             releaseTelegramCloudPreviewLeaseOnCancellation(cacheHitLeaseToTransfer, sessionCache::release)
             throw cancelled
         }
+    }
+
+    private fun isOperationSessionValidAtEpoch(
+        accountId: String,
+        channelId: Long,
+        generation: Int,
+        entry: TelegramCloudCatalogEntry,
+        expectedEpoch: Long
+    ): Boolean = synchronized(authenticatedSessionLock) {
+        telegramCloudSessionEpochMatches(authenticatedSessionEpoch, expectedEpoch) &&
+            telegramCloudPreviewSessionMatchesOperation(
+                authenticatedSessions[accountId], accountId, channelId, generation, entry
+            )
     }
 
     private fun isOperationSessionValid(
