@@ -1,6 +1,7 @@
 package com.habib.storage.cloud
 
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -130,6 +131,7 @@ internal class TelegramCloudPreviewSessionCache(
                     if (cached.isFile && cached.length() == expectedSizeBytes) {
                         activeUses[cached] = (activeUses[cached] ?: 0) + 1
                         activeFilesByKey[key] = cached
+                        onLeaseAcquired(cached)
                         return@withEntryLock cached
                     }
                     uncachedEntries.remove(key)
@@ -160,7 +162,19 @@ internal class TelegramCloudPreviewSessionCache(
             target.delete()
             try {
                 checkpoint()
-                loader(target, checkpoint)
+                // On low private storage, discard inactive cache entries before retrying a failed write.
+                // Active viewers/exporters keep their leases and are never deleted here.
+                if (directory.usableSpace < expectedSizeBytes) {
+                    synchronized(entries) { evictUnusedForStoragePressureLocked() }
+                }
+                try {
+                    loader(target, checkpoint)
+                } catch (storageFailure: IOException) {
+                    target.delete()
+                    synchronized(entries) { evictUnusedForStoragePressureLocked() }
+                    checkpoint()
+                    loader(target, checkpoint)
+                }
                 checkpoint()
                 check(target.isFile && target.length() == expectedSizeBytes) {
                     "Decrypted Telegram Cloud preview failed its authenticated size check."
@@ -288,6 +302,19 @@ internal class TelegramCloudPreviewSessionCache(
         }
     }
 
+    private fun evictUnusedForStoragePressureLocked() {
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if ((activeUses[entry.value] ?: 0) == 0) {
+                entry.value.delete()
+                activeFilesByKey.entries.removeAll { it.value == entry.value }
+                iterator.remove()
+            }
+        }
+        cleanupUnusedUncachedLocked()
+    }
+
     private fun cleanupUnusedUncachedLocked() {
         val iterator = uncachedFiles.iterator()
         while (iterator.hasNext()) {
@@ -320,6 +347,6 @@ internal class TelegramCloudPreviewSessionCache(
     }
 
     companion object {
-        const val DEFAULT_MAX_BYTES = 200L * 1024L * 1024L
+        const val DEFAULT_MAX_BYTES = 1000L * 1024L * 1024L
     }
 }
