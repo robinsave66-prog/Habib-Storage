@@ -3,6 +3,7 @@ package com.habib.storage.cloud
 import android.content.Context
 import android.graphics.Bitmap
 import java.util.LinkedHashMap
+import kotlinx.coroutines.CancellationException
 
 /** Process-local Cloud Gallery state retained for the unlocked Private Vault session. */
 internal object TelegramCloudGallerySessionHolder {
@@ -63,7 +64,19 @@ internal object TelegramCloudGallerySessionHolder {
                 catalogues[catalog.accountId] = catalog
                 activeService
             }
-            return current.seedUploadedPreview(catalog.accountId, entry, generation, encryptedSource, password)
+            return current.seedUploadedPreview(
+                catalog.accountId, entry, generation, encryptedSource, password
+            ) {
+                val passwordStillMatches = synchronized(this) {
+                    passwordAccountId == catalog.accountId &&
+                        passwordGeneration == generation &&
+                        sessionPassword?.contentEquals(password) == true &&
+                        catalogues[catalog.accountId]?.channelId == catalog.channelId
+                }
+                if (!passwordStillMatches) throw CancellationException(
+                    "The authenticated Gallery password or account changed during upload preview seeding."
+                )
+            }
         } finally {
             password.fill(Char.MIN_VALUE)
         }
