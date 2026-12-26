@@ -161,7 +161,7 @@ internal object TelegramCloudGallerySessionHolder {
         if (passwordAccountId != null &&
             (passwordAccountId != catalog.accountId || passwordGeneration != generation)
         ) clearPasswordLocked()
-        val current = service ?: return
+        val current = service ?: return false
         val previous = catalogues[catalog.accountId]
         val epoch = expectedEpoch ?: current.captureAuthenticatedSessionEpoch()
         if (!current.establishAuthenticatedSession(catalog, generation, epoch)) return false
