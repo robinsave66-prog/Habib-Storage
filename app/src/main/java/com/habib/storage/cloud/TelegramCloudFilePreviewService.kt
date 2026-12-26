@@ -147,6 +147,7 @@ class TelegramCloudFilePreviewService(context: Context) {
         encryptedSource: File,
         password: CharArray
     ): Boolean = withContext(Dispatchers.IO) {
+        var seededPreview: File? = null
         try {
             if (entry.originalSizeBytes > TelegramCloudPreviewSessionCache.DEFAULT_MAX_BYTES ||
                 !encryptedSource.isFile || encryptedSource.length() != entry.encryptedSizeBytes
@@ -159,7 +160,7 @@ class TelegramCloudFilePreviewService(context: Context) {
                 .lowercase()
                 .takeIf { it.matches(Regex("^[a-z0-9]{1,12}$")) }
                 ?.let { ".$it" }.orEmpty()
-            sessionCache.getOrCreate(
+            seededPreview = sessionCache.getOrCreate(
                 accountId = accountId,
                 entryId = entry.entryId,
                 expectedSizeBytes = entry.originalSizeBytes,
@@ -203,6 +204,7 @@ class TelegramCloudFilePreviewService(context: Context) {
                 false
             } else true
         } finally {
+            seededPreview?.let(sessionCache::release)
             password.fill(Char.MIN_VALUE)
         }
     }
@@ -428,6 +430,8 @@ class TelegramCloudFilePreviewService(context: Context) {
     fun invalidatePreviewCache(accountId: String, entryId: String) {
         sessionCache.invalidate(accountId, entryId)
     }
+
+    fun retainPreviewFile(file: File) = sessionCache.retain(file)
 
     fun releasePreviewFile(file: File) = sessionCache.release(file)
 
