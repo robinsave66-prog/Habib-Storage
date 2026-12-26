@@ -146,6 +146,9 @@ internal fun telegramCloudGalleryPreviewProgressPercent(downloadedBytes: Long, t
 
 internal fun telegramCloudGalleryBackShouldCancelPreview(previewBusy: Boolean): Boolean = previewBusy
 
+internal fun telegramCloudThumbnailShouldDownload(hasCachedPreview: Boolean, isVideo: Boolean): Boolean =
+    !hasCachedPreview && !isVideo
+
 /** Add-media navigation is blocked only while a remote delete is actively running. */
 internal fun telegramCloudGalleryAddMediaEnabled(
     deleteBusy: Boolean,
@@ -780,8 +783,9 @@ internal fun TelegramCloudGalleryScreen(
                                             val cachedPreview = withContext(Dispatchers.IO) {
                                                 previewService.getCachedPreviewFile(selectedAccountId, entry, currentScreenOffGeneration)
                                             }
-                                            val shouldDownloadForThumbnail = telegramCloudThumbnailNeedsDownload(cachedPreview != null) &&
-                                                !isCloudVideoEntry(entry)
+                                            val shouldDownloadForThumbnail = telegramCloudThumbnailShouldDownload(
+                                                cachedPreview != null, isCloudVideoEntry(entry)
+                                            )
                                             if (shouldDownloadForThumbnail) {
                                                 secret = TelegramCloudGallerySessionHolder.passwordCopy(selectedAccountId, currentScreenOffGeneration)
                                                     ?: return@withPermit
