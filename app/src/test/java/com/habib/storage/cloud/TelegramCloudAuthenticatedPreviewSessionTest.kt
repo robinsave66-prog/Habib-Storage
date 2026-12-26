@@ -1,6 +1,12 @@
 package com.habib.storage.cloud
 
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TelegramCloudAuthenticatedPreviewSessionTest {
@@ -148,4 +154,70 @@ class TelegramCloudAuthenticatedPreviewSessionTest {
             null, "account-1", 9001L, 7, activeEntry
         ))
     }
+    @Test
+    fun authenticatedEntryValidationAndCacheLeaseAreSerializedWithSessionReplacement() {
+        val activeEntry = entry()
+        val sessionLock = Any()
+        var currentSession = session(entries = listOf(activeEntry))
+        val leaseStarted = CountDownLatch(1)
+        val allowLeaseToFinish = CountDownLatch(1)
+        val replacementFinished = CountDownLatch(1)
+        var replacementFile: File? = null
+
+        val leaseThread = thread {
+            replacementFile = telegramCloudLookupAndLeasePreview(
+                sessionLock = sessionLock,
+                currentSession = { currentSession },
+                accountId = "account-1",
+                entry = activeEntry,
+                generation = 7,
+                acquireCacheLease = {
+                    leaseStarted.countDown()
+                    check(allowLeaseToFinish.await(2, TimeUnit.SECONDS))
+                    File("leased-preview")
+                }
+            ).leasedFile
+        }
+        assertTrue(leaseStarted.await(2, TimeUnit.SECONDS))
+
+        val replacement = thread {
+            synchronized(sessionLock) {
+                currentSession = session(entries = listOf(activeEntry, entry(entryId = "new-entry")))
+            }
+            replacementFinished.countDown()
+        }
+        assertFalse(
+            "Session replacement must wait until the authenticated cache lease is acquired.",
+            replacementFinished.await(100, TimeUnit.MILLISECONDS)
+        )
+        allowLeaseToFinish.countDown()
+        leaseThread.join(2000)
+        replacement.join(2000)
+        assertFalse(leaseThread.isAlive)
+        assertFalse(replacement.isAlive)
+        assertEquals(File("leased-preview"), replacementFile)
+        assertTrue(replacementFinished.count == 0L)
+    }
+
+    @Test
+    fun changedEntryIsRejectedBeforeAnyCacheLeaseCanBeAcquired() {
+        val original = entry()
+        val changed = entry(displayName = "renamed.jpg")
+        var cacheLeaseRequested = false
+        val access = telegramCloudLookupAndLeasePreview(
+            sessionLock = Any(),
+            currentSession = { session(entries = listOf(changed)) },
+            accountId = "account-1",
+            entry = original,
+            generation = 7,
+            acquireCacheLease = {
+                cacheLeaseRequested = true
+                File("must-not-be-leased")
+            }
+        )
+        assertEquals(TelegramCloudPreviewSessionDecision.REJECT_ENTRY, access.decision)
+        assertEquals(null, access.leasedFile)
+        assertFalse(cacheLeaseRequested)
+    }
+
 }
