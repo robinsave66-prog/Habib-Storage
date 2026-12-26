@@ -300,6 +300,7 @@ internal fun TelegramCloudGalleryScreen(
     var previewBusy by remember { mutableStateOf(false) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
     var previewCancelRequested by remember { mutableStateOf(false) }
+    var vaultImportHandedOff by remember { mutableStateOf(false) }
     var previewDownloadPercent by remember { mutableStateOf<Int?>(null) }
     var previewDownloadedBytes by remember { mutableStateOf(0L) }
     var previewTotalBytes by remember { mutableStateOf(0L) }
@@ -337,6 +338,25 @@ internal fun TelegramCloudGalleryScreen(
     // Vault screen cannot be dismissed underneath an in-flight operation.
     val cloudGalleryBusy = busy || previewBusy || renameBusy || deleteBusy || batchDeleteBusy
     val previewBackMessage = "Cloud file operation is running. Cancel it below before leaving this screen."
+    val cancelPreviewOperation: () -> Unit = {
+        if (previewBusy) {
+            if (vaultImportHandedOff) {
+                previewError = "Working… Private Vault import is already in progress and cannot be cancelled here. Wait for it to finish."
+            } else if (!previewCancelRequested) {
+                previewCancelRequested = true
+                previewError = "Cancellation requested. The Cloud file operation is stopping and temporary files will be cleaned up."
+                previewJob?.cancel()
+            }
+        }
+    }
+    val dismissPreviewDialog: () -> Unit = {
+        if (previewBusy) cancelPreviewOperation()
+        else {
+            previewEntry = null
+            previewPassword = ""
+            previewError = null
+        }
+    }
     var batchDeleteError by remember { mutableStateOf<String?>(null) }
     var observedScreenOffGeneration by remember { mutableStateOf(screenOffSignal()) }
     var observedAccountParameter by remember { mutableStateOf(accountId) }
@@ -492,6 +512,7 @@ internal fun TelegramCloudGalleryScreen(
                         duration?.let { thumbnailDurations[entry.entryId] = it }
                         thumbnailRevision++
                     }
+                    previewService.retainPreviewFile(decryptedPreview)
                     previewFile = decryptedPreview
                     previewEntry = null
                 } catch (timeout: TimeoutCancellationException) {
@@ -572,6 +593,7 @@ internal fun TelegramCloudGalleryScreen(
                     clearGallerySessionForScreenOff(screenOffAtStart)
                     return@launch
                 }
+                previewService.retainPreviewFile(plaintextFile!!)
                 withContext(Dispatchers.IO) {
                     downloadExportService.export(
                         treeUri = location.treeUri,
@@ -604,6 +626,7 @@ internal fun TelegramCloudGalleryScreen(
                 passwordToRemember?.fill(Char.MIN_VALUE)
                 operationSecret?.fill(Char.MIN_VALUE)
                 secret.fill('\u0000')
+                plaintextFile?.let(previewService::releasePreviewFile)
                 previewBusy = false
                 previewJob = null
                 previewCancelRequested = false
@@ -629,6 +652,7 @@ internal fun TelegramCloudGalleryScreen(
             var operationSecret: CharArray? = null
             var passwordToRemember: CharArray? = null
             var handedOffToVault = false
+            var retainedPlaintextFile: File? = null
             try {
                 val cached = withContext(Dispatchers.IO) {
                     previewService.getCachedPreviewFile(selectedAccountId, entry, screenOffAtStart)
@@ -673,6 +697,8 @@ internal fun TelegramCloudGalleryScreen(
                 require(plaintextFileVerified) {
                     "The Cloud file size could not be verified before Vault import."
                 }
+                previewService.retainPreviewFile(plaintextFile)
+                retainedPlaintextFile = plaintextFile
                 passwordToRemember?.let {
                     TelegramCloudGallerySessionHolder.rememberPassword(
                         selectedAccountId, screenOffAtStart, it, verificationSucceeded = true
@@ -680,6 +706,7 @@ internal fun TelegramCloudGalleryScreen(
                 }
                 previewOperationLabel = "Encrypting into Private Vault"
                 previewDownloadPercent = null
+                vaultImportHandedOff = true
                 onSaveToVault(
                     entry,
                     plaintextFile,
@@ -688,6 +715,9 @@ internal fun TelegramCloudGalleryScreen(
                         previewDownloadPercent = null
                     },
                     { success, status ->
+                        vaultImportHandedOff = false
+                        retainedPlaintextFile?.let(previewService::releasePreviewFile)
+                        retainedPlaintextFile = null
                         previewBusy = false
                         previewJob = null
                         previewCancelRequested = false
@@ -719,6 +749,9 @@ internal fun TelegramCloudGalleryScreen(
                 operationSecret?.fill(Char.MIN_VALUE)
                 if (operationSecret !== secret) secret.fill(Char.MIN_VALUE)
                 if (!handedOffToVault) {
+                    vaultImportHandedOff = false
+                    retainedPlaintextFile?.let(previewService::releasePreviewFile)
+                    retainedPlaintextFile = null
                     previewBusy = false
                     previewJob = null
                     previewCancelRequested = false
@@ -847,9 +880,7 @@ internal fun TelegramCloudGalleryScreen(
     ) {
         when {
             telegramCloudGalleryBackShouldCancelPreview(previewBusy) -> {
-                previewCancelRequested = true
-                previewError = "Cloud file preview was cancelled. Temporary preview files are being cleaned up."
-                previewJob?.cancel()
+                cancelPreviewOperation()
             }
             cloudGalleryBusy -> error = previewBackMessage
             else -> navigateBackWithinGallery()
@@ -874,11 +905,7 @@ internal fun TelegramCloudGalleryScreen(
                 if (onBack != null) {
                     IconButton(enabled = previewBusy || !cloudGalleryBusy, onClick = {
                         when {
-                            previewBusy -> {
-                                previewCancelRequested = true
-                                previewError = "Cloud file preview was cancelled. Temporary preview files are being cleaned up."
-                                previewJob?.cancel()
-                            }
+                            previewBusy -> cancelPreviewOperation()
                             cloudGalleryBusy -> error = previewBackMessage
                             catalog != null && (
                                 selectionMode || normalizedSearch.isNotEmpty() ||
@@ -933,9 +960,7 @@ internal fun TelegramCloudGalleryScreen(
                         enabled = previewBusy || !cloudGalleryBusy,
                         onClick = {
                             if (previewBusy) {
-                                previewCancelRequested = true
-                                previewError = "Cloud file preview was cancelled. Temporary preview files are being cleaned up."
-                                previewJob?.cancel()
+                                cancelPreviewOperation()
                             } else if (cloudGalleryBusy) {
                                 error = previewBackMessage
                             } else if (catalog == null) {
@@ -1640,7 +1665,7 @@ internal fun TelegramCloudGalleryScreen(
     previewEntry?.let { selected ->
         val sessionAuthenticated = previewService.hasCachedPreview(selectedAccountId, selected, currentScreenOffGeneration)
         AlertDialog(
-            onDismissRequest = { if (!previewBusy) { previewEntry = null; previewPassword = ""; previewError = null } },
+            onDismissRequest = { dismissPreviewDialog() },
             title = { Text("Preview Cloud file") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1680,11 +1705,7 @@ internal fun TelegramCloudGalleryScreen(
                                     color = CloudGalleryMuted
                                 )
                             }
-                            TextButton(onClick = {
-                                previewCancelRequested = true
-                                previewError = "Cancelling Cloud file operation…"
-                                previewJob?.cancel()
-                            }) { Text("Cancel") }
+                            TextButton(onClick = { cancelPreviewOperation() }) { Text("Cancel") }
                         }
                     }
                     telegramCloudPreviewUnsupportedReason(selected.displayName, selected.mimeType)?.let {
@@ -1737,11 +1758,7 @@ internal fun TelegramCloudGalleryScreen(
                 }
             },
             dismissButton = {
-                TextButton(enabled = !previewBusy, onClick = {
-                    previewEntry = null
-                    previewPassword = ""
-                    previewError = null
-                }) { Text("Close") }
+                TextButton(enabled = !previewBusy, onClick = { dismissPreviewDialog() }) { Text("Close") }
             }
         )
     }
@@ -1974,6 +1991,7 @@ internal fun TelegramCloudGalleryScreen(
                 else -> null
             },
             onDismiss = {
+                previewFile?.let(previewService::releasePreviewFile)
                 previewFile = null
                 previewCacheEntryId = null
                 previewEntry = null
