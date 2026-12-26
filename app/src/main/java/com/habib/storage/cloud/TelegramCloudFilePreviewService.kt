@@ -10,13 +10,6 @@ import java.io.FilterOutputStream
 import java.io.OutputStream
 import java.util.UUID
 
-internal const val TELEGRAM_CLOUD_MAX_PREVIEW_BYTES = 1000L * 1024L * 1024L
-
-internal fun telegramCloudPreviewSizeAllowed(sizeBytes: Long): Boolean =
-    sizeBytes in 1L..TELEGRAM_CLOUD_MAX_PREVIEW_BYTES
-
-internal fun telegramCloudPreviewSaveSizeAllowed(sizeBytes: Long, allowLargeFiles: Boolean): Boolean =
-    sizeBytes > 0L && (allowLargeFiles || telegramCloudPreviewSizeAllowed(sizeBytes))
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +17,14 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+
+internal const val TELEGRAM_CLOUD_MAX_PREVIEW_BYTES = 1000L * 1024L * 1024L
+
+internal fun telegramCloudPreviewSizeAllowed(sizeBytes: Long): Boolean =
+    sizeBytes in 1L..TELEGRAM_CLOUD_MAX_PREVIEW_BYTES
+
+internal fun telegramCloudPreviewSaveSizeAllowed(sizeBytes: Long, allowLargeFiles: Boolean): Boolean =
+    sizeBytes > 0L && (allowLargeFiles || telegramCloudPreviewSizeAllowed(sizeBytes))
 
 /**
  * Downloads and decrypts one authenticated ordinary Telegram Cloud entry for in-app preview.
