@@ -482,6 +482,49 @@ class TelegramCloudPreviewSessionCacheTest {
     }
 
     @Test
+    fun clearThenSameTupleReauthenticationCancelsOldPreviewAndDeletesPartialPlaintext() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory)
+            val entry = previewEntry("epoch-fenced-preview")
+            var currentEpoch = 31L
+            var currentSession: TelegramCloudAuthenticatedPreviewSession? = authenticatedSession(listOf(entry))
+            val downloadStarted = CompletableDeferred<Unit>()
+            val continueDownload = CompletableDeferred<Unit>()
+            val pending = async {
+                cache.getOrCreate(
+                    "account-1", entry.entryId, entry.originalSizeBytes, ".jpg",
+                    validate = {
+                        if (!telegramCloudPreviewOperationMatchesEpoch(
+                                currentEpoch, 31L, currentSession,
+                                "account-1", 9001L, 7, entry
+                            )
+                        ) throw CancellationException("The original Gallery operation epoch was cleared.")
+                    }
+                ) { target, checkpoint ->
+                    target.outputStream().use { output ->
+                        output.write(1)
+                        downloadStarted.complete(Unit)
+                        continueDownload.await()
+                        checkpoint()
+                        output.write(2)
+                    }
+                }
+            }
+            downloadStarted.await()
+            currentEpoch = 32L
+            currentSession = authenticatedSession(listOf(entry)) // same tuple, new authenticated session
+            continueDownload.complete(Unit)
+
+            assertTrue(runCatching { pending.await() }.isFailure)
+            assertEquals("The old epoch must not publish a preview after reauthentication.", 0,
+                directory.listFiles()?.size ?: 0)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun changingOrRemovingEntryStopsRunningOperationAndDeletesPartialPlaintext() = runBlocking {
         supervisorScope {
             for (removeEntry in listOf(false, true)) {
