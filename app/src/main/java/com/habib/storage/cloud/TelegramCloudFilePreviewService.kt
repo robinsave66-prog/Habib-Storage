@@ -386,7 +386,7 @@ class TelegramCloudFilePreviewService(context: Context) {
         password: CharArray,
         allowLargeFiles: Boolean = false,
         sessionGeneration: Int = 0,
-        onLeaseAcquired: (File) -> Unit = {},
+        onLeaseAcquired: ((File) -> Unit)? = null,
         onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File {
         val operationEpoch = captureAuthenticatedSessionEpoch()
@@ -432,8 +432,8 @@ class TelegramCloudFilePreviewService(context: Context) {
                     cacheHitLeaseToTransfer = leasedFile
                     currentCoroutineContext().ensureActive()
                     password.fill(Char.MIN_VALUE)
-                    onLeaseAcquired(leasedFile)
-                    cacheHitLeaseToTransfer = null
+                    onLeaseAcquired?.invoke(leasedFile)
+                    if (onLeaseAcquired != null) cacheHitLeaseToTransfer = null
                     return@withContext leasedFile
                 }
                 TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS -> Unit
@@ -551,8 +551,8 @@ class TelegramCloudFilePreviewService(context: Context) {
                 validate = ::validateOperationSession,
                 onLeaseAcquired = {
                     cacheHitLeaseToTransfer = it
-                    onLeaseAcquired(it)
-                    cacheHitLeaseToTransfer = null
+                    onLeaseAcquired?.invoke(it)
+                    if (onLeaseAcquired != null) cacheHitLeaseToTransfer = null
                 }
             ) { plaintextFile, checkpoint ->
                 var encryptedFile: File? = null
@@ -601,7 +601,7 @@ class TelegramCloudFilePreviewService(context: Context) {
                     encryptedFile?.delete()
                 }
             }
-            cacheHitLeaseToTransfer = downloadedPreviewLease
+            if (onLeaseAcquired == null) cacheHitLeaseToTransfer = downloadedPreviewLease
             currentCoroutineContext().ensureActive()
             downloadedPreviewLease
         } finally {
