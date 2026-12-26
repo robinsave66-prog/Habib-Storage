@@ -226,16 +226,21 @@ class TelegramCloudAuthenticatedPreviewSessionTest {
         val lock = Any()
         var epoch = 0L
         var published = false
+        var downloadOrDecryptStarted = false
         val operationEpoch = synchronized(lock) { epoch }
         synchronized(lock) { epoch++ } // clearPreviewCache / invalidateAuthenticatedSession
         val established = telegramCloudEstablishIfEpochMatches(
             sessionLock = lock,
             currentEpoch = { epoch },
             expectedEpoch = operationEpoch
-        ) { published = true }
+        ) {
+            published = true
+        }
+        if (established) downloadOrDecryptStarted = true
 
         assertFalse(established)
         assertFalse(published)
+        assertFalse("No download or plaintext decryption may start after the epoch fence rejects authentication.", downloadOrDecryptStarted)
     }
 
     @Test
