@@ -171,12 +171,13 @@ class TelegramCloudFilePreviewService(context: Context) {
                         "The authenticated Gallery session changed during upload preview seeding."
                     }
                 }
-            ) { target ->
+            ) { target, checkpoint ->
                 val seedPassword = password.copyOf()
                 try {
                     encryptedSource.inputStream().use { input ->
                         FileOutputStream(target).use { raw ->
                             val bounded = BoundedOutputStream(raw, entry.originalSizeBytes) {
+                                checkpoint()
                                 check(authenticatedSessions[accountId] === session &&
                                     session.decide(accountId, entry, generation, cacheHit = false) ==
                                     TelegramCloudPreviewSessionDecision.AUTHENTICATED_CACHE_MISS) {
@@ -354,7 +355,7 @@ class TelegramCloudFilePreviewService(context: Context) {
                 expectedSizeBytes = authenticatedEntry.originalSizeBytes,
                 extension = safeExtension,
                 validate = ::validateOperationSession
-            ) { plaintextFile ->
+            ) { plaintextFile, checkpoint ->
                 var encryptedFile: File? = null
                 try {
                     encryptedFile = File(stagingDirectory, "encrypted-" + UUID.randomUUID() + ".tmp")
@@ -366,6 +367,7 @@ class TelegramCloudFilePreviewService(context: Context) {
                         expectedEncryptedSizeBytes = authenticatedEntry.encryptedSizeBytes,
                         destination = encryptedFile!!,
                         onProgress = { downloadedBytes, totalBytes ->
+                            checkpoint()
                             validateOperationSession()
                             onProgress(downloadedBytes, totalBytes)
                         },
@@ -379,7 +381,10 @@ class TelegramCloudFilePreviewService(context: Context) {
 
                     ensureTelegramCloudPreviewDirectory(previewDirectory)
                     FileOutputStream(plaintextFile).use { raw ->
-                        val bounded = BoundedOutputStream(raw, authenticatedEntry.originalSizeBytes, ::validateOperationSession)
+                        val bounded = BoundedOutputStream(raw, authenticatedEntry.originalSizeBytes) {
+                            checkpoint()
+                            validateOperationSession()
+                        }
                         encryptedFile!!.inputStream().use { input ->
                             validateOperationSession()
                             crypto.decrypt(input, bounded, password.copyOf())
