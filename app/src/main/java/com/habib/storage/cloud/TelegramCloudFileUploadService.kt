@@ -537,6 +537,7 @@ class TelegramCloudFileUploadService(context: Context) {
         } finally {
             password.fill('\u0000')
         }
+        }
     }
 
     private suspend fun reconcilePendingCatalogEntries(
