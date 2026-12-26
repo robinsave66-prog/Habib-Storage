@@ -3,6 +3,7 @@ package com.habib.storage.cloud
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
@@ -340,7 +341,7 @@ class TelegramCloudPreviewSessionCacheTest {
         try {
             val cache = TelegramCloudPreviewSessionCache(directory)
             var loads = 0
-            suspend fun openFromEveryGalleryView(entryId: String): File {
+            suspend fun CoroutineScope.openFromEveryGalleryView(entryId: String): File {
                 val views = listOf("grid", "search", "recent", "folder")
                 val requests = views.map { _ ->
                     async {
