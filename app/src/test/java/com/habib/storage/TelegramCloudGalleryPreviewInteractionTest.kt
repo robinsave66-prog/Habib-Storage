@@ -308,4 +308,52 @@ class TelegramCloudGalleryPreviewInteractionTest {
         )
     }
 
+    @Test
+    fun screenThumbnailLeaseReleasesExactlyOnceWhenCancellationHitsAcquisitionHandoff() = runBlocking {
+        val file = java.io.File.createTempFile("gallery-thumbnail-lease", ".tmp")
+        var releases = 0
+        try {
+            val failure = runCatching {
+                withTelegramCloudThumbnailLease(
+                    acquire = { onLeaseAcquired ->
+                        onLeaseAcquired(file)
+                        throw kotlinx.coroutines.CancellationException("cancel at thumbnail hand-off")
+                    },
+                    release = {
+                        assertEquals(file, it)
+                        releases++
+                    },
+                    consume = { error("A cancelled acquisition must never decode the file.") }
+                )
+            }.exceptionOrNull()
+            assertTrue(failure is kotlinx.coroutines.CancellationException)
+            assertEquals("The thumbnail screen must release the handed-off cache lease once.", 1, releases)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun screenThumbnailLeaseReleasesReturnedFileOnceAfterDecode() = runBlocking {
+        val file = java.io.File.createTempFile("gallery-thumbnail-decode", ".tmp")
+        var releases = 0
+        try {
+            val decoded = withTelegramCloudThumbnailLease(
+                acquire = { onLeaseAcquired ->
+                    onLeaseAcquired(file)
+                    file
+                },
+                release = {
+                    assertEquals(file, it)
+                    releases++
+                },
+                consume = { it.name }
+            )
+            assertEquals(file.name, decoded)
+            assertEquals(1, releases)
+        } finally {
+            file.delete()
+        }
+    }
+
 }
