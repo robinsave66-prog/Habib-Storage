@@ -63,10 +63,14 @@ class TelegramCloudPreviewSessionCacheTest {
             val loaderStarted = CompletableDeferred<Unit>()
             val allowLoaderToFinish = CompletableDeferred<Unit>()
             val pending = async {
-                cache.getOrCreate("account-1", "entry-1", 4L, ".jpg") { target, _ ->
-                    loaderStarted.complete(Unit)
-                    allowLoaderToFinish.await()
-                    target.writeBytes(byteArrayOf(1, 2, 3, 4))
+                cache.getOrCreate("account-1", "entry-1", 4L, ".jpg") { target, checkpoint ->
+                    target.outputStream().use { output ->
+                        output.write(byteArrayOf(1, 2))
+                        loaderStarted.complete(Unit)
+                        allowLoaderToFinish.await()
+                        checkpoint()
+                        output.write(byteArrayOf(3, 4))
+                    }
                 }
             }
 
@@ -135,6 +139,105 @@ class TelegramCloudPreviewSessionCacheTest {
             assertEquals(4L, preview.length())
             cache.clear()
             assertFalse(preview.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+
+    @Test
+    fun invalidateDuringActiveDownloadStopsLoaderAndDeletesPartialPlaintext() = runBlocking {
+        supervisorScope {
+            val directory = newCacheDirectory()
+            try {
+                val cache = TelegramCloudPreviewSessionCache(directory)
+                val started = CompletableDeferred<Unit>()
+                val resume = CompletableDeferred<Unit>()
+                val pending = async {
+                    cache.getOrCreate("account-1", "entry-race", 8L, ".jpg") { target, checkpoint ->
+                        target.outputStream().use { output ->
+                            output.write(byteArrayOf(1, 2, 3, 4))
+                            started.complete(Unit)
+                            resume.await()
+                            checkpoint()
+                            output.write(byteArrayOf(5, 6, 7, 8))
+                        }
+                    }
+                }
+                started.await()
+                cache.invalidate("account-1", "entry-race")
+                resume.complete(Unit)
+                val result = pending.await().let { Result.success(it) }
+                assertTrue(result.isFailure)
+                assertEquals(0, directory.listFiles()?.size ?: 0)
+            } catch (_: IllegalStateException) {
+                assertEquals(0, directory.listFiles()?.size ?: 0)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun staleWaiterDoesNotStartAnotherDownloadAfterEntryInvalidation() = runBlocking {
+        supervisorScope {
+            val directory = newCacheDirectory()
+            try {
+                val cache = TelegramCloudPreviewSessionCache(directory)
+                val firstStarted = CompletableDeferred<Unit>()
+                val finishFirst = CompletableDeferred<Unit>()
+                var staleLoaderStarted = false
+                val first = async {
+                    runCatching {
+                        cache.getOrCreate("account-1", "same-entry", 4L, ".jpg") { target, checkpoint ->
+                            firstStarted.complete(Unit)
+                            finishFirst.await()
+                            checkpoint()
+                            target.writeBytes(byteArrayOf(1, 2, 3, 4))
+                        }
+                    }
+                }
+                firstStarted.await()
+                val waiter = async {
+                    runCatching {
+                        cache.getOrCreate("account-1", "same-entry", 4L, ".jpg") { target, _ ->
+                            staleLoaderStarted = true
+                            target.writeBytes(byteArrayOf(5, 6, 7, 8))
+                        }
+                    }
+                }
+                kotlinx.coroutines.yield()
+                cache.invalidate("account-1", "same-entry")
+                finishFirst.complete(Unit)
+                first.await()
+                assertTrue(waiter.await().isFailure)
+                assertFalse(staleLoaderStarted)
+                assertEquals(0, directory.listFiles()?.size ?: 0)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun multipleOversizedFilesAreRemovedAfterTheirLastUse() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 4L)
+            val first = cache.getOrCreate("account-1", "large-1", 6L, ".mp4") { target, _ ->
+                target.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6))
+            }
+            cache.retain(first)
+            val second = cache.getOrCreate("account-1", "large-2", 6L, ".mp4") { target, _ ->
+                target.writeBytes(byteArrayOf(7, 8, 9, 10, 11, 12))
+            }
+            assertTrue(first.exists())
+            cache.release(first)
+            assertFalse(first.exists())
+            cache.retain(second)
+            cache.release(second)
+            assertFalse(second.exists())
+            assertEquals(0, directory.listFiles()?.size ?: 0)
         } finally {
             directory.deleteRecursively()
         }
