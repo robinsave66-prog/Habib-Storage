@@ -557,8 +557,10 @@ class TelegramCloudFilePreviewService(context: Context) {
                 entryId = authenticatedEntry.entryId,
                 expectedSizeBytes = authenticatedEntry.originalSizeBytes,
                 extension = safeExtension,
+                // TDLib's managed encrypted download, our encrypted staging copy,
+                // and the decrypted plaintext target can coexist during transfer/decryption.
                 requiredSpaceBytes = Math.addExact(
-                    authenticatedEntry.encryptedSizeBytes,
+                    Math.multiplyExact(authenticatedEntry.encryptedSizeBytes, 2L),
                     authenticatedEntry.originalSizeBytes
                 ),
                 validate = ::validateOperationSession,
