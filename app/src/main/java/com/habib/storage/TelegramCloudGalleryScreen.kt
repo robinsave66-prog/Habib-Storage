@@ -506,7 +506,8 @@ internal fun TelegramCloudGalleryScreen(
                             accountId = selectedAccountId,
                             entry = entry,
                             password = operationSecret ?: secret,
-                            sessionGeneration = screenOffAtStart
+                            sessionGeneration = screenOffAtStart,
+                            onLeaseAcquired = { unshownPreviewFile = it }
                         ) { downloaded, total ->
                             withContext(Dispatchers.Main.immediate) {
                                 previewDownloadedBytes = downloaded
@@ -600,7 +601,8 @@ internal fun TelegramCloudGalleryScreen(
                             entry = entry,
                             password = operationSecret ?: secret,
                             allowLargeFiles = true,
-                            sessionGeneration = screenOffAtStart
+                            sessionGeneration = screenOffAtStart,
+                            onLeaseAcquired = { plaintextFile = it }
                         ) { downloaded, total ->
                             withContext(Dispatchers.Main.immediate) {
                                 previewDownloadedBytes = downloaded
@@ -695,7 +697,8 @@ internal fun TelegramCloudGalleryScreen(
                             entry = entry,
                             password = operationSecret ?: secret,
                             allowLargeFiles = true,
-                            sessionGeneration = screenOffAtStart
+                            sessionGeneration = screenOffAtStart,
+                            onLeaseAcquired = { retainedPlaintextFile = it }
                         ) { downloaded, total ->
                             withContext(Dispatchers.Main.immediate) {
                                 previewDownloadedBytes = downloaded
@@ -835,10 +838,12 @@ internal fun TelegramCloudGalleryScreen(
                                             return@withPermit
                                         }
                                         var secret: CharArray? = null
+                                        var thumbnailLease: File? = null
                                         try {
                                             val cachedPreview = withContext(Dispatchers.IO) {
                                                 previewService.getLeasedCachedPreviewFileCancellable(selectedAccountId, entry, currentScreenOffGeneration)
                                             }
+                                            thumbnailLease = cachedPreview
                                             val shouldDownloadForThumbnail = telegramCloudThumbnailShouldDownload(
                                                 cachedPreview != null, isCloudVideoEntry(entry)
                                             )
@@ -849,13 +854,15 @@ internal fun TelegramCloudGalleryScreen(
                                             val file = if (cachedPreview == null && shouldDownloadForThumbnail) {
                                                 previewService.downloadForPreview(
                                                     accountId = selectedAccountId, entry = entry, password = secret!!,
-                                                    sessionGeneration = currentScreenOffGeneration
+                                                    sessionGeneration = currentScreenOffGeneration,
+                                                    onLeaseAcquired = { thumbnailLease = it }
                                                 )
                                             } else cachedPreview ?: return@withPermit
                                             val decoded = try {
                                                 withContext(Dispatchers.IO) { createCloudGalleryThumbnail(file, isCloudVideoEntry(entry)) }
                                             } finally {
                                                 previewService.releasePreviewFile(file)
+                                                thumbnailLease = null
                                             }
                                             if (decoded != null && TelegramCloudGallerySessionHolder.hasPassword(selectedAccountId, currentScreenOffGeneration)) {
                                                 if (isCloudVideoEntry(entry)) TelegramCloudGallerySessionHolder.putVideoPoster(selectedAccountId, entry.entryId, decoded.first)
@@ -871,6 +878,8 @@ internal fun TelegramCloudGalleryScreen(
                                         } catch (_: OutOfMemoryError) {
                                             thumbnailAttempts.add(attemptKey)
                                         } finally {
+                                            thumbnailLease?.let(previewService::releasePreviewFile)
+                                            thumbnailLease = null
                                             secret?.fill(Char.MIN_VALUE)
                                         }
                                     }
