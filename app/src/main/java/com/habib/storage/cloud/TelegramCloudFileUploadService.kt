@@ -488,7 +488,9 @@ class TelegramCloudFileUploadService(context: Context) {
      * when the user opens/unlocks Cloud Gallery. Each catalogue job is isolated so one
      * corrupt or unavailable item cannot prevent the remaining jobs from reconciling.
      */
-    suspend fun resumePendingUploads(accountId: String, password: CharArray) = withContext(Dispatchers.IO) {
+    suspend fun resumePendingUploads(accountId: String, password: CharArray) {
+        val uploadSessionEpoch = TelegramCloudGallerySessionHolder.captureSessionEpoch(appContext)
+        return withContext(Dispatchers.IO) {
         try {
             val account = accountRepository.getAccounts().singleOrNull { it.id == accountId }
                 ?: error("The selected Telegram account is no longer available.")
@@ -658,7 +660,8 @@ class TelegramCloudFileUploadService(context: Context) {
                             generation = seedGeneration,
                             entry = entry,
                             encryptedSource = staged,
-                            password = password.copyOf()
+                            password = password.copyOf(),
+                            expectedSessionEpoch = uploadSessionEpoch
                         )
                     } catch (cancelled: CancellationException) {
                         throw cancelled
