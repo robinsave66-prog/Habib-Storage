@@ -53,7 +53,7 @@ internal class TelegramCloudPreviewSessionCache(
         expectedSizeBytes: Long,
         extension: String,
         validate: () -> Unit = {},
-        loader: suspend (File) -> Unit
+        loader: suspend (File, () -> Unit) -> Unit
     ): File {
         require(accountId.isNotBlank() && entryId.isNotBlank() && expectedSizeBytes > 0L)
         val key = keyFor(accountId, entryId)
@@ -86,7 +86,7 @@ internal class TelegramCloudPreviewSessionCache(
             target.delete()
             try {
                 checkpoint()
-                loader(target)
+                loader(target, checkpoint)
                 checkpoint()
                 check(target.isFile && target.length() == expectedSizeBytes) {
                     "Decrypted Telegram Cloud preview failed its authenticated size check."
