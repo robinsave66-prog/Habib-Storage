@@ -3,6 +3,7 @@ package com.habib.storage.cloud
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -42,18 +43,45 @@ internal class TelegramCloudPreviewSessionCache(
         directory.listFiles()?.forEach { if (it.isFile) it.delete() }
     }
 
-    fun getIfPresent(accountId: String, entryId: String, expectedSizeBytes: Long): File? {
+    /** A non-leasing lookup for visibility checks and prompts. */
+    fun peekIfPresent(accountId: String, entryId: String, expectedSizeBytes: Long): File? =
+        findPresentFile(accountId, entryId, expectedSizeBytes, acquireLease = false)
+
+    /** Compatibility alias for existing non-leasing cache-presence callers. */
+    fun getIfPresent(accountId: String, entryId: String, expectedSizeBytes: Long): File? =
+        peekIfPresent(accountId, entryId, expectedSizeBytes)
+
+    /**
+     * Atomically finds and leases a cached file. The existence/size check and lease
+     * increment share the same monitor as release/eviction, so the last old reader
+     * cannot delete the file between lookup and acquisition.
+     */
+    fun getLeasedIfPresent(accountId: String, entryId: String, expectedSizeBytes: Long): File? =
+        findPresentFile(accountId, entryId, expectedSizeBytes, acquireLease = true)
+
+    private fun findPresentFile(
+        accountId: String,
+        entryId: String,
+        expectedSizeBytes: Long,
+        acquireLease: Boolean
+    ): File? {
         require(accountId.isNotBlank() && entryId.isNotBlank() && expectedSizeBytes > 0L)
         val key = keyFor(accountId, entryId)
         synchronized(entries) {
             val cached = entries[key] ?: activeFilesByKey[key]?.takeIf {
                 (activeUses[it] ?: 0) > 0
             } ?: return null
-            if (cached.isFile && cached.length() == expectedSizeBytes) return cached
-            if (entries[key] === cached) entries.remove(key)
-            activeFilesByKey.remove(key)
-            if ((activeUses[cached] ?: 0) > 0) pendingDeleteFiles += cached else cached.delete()
-            return null
+            if (!cached.isFile || cached.length() != expectedSizeBytes) {
+                if (entries[key] === cached) entries.remove(key)
+                activeFilesByKey.remove(key)
+                if ((activeUses[cached] ?: 0) > 0) pendingDeleteFiles += cached else cached.delete()
+                return null
+            }
+            if (acquireLease) {
+                activeUses[cached] = (activeUses[cached] ?: 0) + 1
+                activeFilesByKey[key] = cached
+            }
+            return cached
         }
     }
 
@@ -76,10 +104,11 @@ internal class TelegramCloudPreviewSessionCache(
             val checkpoint = {
                 operationJob?.ensureActive()
                 synchronized(entries) {
-                    check(cacheEpoch == token.first &&
-                        (entryGenerations[key] ?: 0L) == token.second) {
+                    if (cacheEpoch != token.first ||
+                        (entryGenerations[key] ?: 0L) != token.second
+                    ) throw CancellationException(
                         "Telegram Cloud preview was invalidated while the file was being prepared."
-                    }
+                    )
                 }
                 validate()
             }
@@ -134,10 +163,11 @@ internal class TelegramCloudPreviewSessionCache(
                     "Decrypted Telegram Cloud preview failed its authenticated size check."
                 }
                 synchronized(entries) {
-                    check(cacheEpoch == token.first &&
-                        (entryGenerations[key] ?: 0L) == token.second) {
+                    if (cacheEpoch != token.first ||
+                        (entryGenerations[key] ?: 0L) != token.second
+                    ) throw CancellationException(
                         "Telegram Cloud preview was invalidated before it could be published."
-                    }
+                    )
                     if (target.length() <= maxBytes) {
                         entries[key] = target
                         activeUses[target] = 1
