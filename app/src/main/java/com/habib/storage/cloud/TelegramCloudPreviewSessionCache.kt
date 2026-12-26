@@ -2,6 +2,7 @@ package com.habib.storage.cloud
 
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -27,6 +28,7 @@ internal class TelegramCloudPreviewSessionCache(
     private val uncachedEntries = LinkedHashMap<String, File>()
     private val uncachedFiles = LinkedHashSet<File>()
     private val activeUses = HashMap<File, Int>()
+    private val pendingDeleteFiles = HashSet<File>()
 
     init {
         require(maxBytes > 0L)
@@ -93,7 +95,7 @@ internal class TelegramCloudPreviewSessionCache(
             }
 
             val safeExtension = extension.takeIf { it.matches(Regex("^\\.[a-z0-9]{1,12}$")) }.orEmpty()
-            val target = File(directory, key + safeExtension)
+            val target = File(directory, key + "-" + UUID.randomUUID() + safeExtension)
             target.delete()
             try {
                 checkpoint()
@@ -158,7 +160,7 @@ internal class TelegramCloudPreviewSessionCache(
             val count = activeUses[file] ?: return
             if (count <= 1) {
                 activeUses.remove(file)
-                if (uncachedFiles.remove(file)) {
+                if (pendingDeleteFiles.remove(file) || uncachedFiles.remove(file)) {
                     uncachedEntries.entries.removeAll { it.value == file }
                     file.delete()
                 }
@@ -171,14 +173,20 @@ internal class TelegramCloudPreviewSessionCache(
         synchronized(entries) {
             entryGenerations[key] = (entryGenerations[key] ?: 0L) + 1L
             entries.remove(key)?.delete()
-            File(directory, key).delete()
-            directory.listFiles()?.filter { it.isFile && it.name.startsWith(key + ".") }
-                ?.forEach {
-                    uncachedFiles.remove(it)
-                    uncachedEntries.entries.removeAll { entry -> entry.value == it }
-                    activeUses.remove(it)
-                    it.delete()
+            directory.listFiles()?.filter {
+                it.isFile && (it.name.startsWith(key + ".") || it.name.startsWith(key + "-"))
+            }?.forEach { file ->
+                uncachedEntries.entries.removeAll { entry -> entry.value == file }
+                if ((activeUses[file] ?: 0) > 0) {
+                    // A player/export/import already owns this completed file. Fence it
+                    // from future cache hits now, but delete it when the owner releases it.
+                    pendingDeleteFiles += file
+                } else {
+                    uncachedFiles.remove(file)
+                    activeUses.remove(file)
+                    file.delete()
                 }
+            }
         }
     }
 
@@ -190,6 +198,7 @@ internal class TelegramCloudPreviewSessionCache(
             uncachedEntries.clear()
             uncachedFiles.clear()
             activeUses.clear()
+            pendingDeleteFiles.clear()
             directory.listFiles()?.forEach { if (it.isFile) it.delete() }
         }
     }
