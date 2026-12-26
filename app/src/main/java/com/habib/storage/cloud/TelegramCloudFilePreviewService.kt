@@ -405,7 +405,7 @@ class TelegramCloudFilePreviewService(context: Context) {
         try {
             require(accountId.isNotBlank()) { "Select a Telegram account." }
             require(telegramCloudPreviewSaveSizeAllowed(entry.originalSizeBytes, allowLargeFiles)) {
-                "This file is too large for secure in-app preview. Use Save to Phone instead."
+                "This file is larger than the 1000 MB in-app preview limit. Use Save to Phone or Save to Vault instead."
             }
             val account = accounts.getAccounts().singleOrNull { it.id == accountId }
                 ?: error("The selected Telegram account is no longer available.")
