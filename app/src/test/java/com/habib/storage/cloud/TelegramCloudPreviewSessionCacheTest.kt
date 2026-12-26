@@ -99,8 +99,11 @@ class TelegramCloudPreviewSessionCacheTest {
                 target.writeBytes(byteArrayOf(5, 6, 7, 8))
             }
 
+            assertTrue(first.exists()) // LRU eviction defers deletion while a viewer holds a lease.
+            cache.release(first)
             assertFalse(first.exists())
             assertTrue(second.exists())
+            cache.release(second)
         } finally {
             directory.deleteRecursively()
         }
