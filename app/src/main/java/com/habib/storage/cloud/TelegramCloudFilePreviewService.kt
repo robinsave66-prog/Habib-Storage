@@ -350,10 +350,10 @@ class TelegramCloudFilePreviewService(context: Context) {
         sessionGeneration: Int = 0,
         onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File {
+        val operationEpoch = captureAuthenticatedSessionEpoch()
         var cacheHitLeaseToTransfer: File? = null
         return try {
             withContext(Dispatchers.IO) {
-        val operationEpoch = captureAuthenticatedSessionEpoch()
         try {
             require(accountId.isNotBlank()) { "Select a Telegram account." }
             require(entry.originalSizeBytes > 0L && (allowLargeFiles || entry.originalSizeBytes <= MAX_PREVIEW_BYTES)) {
