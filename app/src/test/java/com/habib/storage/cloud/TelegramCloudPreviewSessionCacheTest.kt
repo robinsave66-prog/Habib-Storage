@@ -113,6 +113,74 @@ class TelegramCloudPreviewSessionCacheTest {
         }
     }
 
+
+    @Test
+    fun defaultPreviewCacheLimitIs1000Mb() {
+        assertEquals(1000L * 1024L * 1024L, TelegramCloudPreviewSessionCache.DEFAULT_MAX_BYTES)
+    }
+
+    @Test
+    fun oversizedUncachedHitLeaseHandoffCancellationAndTimeoutReleaseExactlyOnce() = runBlocking {
+        for (timeoutCase in listOf(false, true)) {
+            val directory = newCacheDirectory()
+            try {
+                val cache = TelegramCloudPreviewSessionCache(directory)
+                val oversizedBytes = TelegramCloudPreviewSessionCache.DEFAULT_MAX_BYTES + 1L
+                val firstCallerFile = cache.getOrCreate(
+                    "account-1", "oversized-shared-entry", oversizedBytes, ".mp4"
+                ) { target, _ ->
+                    // Sparse file: exercise a >1000 MB logical original without allocating 1 GB of test data.
+                    java.io.RandomAccessFile(target, "rw").use { it.setLength(oversizedBytes) }
+                }
+                assertTrue(firstCallerFile.isFile)
+                assertEquals(oversizedBytes, firstCallerFile.length())
+
+                val secondLeaseAcquired = CompletableDeferred<File>()
+                var secondCallerLease: File? = null
+                var secondReleaseCount = 0
+                val secondCaller = async(kotlinx.coroutines.Dispatchers.Default) {
+                    try {
+                        kotlinx.coroutines.withTimeout(if (timeoutCase) 100L else 5_000L) {
+                            val handoffJob = currentCoroutineContext()[kotlinx.coroutines.Job]
+                            val reused = cache.getOrCreate(
+                                "account-1", "oversized-shared-entry", oversizedBytes, ".mp4",
+                                onLeaseAcquired = { file ->
+                                    secondCallerLease = file
+                                    secondLeaseAcquired.complete(file)
+                                    if (timeoutCase) Thread.sleep(250L) else handoffJob?.cancel()
+                                }
+                            ) { _, _ ->
+                                error("The second caller must reuse the active oversized uncached file.")
+                            }
+                            currentCoroutineContext().ensureActive()
+                            secondCallerLease = null
+                            reused
+                        }
+                    } finally {
+                        releaseTelegramCloudPreviewLeaseOnCancellation(secondCallerLease) {
+                            secondReleaseCount++
+                            cache.release(it)
+                        }
+                    }
+                }
+
+                val secondFile = kotlinx.coroutines.withTimeout(5_000L) {
+                    secondLeaseAcquired.await()
+                }
+                assertSame(firstCallerFile, secondFile)
+                assertTrue(runCatching { secondCaller.await() }.isFailure)
+                assertEquals(1, secondReleaseCount)
+                assertTrue("The first caller's lease must keep the shared oversized file alive.", firstCallerFile.exists())
+
+                cache.release(firstCallerFile)
+                assertFalse("The final release must delete the uncached oversized file.", firstCallerFile.exists())
+                assertEquals(0, directory.listFiles()?.size ?: 0)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+    }
+
     private fun newCacheDirectory(): File =
         File(System.getProperty("java.io.tmpdir"), "telegram-preview-cache-${UUID.randomUUID()}").apply {
             check(mkdirs())
