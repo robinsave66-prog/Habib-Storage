@@ -5,6 +5,7 @@ import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -55,6 +56,7 @@ class TelegramCloudPreviewSessionCacheTest {
 
     @Test
     fun clearDuringActiveDownloadPreventsPlaintextFromBeingRepublished() = runBlocking {
+        supervisorScope {
         val directory = newCacheDirectory()
         try {
             val cache = TelegramCloudPreviewSessionCache(directory)
@@ -83,6 +85,7 @@ class TelegramCloudPreviewSessionCacheTest {
             assertFalse(cache.getIfPresent("account-1", "entry-1", 4L)?.exists() == true)
         } finally {
             directory.deleteRecursively()
+        }
         }
     }
 
