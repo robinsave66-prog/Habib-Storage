@@ -253,6 +253,18 @@ class TelegramCloudGalleryPreviewInteractionTest {
         )
     }
 
+
+    @Test
+    fun epochMismatchForGalleryMutationsAlwaysOffersRefreshAndRetry() {
+        listOf("Cloud Gallery unlock", "Refresh", "Rename", "Delete", "Batch delete").forEach { operation ->
+            val message = telegramCloudEpochMismatchRetryMessage(operation)
+            assertTrue(message.contains(operation))
+            assertTrue(message.contains("Refresh Cloud Gallery"))
+            assertTrue(message.contains("retry"))
+        }
+    }
+
+
     @Test
     fun authenticatedGridTapStartsPreviewProgressImmediately() {
         assertTrue(telegramCloudGalleryShouldStartPreviewImmediately(hasSessionPassword = true))
