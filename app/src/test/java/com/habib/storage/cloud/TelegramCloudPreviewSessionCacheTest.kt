@@ -114,6 +114,38 @@ class TelegramCloudPreviewSessionCacheTest {
     }
 
 
+
+    @Test
+    fun storageWriteFailureEvictsOnlyUnusedCacheAndRetriesSafely() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 32L)
+            val activeFile = cache.getOrCreate("account-1", "active-player", 4L, ".mp4") { target, _ ->
+                target.writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            val unusedFile = cache.getOrCreate("account-1", "unused-cache", 4L, ".jpg") { target, _ ->
+                target.writeBytes(byteArrayOf(5, 6, 7, 8))
+            }
+            cache.release(unusedFile)
+
+            var writeAttempts = 0
+            val recovered = cache.getOrCreate("account-1", "write-retry", 4L, ".jpg") { target, _ ->
+                writeAttempts++
+                if (writeAttempts == 1) throw java.io.IOException("Simulated private-storage exhaustion")
+                target.writeBytes(byteArrayOf(9, 10, 11, 12))
+            }
+
+            assertEquals(2, writeAttempts)
+            assertTrue("A player-held file must not be evicted during storage recovery.", activeFile.exists())
+            assertFalse("Unused cache should be released to make room for a retry.", unusedFile.exists())
+            assertTrue(recovered.isFile)
+            cache.release(activeFile)
+            cache.release(recovered)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun defaultPreviewCacheLimitIs1000Mb() {
         assertEquals(1000L * 1024L * 1024L, TelegramCloudPreviewSessionCache.DEFAULT_MAX_BYTES)
