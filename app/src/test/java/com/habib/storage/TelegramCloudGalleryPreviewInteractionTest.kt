@@ -210,6 +210,50 @@ class TelegramCloudGalleryPreviewInteractionTest {
     }
 
     @Test
+    fun largePhotoDoesNotDownloadOriginalOnlyToMakeThumbnail() {
+        val largePhotoBytes = 600L * 1024L * 1024L
+        assertFalse(
+            telegramCloudThumbnailShouldDownload(
+                hasCachedPreview = false,
+                isVideo = false,
+                originalSizeBytes = largePhotoBytes
+            )
+        )
+    }
+
+    @Test
+    fun cachedLargePhotoCanStillGenerateThumbnailWithoutDownloadingAgain() {
+        val largePhotoBytes = 900L * 1024L * 1024L
+        assertFalse(
+            telegramCloudThumbnailShouldDownload(
+                hasCachedPreview = true,
+                isVideo = false,
+                originalSizeBytes = largePhotoBytes
+            )
+        )
+        assertTrue(telegramCloudThumbnailCanUseCachedPreview(hasCachedPreview = true))
+        assertFalse(telegramCloudThumbnailCanUseCachedPreview(hasCachedPreview = false))
+    }
+
+    @Test
+    fun smallUncachedPhotoMayDownloadWithinSeparateThumbnailLimit() {
+        assertTrue(
+            telegramCloudThumbnailShouldDownload(
+                hasCachedPreview = false,
+                isVideo = false,
+                originalSizeBytes = TELEGRAM_CLOUD_GALLERY_THUMBNAIL_MAX_DOWNLOAD_BYTES
+            )
+        )
+        assertFalse(
+            telegramCloudThumbnailShouldDownload(
+                hasCachedPreview = false,
+                isVideo = false,
+                originalSizeBytes = TELEGRAM_CLOUD_GALLERY_THUMBNAIL_MAX_DOWNLOAD_BYTES + 1L
+            )
+        )
+    }
+
+    @Test
     fun authenticatedGridTapStartsPreviewProgressImmediately() {
         assertTrue(telegramCloudGalleryShouldStartPreviewImmediately(hasSessionPassword = true))
         assertFalse(telegramCloudGalleryShouldStartPreviewImmediately(hasSessionPassword = false))
