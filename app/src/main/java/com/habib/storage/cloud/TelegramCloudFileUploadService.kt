@@ -641,47 +641,30 @@ class TelegramCloudFileUploadService(context: Context) {
                     "Pending encrypted upload staging path failed validation."
                 }
                 // Seed only while the exact Gallery account and lock generation
-                // remain authenticated. The temporary plaintext lives in the same
-                // app-private directory that session clearing wipes.
+                // remain authenticated. Decryption writes directly into the bounded
+                // app-private preview cache; no extra plaintext staging copy is kept.
                 val seedGeneration = TelegramCloudGallerySessionHolder.authenticatedGeneration(account.id)
                 if (seedGeneration != null &&
                     entry.originalSizeBytes <= TelegramCloudPreviewSessionCache.DEFAULT_MAX_BYTES
                 ) {
-                    val seedDirectory = File(appContext.cacheDir, "telegram_cloud_previews")
-                    val seedFile = File(seedDirectory, "upload-seed-" + UUID.randomUUID() + ".tmp")
                     try {
-                        check(seedDirectory.mkdirs() || seedDirectory.isDirectory)
-                        val seedPassword = password.copyOf()
-                        try {
-                            staged.inputStream().use { input ->
-                                FileOutputStream(seedFile).use { output ->
-                                    crypto.decrypt(input, output, seedPassword)
-                                    output.fd.sync()
-                                }
-                            }
-                        } finally {
-                            seedPassword.fill(Char.MIN_VALUE)
-                        }
-                        if (seedFile.isFile && seedFile.length() == entry.originalSizeBytes) {
-                            TelegramCloudGallerySessionHolder.seedUploadedPreview(
-                                catalog = TelegramCloudAccountCatalog(
-                                    accountId = account.id,
-                                    accountName = account.displayName,
-                                    snapshot = publishedSnapshot,
-                                    channelId = pendingJob.channelId
-                                ),
-                                generation = seedGeneration,
-                                entry = entry,
-                                plaintextSource = seedFile
-                            )
-                        }
+                        TelegramCloudGallerySessionHolder.seedUploadedPreview(
+                            catalog = TelegramCloudAccountCatalog(
+                                accountId = account.id,
+                                accountName = account.displayName,
+                                snapshot = publishedSnapshot,
+                                channelId = pendingJob.channelId
+                            ),
+                            generation = seedGeneration,
+                            entry = entry,
+                            encryptedSource = staged,
+                            password = password.copyOf()
+                        )
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
                         // Seeding is optional and must never change the verified
                         // catalogue publication or upload-queue result.
-                    } finally {
-                        seedFile.delete()
                     }
                 }
                 check(staged.delete() || !staged.exists()) {
