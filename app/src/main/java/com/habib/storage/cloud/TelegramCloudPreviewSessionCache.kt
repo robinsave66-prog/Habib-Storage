@@ -257,6 +257,9 @@ internal class TelegramCloudPreviewSessionCache(
                 if (pendingDelete || wasUncached) {
                     uncachedEntries.entries.removeAll { it.value == file }
                     file.delete()
+                } else {
+                    // Re-run LRU after a protected active file becomes unused.
+                    evictOldestUntilWithinLimit()
                 }
             } else activeUses[file] = count - 1
         }
@@ -334,8 +337,11 @@ internal class TelegramCloudPreviewSessionCache(
         while (totalBytes > maxBytes && iterator.hasNext()) {
             val eldest = iterator.next()
             totalBytes -= if (eldest.value.isFile) eldest.value.length() else 0L
-            if ((activeUses[eldest.value] ?: 0) > 0) pendingDeleteFiles += eldest.value
-            else eldest.value.delete()
+            if ((activeUses[eldest.value] ?: 0) > 0) {
+                // Skip active player/export/save files and evict the next oldest unused entry.
+                continue
+            }
+            eldest.value.delete()
             iterator.remove()
         }
     }
