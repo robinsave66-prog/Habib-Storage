@@ -477,7 +477,7 @@ class TelegramCloudFilePreviewService(context: Context) {
                 .takeIf { it.matches(Regex("^[a-z0-9]{1,12}$")) }
                 ?.let { ".$it" }.orEmpty()
 
-            sessionCache.getOrCreate(
+            val downloadedPreviewLease = sessionCache.getOrCreate(
                 accountId = account.id,
                 entryId = authenticatedEntry.entryId,
                 expectedSizeBytes = authenticatedEntry.originalSizeBytes,
@@ -530,6 +530,9 @@ class TelegramCloudFilePreviewService(context: Context) {
                     encryptedFile?.delete()
                 }
             }
+            cacheHitLeaseToTransfer = downloadedPreviewLease
+            currentCoroutineContext().ensureActive()
+            downloadedPreviewLease
         } finally {
             password.fill('\u0000')
         }
