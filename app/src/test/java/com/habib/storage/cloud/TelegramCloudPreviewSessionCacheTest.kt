@@ -681,32 +681,43 @@ class TelegramCloudPreviewSessionCacheTest {
 
 
     @Test
-    fun timeoutImmediatelyAfterOversizedLeaseAcquisitionReleasesPlaintext() = runBlocking {
+    fun timeoutAtGetOrCreateLeaseHandoffReleasesExactlyOneLease() = runBlocking {
         val directory = newCacheDirectory()
         try {
             val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 2L)
             val acquired = CompletableDeferred<File>()
-            val task = async {
-                var lease: File? = null
+            var releaseCount = 0
+            val task = async(kotlinx.coroutines.Dispatchers.Default) {
+                var pendingLease: File? = null
                 try {
-                    lease = cache.getOrCreate("account-1", "timeout-at-handoff", 6L, ".mp4") { target, _ ->
-                        target.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6))
+                    kotlinx.coroutines.withTimeout(10L) {
+                        val result = cache.getOrCreate(
+                            "account-1", "handoff-timeout", 6L, ".mp4",
+                            onLeaseAcquired = { file ->
+                                pendingLease = file
+                                acquired.complete(file)
+                                Thread.sleep(40L)
+                            }
+                        ) { target, _ -> target.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6)) }
+                        currentCoroutineContext().ensureActive()
+                        pendingLease = null
+                        result
                     }
-                    acquired.complete(checkNotNull(lease))
-                    kotlinx.coroutines.withTimeout(20L) { kotlinx.coroutines.awaitCancellation() }
                 } finally {
-                    releaseTelegramCloudPreviewLeaseOnCancellation(lease, cache::release)
+                    releaseTelegramCloudPreviewLeaseOnCancellation(pendingLease) {
+                        releaseCount++
+                        cache.release(it)
+                    }
                 }
             }
-
-            val oversized = acquired.await()
-            assertTrue(oversized.isFile)
+            val file = acquired.await()
             runCatching { task.await() }
-            assertFalse("Timed-out oversized plaintext must be deleted after its lease is released.", oversized.exists())
+            assertFalse("A timeout at the lease hand-off must release the oversized plaintext.", file.exists())
+            assertEquals(1, releaseCount)
             assertEquals(0, directory.listFiles()?.size ?: 0)
         } finally {
             directory.deleteRecursively()
         }
     }
 
-}
+
