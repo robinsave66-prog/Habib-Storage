@@ -2,8 +2,11 @@ package com.habib.storage.cloud
 
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFailsWith
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -46,6 +49,33 @@ class TelegramCloudPreviewSessionCacheTest {
 
             assertFalse(preview.exists())
             assertEquals(0, directory.listFiles()?.size ?: 0)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun clearDuringActiveDownloadPreventsPlaintextFromBeingRepublished() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory)
+            val loaderStarted = CompletableDeferred<Unit>()
+            val allowLoaderToFinish = CompletableDeferred<Unit>()
+            val pending = async {
+                cache.getOrCreate("account-1", "entry-1", 4L, ".jpg") { target ->
+                    loaderStarted.complete(Unit)
+                    allowLoaderToFinish.await()
+                    target.writeBytes(byteArrayOf(1, 2, 3, 4))
+                }
+            }
+
+            loaderStarted.await()
+            cache.clear()
+            allowLoaderToFinish.complete(Unit)
+
+            assertFailsWith<IllegalStateException> { pending.await() }
+            assertEquals(0, directory.listFiles()?.size ?: 0)
+            assertFalse(cache.getIfPresent("account-1", "entry-1", 4L)?.exists() == true)
         } finally {
             directory.deleteRecursively()
         }
