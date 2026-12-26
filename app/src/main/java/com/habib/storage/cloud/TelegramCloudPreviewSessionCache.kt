@@ -77,7 +77,10 @@ internal class TelegramCloudPreviewSessionCache(
             checkpoint()
             synchronized(entries) {
                 entries[key]?.let { cached ->
-                    if (cached.isFile && cached.length() == expectedSizeBytes) return@withEntryLock cached
+                    if (cached.isFile && cached.length() == expectedSizeBytes) {
+                        activeUses[cached] = (activeUses[cached] ?: 0) + 1
+                        return@withEntryLock cached
+                    }
                     entries.remove(key)
                     cached.delete()
                 }
@@ -111,6 +114,7 @@ internal class TelegramCloudPreviewSessionCache(
                     }
                     if (target.length() <= maxBytes) {
                         entries[key] = target
+                        activeUses[target] = 1
                         evictOldestUntilWithinLimit()
                     } else {
                         uncachedFiles += target
@@ -151,7 +155,9 @@ internal class TelegramCloudPreviewSessionCache(
 
     fun retain(file: File) {
         synchronized(entries) {
-            if (file in uncachedFiles && file.isFile) activeUses[file] = (activeUses[file] ?: 0) + 1
+            if (file.isFile && (file in uncachedFiles || entries.values.any { it == file })) {
+                activeUses[file] = (activeUses[file] ?: 0) + 1
+            }
         }
     }
 
@@ -172,7 +178,10 @@ internal class TelegramCloudPreviewSessionCache(
         val key = keyFor(accountId, entryId)
         synchronized(entries) {
             entryGenerations[key] = (entryGenerations[key] ?: 0L) + 1L
-            entries.remove(key)?.delete()
+            entries.remove(key)?.let { cached ->
+                if ((activeUses[cached] ?: 0) > 0) pendingDeleteFiles += cached
+                else cached.delete()
+            }
             directory.listFiles()?.filter {
                 it.isFile && (it.name.startsWith(key + ".") || it.name.startsWith(key + "-"))
             }?.forEach { file ->
@@ -221,7 +230,8 @@ internal class TelegramCloudPreviewSessionCache(
         while (totalBytes > maxBytes && iterator.hasNext()) {
             val eldest = iterator.next()
             totalBytes -= if (eldest.value.isFile) eldest.value.length() else 0L
-            eldest.value.delete()
+            if ((activeUses[eldest.value] ?: 0) > 0) pendingDeleteFiles += eldest.value
+            else eldest.value.delete()
             iterator.remove()
         }
     }
