@@ -124,40 +124,41 @@ class TelegramCloudFilePreviewService(context: Context) {
     private val authenticatedSessions = ConcurrentHashMap<String, TelegramCloudAuthenticatedPreviewSession>()
     private val authenticatedSessionLock = Any()
 
-    fun establishAuthenticatedSession(catalog: TelegramCloudAccountCatalog, generation: Int) =
+    fun establishAuthenticatedSession(catalog: TelegramCloudAccountCatalog, generation: Int) {
         synchronized(authenticatedSessionLock) {
-        val snapshot = catalog.snapshot ?: run {
-            authenticatedSessions.remove(catalog.accountId)
-            sessionCache.clear()
-            return
-        }
-        val channelId = catalog.channelId ?: run {
-            authenticatedSessions.remove(catalog.accountId)
-            sessionCache.clear()
-            return
-        }
-        val previous = authenticatedSessions[catalog.accountId]
-        val nextEntries = snapshot.entries.associateBy { it.entryId }
-        if (previous != null && (
-                previous.generation != generation || previous.channelId != channelId
-            )
-        ) {
-            // A new lock generation or verified Telegram channel cannot inherit old plaintext.
-            sessionCache.clear()
-        } else if (previous != null) {
-            previous.entries.forEach { (entryId, oldEntry) ->
-                if (nextEntries[entryId] != oldEntry) {
-                    sessionCache.invalidate(catalog.accountId, entryId)
+            val snapshot = catalog.snapshot ?: run {
+                authenticatedSessions.remove(catalog.accountId)
+                sessionCache.clear()
+                return@synchronized
+            }
+            val channelId = catalog.channelId ?: run {
+                authenticatedSessions.remove(catalog.accountId)
+                sessionCache.clear()
+                return@synchronized
+            }
+            val previous = authenticatedSessions[catalog.accountId]
+            val nextEntries = snapshot.entries.associateBy { it.entryId }
+            if (previous != null && (
+                    previous.generation != generation || previous.channelId != channelId
+                )
+            ) {
+                // A new lock generation or verified Telegram channel cannot inherit old plaintext.
+                sessionCache.clear()
+            } else if (previous != null) {
+                previous.entries.forEach { (entryId, oldEntry) ->
+                    if (nextEntries[entryId] != oldEntry) {
+                        sessionCache.invalidate(catalog.accountId, entryId)
+                    }
                 }
             }
+            authenticatedSessions[catalog.accountId] = TelegramCloudAuthenticatedPreviewSession(
+                accountId = catalog.accountId,
+                channelId = channelId,
+                generation = generation,
+                snapshot = snapshot,
+                entries = nextEntries
+            )
         }
-        authenticatedSessions[catalog.accountId] = TelegramCloudAuthenticatedPreviewSession(
-            accountId = catalog.accountId,
-            channelId = channelId,
-            generation = generation,
-            snapshot = snapshot,
-            entries = nextEntries
-        )
     }
 
     fun isSessionAuthenticated(accountId: String, generation: Int): Boolean =
