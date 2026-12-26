@@ -286,7 +286,8 @@ class TelegramCloudCatalogRemoteStore(
         channelId: Long,
         accountId: String,
         password: CharArray,
-        onProgress: (String) -> Unit = {}
+        onProgress: (String) -> Unit = {},
+        knownPendingMessageIds: Set<Long> = emptySet()
     ): TelegramCloudCatalogSnapshot? {
         require(channelId != 0L && accountId.isNotBlank())
         try {
@@ -307,8 +308,9 @@ class TelegramCloudCatalogRemoteStore(
                 accountTempDirectory.listFiles()?.forEach { stale ->
                     if (stale.isFile) stale.delete()
                 }
-                var current = loadLatestSnapshot(client, channelId, password.copyOf())
-                    ?: return@withLock null
+                var current = loadLatestSnapshot(
+                    client, channelId, password.copyOf(), knownPendingMessageIds
+                ) ?: return@withLock null
                 // Persist checkpoints for remaining legacy entries before starting work.
                 val legacyEntries = current.entries.filter { isLegacyCloudOpaqueFileName(it.opaqueFileName) }
                 for (entry in legacyEntries) {
