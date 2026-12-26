@@ -607,4 +607,35 @@ class TelegramCloudPreviewSessionCacheTest {
             leasedDirectory.deleteRecursively()
         }
     }
+
+    @Test
+    fun cancellationImmediatelyAfterOversizedLeaseAcquisitionReleasesPlaintext() = runBlocking {
+        val directory = newCacheDirectory()
+        try {
+            val cache = TelegramCloudPreviewSessionCache(directory, maxBytes = 2L)
+            val acquired = CompletableDeferred<File>()
+            val task = async {
+                var lease: File? = null
+                try {
+                    lease = cache.getOrCreate("account-1", "cancel-at-handoff", 6L, ".mp4") { target, _ ->
+                        target.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6))
+                    }
+                    acquired.complete(checkNotNull(lease))
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    releaseTelegramCloudPreviewLeaseOnCancellation(lease, cache::release)
+                }
+            }
+
+            val oversized = acquired.await()
+            assertTrue(oversized.isFile)
+            task.cancel()
+            runCatching { task.await() }
+            assertFalse("Oversized plaintext must be deleted after the cancelled caller releases its lease.", oversized.exists())
+            assertEquals(0, directory.listFiles()?.size ?: 0)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
