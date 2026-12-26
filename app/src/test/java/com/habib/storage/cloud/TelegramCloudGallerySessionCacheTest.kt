@@ -82,7 +82,8 @@ class TelegramCloudGallerySessionCacheTest {
             snapshot = snapshot,
             channelId = 123L
         )
-        TelegramCloudGallerySessionHolder.establish(catalogue, generation = 4)
+        val sessionEpoch = TelegramCloudGallerySessionHolder.captureSessionEpoch(context)
+        TelegramCloudGallerySessionHolder.establish(catalogue, generation = 4, expectedEpoch = sessionEpoch)
 
         // A child Gallery can leave and return without reloading its catalogue.
         assertSame(catalogue, TelegramCloudGallerySessionHolder.catalog("account-a", 4))
