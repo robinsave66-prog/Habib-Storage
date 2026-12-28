@@ -3335,6 +3335,11 @@ internal fun DeviceGalleryScreen(
                 overflow = TextOverflow.Ellipsis
             )
             if (vaultImportMode) {
+                if (VaultFolderImportPolicy.root(vaultImportTargetFolder) !in setOf("Files", "Apps")) {
+                    IconButton(onClick = { searchExpanded = !searchExpanded; if (!searchExpanded) searchQuery = "" }) {
+                        Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF17243A))
+                    }
+                }
                 if (onBrowseStorage != null) TextButton(onClick = onBrowseStorage) {
                     Text("Browse", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
