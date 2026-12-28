@@ -904,3 +904,107 @@ internal fun InstalledAppBackupScreen() {
         }
     }
 }
+
+@Composable
+internal fun VaultInstalledAppsImportPickerContent(
+    targetFolder: String,
+    onSelected: (List<Uri>) -> Unit
+) {
+    val context = LocalContext.current
+    val packageManager = context.packageManager
+    val scope = rememberCoroutineScope()
+    val apps = remember(context) {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
+            .mapNotNull { it.activityInfo?.applicationInfo }
+            .distinctBy { it.packageName }
+            .mapNotNull { info ->
+                runCatching {
+                    val packageInfo = if (Build.VERSION.SDK_INT >= 33) {
+                        packageManager.getPackageInfo(info.packageName, PackageManager.PackageInfoFlags.of(0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        packageManager.getPackageInfo(info.packageName, 0)
+                    }
+                    ExportableInstalledApp(info.packageName, packageManager.getApplicationLabel(info).toString(), info, packageInfo)
+                }.getOrNull()
+            }.sortedBy { it.label.lowercase() }
+    }
+    var selectedPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var exporting by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Text("Select installed apps to add directly to Vault $targetFolder.", fontWeight = FontWeight.SemiBold, color = Color(0xFF17243A))
+        Text("Only apps visible through Android launcher queries are listed. APKs, split APKs and version metadata are included; private app data, accounts and credentials are not accessible.", fontSize = 12.sp, color = Color(0xFF667085), modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("${selectedPackages.size} of ${apps.size} selected", modifier = Modifier.weight(1f), color = Color(0xFF667085))
+            TextButton(enabled = !exporting, onClick = { selectedPackages = if (selectedPackages.size == apps.size) emptySet() else apps.map { it.packageName }.toSet() }) { Text(if (selectedPackages.size == apps.size) "Clear all" else "Select all") }
+        }
+        if (apps.isEmpty()) {
+            Text("No launcher-visible installed apps were found.", color = Color(0xFF667085), modifier = Modifier.padding(vertical = 16.dp))
+        } else {
+            LazyColumn(Modifier.weight(1f)) {
+                items(apps, key = { it.packageName }) { app ->
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !exporting) { selectedPackages = if (app.packageName in selectedPackages) selectedPackages - app.packageName else selectedPackages + app.packageName }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = app.packageName in selectedPackages, enabled = !exporting, onCheckedChange = { checked -> selectedPackages = if (checked) selectedPackages + app.packageName else selectedPackages - app.packageName })
+                        Column(Modifier.weight(1f)) {
+                            Text(app.label, color = Color(0xFF17243A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(app.packageName, color = Color(0xFF667085), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+        status?.let { Text(it, color = Color(0xFFB42318), fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp)) }
+        Button(
+            enabled = selectedPackages.isNotEmpty() && !exporting,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                val selected = apps.filter { it.packageName in selectedPackages }
+                exporting = true
+                status = null
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            val archive = File.createTempFile("habib-vault-apps-", ".zip", context.cacheDir)
+                            try {
+                                ZipOutputStream(archive.outputStream().buffered()).use { zip ->
+                                    val metadata = JSONArray()
+                                    selected.forEach { app ->
+                                        val versionCode = if (Build.VERSION.SDK_INT >= 28) app.packageInfo.longVersionCode else { @Suppress("DEPRECATION") app.packageInfo.versionCode.toLong() }
+                                        metadata.put(JSONObject().apply { put("label", app.label); put("packageName", app.packageName); put("versionName", app.packageInfo.versionName ?: ""); put("versionCode", versionCode) })
+                                        val baseApk = File(app.applicationInfo.sourceDir)
+                                        check(baseApk.isFile && baseApk.canRead()) { "The base APK for ${app.label} is not readable." }
+                                        zip.putNextEntry(ZipEntry("apps/${app.packageName}/base.apk"))
+                                        baseApk.inputStream().use { it.copyTo(zip) }
+                                        zip.closeEntry()
+                                        app.applicationInfo.splitSourceDirs.orEmpty().forEachIndexed { index, splitPath ->
+                                            val splitApk = File(splitPath)
+                                            check(splitApk.isFile && splitApk.canRead()) { "Split APK ${splitApk.name} for ${app.label} is missing or unreadable." }
+                                            zip.putNextEntry(ZipEntry("apps/${app.packageName}/split-$index.apk"))
+                                            splitApk.inputStream().use { it.copyTo(zip) }
+                                            zip.closeEntry()
+                                        }
+                                    }
+                                    zip.putNextEntry(ZipEntry("metadata.json"))
+                                    zip.write(metadata.toString(2).toByteArray(Charsets.UTF_8))
+                                    zip.closeEntry()
+                                }
+                                check(archive.isFile && archive.length() > 0L) { "The app backup archive is empty." }
+                                archive
+                            } catch (failure: Exception) {
+                                archive.delete()
+                                throw failure
+                            }
+                        }
+                    }
+                    exporting = false
+                    result.onSuccess { archive -> onSelected(listOf(Uri.fromFile(archive))) }
+                        .onFailure { status = it.message ?: "Could not prepare the selected app backup." }
+                }
+            }
+        ) {
+            if (exporting) CircularProgressIndicator(Modifier.size(18.dp)) else Text("Encrypt and add ${selectedPackages.size} app(s) to Vault")
+        }
+    }
+}
