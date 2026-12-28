@@ -142,6 +142,14 @@ internal object VaultFolderImportPolicy {
         "Apps" -> "Apps"
         else -> "Photos"
     }
+    fun availableTabs(folder: String?): List<String> = when (root(folder)) {
+        "Pictures" -> listOf("Photos", "Albums")
+        "Videos" -> listOf("Videos", "Albums")
+        "Audio" -> listOf("Audio", "Albums")
+        "Files" -> listOf("Files")
+        "Apps" -> listOf("Apps")
+        else -> listOf("Photos", "Videos", "Audio", "Albums")
+    }
     fun allowsGalleryItem(isVideo: Boolean, isAudio: Boolean, folder: String?): Boolean =
         when (root(folder)) {
             "Pictures" -> !isVideo && !isAudio
@@ -3372,14 +3380,7 @@ internal fun DeviceGalleryScreen(
         if (!startInAlbums) {
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly) {
-                val availableTabs = when (VaultFolderImportPolicy.root(vaultImportTargetFolder)) {
-                    "Pictures" -> listOf("Photos", "Albums")
-                    "Videos" -> listOf("Videos", "Albums")
-                    "Audio" -> listOf("Audio", "Albums")
-                    "Files" -> listOf("Files")
-                    "Apps" -> listOf("Apps")
-                    else -> listOf("Photos", "Videos", "Audio", "Albums")
-                }
+                val availableTabs = VaultFolderImportPolicy.availableTabs(vaultImportTargetFolder)
                 availableTabs.forEach { tab ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         TextButton(onClick = { selectedTab = tab; selectedAlbum = null; selectedMediaKeys = emptySet() }) {
