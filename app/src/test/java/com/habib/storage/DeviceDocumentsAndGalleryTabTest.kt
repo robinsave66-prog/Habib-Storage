@@ -44,6 +44,8 @@ class DeviceDocumentsAndGalleryTabTest {
 
     @Test
     fun vaultFolderTabsAreScopedByExactSystemFolderAndCustomFoldersStayGeneric() {
+        assertEquals(listOf("Photos", "Videos", "Audio", "Albums"), VaultFolderImportPolicy.availableTabs(null))
+        assertTrue(VaultFolderImportPolicy.allowsGalleryItem(false, true, null))
         assertEquals(listOf("Photos", "Albums"), VaultFolderImportPolicy.availableTabs("Pictures/trips"))
         assertEquals(listOf("Videos", "Albums"), VaultFolderImportPolicy.availableTabs("Videos/trips"))
         assertEquals(listOf("Audio", "Albums"), VaultFolderImportPolicy.availableTabs("Audio/music"))
