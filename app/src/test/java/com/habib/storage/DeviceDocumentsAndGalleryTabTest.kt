@@ -35,6 +35,14 @@ class DeviceDocumentsAndGalleryTabTest {
     }
 
     @Test
+    fun filesAndAppsResolveToTheirDedicatedPickerTabs() {
+        assertEquals("Files", resolveGalleryInitialTab(false, VaultFolderImportPolicy.initialTab("Files")))
+        assertEquals("Apps", resolveGalleryInitialTab(false, VaultFolderImportPolicy.initialTab("Apps/system")))
+        assertEquals("Files", VaultFolderImportPolicy.initialTab("Files/archive"))
+        assertEquals("Apps", VaultFolderImportPolicy.initialTab("Apps/system"))
+    }
+
+    @Test
     fun vaultFolderPolicyUsesFolderTypeAndNotFolderName() {
         assertEquals("Photos", VaultFolderImportPolicy.initialTab("Pictures/holiday"))
         assertEquals("Videos", VaultFolderImportPolicy.initialTab("Videos/holiday"))
