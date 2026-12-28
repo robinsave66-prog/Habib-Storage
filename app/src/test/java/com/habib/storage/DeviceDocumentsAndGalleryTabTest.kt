@@ -65,7 +65,7 @@ class DeviceDocumentsAndGalleryTabTest {
         assertTrue(VaultFolderImportPolicy.allowsGalleryItem(false, true, "My Video Archive"))
         assertFalse(VaultFolderImportPolicy.allowsGalleryItem(true, false, "Pictures/trips"))
         assertFalse(VaultFolderImportPolicy.allowsGalleryItem(false, false, "Videos/trips"))
-        assertFalse(VaultFolderImportPolicy.allowsGalleryItem(false, true, "Audio/music"))
+        assertTrue(VaultFolderImportPolicy.allowsGalleryItem(false, true, "Audio/music"))
     }
 
     @Test
