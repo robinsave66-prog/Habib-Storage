@@ -68,6 +68,9 @@ class DeviceDocumentsAndGalleryTabTest {
         assertTrue(VaultFolderImportPolicy.validate("Videos", "image.jpg", "image/jpeg") != null)
         assertTrue(VaultFolderImportPolicy.validate("Audio", "report.pdf", "application/pdf") != null)
         assertTrue(VaultFolderImportPolicy.validate("Apps", "notes.txt", "text/plain") != null)
+        assertTrue(VaultFolderImportPolicy.validate("Pictures", "movie.jpg", "video/mp4") != null)
+        assertTrue(VaultFolderImportPolicy.validate("Apps", "backup.zip", "image/jpeg") != null)
+        assertTrue(VaultFolderImportPolicy.validate("Files", "photo.jpg", "image/jpeg") != null)
     }
 
     @Test
