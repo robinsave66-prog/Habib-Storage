@@ -138,6 +138,8 @@ internal object VaultFolderImportPolicy {
         "Pictures" -> "Photos"
         "Videos" -> "Videos"
         "Audio" -> "Audio"
+        "Files" -> "Files"
+        "Apps" -> "Apps"
         else -> "Photos"
     }
     fun allowsGalleryItem(isVideo: Boolean, isAudio: Boolean, folder: String?): Boolean =
@@ -3308,7 +3310,7 @@ internal fun DeviceGalleryScreen(
                 TextButton(onClick = { onCancelVaultImport?.invoke() }) { Text("Cancel", color = MaterialTheme.colorScheme.primary) }
             }
             Text(
-                if (vaultImportMode) "Add from Gallery" else if (startInAlbums) "Folders" else "Gallery",
+                if (vaultImportMode) when (VaultFolderImportPolicy.root(vaultImportTargetFolder)) { "Files" -> "Add from Files"; "Apps" -> "Add Apps"; else -> "Add from Gallery" } else if (startInAlbums) "Folders" else "Gallery",
                 modifier = Modifier.weight(1f),
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
@@ -3368,10 +3370,12 @@ internal fun DeviceGalleryScreen(
         if (!startInAlbums) {
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly) {
-                val availableTabs = when (vaultImportTargetFolder?.substringBefore('/')) {
+                val availableTabs = when (VaultFolderImportPolicy.root(vaultImportTargetFolder)) {
                     "Pictures" -> listOf("Photos", "Albums")
                     "Videos" -> listOf("Videos", "Albums")
                     "Audio" -> listOf("Audio", "Albums")
+                    "Files" -> listOf("Files")
+                    "Apps" -> listOf("Apps")
                     else -> listOf("Photos", "Videos", "Audio", "Albums")
                 }
                 availableTabs.forEach { tab ->
@@ -3600,6 +3604,14 @@ internal fun DeviceGalleryScreen(
             }
 
             when (selectedTab) {
+                "Files" -> if (vaultImportMode) VaultDocumentsImportPickerContent(
+                    targetFolder = vaultImportTargetFolder!!,
+                    onSelected = { uris -> onVaultImportSelected?.invoke(uris, vaultImportTargetFolder!!) }
+                )
+                "Apps" -> if (vaultImportMode) VaultInstalledAppsImportPickerContent(
+                    targetFolder = vaultImportTargetFolder!!,
+                    onSelected = { uris -> onVaultImportSelected?.invoke(uris, vaultImportTargetFolder!!) }
+                )
                 "Photos", "Videos", "Audio" -> {
                     if (sortedVisibleMedia.isEmpty()) {
                         if (!mediaLoaded) {
@@ -5105,4 +5117,54 @@ private fun renameGalleryMediaItem(context: Context, item: DeviceMediaItem, newN
         if (cursor.moveToFirst()) cursor.getString(0) else null
     }
     return actualName ?: throw IllegalStateException("The renamed file could not be verified.")
+}
+
+@Composable
+internal fun VaultDocumentsImportPickerContent(
+    targetFolder: String,
+    onSelected: (List<Uri>) -> Unit
+) {
+    val context = LocalContext.current
+    var hasAccess by remember(context) { mutableStateOf(hasDocumentsAccess(context)) }
+    var documents by remember { mutableStateOf<List<DocumentMediaItem>>(emptyList()) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var loading by remember { mutableStateOf(false) }
+    LaunchedEffect(hasAccess) {
+        if (hasAccess) {
+            loading = true
+            documents = withContext(Dispatchers.IO) { queryDeviceDocuments(context) }
+            loading = false
+        } else {
+            documents = emptyList()
+            selected = emptySet()
+        }
+    }
+    Column(Modifier.fillMaxSize().background(Color(0xFFF5F7FC)).padding(12.dp)) {
+        Text("Choose documents and files for ${VaultFolderImportPolicy.root(targetFolder)}.", fontWeight = FontWeight.SemiBold, color = Color(0xFF17243A))
+        Text("Only supported document and archive types are listed. Images, videos and audio are excluded.", fontSize = 12.sp, color = Color(0xFF667085))
+        if (!hasAccess) {
+            Text("Document access is not available. No new storage permission was requested. Use Browse to choose files with Android’s system picker.", modifier = Modifier.padding(vertical = 18.dp), color = Color(0xFF667085))
+        } else if (loading) {
+            CircularProgressIndicator(Modifier.padding(18.dp))
+        } else if (documents.isEmpty()) {
+            Text("No supported documents found on this device.", modifier = Modifier.padding(vertical = 18.dp), color = Color(0xFF667085))
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${selected.size} of ${documents.size} selected", modifier = Modifier.weight(1f), color = Color(0xFF667085))
+                TextButton(onClick = { selected = if (selected.size == documents.size) emptySet() else documents.map { it.uri.toString() }.toSet() }) { Text(if (selected.size == documents.size) "Clear all" else "Select all") }
+            }
+            LazyColumn(Modifier.weight(1f)) {
+                items(documents, key = { it.uri.toString() }) { item ->
+                    Row(Modifier.fillMaxWidth().clickable { selected = if (item.uri.toString() in selected) selected - item.uri.toString() else selected + item.uri.toString() }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(checked = item.uri.toString() in selected, onCheckedChange = { checked -> selected = if (checked) selected + item.uri.toString() else selected - item.uri.toString() })
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color(0xFF17243A))
+                            Text("${item.mimeType} · ${formatGallerySize(item.sizeBytes)}", fontSize = 11.sp, color = Color(0xFF667085))
+                        }
+                    }
+                }
+            }
+            Button(onClick = { onSelected(documents.filter { it.uri.toString() in selected }.map { it.uri }) }, enabled = selected.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Add to Vault (${selected.size})") }
+        }
+    }
 }
