@@ -128,13 +128,52 @@ internal data class DeviceMediaItem(
     val mediaKey: String get() = "${if (isVideo) "video" else if (isAudio) "audio" else "image"}-$id"
 }
 
-internal fun shouldIncludeInGalleryAlbum(isVideo: Boolean, isAudio: Boolean, targetFolder: String?): Boolean =
-    when (targetFolder?.substringBefore('/')) {
-        "Pictures" -> !isVideo && !isAudio
-        "Videos" -> isVideo && !isAudio
-        "Audio" -> isAudio
-        else -> !isAudio
+internal object VaultFolderImportPolicy {
+    private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif")
+    private val videoExtensions = setOf("mp4", "mkv", "mov", "webm", "3gp", "m4v", "avi")
+    private val audioExtensions = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")
+    private fun extension(name: String): String = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+    fun root(folder: String?): String = folder?.substringBefore('/')?.takeIf { it.isNotBlank() } ?: "Files"
+    fun initialTab(folder: String?): String = when (root(folder)) {
+        "Pictures" -> "Photos"
+        "Videos" -> "Videos"
+        "Audio" -> "Audio"
+        else -> "Photos"
     }
+    fun allowsGalleryItem(isVideo: Boolean, isAudio: Boolean, folder: String?): Boolean =
+        when (root(folder)) {
+            "Pictures" -> !isVideo && !isAudio
+            "Videos" -> isVideo && !isAudio
+            "Audio" -> isAudio
+            "Files", "Apps" -> false
+            else -> true
+        }
+    fun validate(folder: String, displayName: String, mimeType: String?): String? {
+        val root = root(folder)
+        val mime = mimeType?.substringBefore(';')?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val ext = extension(displayName)
+        val valid = when (root) {
+            "Pictures" -> mime.startsWith("image/") || ext in imageExtensions
+            "Videos" -> mime.startsWith("video/") || ext in videoExtensions
+            "Audio" -> mime.startsWith("audio/") || ext in audioExtensions
+            "Apps" -> ext == "apk" || ext == "zip" || mime == "application/vnd.android.package-archive" || mime == "application/zip" || mime == "application/x-zip-compressed"
+            "Files" -> isSupportedDocumentFile(displayName, mimeType)
+            else -> true
+        }
+        if (valid) return null
+        return when (root) {
+            "Pictures" -> "Only image files can be added to this Pictures folder."
+            "Videos" -> "Only video files can be added to this Videos folder."
+            "Audio" -> "Only audio files can be added to this Audio folder."
+            "Apps" -> "Only APK files or app-backup ZIP files can be added to this Apps folder."
+            "Files" -> "This file type is not supported in the Vault Files folder."
+            else -> "This file cannot be added to the selected Vault folder."
+        }
+    }
+}
+
+internal fun shouldIncludeInGalleryAlbum(isVideo: Boolean, isAudio: Boolean, targetFolder: String?): Boolean =
+    if (targetFolder == null) !isAudio else VaultFolderImportPolicy.allowsGalleryItem(isVideo, isAudio, targetFolder)
 
 internal fun galleryAlbumDisplayName(albumName: String, targetFolder: String?): String =
     if (targetFolder?.substringBefore('/') == "Audio") "Audio · $albumName" else albumName
@@ -3462,23 +3501,13 @@ internal fun DeviceGalleryScreen(
                 selectedTab == "Albums" && selectedAlbum != null -> filteredMedia.filter { it.album == selectedAlbum }
                 else -> sortedVisibleMedia
             }.filter { item ->
-                when (vaultImportTargetFolder?.substringBefore('/')) {
-                    "Pictures" -> !item.isVideo && !item.isAudio
-                    "Videos" -> item.isVideo
-                    "Audio" -> item.isAudio
-                    else -> true
-                }
+                VaultFolderImportPolicy.allowsGalleryItem(item.isVideo, item.isAudio, vaultImportTargetFolder)
             }
             // Vault import selections span every visited album. The normal Gallery
             // selection remains scoped to the currently visible album/location.
             val vaultImportSelectionCandidates = (if (selectedTab == "Albums") filteredMedia else selectionCandidates)
                 .filter { item ->
-                    when (vaultImportTargetFolder?.substringBefore('/')) {
-                        "Pictures" -> !item.isVideo && !item.isAudio
-                        "Videos" -> item.isVideo
-                        "Audio" -> item.isAudio
-                        else -> true
-                    }
+                    VaultFolderImportPolicy.allowsGalleryItem(item.isVideo, item.isAudio, vaultImportTargetFolder)
                 }
             if (selectionMode && (
                     selectedTab != "Albums" || selectedAlbum != null ||
