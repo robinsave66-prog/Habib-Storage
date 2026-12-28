@@ -43,6 +43,16 @@ class DeviceDocumentsAndGalleryTabTest {
     }
 
     @Test
+    fun vaultFolderTabsAreScopedByExactSystemFolderAndCustomFoldersStayGeneric() {
+        assertEquals(listOf("Photos", "Albums"), VaultFolderImportPolicy.availableTabs("Pictures/trips"))
+        assertEquals(listOf("Videos", "Albums"), VaultFolderImportPolicy.availableTabs("Videos/trips"))
+        assertEquals(listOf("Audio", "Albums"), VaultFolderImportPolicy.availableTabs("Audio/music"))
+        assertEquals(listOf("Files"), VaultFolderImportPolicy.availableTabs("Files/reports"))
+        assertEquals(listOf("Apps"), VaultFolderImportPolicy.availableTabs("Apps/system"))
+        assertEquals(listOf("Photos", "Videos", "Audio", "Albums"), VaultFolderImportPolicy.availableTabs("My Video Collection"))
+        assertEquals(listOf("Photos", "Videos", "Audio", "Albums"), VaultFolderImportPolicy.availableTabs("Habib"))
+    }
+    @Test
     fun vaultFolderPolicyUsesFolderTypeAndNotFolderName() {
         assertEquals("Photos", VaultFolderImportPolicy.initialTab("Pictures/holiday"))
         assertEquals("Videos", VaultFolderImportPolicy.initialTab("Videos/holiday"))
