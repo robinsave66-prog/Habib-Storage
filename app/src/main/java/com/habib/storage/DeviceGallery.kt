@@ -163,7 +163,6 @@ internal object VaultFolderImportPolicy {
         val mime = mimeType?.substringBefore(';')?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
         val ext = extension(displayName)
         val genericMime = mime.isBlank() || mime == "application/octet-stream" || mime == "binary/octet-stream"
-        val isMediaMime = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/")
         val valid = when (root) {
             "Pictures" -> mime.startsWith("image/") || (genericMime && ext in imageExtensions)
             "Videos" -> mime.startsWith("video/") || (genericMime && ext in videoExtensions)
