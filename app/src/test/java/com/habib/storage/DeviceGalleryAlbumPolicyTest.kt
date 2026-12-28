@@ -8,6 +8,19 @@ import org.junit.Test
 class DeviceGalleryAlbumPolicyTest {
 
     @Test
+    fun vaultSelectionFilterIsSharedByAlbumFavoriteSearchAndSelectAllCandidates() {
+        val photo = DeviceMediaItem(1L, android.net.Uri.parse("content://media/1"), "p.jpg", "Camera", 10L, 1L, false)
+        val video = DeviceMediaItem(2L, android.net.Uri.parse("content://media/2"), "v.mp4", "Camera", 20L, 2L, true)
+        val audio = DeviceMediaItem(3L, android.net.Uri.parse("content://media/3"), "a.mp3", "Music", 30L, 3L, false, isAudio = true)
+        val allCandidates = listOf(photo, video, audio)
+        assertEquals(listOf(photo), filterVaultGalleryMedia(allCandidates, "Pictures"))
+        assertEquals(listOf(video), filterVaultGalleryMedia(allCandidates, "Videos"))
+        assertEquals(listOf(audio), filterVaultGalleryMedia(allCandidates, "Audio"))
+        assertEquals(listOf(video), filterVaultGalleryMedia(listOf(video), "Videos"))
+        assertEquals(listOf(photo), filterVaultGalleryMedia(listOf(photo), "Pictures"))
+        assertEquals(allCandidates, filterVaultGalleryMedia(allCandidates, "User archive"))
+    }
+    @Test
     fun normalAlbumsExcludeAudioButKeepPhotosAndVideos() {
         assertTrue(shouldIncludeInGalleryAlbum(isVideo = false, isAudio = false, targetFolder = null))
         assertTrue(shouldIncludeInGalleryAlbum(isVideo = true, isAudio = false, targetFolder = null))
