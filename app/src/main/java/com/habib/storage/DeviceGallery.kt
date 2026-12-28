@@ -169,7 +169,7 @@ internal object VaultFolderImportPolicy {
             "Videos" -> mime.startsWith("video/") || (genericMime && ext in videoExtensions)
             "Audio" -> mime.startsWith("audio/") || (genericMime && ext in audioExtensions)
             "Apps" -> mime == "application/vnd.android.package-archive" || mime == "application/zip" || mime == "application/x-zip-compressed" || (genericMime && (ext == "apk" || ext == "zip"))
-            "Files" -> !isMediaMime && isSupportedDocumentFile(displayName, mimeType)
+            "Files" -> true
             else -> true
         }
         if (valid) return null
