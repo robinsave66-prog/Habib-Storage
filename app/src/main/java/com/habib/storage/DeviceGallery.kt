@@ -133,7 +133,7 @@ internal object VaultFolderImportPolicy {
     private val videoExtensions = setOf("mp4", "mkv", "mov", "webm", "3gp", "m4v", "avi")
     private val audioExtensions = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")
     private fun extension(name: String): String = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
-    fun root(folder: String?): String = folder?.substringBefore('/')?.takeIf { it.isNotBlank() } ?: "Files"
+    fun root(folder: String?): String = folder?.substringBefore('/')?.takeIf { it.isNotBlank() }.orEmpty()
     fun initialTab(folder: String?): String = when (root(folder)) {
         "Pictures" -> "Photos"
         "Videos" -> "Videos"
