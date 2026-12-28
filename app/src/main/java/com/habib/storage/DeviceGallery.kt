@@ -190,12 +190,18 @@ internal fun shouldIncludeInGalleryAlbum(isVideo: Boolean, isAudio: Boolean, tar
 internal fun galleryAlbumDisplayName(albumName: String, targetFolder: String?): String =
     if (targetFolder?.substringBefore('/') == "Audio") "Audio · $albumName" else albumName
 
-internal fun galleryAlbumMediaForTarget(
+internal fun filterVaultGalleryMedia(
     items: List<DeviceMediaItem>,
     targetFolder: String?
 ): List<DeviceMediaItem> = items.filter {
-    shouldIncludeInGalleryAlbum(it.isVideo, it.isAudio, targetFolder)
+    VaultFolderImportPolicy.allowsGalleryItem(it.isVideo, it.isAudio, targetFolder)
 }
+
+internal fun galleryAlbumMediaForTarget(
+    items: List<DeviceMediaItem>,
+    targetFolder: String?
+): List<DeviceMediaItem> = if (targetFolder == null) items.filter { !it.isAudio }
+    else filterVaultGalleryMedia(items, targetFolder)
 private fun GalleryPendingOperation.toDeviceMediaItem(): DeviceMediaItem = DeviceMediaItem(
     id = mediaId,
     uri = mediaUri,
@@ -3507,21 +3513,20 @@ internal fun DeviceGalleryScreen(
                 selectedTab == "Albums" && selectedAlbum == "__favorites__" -> favoriteMedia
                 selectedTab == "Albums" && selectedAlbum != null -> filteredMedia.filter { it.album == selectedAlbum }
                 else -> sortedVisibleMedia
-            }.filter { item ->
-                VaultFolderImportPolicy.allowsGalleryItem(item.isVideo, item.isAudio, vaultImportTargetFolder)
             }
+            val folderFilteredSelectionCandidates = filterVaultGalleryMedia(selectionCandidates, vaultImportTargetFolder)
             // Vault import selections span every visited album. The normal Gallery
             // selection remains scoped to the currently visible album/location.
-            val vaultImportSelectionCandidates = (if (selectedTab == "Albums") filteredMedia else selectionCandidates)
-                .filter { item ->
-                    VaultFolderImportPolicy.allowsGalleryItem(item.isVideo, item.isAudio, vaultImportTargetFolder)
-                }
+            val vaultImportSelectionCandidates = filterVaultGalleryMedia(
+                if (selectedTab == "Albums") filteredMedia else selectionCandidates,
+                vaultImportTargetFolder
+            )
             if (selectionMode && selectedTab !in setOf("Files", "Apps") && (
                     selectedTab != "Albums" || selectedAlbum != null ||
                         (vaultImportMode && selectedMediaKeys.isNotEmpty())
                 )) {
                 val selectedImportUris = VaultGallerySelectionPolicy.selectByKey(
-                    if (vaultImportMode) vaultImportSelectionCandidates else selectionCandidates,
+                    if (vaultImportMode) vaultImportSelectionCandidates else folderFilteredSelectionCandidates,
                     selectedMediaKeys
                 ) { it.mediaKey }
                     .map { it.uri }
