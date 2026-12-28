@@ -904,7 +904,6 @@ internal fun VaultInstalledAppsImportPickerContent(
     onSelected: (List<Uri>) -> Unit
 ) {
     val context = LocalContext.current
-    val packageManager = context.packageManager
     val scope = rememberCoroutineScope()
     val apps = remember(context) { queryLauncherVisibleInstalledApps(context) }
     var selectedPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
