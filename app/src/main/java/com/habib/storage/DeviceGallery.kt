@@ -154,12 +154,14 @@ internal object VaultFolderImportPolicy {
         val root = root(folder)
         val mime = mimeType?.substringBefore(';')?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
         val ext = extension(displayName)
+        val genericMime = mime.isBlank() || mime == "application/octet-stream" || mime == "binary/octet-stream"
+        val isMediaMime = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/")
         val valid = when (root) {
-            "Pictures" -> mime.startsWith("image/") || ext in imageExtensions
-            "Videos" -> mime.startsWith("video/") || ext in videoExtensions
-            "Audio" -> mime.startsWith("audio/") || ext in audioExtensions
-            "Apps" -> ext == "apk" || ext == "zip" || mime == "application/vnd.android.package-archive" || mime == "application/zip" || mime == "application/x-zip-compressed"
-            "Files" -> isSupportedDocumentFile(displayName, mimeType)
+            "Pictures" -> mime.startsWith("image/") || (genericMime && ext in imageExtensions)
+            "Videos" -> mime.startsWith("video/") || (genericMime && ext in videoExtensions)
+            "Audio" -> mime.startsWith("audio/") || (genericMime && ext in audioExtensions)
+            "Apps" -> mime == "application/vnd.android.package-archive" || mime == "application/zip" || mime == "application/x-zip-compressed" || (genericMime && (ext == "apk" || ext == "zip"))
+            "Files" -> !isMediaMime && isSupportedDocumentFile(displayName, mimeType)
             else -> true
         }
         if (valid) return null
@@ -3513,7 +3515,7 @@ internal fun DeviceGalleryScreen(
                 .filter { item ->
                     VaultFolderImportPolicy.allowsGalleryItem(item.isVideo, item.isAudio, vaultImportTargetFolder)
                 }
-            if (selectionMode && (
+            if (selectionMode && selectedTab !in setOf("Files", "Apps") && (
                     selectedTab != "Albums" || selectedAlbum != null ||
                         (vaultImportMode && selectedMediaKeys.isNotEmpty())
                 )) {
