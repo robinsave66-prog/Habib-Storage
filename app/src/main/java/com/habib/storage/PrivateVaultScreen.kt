@@ -4310,7 +4310,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                             ) throw VaultImportDeadlineExceededException()
                             try {
                                 val resolver = context.contentResolver
-                                val metadata = resolver.query(
+                                val metadata = if (uri.scheme == "file") null else resolver.query(
                                     uri,
                                     arrayOf(OpenableColumns.DISPLAY_NAME),
                                     null, null, null
@@ -4320,7 +4320,9 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                         if (nameIndex >= 0) cursor.getString(nameIndex) else null
                                     } else null
                                 }
-                                val displayName = metadata?.takeIf { it.isNotBlank() } ?: "Imported file"
+                                val displayName = metadata?.takeIf { it.isNotBlank() }
+                                    ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
+                                    ?: "Imported file"
                                 val mime = resolver.getType(uri)
                                 VaultFolderImportPolicy.validate(targetFolder, displayName, mime)?.let { reason ->
                                     throw IllegalArgumentException(reason)
