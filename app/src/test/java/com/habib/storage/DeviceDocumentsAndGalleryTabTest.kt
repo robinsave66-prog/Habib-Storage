@@ -82,7 +82,8 @@ class DeviceDocumentsAndGalleryTabTest {
         assertTrue(VaultFolderImportPolicy.validate("Apps", "notes.txt", "text/plain") != null)
         assertTrue(VaultFolderImportPolicy.validate("Pictures", "movie.jpg", "video/mp4") != null)
         assertTrue(VaultFolderImportPolicy.validate("Apps", "backup.zip", "image/jpeg") != null)
-        assertTrue(VaultFolderImportPolicy.validate("Files", "photo.jpg", "image/jpeg") != null)
+        assertEquals(null, VaultFolderImportPolicy.validate("Files", "photo.jpg", "image/jpeg"))
+        assertEquals(null, VaultFolderImportPolicy.validate("Files", "any.unknown", "application/octet-stream"))
     }
 
     @Test
