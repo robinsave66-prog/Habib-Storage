@@ -4322,6 +4322,9 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                 }
                                 val displayName = metadata?.takeIf { it.isNotBlank() } ?: "Imported file"
                                 val mime = resolver.getType(uri)
+                                VaultFolderImportPolicy.validate(targetFolder, displayName, mime)?.let { reason ->
+                                    throw IllegalArgumentException(reason)
+                                }
                                 val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Cannot open $displayName")
                                 val importedFile = input.use { source ->
                                     service.import(
@@ -7292,6 +7295,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         ) {
             Box(Modifier.fillMaxSize().background(Color.White)) {
                 DeviceGalleryScreen(
+                    initialTab = VaultFolderImportPolicy.initialTab(importTargetFolder),
                     vaultImportTargetFolder = importTargetFolder,
                     vaultImportStartedAtElapsedRealtime = vaultImportStartedAt,
                     vaultImportScreenOffGenerationAtStart = vaultPickerScreenOffAtStart,
