@@ -4572,7 +4572,7 @@ internal fun isSupportedDocumentMimeType(mimeType: String?): Boolean =
 
 internal fun resolveGalleryInitialTab(startInAlbums: Boolean, initialTab: String): String {
     if (startInAlbums) return "Albums"
-    return initialTab.takeIf { it in setOf("Photos", "Videos", "Audio", "Albums") } ?: "Photos"
+    return initialTab.takeIf { it in setOf("Photos", "Videos", "Audio", "Albums", "Files", "Apps") } ?: "Photos"
 }
 
 internal fun sumDocumentBytes(fileSizes: Iterable<Long>): Long =
