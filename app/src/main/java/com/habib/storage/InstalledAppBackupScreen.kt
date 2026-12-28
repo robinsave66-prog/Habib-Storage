@@ -1,5 +1,6 @@
 package com.habib.storage
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -64,6 +65,25 @@ private data class ExportableInstalledApp(
     val packageInfo: PackageInfo
 )
 
+private fun queryLauncherVisibleInstalledApps(context: Context): List<ExportableInstalledApp> {
+    val packageManager = context.packageManager
+    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    return packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
+        .mapNotNull { it.activityInfo?.applicationInfo }
+        .distinctBy { it.packageName }
+        .mapNotNull { info ->
+            runCatching {
+                val packageInfo = if (Build.VERSION.SDK_INT >= 33) {
+                    packageManager.getPackageInfo(info.packageName, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.getPackageInfo(info.packageName, 0)
+                }
+                ExportableInstalledApp(info.packageName, packageManager.getApplicationLabel(info).toString(), info, packageInfo)
+            }.getOrNull()
+        }.sortedBy { it.label.lowercase() }
+}
+
 /** Shared archive writer for both user-selected export and direct Vault import. */
 private fun writeInstalledAppArchive(selected: List<ExportableInstalledApp>, destination: File) {
     ZipOutputStream(destination.outputStream().buffered()).use { zip ->
@@ -118,29 +138,7 @@ internal fun InstalledAppBackupScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val packageManager = context.packageManager
-    val apps = remember(context) {
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
-            .mapNotNull { it.activityInfo?.applicationInfo }
-            .distinctBy { it.packageName }
-            .mapNotNull { info ->
-                runCatching {
-                    val packageInfo = if (Build.VERSION.SDK_INT >= 33) {
-                        packageManager.getPackageInfo(info.packageName, PackageManager.PackageInfoFlags.of(0))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        packageManager.getPackageInfo(info.packageName, 0)
-                    }
-                    ExportableInstalledApp(
-                        packageName = info.packageName,
-                        label = packageManager.getApplicationLabel(info).toString(),
-                        applicationInfo = info,
-                        packageInfo = packageInfo
-                    )
-                }.getOrNull()
-            }
-            .sortedBy { it.label.lowercase() }
-    }
+    val apps = remember(context) { queryLauncherVisibleInstalledApps(context) }
     val pendingStore = remember(context) { InstalledAppExportPendingStore(context) }
     var selectedPackages by remember { mutableStateOf(pendingStore.readSelection()) }
     var exportPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
@@ -908,23 +906,7 @@ internal fun VaultInstalledAppsImportPickerContent(
     val context = LocalContext.current
     val packageManager = context.packageManager
     val scope = rememberCoroutineScope()
-    val apps = remember(context) {
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
-            .mapNotNull { it.activityInfo?.applicationInfo }
-            .distinctBy { it.packageName }
-            .mapNotNull { info ->
-                runCatching {
-                    val packageInfo = if (Build.VERSION.SDK_INT >= 33) {
-                        packageManager.getPackageInfo(info.packageName, PackageManager.PackageInfoFlags.of(0))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        packageManager.getPackageInfo(info.packageName, 0)
-                    }
-                    ExportableInstalledApp(info.packageName, packageManager.getApplicationLabel(info).toString(), info, packageInfo)
-                }.getOrNull()
-            }.sortedBy { it.label.lowercase() }
-    }
+    val apps = remember(context) { queryLauncherVisibleInstalledApps(context) }
     var selectedPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
     var exporting by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
