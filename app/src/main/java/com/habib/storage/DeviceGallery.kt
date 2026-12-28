@@ -154,7 +154,7 @@ internal object VaultFolderImportPolicy {
         when (root(folder)) {
             "Pictures" -> !isVideo && !isAudio
             "Videos" -> isVideo && !isAudio
-            "Audio" -> isAudio
+            "Audio" -> isAudio && !isVideo
             "Files", "Apps" -> false
             else -> true
         }
