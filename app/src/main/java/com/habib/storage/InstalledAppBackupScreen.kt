@@ -64,6 +64,55 @@ private data class ExportableInstalledApp(
     val packageInfo: PackageInfo
 )
 
+/** Shared archive writer for both user-selected export and direct Vault import. */
+private fun writeInstalledAppArchive(selected: List<ExportableInstalledApp>, destination: File) {
+    ZipOutputStream(destination.outputStream().buffered()).use { zip ->
+        val metadata = JSONArray()
+        selected.forEach { app ->
+            val versionCode = if (Build.VERSION.SDK_INT >= 28) app.packageInfo.longVersionCode else {
+                @Suppress("DEPRECATION")
+                app.packageInfo.versionCode.toLong()
+            }
+            metadata.put(JSONObject().apply {
+                put("label", app.label)
+                put("packageName", app.packageName)
+                put("versionName", app.packageInfo.versionName ?: "")
+                put("versionCode", versionCode)
+            })
+            val baseApk = File(app.applicationInfo.sourceDir)
+            check(baseApk.isFile && baseApk.canRead()) {
+                "The base APK for ${app.label} is not readable on this Android device."
+            }
+            zip.putNextEntry(ZipEntry("apps/${app.packageName}/base.apk"))
+            try {
+                baseApk.inputStream().use { it.copyTo(zip) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                throw IllegalStateException("Failed to read the base APK for ${app.label}.", failure)
+            }
+            zip.closeEntry()
+            app.applicationInfo.splitSourceDirs.orEmpty().forEachIndexed { index, splitPath ->
+                val splitApk = File(splitPath)
+                check(splitApk.isFile && splitApk.canRead()) {
+                    "Split APK ${splitApk.name} for ${app.label} is missing or unreadable."
+                }
+                zip.putNextEntry(ZipEntry("apps/${app.packageName}/split-$index.apk"))
+                try {
+                    splitApk.inputStream().use { it.copyTo(zip) }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    throw IllegalStateException("Failed to read split APK ${splitApk.name} for ${app.label}.", failure)
+                }
+                zip.closeEntry()
+            }
+        }
+        zip.putNextEntry(ZipEntry("metadata.json"))
+        zip.write(metadata.toString(2).toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+    }
+}
 @Composable
 internal fun InstalledAppBackupScreen() {
     val context = LocalContext.current
@@ -615,61 +664,7 @@ internal fun InstalledAppBackupScreen() {
                     }
                     try {
                         withContext(Dispatchers.IO) {
-                            ZipOutputStream(tempZip.outputStream().buffered()).use { zip ->
-                                val metadata = JSONArray()
-                                selected.forEach { app ->
-                                    val versionCode = if (Build.VERSION.SDK_INT >= 28) {
-                                        app.packageInfo.longVersionCode
-                                    } else {
-                                        @Suppress("DEPRECATION")
-                                        app.packageInfo.versionCode.toLong()
-                                    }
-                                    metadata.put(JSONObject().apply {
-                                        put("label", app.label)
-                                        put("packageName", app.packageName)
-                                        put("versionName", app.packageInfo.versionName ?: "")
-                                        put("versionCode", versionCode)
-                                    })
-                                    val baseApk = File(app.applicationInfo.sourceDir)
-                                    check(baseApk.isFile && baseApk.canRead()) {
-                                        "The base APK for ${app.label} is not readable on this Android device."
-                                    }
-                                    zip.putNextEntry(ZipEntry("apps/${app.packageName}/base.apk"))
-                                    try {
-                                        baseApk.inputStream().use { it.copyTo(zip) }
-                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                        throw cancelled
-                                    } catch (failure: Exception) {
-                                        throw IllegalStateException(
-                                            "Failed to read the base APK for ${app.label}.",
-                                            failure
-                                        )
-                                    }
-                                    zip.closeEntry()
-
-                                    app.applicationInfo.splitSourceDirs.orEmpty().forEachIndexed { index, splitPath ->
-                                        val splitApk = File(splitPath)
-                                        check(splitApk.isFile && splitApk.canRead()) {
-                                            "Split APK ${splitApk.name} for ${app.label} is missing or unreadable."
-                                        }
-                                        zip.putNextEntry(ZipEntry("apps/${app.packageName}/split-$index.apk"))
-                                        try {
-                                            splitApk.inputStream().use { it.copyTo(zip) }
-                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                            throw cancelled
-                                        } catch (failure: Exception) {
-                                            throw IllegalStateException(
-                                                "Failed to read split APK ${splitApk.name} for ${app.label}.",
-                                                failure
-                                            )
-                                        }
-                                        zip.closeEntry()
-                                    }
-                                }
-                                zip.putNextEntry(ZipEntry("metadata.json"))
-                                zip.write(metadata.toString(2).toByteArray(Charsets.UTF_8))
-                                zip.closeEntry()
-                            }
+                            writeInstalledAppArchive(selected, tempZip)
                         }
 
                         // Publish the finished archive only after every APK and metadata entry
@@ -968,28 +963,7 @@ internal fun VaultInstalledAppsImportPickerContent(
                         withContext(Dispatchers.IO) {
                             val archive = File.createTempFile("habib-vault-apps-", ".zip", context.cacheDir)
                             try {
-                                ZipOutputStream(archive.outputStream().buffered()).use { zip ->
-                                    val metadata = JSONArray()
-                                    selected.forEach { app ->
-                                        val versionCode = if (Build.VERSION.SDK_INT >= 28) app.packageInfo.longVersionCode else { @Suppress("DEPRECATION") app.packageInfo.versionCode.toLong() }
-                                        metadata.put(JSONObject().apply { put("label", app.label); put("packageName", app.packageName); put("versionName", app.packageInfo.versionName ?: ""); put("versionCode", versionCode) })
-                                        val baseApk = File(app.applicationInfo.sourceDir)
-                                        check(baseApk.isFile && baseApk.canRead()) { "The base APK for ${app.label} is not readable." }
-                                        zip.putNextEntry(ZipEntry("apps/${app.packageName}/base.apk"))
-                                        baseApk.inputStream().use { it.copyTo(zip) }
-                                        zip.closeEntry()
-                                        app.applicationInfo.splitSourceDirs.orEmpty().forEachIndexed { index, splitPath ->
-                                            val splitApk = File(splitPath)
-                                            check(splitApk.isFile && splitApk.canRead()) { "Split APK ${splitApk.name} for ${app.label} is missing or unreadable." }
-                                            zip.putNextEntry(ZipEntry("apps/${app.packageName}/split-$index.apk"))
-                                            splitApk.inputStream().use { it.copyTo(zip) }
-                                            zip.closeEntry()
-                                        }
-                                    }
-                                    zip.putNextEntry(ZipEntry("metadata.json"))
-                                    zip.write(metadata.toString(2).toByteArray(Charsets.UTF_8))
-                                    zip.closeEntry()
-                                }
+                                writeInstalledAppArchive(selected, archive)
                                 check(archive.isFile && archive.length() > 0L) { "The app backup archive is empty." }
                                 archive
                             } catch (failure: Exception) {
