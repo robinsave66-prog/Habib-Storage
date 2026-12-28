@@ -4366,6 +4366,12 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                             } catch (failure: Exception) {
                                 if (failure is VaultImportDeadlineExceededException) throw failure
                                 failures += failure.message ?: "Import failed"
+                            } finally {
+                                if (uri.scheme == "file") runCatching {
+                                    val candidate = java.io.File(uri.path ?: return@runCatching)
+                                    val cacheRoot = context.cacheDir.canonicalPath + java.io.File.separator
+                                    if (candidate.canonicalPath.startsWith(cacheRoot)) candidate.delete()
+                                }
                             }
                         }
                     }
