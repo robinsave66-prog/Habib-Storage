@@ -166,7 +166,7 @@ internal object VaultInstalledAppArchiveFiles {
         val path = runCatching { archive.canonicalPath }.getOrNull() ?: return false
         if (path in importingPaths) return false
         return try {
-            !archive.exists() || archive.delete()
+            archive.exists() && archive.delete()
         } finally {
             // If deletion fails, release the in-process lease so the next
             // startup cleanup can safely retry this exact archive.
