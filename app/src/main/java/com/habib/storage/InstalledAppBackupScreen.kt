@@ -163,6 +163,7 @@ internal object VaultInstalledAppArchiveFiles {
     fun deleteOwned(cacheDir: File, archive: File): Boolean {
         if (!isCandidate(cacheDir, archive)) return false
         val path = runCatching { archive.canonicalPath }.getOrNull() ?: return false
+        if (path in importingPaths) return false
         return try {
             !archive.exists() || archive.delete()
         } finally {
