@@ -52,6 +52,11 @@ class DeviceGalleryAlbumPolicyTest {
             listOf(photo),
             gallerySelectAllCandidates(listOf(photo), emptyList(), false, null)
         )
+        // A Vault Recycle Bin view must supply no selection candidates.
+        assertEquals(
+            emptyList<DeviceMediaItem>(),
+            gallerySelectAllCandidates(visibleAlbum, emptyList(), true, "Pictures")
+        )
     }
 
     @Test
