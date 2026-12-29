@@ -35,6 +35,19 @@ class DeviceDocumentsAndGalleryTabTest {
     }
 
     @Test
+    fun filesAndAppsDoNotRequireMediaPermissionButMediaTabsStillDo() {
+        assertFalse(vaultImportRequiresMediaPermission(true, "Files"))
+        assertFalse(vaultImportRequiresMediaPermission(true, "Files/reports"))
+        assertFalse(vaultImportRequiresMediaPermission(true, "Apps"))
+        assertFalse(vaultImportRequiresMediaPermission(true, "Apps/system"))
+        assertTrue(vaultImportRequiresMediaPermission(true, "Pictures"))
+        assertTrue(vaultImportRequiresMediaPermission(true, "Videos"))
+        assertTrue(vaultImportRequiresMediaPermission(true, "Audio"))
+        assertTrue(vaultImportRequiresMediaPermission(false, "Files"))
+        assertTrue(vaultImportRequiresMediaPermission(false, "Apps"))
+    }
+
+    @Test
     fun filesAndAppsResolveToTheirDedicatedPickerTabs() {
         assertEquals("Files", resolveGalleryInitialTab(false, VaultFolderImportPolicy.initialTab("Files")))
         assertEquals("Apps", resolveGalleryInitialTab(false, VaultFolderImportPolicy.initialTab("Apps/system")))
