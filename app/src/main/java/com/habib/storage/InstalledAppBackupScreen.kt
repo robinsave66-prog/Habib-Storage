@@ -149,7 +149,8 @@ internal object VaultInstalledAppArchiveFiles {
     internal fun isCandidate(cacheDir: File, candidate: File): Boolean = runCatching {
         val root = cacheDir.canonicalFile
         val file = candidate.canonicalFile
-        file.parentFile == root &&
+        file.isFile &&
+            file.parentFile == root &&
             file.name.startsWith(PREFIX) &&
             file.name.endsWith(SUFFIX)
     }.getOrDefault(false)
