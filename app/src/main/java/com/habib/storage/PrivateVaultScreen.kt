@@ -2043,6 +2043,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         pendingSourceDeleteUris = emptyList()
         pendingSourceDeleteImportedCount = 0
         pendingSourceDeleteUnsupportedCount = 0
+        pendingUris.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
         pendingUris = emptyList()
         // Keep an external picker token until Android returns its callback. Otherwise
         // screen-off would clear the deadline and a late selection could look fresh.
@@ -4290,6 +4291,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         error = null
         message = null
         val screenOffAtStart = operationScreenOffAtStart
+        imports.forEach { VaultInstalledAppArchiveFiles.beginImport(context.cacheDir, it) }
         activityTaskScope.launch {
             val activeTask = AppLockActiveTaskTracker.begin()
             var consumedNotice: String? = null
@@ -4386,6 +4388,9 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                     }
                     VaultImportBatchResult(opened, importedCount, failures, importedMediaUris.distinct(), unsupportedMediaSourceCount)
                 }
+            }
+            result.exceptionOrNull()?.let { failure ->
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
             }
             result.onSuccess { batch ->
                 if (VaultSessionSecurityPolicy.hasPickerTimedOut(
@@ -4651,7 +4656,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                     })
                 }
                 // Clean handed-off app archives exactly once after import success/failure/cancel.
-                imports.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
+                imports.forEach { VaultInstalledAppArchiveFiles.finishImport(context.cacheDir, it) }
                 // Clear the UI-owned password buffer even if the coroutine is cancelled.
                 activeTask.close()
                 lockVaultIfScreenOffDuringOperation(screenOffAtStart)
@@ -5632,6 +5637,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
     val dismissVaultPasswordDialog: () -> Unit = {
         if (!busy) {
             showPasswordDialog = false
+            pendingUris.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
             pendingUris = emptyList()
             vaultImportStartedAt = 0L
             vaultPickerStartedAt = 0L
@@ -6510,7 +6516,11 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                         Spacer(Modifier.height(6.dp))
                     }
                     Button(
-                        onClick = { pendingUris = emptyList(); showPasswordDialog = true },
+                        onClick = {
+                            pendingUris.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
+                            pendingUris = emptyList()
+                            showPasswordDialog = true
+                        },
                         enabled = !busy,
                         modifier = if (!factory.hasVault()) Modifier.fillMaxWidth() else Modifier
                     ) {
