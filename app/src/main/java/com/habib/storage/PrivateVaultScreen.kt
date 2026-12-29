@@ -90,6 +90,10 @@ import com.habib.storage.telegram.TelegramVaultRecoveryStateStore
 import com.habib.storage.vault.VaultCatalog
 import com.habib.storage.vault.VaultCatalogFile
 import com.habib.storage.vault.VaultCatalogMutations
+import com.habib.storage.vault.VaultFolderCreateSnapshot
+import com.habib.storage.vault.VaultFolderRenameSnapshot
+import com.habib.storage.vault.VaultFileRenameSnapshot
+import com.habib.storage.vault.renamedVaultFolderNavigationPath
 import com.habib.storage.vault.VaultKind
 import com.habib.storage.vault.LocalVaultBackupConfiguration
 import com.habib.storage.vault.LocalVaultBackupLocationPolicy
@@ -6582,7 +6586,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                     icon = Icons.Default.Add,
                                     enabled = !busy,
                                     modifier = Modifier.weight(1f)
-                                ) { showCreateFolderDialog = true }
+                                ) { createFolderDialogError = null; showCreateFolderDialog = true }
                             }
                             if (!showRecycleBin && sessionVaultKind == VaultKind.ORIGINAL) {
                                 VaultHeaderAction(
@@ -6906,6 +6910,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                 enabled = !busy,
                                 onClick = {
                                     showFolderBarMenu = false
+                                    createFolderDialogError = null
                                     showCreateFolderDialog = true
                                 }
                             )
