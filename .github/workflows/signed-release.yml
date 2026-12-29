@@ -3,6 +3,7 @@ name: Signed Release APK (Manual Only)
 on:
   push:
     branches:
+      - main
       - fix/r8-verifyerror-release
   workflow_dispatch:
     inputs:
