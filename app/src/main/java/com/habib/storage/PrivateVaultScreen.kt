@@ -4291,8 +4291,8 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         error = null
         message = null
         val screenOffAtStart = operationScreenOffAtStart
-        imports.forEach { VaultInstalledAppArchiveFiles.beginImport(context.cacheDir, it) }
         activityTaskScope.launch {
+            imports.forEach { VaultInstalledAppArchiveFiles.beginImport(context.cacheDir, it) }
             val activeTask = AppLockActiveTaskTracker.begin()
             var consumedNotice: String? = null
             var consumedNoticeKind: VaultKind? = null
