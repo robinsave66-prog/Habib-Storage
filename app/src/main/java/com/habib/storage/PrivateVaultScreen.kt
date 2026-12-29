@@ -4292,12 +4292,12 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         message = null
         val screenOffAtStart = operationScreenOffAtStart
         activityTaskScope.launch {
-            imports.forEach { VaultInstalledAppArchiveFiles.beginImport(context.cacheDir, it) }
             val activeTask = AppLockActiveTaskTracker.begin()
             var consumedNotice: String? = null
             var consumedNoticeKind: VaultKind? = null
             var unlockWarning: String? = null
             try {
+            imports.forEach { VaultInstalledAppArchiveFiles.beginImport(context.cacheDir, it) }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     var opened = factory.openByPassword(passphrase.copyOf())
