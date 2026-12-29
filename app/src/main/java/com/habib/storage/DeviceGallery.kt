@@ -3584,7 +3584,7 @@ internal fun DeviceGalleryScreen(
                             if (vaultImportMode) {
                                 TextButton(
                                     onClick = { selectedMediaKeys = emptySet() },
-                                    enabled = selectedCount > 0
+                                    enabled = selectedMediaKeys.isNotEmpty()
                                 ) { Text("Clear", color = Color(0xFF667085), maxLines = 1) }
                             }
                         }
