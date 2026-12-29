@@ -144,6 +144,25 @@ data class VaultDestinationUsage(
     val storedBytes: Long
 )
 
+/**
+ * Immutable request values captured at the UI event boundary before asynchronous
+ * catalogue persistence begins. They intentionally contain no Compose state.
+ */
+data class VaultFolderCreateSnapshot(val parentPath: String?, val name: String) {
+    fun apply(catalog: VaultCatalog): VaultCatalog =
+        VaultCatalogMutations.createFolder(catalog, parentPath, name)
+}
+
+data class VaultFolderRenameSnapshot(val path: String, val name: String) {
+    fun apply(catalog: VaultCatalog): VaultCatalog =
+        VaultCatalogMutations.renameFolder(catalog, path, name)
+}
+
+data class VaultFileRenameSnapshot(val fileId: String, val name: String) {
+    fun apply(catalog: VaultCatalog): VaultCatalog =
+        VaultCatalogMutations.renameFile(catalog, fileId, name)
+}
+
 object VaultCatalogMutations {
     /** Adds or replaces one file record without changing other files. */
     fun putFile(catalog: VaultCatalog, file: VaultCatalogFile): VaultCatalog =
@@ -170,12 +189,25 @@ object VaultCatalogMutations {
 
     fun createFolder(catalog: VaultCatalog, parentPath: String?, name: String): VaultCatalog {
         val cleanName = name.trim()
-        require(cleanName.isNotEmpty() && cleanName.length <= 80)
-        require(cleanName.none { it == '/' || it == '\\' || it == '\u0000' })
+        require(cleanName.isNotEmpty() && cleanName.length <= 80) {
+            "Folder name must be 1–80 characters."
+        }
+        require(cleanName != "." && cleanName != "..") { "Invalid folder name." }
+        require(cleanName.none { it == '/' || it == '\\' || it == '\u0000' }) {
+            "Folder name cannot contain path separators."
+        }
+        require(parentPath == null || parentPath in catalog.folders) { "Parent folder does not exist." }
+        if (parentPath == null) {
+            require(VaultCatalog.DEFAULT_FOLDERS.none { it.equals(cleanName, ignoreCase = true) } &&
+                !("Photos".equals(cleanName, ignoreCase = true))
+            ) { "Default Vault folder names are reserved." }
+        }
+        require(catalog.folders.none { candidate ->
+            candidate.substringBeforeLast('/', "") == (parentPath ?: "") &&
+                candidate.substringAfterLast('/').equals(cleanName, ignoreCase = true)
+        }) { "A folder with this name already exists." }
         val path = listOfNotNull(parentPath?.takeIf { it.isNotBlank() }, cleanName).joinToString("/")
         require(isValidVaultFolderPath(path))
-        require(path !in catalog.folders) { "A folder with this name already exists." }
-        require(parentPath == null || parentPath in catalog.folders) { "Parent folder does not exist." }
         return catalog.copy(folders = catalog.folders + path)
     }
 
@@ -311,6 +343,11 @@ object VaultCatalogMutations {
         }
 
         val parent = path.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+        if (parent == null) {
+            require(VaultCatalog.DEFAULT_FOLDERS.none { it.equals(cleanName, ignoreCase = true) } &&
+                !("Photos".equals(cleanName, ignoreCase = true))
+            ) { "Default Vault folder names are reserved." }
+        }
         val renamedPath = listOfNotNull(parent, cleanName).joinToString("/")
         if (renamedPath == path) return catalog
         require(catalog.folders.none { candidate ->
