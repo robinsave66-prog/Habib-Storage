@@ -89,7 +89,6 @@ class VaultInstalledAppArchiveCleanupTest {
             }
             val packageInfo = android.content.pm.PackageInfo().apply {
                 versionName = "3.2.1"
-                @Suppress("DEPRECATION")
                 versionCode = 321
             }
             val archive = File(cache, "test-app-export.zip")
