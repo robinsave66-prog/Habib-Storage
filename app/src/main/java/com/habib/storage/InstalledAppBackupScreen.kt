@@ -58,7 +58,7 @@ import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-private data class ExportableInstalledApp(
+internal data class ExportableInstalledApp(
     val packageName: String,
     val label: String,
     val applicationInfo: ApplicationInfo,
@@ -85,7 +85,7 @@ private fun queryLauncherVisibleInstalledApps(context: Context): List<Exportable
 }
 
 /** Shared archive writer for both user-selected export and direct Vault import. */
-private fun writeInstalledAppArchive(selected: List<ExportableInstalledApp>, destination: File) {
+internal fun writeInstalledAppArchive(selected: List<ExportableInstalledApp>, destination: File) {
     ZipOutputStream(destination.outputStream().buffered()).use { zip ->
         val metadata = JSONArray()
         selected.forEach { app ->
