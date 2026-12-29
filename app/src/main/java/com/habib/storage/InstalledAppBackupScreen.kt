@@ -1023,7 +1023,7 @@ internal fun VaultInstalledAppsImportPickerContent(
                     var archive: File? = null
                     var handedOff = false
                     try {
-                        archive = withContext(Dispatchers.IO) {
+                        val completedArchive = withContext(Dispatchers.IO) {
                             val created = VaultInstalledAppArchiveFiles.create(context.cacheDir)
                             archive = created
                             writeInstalledAppArchive(selected, created)
@@ -1032,8 +1032,9 @@ internal fun VaultInstalledAppsImportPickerContent(
                             }
                             created
                         }
+                        archive = completedArchive
                         // Ownership transfers only after the callback accepts the URI.
-                        onSelected(listOf(Uri.fromFile(archive)))
+                        onSelected(listOf(Uri.fromFile(completedArchive)))
                         handedOff = true
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
