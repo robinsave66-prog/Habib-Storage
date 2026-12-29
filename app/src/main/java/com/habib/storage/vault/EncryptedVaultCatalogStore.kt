@@ -200,7 +200,7 @@ object VaultCatalogMutations {
 
     fun createFolder(catalog: VaultCatalog, parentPath: String?, name: String): VaultCatalog {
         val cleanName = name.trim()
-        require(cleanName.isNotEmpty() && cleanName.length <= 80) {
+        require(cleanName.isNotEmpty() && cleanName.codePointCount(0, cleanName.length) <= 80) {
             "Folder name must be 1–80 characters."
         }
         require(cleanName != "." && cleanName != "..") { "Invalid folder name." }
@@ -345,7 +345,7 @@ object VaultCatalogMutations {
         require(path in catalog.folders) { "Vault folder does not exist." }
         require(path !in VaultCatalog.DEFAULT_FOLDERS) { "Required Vault folders cannot be renamed." }
         val cleanName = newName.trim()
-        require(cleanName.isNotEmpty() && cleanName.length <= 80) {
+        require(cleanName.isNotEmpty() && cleanName.codePointCount(0, cleanName.length) <= 80) {
             "Folder name must be 1–80 characters."
         }
         require(cleanName != "." && cleanName != "..") { "Invalid folder name." }
