@@ -3534,8 +3534,13 @@ internal fun DeviceGalleryScreen(
             val selectionCandidates = when {
                 vaultImportMode && selectedTab == "Albums" && selectedAlbum == "__recycle_bin__" -> emptyList()
                 selectedTab == "Albums" && selectedAlbum == "__recycle_bin__" -> filteredTrashMedia
-                selectedTab == "Albums" && selectedAlbum == "__favorites__" -> favoriteMedia
-                selectedTab == "Albums" && selectedAlbum != null -> filteredMedia.filter { it.album == selectedAlbum }
+                selectedTab == "Albums" && selectedAlbum == "__favorites__" -> if (vaultImportMode) {
+                    galleryAlbumMediaForTarget(favoriteMedia, vaultImportTargetFolder)
+                } else favoriteMedia
+                selectedTab == "Albums" && selectedAlbum != null -> galleryAlbumMediaForTarget(
+                    filteredMedia.filter { it.album == selectedAlbum },
+                    vaultImportTargetFolder
+                )
                 else -> sortedVisibleMedia
             }
             val folderFilteredSelectionCandidates = filterVaultGalleryMedia(selectionCandidates, vaultImportTargetFolder)
