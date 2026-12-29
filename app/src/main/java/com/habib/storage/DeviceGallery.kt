@@ -128,23 +128,96 @@ internal data class DeviceMediaItem(
     val mediaKey: String get() = "${if (isVideo) "video" else if (isAudio) "audio" else "image"}-$id"
 }
 
-internal fun shouldIncludeInGalleryAlbum(isVideo: Boolean, isAudio: Boolean, targetFolder: String?): Boolean =
-    when (targetFolder?.substringBefore('/')) {
-        "Pictures" -> !isVideo && !isAudio
-        "Videos" -> isVideo && !isAudio
-        "Audio" -> isAudio
-        else -> !isAudio
+internal object VaultFolderImportPolicy {
+    private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif")
+    private val videoExtensions = setOf("mp4", "mkv", "mov", "webm", "3gp", "m4v", "avi")
+    private val audioExtensions = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")
+    private fun extension(name: String): String = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+    fun root(folder: String?): String = folder?.substringBefore('/')?.takeIf { it.isNotBlank() }.orEmpty()
+    fun initialTab(folder: String?): String = when (root(folder)) {
+        "Pictures" -> "Photos"
+        "Videos" -> "Videos"
+        "Audio" -> "Audio"
+        "Files" -> "Files"
+        "Apps" -> "Apps"
+        else -> "Photos"
     }
+    fun availableTabs(folder: String?): List<String> = when (root(folder)) {
+        "Pictures" -> listOf("Photos", "Albums")
+        "Videos" -> listOf("Videos", "Albums")
+        "Audio" -> listOf("Audio", "Albums")
+        "Files" -> listOf("Files")
+        "Apps" -> listOf("Apps")
+        else -> listOf("Photos", "Videos", "Audio", "Albums")
+    }
+    fun allowsGalleryItem(isVideo: Boolean, isAudio: Boolean, folder: String?): Boolean =
+        when (root(folder)) {
+            "Pictures" -> !isVideo && !isAudio
+            "Videos" -> isVideo && !isAudio
+            "Audio" -> isAudio
+            "Files", "Apps" -> false
+            else -> true
+        }
+    fun validate(folder: String, displayName: String, mimeType: String?): String? {
+        val root = root(folder)
+        val mime = mimeType?.substringBefore(';')?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val ext = extension(displayName)
+        val genericMime = mime.isBlank() || mime == "application/octet-stream" || mime == "binary/octet-stream"
+        val valid = when (root) {
+            "Pictures" -> mime.startsWith("image/") || (genericMime && ext in imageExtensions)
+            "Videos" -> mime.startsWith("video/") || (genericMime && ext in videoExtensions)
+            "Audio" -> mime.startsWith("audio/") || (genericMime && ext in audioExtensions)
+            "Apps" -> mime == "application/vnd.android.package-archive" || mime == "application/zip" || mime == "application/x-zip-compressed" || (genericMime && (ext == "apk" || ext == "zip"))
+            "Files" -> true
+            else -> true
+        }
+        if (valid) return null
+        return when (root) {
+            "Pictures" -> "Only image files can be added to this Pictures folder."
+            "Videos" -> "Only video files can be added to this Videos folder."
+            "Audio" -> "Only audio files can be added to this Audio folder."
+            "Apps" -> "Only APK files or app-backup ZIP files can be added to this Apps folder."
+            "Files" -> "This file type is not supported in the Vault Files folder."
+            else -> "This file cannot be added to the selected Vault folder."
+        }
+    }
+}
+
+internal fun shouldIncludeInGalleryAlbum(isVideo: Boolean, isAudio: Boolean, targetFolder: String?): Boolean =
+    if (targetFolder == null) !isAudio else VaultFolderImportPolicy.allowsGalleryItem(isVideo, isAudio, targetFolder)
 
 internal fun galleryAlbumDisplayName(albumName: String, targetFolder: String?): String =
     if (targetFolder?.substringBefore('/') == "Audio") "Audio · $albumName" else albumName
 
-internal fun galleryAlbumMediaForTarget(
+internal fun filterVaultGalleryMedia(
     items: List<DeviceMediaItem>,
     targetFolder: String?
 ): List<DeviceMediaItem> = items.filter {
-    shouldIncludeInGalleryAlbum(it.isVideo, it.isAudio, targetFolder)
+    VaultFolderImportPolicy.allowsGalleryItem(it.isVideo, it.isAudio, targetFolder)
 }
+
+internal fun vaultImportRequiresMediaPermission(
+    vaultImportMode: Boolean,
+    targetFolder: String?
+): Boolean = !(vaultImportMode &&
+    VaultFolderImportPolicy.root(targetFolder) in setOf("Files", "Apps"))
+
+internal fun gallerySelectAllCandidates(
+    selectionCandidates: List<DeviceMediaItem>,
+    vaultImportSelectionCandidates: List<DeviceMediaItem>,
+    vaultImportMode: Boolean,
+    targetFolder: String?
+): List<DeviceMediaItem> = if (vaultImportMode) {
+    filterVaultGalleryMedia(vaultImportSelectionCandidates, targetFolder)
+} else {
+    filterVaultGalleryMedia(selectionCandidates, targetFolder)
+}
+
+internal fun galleryAlbumMediaForTarget(
+    items: List<DeviceMediaItem>,
+    targetFolder: String?
+): List<DeviceMediaItem> = if (targetFolder == null) items.filter { !it.isAudio }
+    else filterVaultGalleryMedia(items, targetFolder)
 private fun GalleryPendingOperation.toDeviceMediaItem(): DeviceMediaItem = DeviceMediaItem(
     id = mediaId,
     uri = mediaUri,
@@ -1214,6 +1287,9 @@ internal fun DeviceGalleryScreen(
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
     val hasFullAccess = remember(refreshKey) { hasFullGalleryAccess(context) }
+    val mediaPermissionRequired = vaultImportRequiresMediaPermission(
+        vaultImportMode, vaultImportTargetFolder
+    )
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -3240,10 +3316,10 @@ internal fun DeviceGalleryScreen(
     val media by produceState(
         initialValue = emptyList<DeviceMediaItem>(),
         key1 = refreshKey,
-        key2 = hasAccess
+        key2 = hasAccess && mediaPermissionRequired
     ) {
         mediaLoaded = false
-        value = if (hasAccess) withContext(Dispatchers.IO) {
+        value = if (hasAccess && mediaPermissionRequired) withContext(Dispatchers.IO) {
             queryDeviceMedia(context)
         } else emptyList()
         mediaLoaded = true
@@ -3251,10 +3327,10 @@ internal fun DeviceGalleryScreen(
     val trashMedia by produceState(
         initialValue = emptyList<DeviceMediaItem>(),
         key1 = refreshKey,
-        key2 = hasAccess
+        key2 = hasAccess && mediaPermissionRequired
     ) {
         trashMediaLoaded = false
-        value = if (hasAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        value = if (hasAccess && mediaPermissionRequired && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             withContext(Dispatchers.IO) { queryDeviceMedia(context, onlyTrashed = true) }
         } else emptyList()
         trashMediaLoaded = true
@@ -3269,7 +3345,7 @@ internal fun DeviceGalleryScreen(
                 TextButton(onClick = { onCancelVaultImport?.invoke() }) { Text("Cancel", color = MaterialTheme.colorScheme.primary) }
             }
             Text(
-                if (vaultImportMode) "Add from Gallery" else if (startInAlbums) "Folders" else "Gallery",
+                if (vaultImportMode) when (VaultFolderImportPolicy.root(vaultImportTargetFolder)) { "Files" -> "Add from Files"; "Apps" -> "Add Apps"; else -> "Add from Gallery" } else if (startInAlbums) "Folders" else "Gallery",
                 modifier = Modifier.weight(1f),
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
@@ -3278,6 +3354,11 @@ internal fun DeviceGalleryScreen(
                 overflow = TextOverflow.Ellipsis
             )
             if (vaultImportMode) {
+                if (VaultFolderImportPolicy.root(vaultImportTargetFolder) !in setOf("Files", "Apps")) {
+                    IconButton(onClick = { searchExpanded = !searchExpanded; if (!searchExpanded) searchQuery = "" }) {
+                        Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF17243A))
+                    }
+                }
                 if (onBrowseStorage != null) TextButton(onClick = onBrowseStorage) {
                     Text("Browse", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
@@ -3329,12 +3410,7 @@ internal fun DeviceGalleryScreen(
         if (!startInAlbums) {
             Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly) {
-                val availableTabs = when (vaultImportTargetFolder?.substringBefore('/')) {
-                    "Pictures" -> listOf("Photos", "Albums")
-                    "Videos" -> listOf("Videos", "Albums")
-                    "Audio" -> listOf("Audio", "Albums")
-                    else -> listOf("Photos", "Videos", "Audio", "Albums")
-                }
+                val availableTabs = VaultFolderImportPolicy.availableTabs(vaultImportTargetFolder)
                 availableTabs.forEach { tab ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         TextButton(onClick = { selectedTab = tab; selectedAlbum = null; selectedMediaKeys = emptySet() }) {
@@ -3355,7 +3431,7 @@ internal fun DeviceGalleryScreen(
                 placeholder = { Text(if (startInAlbums) "Search folders" else "Search media and albums") })
         }
 
-        if (!hasAccess) {
+        if (mediaPermissionRequired && !hasAccess) {
             Column(
                 Modifier.fillMaxSize().padding(28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -3393,7 +3469,7 @@ internal fun DeviceGalleryScreen(
                 }
             }
         } else {
-            if (!hasFullAccess) {
+            if (mediaPermissionRequired && !hasFullAccess) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -3458,39 +3534,43 @@ internal fun DeviceGalleryScreen(
             val selectionCandidates = when {
                 vaultImportMode && selectedTab == "Albums" && selectedAlbum == "__recycle_bin__" -> emptyList()
                 selectedTab == "Albums" && selectedAlbum == "__recycle_bin__" -> filteredTrashMedia
-                selectedTab == "Albums" && selectedAlbum == "__favorites__" -> favoriteMedia
-                selectedTab == "Albums" && selectedAlbum != null -> filteredMedia.filter { it.album == selectedAlbum }
+                selectedTab == "Albums" && selectedAlbum == "__favorites__" -> if (vaultImportMode) {
+                    galleryAlbumMediaForTarget(favoriteMedia, vaultImportTargetFolder)
+                } else favoriteMedia
+                selectedTab == "Albums" && selectedAlbum != null -> galleryAlbumMediaForTarget(
+                    filteredMedia.filter { it.album == selectedAlbum },
+                    vaultImportTargetFolder
+                )
                 else -> sortedVisibleMedia
-            }.filter { item ->
-                when (vaultImportTargetFolder?.substringBefore('/')) {
-                    "Pictures" -> !item.isVideo && !item.isAudio
-                    "Videos" -> item.isVideo
-                    "Audio" -> item.isAudio
-                    else -> true
-                }
             }
+            val folderFilteredSelectionCandidates = filterVaultGalleryMedia(selectionCandidates, vaultImportTargetFolder)
             // Vault import selections span every visited album. The normal Gallery
             // selection remains scoped to the currently visible album/location.
-            val vaultImportSelectionCandidates = (if (selectedTab == "Albums") filteredMedia else selectionCandidates)
-                .filter { item ->
-                    when (vaultImportTargetFolder?.substringBefore('/')) {
-                        "Pictures" -> !item.isVideo && !item.isAudio
-                        "Videos" -> item.isVideo
-                        "Audio" -> item.isAudio
-                        else -> true
-                    }
-                }
-            if (selectionMode && (
+            val vaultImportSelectionSource = when {
+                vaultImportMode && selectedTab == "Albums" && selectedAlbum == "__recycle_bin__" -> emptyList()
+                selectedTab == "Albums" -> filteredMedia
+                else -> selectionCandidates
+            }
+            val vaultImportSelectionCandidates = filterVaultGalleryMedia(
+                vaultImportSelectionSource,
+                vaultImportTargetFolder
+            )
+            if (selectionMode && selectedTab !in setOf("Files", "Apps") && (
                     selectedTab != "Albums" || selectedAlbum != null ||
                         (vaultImportMode && selectedMediaKeys.isNotEmpty())
                 )) {
-                val selectedImportUris = VaultGallerySelectionPolicy.selectByKey(
-                    if (vaultImportMode) vaultImportSelectionCandidates else selectionCandidates,
+                val filteredSelectionCandidates = gallerySelectAllCandidates(
+                    selectionCandidates,
+                    vaultImportSelectionCandidates,
+                    vaultImportMode,
+                    vaultImportTargetFolder
+                )
+                val selectedFilteredItems = VaultGallerySelectionPolicy.selectByKey(
+                    filteredSelectionCandidates,
                     selectedMediaKeys
                 ) { it.mediaKey }
-                    .map { it.uri }
-                    .distinct()
-                val selectedCount = if (vaultImportMode) selectedImportUris.size else selectedMediaKeys.size
+                val selectedImportUris = selectedFilteredItems.map { it.uri }.distinct()
+                val selectedCount = selectedFilteredItems.size
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Text(
                         if (selectedCount == 0 && vaultImportMode) "Tap one or more items to select" else "$selectedCount selected",
@@ -3504,7 +3584,7 @@ internal fun DeviceGalleryScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = {
-                                val keys = selectionCandidates.map { it.mediaKey }.toSet()
+                                val keys = filteredSelectionCandidates.map { it.mediaKey }.toSet()
                                 selectedMediaKeys = if (keys.isNotEmpty() && keys.all { it in selectedMediaKeys }) {
                                     selectedMediaKeys - keys
                                 } else {
@@ -3530,19 +3610,19 @@ internal fun DeviceGalleryScreen(
                             ) { Text("Add to Vault ($selectedCount)", maxLines = 1, softWrap = false, fontSize = 12.sp) }
                         } else if (selectedAlbum == "__recycle_bin__") {
                             TextButton(onClick = {
-                                requestRestore(trashMedia.filter { it.mediaKey in selectedMediaKeys })
-                            }, enabled = selectedMediaKeys.isNotEmpty()) {
+                                requestRestore(selectedFilteredItems)
+                            }, enabled = selectedCount > 0) {
                                 Text("Restore", color = Color(0xFF16834A), maxLines = 1)
                             }
                             TextButton(onClick = {
-                                requestPermanentDelete(trashMedia.filter { it.mediaKey in selectedMediaKeys })
-                            }, enabled = selectedMediaKeys.isNotEmpty()) {
+                                requestPermanentDelete(selectedFilteredItems)
+                            }, enabled = selectedCount > 0) {
                                 Text("Delete", color = MaterialTheme.colorScheme.error, maxLines = 1)
                             }
                         } else {
                             TextButton(onClick = {
-                                requestTrash(media.filter { it.mediaKey in selectedMediaKeys })
-                            }, enabled = selectedMediaKeys.isNotEmpty()) {
+                                requestTrash(selectedFilteredItems)
+                            }, enabled = selectedCount > 0) {
                                 Text("Delete", color = MaterialTheme.colorScheme.error, maxLines = 1)
                             }
                             if (onCancelUploadSelection != null) {
@@ -3552,18 +3632,17 @@ internal fun DeviceGalleryScreen(
                             }
                             Button(
                                 onClick = {
-                                    val selectedUploadUris = media
-                                        .filter { it.mediaKey in selectedMediaKeys }
+                                    val selectedUploadUris = selectedFilteredItems
                                         .map { it.uri }
                                         .distinct()
                                     if (selectedUploadUris.isNotEmpty()) {
                                         onUploadSelected?.invoke(selectedUploadUris)
                                     }
                                 },
-                                enabled = selectedMediaKeys.isNotEmpty() && onUploadSelected != null,
+                                enabled = selectedCount > 0 && onUploadSelected != null,
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) {
-                                Text("Upload (${selectedMediaKeys.size})", maxLines = 1, softWrap = false, fontSize = 12.sp)
+                                Text("Upload ($selectedCount)", maxLines = 1, softWrap = false, fontSize = 12.sp)
                             }
                         }
                     }
@@ -3571,6 +3650,14 @@ internal fun DeviceGalleryScreen(
             }
 
             when (selectedTab) {
+                "Files" -> if (vaultImportMode) VaultDocumentsImportPickerContent(
+                    targetFolder = vaultImportTargetFolder!!,
+                    onSelected = { uris -> onVaultImportSelected?.invoke(uris, vaultImportTargetFolder!!) }
+                )
+                "Apps" -> if (vaultImportMode) VaultInstalledAppsImportPickerContent(
+                    targetFolder = vaultImportTargetFolder!!,
+                    onSelected = { uris -> onVaultImportSelected?.invoke(uris, vaultImportTargetFolder!!) }
+                )
                 "Photos", "Videos", "Audio" -> {
                     if (sortedVisibleMedia.isEmpty()) {
                         if (!mediaLoaded) {
@@ -4531,7 +4618,7 @@ internal fun isSupportedDocumentMimeType(mimeType: String?): Boolean =
 
 internal fun resolveGalleryInitialTab(startInAlbums: Boolean, initialTab: String): String {
     if (startInAlbums) return "Albums"
-    return initialTab.takeIf { it in setOf("Photos", "Videos", "Audio", "Albums") } ?: "Photos"
+    return initialTab.takeIf { it in setOf("Photos", "Videos", "Audio", "Albums", "Files", "Apps") } ?: "Photos"
 }
 
 internal fun sumDocumentBytes(fileSizes: Iterable<Long>): Long =
@@ -5076,4 +5163,54 @@ private fun renameGalleryMediaItem(context: Context, item: DeviceMediaItem, newN
         if (cursor.moveToFirst()) cursor.getString(0) else null
     }
     return actualName ?: throw IllegalStateException("The renamed file could not be verified.")
+}
+
+@Composable
+internal fun VaultDocumentsImportPickerContent(
+    targetFolder: String,
+    onSelected: (List<Uri>) -> Unit
+) {
+    val context = LocalContext.current
+    var hasAccess by remember(context) { mutableStateOf(hasDocumentsAccess(context)) }
+    var documents by remember { mutableStateOf<List<DocumentMediaItem>>(emptyList()) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var loading by remember { mutableStateOf(false) }
+    LaunchedEffect(hasAccess) {
+        if (hasAccess) {
+            loading = true
+            documents = withContext(Dispatchers.IO) { queryDeviceDocuments(context) }
+            loading = false
+        } else {
+            documents = emptyList()
+            selected = emptySet()
+        }
+    }
+    Column(Modifier.fillMaxSize().background(Color(0xFFF5F7FC)).padding(12.dp)) {
+        Text("Choose documents and files for ${VaultFolderImportPolicy.root(targetFolder)}.", fontWeight = FontWeight.SemiBold, color = Color(0xFF17243A))
+        Text("Only supported document and archive types are listed. Images, videos and audio are excluded.", fontSize = 12.sp, color = Color(0xFF667085))
+        if (!hasAccess) {
+            Text("Document access is not available. No new storage permission was requested. Use Browse to choose files with Android’s system picker.", modifier = Modifier.padding(vertical = 18.dp), color = Color(0xFF667085))
+        } else if (loading) {
+            CircularProgressIndicator(Modifier.padding(18.dp))
+        } else if (documents.isEmpty()) {
+            Text("No supported documents found on this device.", modifier = Modifier.padding(vertical = 18.dp), color = Color(0xFF667085))
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${selected.size} of ${documents.size} selected", modifier = Modifier.weight(1f), color = Color(0xFF667085))
+                TextButton(onClick = { selected = if (selected.size == documents.size) emptySet() else documents.map { it.uri.toString() }.toSet() }) { Text(if (selected.size == documents.size) "Clear all" else "Select all") }
+            }
+            LazyColumn(Modifier.weight(1f)) {
+                items(documents, key = { it.uri.toString() }) { item ->
+                    Row(Modifier.fillMaxWidth().clickable { selected = if (item.uri.toString() in selected) selected - item.uri.toString() else selected + item.uri.toString() }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(checked = item.uri.toString() in selected, onCheckedChange = { checked -> selected = if (checked) selected + item.uri.toString() else selected - item.uri.toString() })
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color(0xFF17243A))
+                            Text("${item.mimeType} · ${formatGallerySize(item.sizeBytes)}", fontSize = 11.sp, color = Color(0xFF667085))
+                        }
+                    }
+                }
+            }
+            Button(onClick = { onSelected(documents.filter { it.uri.toString() in selected }.map { it.uri }) }, enabled = selected.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Add to Vault (${selected.size})") }
+        }
+    }
 }

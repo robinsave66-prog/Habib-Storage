@@ -916,6 +916,9 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
     var connectedCloudAccounts by remember { mutableStateOf<List<CloudAccount>>(emptyList()) }
     var pendingTelegramRecoveries by remember { mutableStateOf<List<Pair<String, TelegramVaultChannelCandidate>>>(emptyList()) }
     LaunchedEffect(context) {
+        // A process restart clears the in-memory ownership set. Remove only
+        // abandoned Vault app-export ZIPs; unrelated cache files are untouched.
+        VaultInstalledAppArchiveFiles.cleanupOrphans(context.cacheDir)
         connectedCloudAccounts = runCatching { SharedPreferencesCloudAccountRepository(context).getAccounts() }.getOrDefault(emptyList())
     }
     LaunchedEffect(connectedCloudAccounts) {
@@ -2040,6 +2043,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         pendingSourceDeleteUris = emptyList()
         pendingSourceDeleteImportedCount = 0
         pendingSourceDeleteUnsupportedCount = 0
+        pendingUris.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
         pendingUris = emptyList()
         // Keep an external picker token until Android returns its callback. Otherwise
         // screen-off would clear the deadline and a late selection could look fresh.
@@ -4224,6 +4228,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
             android.os.SystemClock.elapsedRealtime()
         )
         if (!importEvidenceKnown && imports.isNotEmpty()) {
+            imports.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
             // Evidence lost: reject the selection neutrally, save the
             // outcome, and do NOT lock a fresh session for it.
             passphrase.fill('\u0000')
@@ -4268,6 +4273,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
             return
         }
         if (importRejectedForScreenOff || importDeadlineExpired) {
+            imports.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
             passphrase.fill('\u0000')
             pendingUris = emptyList()
             vaultImportStartedAt = 0L
@@ -4291,6 +4297,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
             var consumedNoticeKind: VaultKind? = null
             var unlockWarning: String? = null
             try {
+            imports.forEach { VaultInstalledAppArchiveFiles.beginImport(context.cacheDir, it) }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     var opened = factory.openByPassword(passphrase.copyOf())
@@ -4310,7 +4317,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                             ) throw VaultImportDeadlineExceededException()
                             try {
                                 val resolver = context.contentResolver
-                                val metadata = resolver.query(
+                                val metadata = if (uri.scheme == "file") null else resolver.query(
                                     uri,
                                     arrayOf(OpenableColumns.DISPLAY_NAME),
                                     null, null, null
@@ -4320,8 +4327,13 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                         if (nameIndex >= 0) cursor.getString(nameIndex) else null
                                     } else null
                                 }
-                                val displayName = metadata?.takeIf { it.isNotBlank() } ?: "Imported file"
+                                val displayName = metadata?.takeIf { it.isNotBlank() }
+                                    ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
+                                    ?: "Imported file"
                                 val mime = resolver.getType(uri)
+                                VaultFolderImportPolicy.validate(targetFolder, displayName, mime)?.let { reason ->
+                                    throw IllegalArgumentException(reason)
+                                }
                                 val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Cannot open $displayName")
                                 val importedFile = input.use { source ->
                                     service.import(
@@ -4376,6 +4388,9 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                     }
                     VaultImportBatchResult(opened, importedCount, failures, importedMediaUris.distinct(), unsupportedMediaSourceCount)
                 }
+            }
+            result.exceptionOrNull()?.let { failure ->
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
             }
             result.onSuccess { batch ->
                 if (VaultSessionSecurityPolicy.hasPickerTimedOut(
@@ -4640,6 +4655,8 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                         "Vault import finished, but the ten-minute session limit expired. Unlock again to view the imported files."
                     })
                 }
+                // Clean handed-off app archives exactly once after import success/failure/cancel.
+                imports.forEach { VaultInstalledAppArchiveFiles.finishImport(context.cacheDir, it) }
                 // Clear the UI-owned password buffer even if the coroutine is cancelled.
                 activeTask.close()
                 lockVaultIfScreenOffDuringOperation(screenOffAtStart)
@@ -5620,6 +5637,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
     val dismissVaultPasswordDialog: () -> Unit = {
         if (!busy) {
             showPasswordDialog = false
+            pendingUris.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
             pendingUris = emptyList()
             vaultImportStartedAt = 0L
             vaultPickerStartedAt = 0L
@@ -6498,7 +6516,11 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                         Spacer(Modifier.height(6.dp))
                     }
                     Button(
-                        onClick = { pendingUris = emptyList(); showPasswordDialog = true },
+                        onClick = {
+                            pendingUris.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
+                            pendingUris = emptyList()
+                            showPasswordDialog = true
+                        },
                         enabled = !busy,
                         modifier = if (!factory.hasVault()) Modifier.fillMaxWidth() else Modifier
                     ) {
@@ -7292,6 +7314,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         ) {
             Box(Modifier.fillMaxSize().background(Color.White)) {
                 DeviceGalleryScreen(
+                    initialTab = VaultFolderImportPolicy.initialTab(importTargetFolder),
                     vaultImportTargetFolder = importTargetFolder,
                     vaultImportStartedAtElapsedRealtime = vaultImportStartedAt,
                     vaultImportScreenOffGenerationAtStart = vaultPickerScreenOffAtStart,
@@ -7312,6 +7335,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                             currentVaultScreenOffSignal()
                         )
                         if (saved == null) {
+                            uris.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
                             val hasCorrupt = vaultImportPendingStore.hasCorruptRecord()
                             vaultImportOperationToken = null
                             vaultPickerStartedAt = 0L
@@ -7329,6 +7353,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                     "The Gallery selection had no matching saved Vault import operation. No files were imported."
                             }
                         } else if (expired) {
+                            uris.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
                             if (screenWasTurnedOff) {
                                 lastVaultPickerScreenOffMessageGeneration = currentVaultScreenOffSignal()
                             }
@@ -7352,6 +7377,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                 expired = true
                             )
                         } else if (savedTargetFolder.isNullOrBlank() || savedTargetFolder != targetFolder) {
+                            uris.forEach { VaultInstalledAppArchiveFiles.deleteFromUri(context.cacheDir, it) }
                             val mismatchReport = "The saved Vault import destination does not match the Gallery selection. No files were imported."
                             val mismatchAlready = vaultNoticeAlreadyReported(
                                 saved.vaultKind, saved.vaultKindKnown,

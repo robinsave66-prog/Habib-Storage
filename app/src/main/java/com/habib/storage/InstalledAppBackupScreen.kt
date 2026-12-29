@@ -1,5 +1,6 @@
 package com.habib.storage
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -57,41 +58,169 @@ import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-private data class ExportableInstalledApp(
+internal data class ExportableInstalledApp(
     val packageName: String,
     val label: String,
     val applicationInfo: ApplicationInfo,
     val packageInfo: PackageInfo
 )
 
+private fun queryLauncherVisibleInstalledApps(context: Context): List<ExportableInstalledApp> {
+    val packageManager = context.packageManager
+    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    return packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
+        .mapNotNull { it.activityInfo?.applicationInfo }
+        .distinctBy { it.packageName }
+        .mapNotNull { info ->
+            runCatching {
+                val packageInfo = if (Build.VERSION.SDK_INT >= 33) {
+                    packageManager.getPackageInfo(info.packageName, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.getPackageInfo(info.packageName, 0)
+                }
+                ExportableInstalledApp(info.packageName, packageManager.getApplicationLabel(info).toString(), info, packageInfo)
+            }.getOrNull()
+        }.sortedBy { it.label.lowercase() }
+}
+
+/** Shared archive writer for both user-selected export and direct Vault import. */
+internal fun writeInstalledAppArchive(selected: List<ExportableInstalledApp>, destination: File) {
+    ZipOutputStream(destination.outputStream().buffered()).use { zip ->
+        val metadata = JSONArray()
+        selected.forEach { app ->
+            val versionCode = if (Build.VERSION.SDK_INT >= 28) app.packageInfo.longVersionCode else {
+                @Suppress("DEPRECATION")
+                app.packageInfo.versionCode.toLong()
+            }
+            metadata.put(JSONObject().apply {
+                put("label", app.label)
+                put("packageName", app.packageName)
+                put("versionName", app.packageInfo.versionName ?: "")
+                put("versionCode", versionCode)
+            })
+            val baseApk = File(app.applicationInfo.sourceDir)
+            check(baseApk.isFile && baseApk.canRead()) {
+                "The base APK for ${app.label} is not readable on this Android device."
+            }
+            zip.putNextEntry(ZipEntry("apps/${app.packageName}/base.apk"))
+            try {
+                baseApk.inputStream().use { it.copyTo(zip) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                throw IllegalStateException("Failed to read the base APK for ${app.label}.", failure)
+            }
+            zip.closeEntry()
+            app.applicationInfo.splitSourceDirs.orEmpty().forEachIndexed { index, splitPath ->
+                val splitApk = File(splitPath)
+                check(splitApk.isFile && splitApk.canRead()) {
+                    "Split APK ${splitApk.name} for ${app.label} is missing or unreadable."
+                }
+                zip.putNextEntry(ZipEntry("apps/${app.packageName}/split-$index.apk"))
+                try {
+                    splitApk.inputStream().use { it.copyTo(zip) }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    throw IllegalStateException("Failed to read split APK ${splitApk.name} for ${app.label}.", failure)
+                }
+                zip.closeEntry()
+            }
+        }
+        zip.putNextEntry(ZipEntry("metadata.json"))
+        zip.write(metadata.toString(2).toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+    }
+}
+/**
+ * Owns only temporary app-backup ZIPs created for direct Vault import.
+ * Every deletion is restricted to a direct child of cacheDir whose name
+ * has the exact private prefix and suffix. Other cache files are untouched.
+ */
+internal object VaultInstalledAppArchiveFiles {
+    private const val PREFIX = "habib-vault-apps-"
+    private const val SUFFIX = ".zip"
+    private val activePaths: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val importingPaths: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    internal fun isCandidate(cacheDir: File, candidate: File): Boolean = runCatching {
+        val root = cacheDir.canonicalFile
+        val file = candidate.canonicalFile
+        file.isFile &&
+            file.parentFile == root &&
+            file.name.startsWith(PREFIX) &&
+            file.name.endsWith(SUFFIX)
+    }.getOrDefault(false)
+
+    fun create(cacheDir: File): File {
+        val archive = File.createTempFile(PREFIX, SUFFIX, cacheDir)
+        activePaths.add(archive.canonicalPath)
+        return archive
+    }
+
+    fun deleteOwned(cacheDir: File, archive: File): Boolean {
+        if (!isCandidate(cacheDir, archive)) return false
+        val path = runCatching { archive.canonicalPath }.getOrNull() ?: return false
+        if (path in importingPaths) return false
+        return try {
+            archive.exists() && archive.delete()
+        } finally {
+            // If deletion fails, release the in-process lease so the next
+            // startup cleanup can safely retry this exact archive.
+            activePaths.remove(path)
+        }
+    }
+
+    fun beginImport(cacheDir: File, uri: Uri) {
+        if (uri.scheme != "file") return
+        val candidate = File(uri.path ?: return)
+        if (!isCandidate(cacheDir, candidate)) return
+        val path = runCatching { candidate.canonicalPath }.getOrNull() ?: return
+        if (path in activePaths) importingPaths.add(path)
+    }
+
+    fun finishImport(cacheDir: File, uri: Uri): Boolean {
+        if (uri.scheme != "file") return false
+        val candidate = File(uri.path ?: return false)
+        if (!isCandidate(cacheDir, candidate)) return false
+        val path = runCatching { candidate.canonicalPath }.getOrNull() ?: return false
+        importingPaths.remove(path)
+        return deleteOwned(cacheDir, candidate)
+    }
+
+    fun deleteFromUri(cacheDir: File, uri: Uri): Boolean {
+        if (uri.scheme != "file") return false
+        val path = uri.path?.takeIf { it.isNotBlank() } ?: return false
+        val candidate = File(path)
+        val canonical = runCatching { candidate.canonicalPath }.getOrNull() ?: return false
+        if (canonical in importingPaths) return false
+        return deleteOwned(cacheDir, candidate)
+    }
+
+    fun cleanupOrphans(cacheDir: File): Int =
+        cleanupMatching(cacheDir, activePaths)
+
+    internal fun cleanupMatching(cacheDir: File, active: Set<String>): Int {
+        val root = runCatching { cacheDir.canonicalFile }.getOrNull() ?: return 0
+        return root.listFiles().orEmpty().count { candidate ->
+            if (!isCandidate(root, candidate)) false
+            else {
+                val path = runCatching { candidate.canonicalPath }.getOrNull()
+                path != null && path !in active && candidate.delete()
+            }
+        }
+    }
+}
+
 @Composable
 internal fun InstalledAppBackupScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val packageManager = context.packageManager
-    val apps = remember(context) {
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
-            .mapNotNull { it.activityInfo?.applicationInfo }
-            .distinctBy { it.packageName }
-            .mapNotNull { info ->
-                runCatching {
-                    val packageInfo = if (Build.VERSION.SDK_INT >= 33) {
-                        packageManager.getPackageInfo(info.packageName, PackageManager.PackageInfoFlags.of(0))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        packageManager.getPackageInfo(info.packageName, 0)
-                    }
-                    ExportableInstalledApp(
-                        packageName = info.packageName,
-                        label = packageManager.getApplicationLabel(info).toString(),
-                        applicationInfo = info,
-                        packageInfo = packageInfo
-                    )
-                }.getOrNull()
-            }
-            .sortedBy { it.label.lowercase() }
-    }
+    val apps = remember(context) { queryLauncherVisibleInstalledApps(context) }
     val pendingStore = remember(context) { InstalledAppExportPendingStore(context) }
     var selectedPackages by remember { mutableStateOf(pendingStore.readSelection()) }
     var exportPickerToken by rememberSaveable { mutableStateOf<String?>(null) }
@@ -615,61 +744,7 @@ internal fun InstalledAppBackupScreen() {
                     }
                     try {
                         withContext(Dispatchers.IO) {
-                            ZipOutputStream(tempZip.outputStream().buffered()).use { zip ->
-                                val metadata = JSONArray()
-                                selected.forEach { app ->
-                                    val versionCode = if (Build.VERSION.SDK_INT >= 28) {
-                                        app.packageInfo.longVersionCode
-                                    } else {
-                                        @Suppress("DEPRECATION")
-                                        app.packageInfo.versionCode.toLong()
-                                    }
-                                    metadata.put(JSONObject().apply {
-                                        put("label", app.label)
-                                        put("packageName", app.packageName)
-                                        put("versionName", app.packageInfo.versionName ?: "")
-                                        put("versionCode", versionCode)
-                                    })
-                                    val baseApk = File(app.applicationInfo.sourceDir)
-                                    check(baseApk.isFile && baseApk.canRead()) {
-                                        "The base APK for ${app.label} is not readable on this Android device."
-                                    }
-                                    zip.putNextEntry(ZipEntry("apps/${app.packageName}/base.apk"))
-                                    try {
-                                        baseApk.inputStream().use { it.copyTo(zip) }
-                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                        throw cancelled
-                                    } catch (failure: Exception) {
-                                        throw IllegalStateException(
-                                            "Failed to read the base APK for ${app.label}.",
-                                            failure
-                                        )
-                                    }
-                                    zip.closeEntry()
-
-                                    app.applicationInfo.splitSourceDirs.orEmpty().forEachIndexed { index, splitPath ->
-                                        val splitApk = File(splitPath)
-                                        check(splitApk.isFile && splitApk.canRead()) {
-                                            "Split APK ${splitApk.name} for ${app.label} is missing or unreadable."
-                                        }
-                                        zip.putNextEntry(ZipEntry("apps/${app.packageName}/split-$index.apk"))
-                                        try {
-                                            splitApk.inputStream().use { it.copyTo(zip) }
-                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                            throw cancelled
-                                        } catch (failure: Exception) {
-                                            throw IllegalStateException(
-                                                "Failed to read split APK ${splitApk.name} for ${app.label}.",
-                                                failure
-                                            )
-                                        }
-                                        zip.closeEntry()
-                                    }
-                                }
-                                zip.putNextEntry(ZipEntry("metadata.json"))
-                                zip.write(metadata.toString(2).toByteArray(Charsets.UTF_8))
-                                zip.closeEntry()
-                            }
+                            writeInstalledAppArchive(selected, tempZip)
                         }
 
                         // Publish the finished archive only after every APK and metadata entry
@@ -901,6 +976,82 @@ internal fun InstalledAppBackupScreen() {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun VaultInstalledAppsImportPickerContent(
+    targetFolder: String,
+    onSelected: (List<Uri>) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val apps = remember(context) { queryLauncherVisibleInstalledApps(context) }
+    var selectedPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var exporting by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Text("Select installed apps to add directly to Vault $targetFolder.", fontWeight = FontWeight.SemiBold, color = Color(0xFF17243A))
+        Text("Only apps visible through Android launcher queries are listed. APKs, split APKs and version metadata are included; private app data, accounts and credentials are not accessible.", fontSize = 12.sp, color = Color(0xFF667085), modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("${selectedPackages.size} of ${apps.size} selected", modifier = Modifier.weight(1f), color = Color(0xFF667085))
+            TextButton(enabled = !exporting, onClick = { selectedPackages = if (selectedPackages.size == apps.size) emptySet() else apps.map { it.packageName }.toSet() }) { Text(if (selectedPackages.size == apps.size) "Clear all" else "Select all") }
+        }
+        if (apps.isEmpty()) {
+            Text("No launcher-visible installed apps were found.", color = Color(0xFF667085), modifier = Modifier.padding(vertical = 16.dp))
+        } else {
+            LazyColumn(Modifier.weight(1f)) {
+                items(apps, key = { it.packageName }) { app ->
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !exporting) { selectedPackages = if (app.packageName in selectedPackages) selectedPackages - app.packageName else selectedPackages + app.packageName }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = app.packageName in selectedPackages, enabled = !exporting, onCheckedChange = { checked -> selectedPackages = if (checked) selectedPackages + app.packageName else selectedPackages - app.packageName })
+                        Column(Modifier.weight(1f)) {
+                            Text(app.label, color = Color(0xFF17243A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(app.packageName, color = Color(0xFF667085), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+        status?.let { Text(it, color = Color(0xFFB42318), fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp)) }
+        Button(
+            enabled = selectedPackages.isNotEmpty() && !exporting,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                val selected = apps.filter { it.packageName in selectedPackages }
+                exporting = true
+                status = null
+                scope.launch {
+                    var archive: File? = null
+                    var handedOff = false
+                    try {
+                        val completedArchive = withContext(Dispatchers.IO) {
+                            val created = VaultInstalledAppArchiveFiles.create(context.cacheDir)
+                            archive = created
+                            writeInstalledAppArchive(selected, created)
+                            check(created.isFile && created.length() > 0L) {
+                                "The app backup archive is empty."
+                            }
+                            created
+                        }
+                        archive = completedArchive
+                        // Ownership transfers only after the callback accepts the URI.
+                        onSelected(listOf(Uri.fromFile(completedArchive)))
+                        handedOff = true
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        status = failure.message ?: "Could not prepare the selected app backup."
+                    } finally {
+                        if (!handedOff) archive?.let {
+                            VaultInstalledAppArchiveFiles.deleteOwned(context.cacheDir, it)
+                        }
+                        exporting = false
+                    }
+                }
+            }
+        ) {
+            if (exporting) CircularProgressIndicator(Modifier.size(18.dp)) else Text("Encrypt and add ${selectedPackages.size} app(s) to Vault")
         }
     }
 }

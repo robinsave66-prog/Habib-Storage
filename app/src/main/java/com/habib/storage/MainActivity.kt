@@ -277,6 +277,9 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         CloudGalleryCrashLog.install(this)
         super.onCreate(savedInstanceState)
+        // A new process has no in-memory archive ownership leases. Clean only
+        // abandoned Vault app-export ZIPs before any restored picker can use them.
+        VaultInstalledAppArchiveFiles.cleanupOrphans(cacheDir)
         restoreExternalPickerSession()
         openUploadManagerFromNotification = intent.getBooleanExtra(EXTRA_OPEN_UPLOAD_MANAGER, false)
         // Remove decrypted Vault previews once per process, not on configuration-driven Activity recreation.
