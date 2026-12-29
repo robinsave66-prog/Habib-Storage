@@ -27,7 +27,7 @@ class VaultInstalledAppArchiveCleanupTest {
             val nested = File(cache, "nested").apply { mkdirs() }
             val nestedArchive = File(nested, "habib-vault-apps-nested.zip").apply { writeText("keep") }
 
-            assertEquals(1, VaultInstalledAppArchiveFiles.cleanupMatching(cache, emptySet()))
+            assertEquals(1, VaultInstalledAppArchiveFiles.cleanupOrphans(cache))
 
             assertFalse(orphan.exists())
             assertTrue(unrelatedZip.exists())
@@ -107,6 +107,40 @@ class VaultInstalledAppArchiveCleanupTest {
                 assertTrue(metadata.contains("\"versionName\": \"3.2.1\""))
                 assertTrue(metadata.contains("\"versionCode\": 321"))
             }
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedArchiveExportDeletesPartialPlaintextAndPreservesOtherFiles() {
+        val cache = cacheDirectory()
+        try {
+            val baseApk = File(cache, "base.apk").apply { writeText("base") }
+            val missingSplit = File(cache, "missing-split.apk")
+            val appInfo = android.content.pm.ApplicationInfo().apply {
+                packageName = "com.example.broken"
+                sourceDir = baseApk.absolutePath
+                splitSourceDirs = arrayOf(missingSplit.absolutePath)
+            }
+            val packageInfo = android.content.pm.PackageInfo()
+            val archive = VaultInstalledAppArchiveFiles.create(cache)
+            val unrelated = File(cache, "other-cache.bin").apply { writeText("keep") }
+
+            try {
+                writeInstalledAppArchive(
+                    listOf(ExportableInstalledApp("com.example.broken", "Broken App", appInfo, packageInfo)),
+                    archive
+                )
+                throw AssertionError("Expected missing split APK to fail archive export")
+            } catch (expected: IllegalStateException) {
+                // A missing split must fail closed, not publish a partial archive.
+            } finally {
+                VaultInstalledAppArchiveFiles.deleteOwned(cache, archive)
+            }
+
+            assertFalse(archive.exists())
+            assertTrue(unrelated.exists())
         } finally {
             cache.deleteRecursively()
         }
