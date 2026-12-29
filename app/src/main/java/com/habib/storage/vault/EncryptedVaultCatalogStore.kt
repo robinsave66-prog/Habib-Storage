@@ -163,6 +163,17 @@ data class VaultFileRenameSnapshot(val fileId: String, val name: String) {
         VaultCatalogMutations.renameFile(catalog, fileId, name)
 }
 
+/** Keeps an already-open folder (or descendant) selected after its path is renamed. */
+fun renamedVaultFolderNavigationPath(
+    currentPath: String?,
+    request: VaultFolderRenameSnapshot
+): String? {
+    val openPath = currentPath ?: return null
+    if (openPath != request.path && !openPath.startsWith("${request.path}/")) return currentPath
+    val parent = request.path.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+    return listOfNotNull(parent, request.name).joinToString("/") + openPath.removePrefix(request.path)
+}
+
 object VaultCatalogMutations {
     /** Adds or replaces one file record without changing other files. */
     fun putFile(catalog: VaultCatalog, file: VaultCatalogFile): VaultCatalog =
