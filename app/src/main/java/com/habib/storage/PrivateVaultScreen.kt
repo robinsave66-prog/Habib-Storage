@@ -947,6 +947,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
     var vaultImportOperationToken by rememberSaveable { mutableStateOf<String?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
+    var createFolderDialogError by remember { mutableStateOf<String?>(null) }
     var selectedFileForAction by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var fileToBackup by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var fileToDownload by remember { mutableStateOf<VaultCatalogFile?>(null) }
@@ -960,9 +961,11 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
     var showEmptyRecycleBinConfirmation by remember { mutableStateOf(false) }
     var fileToRename by remember { mutableStateOf<VaultCatalogFile?>(null) }
     var renamedFileName by remember { mutableStateOf("") }
+    var fileRenameDialogError by remember { mutableStateOf<String?>(null) }
     var folderToDelete by remember { mutableStateOf<String?>(null) }
     var folderToRename by remember { mutableStateOf<String?>(null) }
     var renamedFolderName by remember { mutableStateOf("") }
+    var folderRenameDialogError by remember { mutableStateOf<String?>(null) }
     var password by remember { mutableStateOf("") }
     var passwordConfirmation by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
@@ -5245,13 +5248,15 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
     fun persistCatalog(
         successMessage: String,
         mutation: (VaultCatalog) -> VaultCatalog,
-        afterSave: (() -> Unit)? = null
+        afterSave: (() -> Unit)? = null,
+        onFailure: ((Throwable) -> Unit)? = null
     ) {
         val credential = sessionPassphrase?.copyOf()
         val activeKind = sessionVaultKind
         if (credential == null || activeKind == null) {
             credential?.fill('\u0000')
-            error = "Unlock the Vault before changing files."
+            val failure = IllegalStateException("Unlock the Vault before changing files.")
+            if (onFailure != null) onFailure(failure) else error = failure.message
             return
         }
         // The mutation is applied to the latest committed catalogue while the
@@ -5290,7 +5295,10 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                     message = successMessage
                     afterSave?.invoke()
                 }
-                    .onFailure { error = it.message ?: "Unable to save Vault changes." }
+                    .onFailure { failure ->
+                    if (onFailure != null) onFailure(failure)
+                    else error = failure.message ?: "Unable to save Vault changes."
+                }
             } finally {
                 activeTask.close()
                 lockVaultIfScreenOffDuringOperation(screenOffAtStart)
