@@ -143,6 +143,8 @@ internal object VaultInstalledAppArchiveFiles {
     private const val SUFFIX = ".zip"
     private val activePaths: MutableSet<String> =
         java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val importingPaths: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     internal fun isCandidate(cacheDir: File, candidate: File): Boolean = runCatching {
         val root = cacheDir.canonicalFile
@@ -170,10 +172,30 @@ internal object VaultInstalledAppArchiveFiles {
         }
     }
 
+    fun beginImport(cacheDir: File, uri: Uri) {
+        if (uri.scheme != "file") return
+        val candidate = File(uri.path ?: return)
+        if (!isCandidate(cacheDir, candidate)) return
+        val path = runCatching { candidate.canonicalPath }.getOrNull() ?: return
+        if (path in activePaths) importingPaths.add(path)
+    }
+
+    fun finishImport(cacheDir: File, uri: Uri): Boolean {
+        if (uri.scheme != "file") return false
+        val candidate = File(uri.path ?: return false)
+        if (!isCandidate(cacheDir, candidate)) return false
+        val path = runCatching { candidate.canonicalPath }.getOrNull() ?: return false
+        importingPaths.remove(path)
+        return deleteOwned(cacheDir, candidate)
+    }
+
     fun deleteFromUri(cacheDir: File, uri: Uri): Boolean {
         if (uri.scheme != "file") return false
         val path = uri.path?.takeIf { it.isNotBlank() } ?: return false
-        return deleteOwned(cacheDir, File(path))
+        val candidate = File(path)
+        val canonical = runCatching { candidate.canonicalPath }.getOrNull() ?: return false
+        if (canonical in importingPaths) return false
+        return deleteOwned(cacheDir, candidate)
     }
 
     fun cleanupOrphans(cacheDir: File): Int =
