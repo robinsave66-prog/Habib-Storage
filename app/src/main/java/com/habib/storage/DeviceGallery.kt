@@ -196,6 +196,23 @@ internal fun filterVaultGalleryMedia(
     VaultFolderImportPolicy.allowsGalleryItem(it.isVideo, it.isAudio, targetFolder)
 }
 
+internal fun vaultImportRequiresMediaPermission(
+    vaultImportMode: Boolean,
+    targetFolder: String?
+): Boolean = !(vaultImportMode &&
+    VaultFolderImportPolicy.root(targetFolder) in setOf("Files", "Apps"))
+
+internal fun gallerySelectAllCandidates(
+    selectionCandidates: List<DeviceMediaItem>,
+    vaultImportSelectionCandidates: List<DeviceMediaItem>,
+    vaultImportMode: Boolean,
+    targetFolder: String?
+): List<DeviceMediaItem> = if (vaultImportMode) {
+    filterVaultGalleryMedia(vaultImportSelectionCandidates, targetFolder)
+} else {
+    filterVaultGalleryMedia(selectionCandidates, targetFolder)
+}
+
 internal fun galleryAlbumMediaForTarget(
     items: List<DeviceMediaItem>,
     targetFolder: String?
@@ -1270,8 +1287,9 @@ internal fun DeviceGalleryScreen(
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
     val hasFullAccess = remember(refreshKey) { hasFullGalleryAccess(context) }
-    val mediaPermissionRequired = !(vaultImportMode &&
-        VaultFolderImportPolicy.root(vaultImportTargetFolder) in setOf("Files", "Apps"))
+    val mediaPermissionRequired = vaultImportRequiresMediaPermission(
+        vaultImportMode, vaultImportTargetFolder
+    )
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -3531,11 +3549,12 @@ internal fun DeviceGalleryScreen(
                     selectedTab != "Albums" || selectedAlbum != null ||
                         (vaultImportMode && selectedMediaKeys.isNotEmpty())
                 )) {
-                val filteredSelectionCandidates = if (vaultImportMode) {
-                    vaultImportSelectionCandidates
-                } else {
-                    folderFilteredSelectionCandidates
-                }
+                val filteredSelectionCandidates = gallerySelectAllCandidates(
+                    selectionCandidates,
+                    vaultImportSelectionCandidates,
+                    vaultImportMode,
+                    vaultImportTargetFolder
+                )
                 val selectedFilteredItems = VaultGallerySelectionPolicy.selectByKey(
                     filteredSelectionCandidates,
                     selectedMediaKeys
