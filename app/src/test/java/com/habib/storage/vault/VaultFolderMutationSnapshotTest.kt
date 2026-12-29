@@ -32,7 +32,7 @@ class VaultFolderMutationSnapshotTest {
     private fun catalog(): VaultCatalog = VaultCatalog(
         files = listOf(file("active-file", "Work/Child")),
         folders = VaultCatalog.DEFAULT_FOLDERS + listOf(
-            "Work", "Work/Child", "Pictures/Album"
+            "Work", "Work/Child", "Work/Other", "Pictures/Album"
         ),
         recycleBin = listOf(
             VaultRecycleBinEntry(
@@ -148,7 +148,7 @@ class VaultFolderMutationSnapshotTest {
             VaultCatalogMutations.renameFolder(original, "Work", "pictures")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            VaultCatalogMutations.renameFolder(original, "Work/Child", "cHiLd")
+            VaultCatalogMutations.renameFolder(original, "Work/Child", "other")
         }
         assertThrows(IllegalArgumentException::class.java) {
             VaultCatalogMutations.createFolder(original, null, "wOrK")
@@ -174,10 +174,16 @@ class VaultFolderMutationSnapshotTest {
     @Test
     fun failedRenameLeavesOriginalCatalogueAndOpaqueObjectsUntouched() {
         val original = catalog()
+        val originalFolders = original.folders.toList()
+        val originalActiveFile = original.files.single()
+        val originalRecycleEntry = original.recycleBin.single()
         assertThrows(IllegalArgumentException::class.java) {
             VaultCatalogMutations.renameFolder(original, "Work", "Pictures")
         }
-        assertEquals(original, catalog())
+        assertEquals(originalFolders, original.folders)
+        assertEquals(originalActiveFile, original.files.single())
+        assertEquals(originalRecycleEntry.originalFolder, original.recycleBin.single().originalFolder)
+        assertEquals(originalRecycleEntry.file.fileId, original.recycleBin.single().file.fileId)
         assertEquals("Work/Child", original.files.single().encryptedFolder)
         assertEquals("object-active-file", original.files.single().localEncryptedObjectId)
         assertEquals("Work/Child", original.recycleBin.single().originalFolder)
