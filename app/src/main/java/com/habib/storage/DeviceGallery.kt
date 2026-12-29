@@ -3541,8 +3541,13 @@ internal fun DeviceGalleryScreen(
             val folderFilteredSelectionCandidates = filterVaultGalleryMedia(selectionCandidates, vaultImportTargetFolder)
             // Vault import selections span every visited album. The normal Gallery
             // selection remains scoped to the currently visible album/location.
+            val vaultImportSelectionSource = when {
+                vaultImportMode && selectedTab == "Albums" && selectedAlbum == "__recycle_bin__" -> emptyList()
+                selectedTab == "Albums" -> filteredMedia
+                else -> selectionCandidates
+            }
             val vaultImportSelectionCandidates = filterVaultGalleryMedia(
-                if (selectedTab == "Albums") filteredMedia else selectionCandidates,
+                vaultImportSelectionSource,
                 vaultImportTargetFolder
             )
             if (selectionMode && selectedTab !in setOf("Files", "Apps") && (
