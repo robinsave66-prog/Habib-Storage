@@ -3584,7 +3584,7 @@ internal fun DeviceGalleryScreen(
                             if (vaultImportMode) {
                                 TextButton(
                                     onClick = { selectedMediaKeys = emptySet() },
-                                    enabled = selectedMediaKeys.isNotEmpty()
+                                    enabled = selectedCount > 0
                                 ) { Text("Clear", color = Color(0xFF667085), maxLines = 1) }
                             }
                         }
@@ -3600,19 +3600,19 @@ internal fun DeviceGalleryScreen(
                             ) { Text("Add to Vault ($selectedCount)", maxLines = 1, softWrap = false, fontSize = 12.sp) }
                         } else if (selectedAlbum == "__recycle_bin__") {
                             TextButton(onClick = {
-                                requestRestore(trashMedia.filter { it.mediaKey in selectedMediaKeys })
-                            }, enabled = selectedMediaKeys.isNotEmpty()) {
+                                requestRestore(selectedFilteredItems)
+                            }, enabled = selectedCount > 0) {
                                 Text("Restore", color = Color(0xFF16834A), maxLines = 1)
                             }
                             TextButton(onClick = {
-                                requestPermanentDelete(trashMedia.filter { it.mediaKey in selectedMediaKeys })
-                            }, enabled = selectedMediaKeys.isNotEmpty()) {
+                                requestPermanentDelete(selectedFilteredItems)
+                            }, enabled = selectedCount > 0) {
                                 Text("Delete", color = MaterialTheme.colorScheme.error, maxLines = 1)
                             }
                         } else {
                             TextButton(onClick = {
                                 requestTrash(selectedFilteredItems)
-                            }, enabled = selectedMediaKeys.isNotEmpty()) {
+                            }, enabled = selectedCount > 0) {
                                 Text("Delete", color = MaterialTheme.colorScheme.error, maxLines = 1)
                             }
                             if (onCancelUploadSelection != null) {
@@ -3629,10 +3629,10 @@ internal fun DeviceGalleryScreen(
                                         onUploadSelected?.invoke(selectedUploadUris)
                                     }
                                 },
-                                enabled = selectedMediaKeys.isNotEmpty() && onUploadSelected != null,
+                                enabled = selectedCount > 0 && onUploadSelected != null,
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) {
-                                Text("Upload (${selectedMediaKeys.size})", maxLines = 1, softWrap = false, fontSize = 12.sp)
+                                Text("Upload ($selectedCount)", maxLines = 1, softWrap = false, fontSize = 12.sp)
                             }
                         }
                     }
