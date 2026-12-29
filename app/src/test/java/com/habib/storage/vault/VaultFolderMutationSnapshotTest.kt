@@ -157,6 +157,12 @@ class VaultFolderMutationSnapshotTest {
             VaultCatalogMutations.createFolder(original, null, "VIDEOS")
         }
         assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.createFolder(original, null, "Photos")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VaultCatalogMutations.renameFolder(original, "Work", "Photos")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
             VaultCatalogMutations.createFolder(original, "Work", "child")
         }
     }
@@ -168,6 +174,8 @@ class VaultFolderMutationSnapshotTest {
         assertTrue("Work/নতুন ফোল্ডার" in created.folders)
         val renamed = VaultCatalogMutations.renameFolder(original, "Work", "  নথি  ")
         assertTrue("নথি" in renamed.folders)
+        val eighty = VaultCatalogMutations.createFolder(original, null, "x".repeat(80))
+        assertTrue("x".repeat(80) in eighty.folders)
         assertTrue("নথি/Child" in renamed.folders)
     }
 
