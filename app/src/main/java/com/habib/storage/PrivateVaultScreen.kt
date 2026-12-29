@@ -5255,8 +5255,8 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
     fun persistCatalog(
         successMessage: String,
         mutation: (VaultCatalog) -> VaultCatalog,
-        afterSave: (() -> Unit)? = null,
-        onFailure: ((Throwable) -> Unit)? = null
+        onFailure: ((Throwable) -> Unit)? = null,
+        afterSave: (() -> Unit)? = null
     ) {
         val credential = sessionPassphrase?.copyOf()
         val activeKind = sessionVaultKind
