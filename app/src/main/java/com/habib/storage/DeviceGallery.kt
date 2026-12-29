@@ -1270,6 +1270,8 @@ internal fun DeviceGalleryScreen(
     val permissions = remember { galleryPermissions() }
     val hasAccess = remember(refreshKey) { hasGalleryAccess(context) }
     val hasFullAccess = remember(refreshKey) { hasFullGalleryAccess(context) }
+    val mediaPermissionRequired = !(vaultImportMode &&
+        VaultFolderImportPolicy.root(vaultImportTargetFolder) in setOf("Files", "Apps"))
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -3296,10 +3298,10 @@ internal fun DeviceGalleryScreen(
     val media by produceState(
         initialValue = emptyList<DeviceMediaItem>(),
         key1 = refreshKey,
-        key2 = hasAccess
+        key2 = hasAccess && mediaPermissionRequired
     ) {
         mediaLoaded = false
-        value = if (hasAccess) withContext(Dispatchers.IO) {
+        value = if (hasAccess && mediaPermissionRequired) withContext(Dispatchers.IO) {
             queryDeviceMedia(context)
         } else emptyList()
         mediaLoaded = true
@@ -3307,10 +3309,10 @@ internal fun DeviceGalleryScreen(
     val trashMedia by produceState(
         initialValue = emptyList<DeviceMediaItem>(),
         key1 = refreshKey,
-        key2 = hasAccess
+        key2 = hasAccess && mediaPermissionRequired
     ) {
         trashMediaLoaded = false
-        value = if (hasAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        value = if (hasAccess && mediaPermissionRequired && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             withContext(Dispatchers.IO) { queryDeviceMedia(context, onlyTrashed = true) }
         } else emptyList()
         trashMediaLoaded = true
@@ -3411,7 +3413,7 @@ internal fun DeviceGalleryScreen(
                 placeholder = { Text(if (startInAlbums) "Search folders" else "Search media and albums") })
         }
 
-        if (!hasAccess) {
+        if (mediaPermissionRequired && !hasAccess) {
             Column(
                 Modifier.fillMaxSize().padding(28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -3449,7 +3451,7 @@ internal fun DeviceGalleryScreen(
                 }
             }
         } else {
-            if (!hasFullAccess) {
+            if (mediaPermissionRequired && !hasFullAccess) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -3529,13 +3531,17 @@ internal fun DeviceGalleryScreen(
                     selectedTab != "Albums" || selectedAlbum != null ||
                         (vaultImportMode && selectedMediaKeys.isNotEmpty())
                 )) {
-                val selectedImportUris = VaultGallerySelectionPolicy.selectByKey(
-                    if (vaultImportMode) vaultImportSelectionCandidates else folderFilteredSelectionCandidates,
+                val filteredSelectionCandidates = if (vaultImportMode) {
+                    vaultImportSelectionCandidates
+                } else {
+                    folderFilteredSelectionCandidates
+                }
+                val selectedFilteredItems = VaultGallerySelectionPolicy.selectByKey(
+                    filteredSelectionCandidates,
                     selectedMediaKeys
                 ) { it.mediaKey }
-                    .map { it.uri }
-                    .distinct()
-                val selectedCount = if (vaultImportMode) selectedImportUris.size else selectedMediaKeys.size
+                val selectedImportUris = selectedFilteredItems.map { it.uri }.distinct()
+                val selectedCount = selectedFilteredItems.size
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Text(
                         if (selectedCount == 0 && vaultImportMode) "Tap one or more items to select" else "$selectedCount selected",
@@ -3549,7 +3555,7 @@ internal fun DeviceGalleryScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = {
-                                val keys = selectionCandidates.map { it.mediaKey }.toSet()
+                                val keys = filteredSelectionCandidates.map { it.mediaKey }.toSet()
                                 selectedMediaKeys = if (keys.isNotEmpty() && keys.all { it in selectedMediaKeys }) {
                                     selectedMediaKeys - keys
                                 } else {
@@ -3586,7 +3592,7 @@ internal fun DeviceGalleryScreen(
                             }
                         } else {
                             TextButton(onClick = {
-                                requestTrash(media.filter { it.mediaKey in selectedMediaKeys })
+                                requestTrash(selectedFilteredItems)
                             }, enabled = selectedMediaKeys.isNotEmpty()) {
                                 Text("Delete", color = MaterialTheme.colorScheme.error, maxLines = 1)
                             }
@@ -3597,8 +3603,7 @@ internal fun DeviceGalleryScreen(
                             }
                             Button(
                                 onClick = {
-                                    val selectedUploadUris = media
-                                        .filter { it.mediaKey in selectedMediaKeys }
+                                    val selectedUploadUris = selectedFilteredItems
                                         .map { it.uri }
                                         .distinct()
                                     if (selectedUploadUris.isNotEmpty()) {
