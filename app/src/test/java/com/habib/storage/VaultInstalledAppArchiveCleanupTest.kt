@@ -65,6 +65,7 @@ class VaultInstalledAppArchiveCleanupTest {
 
             VaultInstalledAppArchiveFiles.beginImport(cache, uri)
             assertFalse(VaultInstalledAppArchiveFiles.deleteFromUri(cache, uri))
+            assertFalse(VaultInstalledAppArchiveFiles.deleteOwned(cache, archive))
             assertTrue(archive.exists())
 
             assertTrue(VaultInstalledAppArchiveFiles.finishImport(cache, uri))
