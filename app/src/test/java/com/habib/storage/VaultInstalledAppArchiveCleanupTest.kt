@@ -73,6 +73,14 @@ class VaultInstalledAppArchiveCleanupTest {
             assertTrue(VaultInstalledAppArchiveFiles.finishImport(cache, uri))
             assertFalse(archive.exists())
             assertFalse(VaultInstalledAppArchiveFiles.finishImport(cache, uri))
+
+            // The same finally cleanup is required when encrypted import fails.
+            val failedArchive = VaultInstalledAppArchiveFiles.create(cache)
+            failedArchive.writeText("failed import archive")
+            val failedUri = Uri.fromFile(failedArchive)
+            VaultInstalledAppArchiveFiles.beginImport(cache, failedUri)
+            assertTrue(VaultInstalledAppArchiveFiles.finishImport(cache, failedUri))
+            assertFalse(failedArchive.exists())
             assertTrue(unrelated.exists())
         } finally {
             cache.deleteRecursively()
