@@ -7320,12 +7320,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                 "Folder renamed.",
                                 mutation = request::apply,
                                 afterSave = {
-                                    val openPath = currentFolder
-                                    if (openPath == request.path || openPath?.startsWith("${request.path}/") == true) {
-                                        val parent = request.path.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
-                                        currentFolder = listOfNotNull(parent, request.name).joinToString("/") +
-                                            openPath!!.removePrefix(request.path)
-                                    }
+                                    currentFolder = renamedVaultFolderNavigationPath(currentFolder, request)
                                     folderToRename = null
                                     renamedFolderName = ""
                                     folderRenameDialogError = null
