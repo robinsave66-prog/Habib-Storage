@@ -26,6 +26,7 @@ class VaultInstalledAppArchiveCleanupTest {
             val wrongCase = File(cache, "habib-vault-apps-upper.ZIP").apply { writeText("keep") }
             val nested = File(cache, "nested").apply { mkdirs() }
             val nestedArchive = File(nested, "habib-vault-apps-nested.zip").apply { writeText("keep") }
+            val matchingNameDirectory = File(cache, "habib-vault-apps-directory.zip").apply { mkdirs() }
 
             assertEquals(1, VaultInstalledAppArchiveFiles.cleanupOrphans(cache))
 
@@ -34,6 +35,7 @@ class VaultInstalledAppArchiveCleanupTest {
             assertTrue(wrongExtension.exists())
             assertTrue(wrongCase.exists())
             assertTrue(nestedArchive.exists())
+            assertTrue(matchingNameDirectory.isDirectory)
         } finally {
             cache.deleteRecursively()
         }
