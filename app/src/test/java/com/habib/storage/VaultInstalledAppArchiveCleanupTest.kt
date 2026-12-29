@@ -77,6 +77,59 @@ class VaultInstalledAppArchiveCleanupTest {
     }
 
     @Test
+    fun directVaultAppArchiveContainsBaseSplitAndVersionMetadata() {
+        val cache = cacheDirectory()
+        try {
+            val baseApk = File(cache, "base.apk").apply { writeText("base-bytes") }
+            val splitApk = File(cache, "split_config.en.apk").apply { writeText("split-bytes") }
+            val appInfo = android.content.pm.ApplicationInfo().apply {
+                packageName = "com.example.testapp"
+                sourceDir = baseApk.absolutePath
+                splitSourceDirs = arrayOf(splitApk.absolutePath)
+            }
+            val packageInfo = android.content.pm.PackageInfo().apply {
+                versionName = "3.2.1"
+                @Suppress("DEPRECATION")
+                versionCode = 321
+            }
+            val archive = File(cache, "test-app-export.zip")
+
+            writeInstalledAppArchive(
+                listOf(ExportableInstalledApp("com.example.testapp", "Test App", appInfo, packageInfo)),
+                archive
+            )
+
+            java.util.zip.ZipFile(archive).use { zip ->
+                assertTrue(zip.getEntry("apps/com.example.testapp/base.apk") != null)
+                assertTrue(zip.getEntry("apps/com.example.testapp/split-0.apk") != null)
+                val metadata = zip.getInputStream(zip.getEntry("metadata.json"))
+                    .bufferedReader().use { it.readText() }
+                assertTrue(metadata.contains("\"packageName\": \"com.example.testapp\""))
+                assertTrue(metadata.contains("\"versionName\": \"3.2.1\""))
+                assertTrue(metadata.contains("\"versionCode\": 321"))
+            }
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelledExportDeletesItsOwnedArchiveAndPreservesOtherCacheFiles() {
+        val cache = cacheDirectory()
+        try {
+            val archive = VaultInstalledAppArchiveFiles.create(cache)
+            archive.writeText("partial plaintext archive")
+            val unrelated = File(cache, "thumbnail-cache.bin").apply { writeText("keep") }
+
+            assertTrue(VaultInstalledAppArchiveFiles.deleteOwned(cache, archive))
+            assertFalse(archive.exists())
+            assertTrue(unrelated.exists())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectedHandoffDeletesOnlyMatchingArchiveUri() {
         val cache = cacheDirectory()
         try {
