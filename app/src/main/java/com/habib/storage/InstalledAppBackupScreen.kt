@@ -133,6 +133,64 @@ private fun writeInstalledAppArchive(selected: List<ExportableInstalledApp>, des
         zip.closeEntry()
     }
 }
+/**
+ * Owns only temporary app-backup ZIPs created for direct Vault import.
+ * Every deletion is restricted to a direct child of cacheDir whose name
+ * has the exact private prefix and suffix. Other cache files are untouched.
+ */
+internal object VaultInstalledAppArchiveFiles {
+    private const val PREFIX = "habib-vault-apps-"
+    private const val SUFFIX = ".zip"
+    private val activePaths: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    internal fun isCandidate(cacheDir: File, candidate: File): Boolean = runCatching {
+        val root = cacheDir.canonicalFile
+        val file = candidate.canonicalFile
+        file.parentFile == root &&
+            file.name.startsWith(PREFIX) &&
+            file.name.endsWith(SUFFIX)
+    }.getOrDefault(false)
+
+    fun create(cacheDir: File): File {
+        val archive = File.createTempFile(PREFIX, SUFFIX, cacheDir)
+        activePaths.add(archive.canonicalPath)
+        return archive
+    }
+
+    fun deleteOwned(cacheDir: File, archive: File): Boolean {
+        if (!isCandidate(cacheDir, archive)) return false
+        val path = runCatching { archive.canonicalPath }.getOrNull() ?: return false
+        return try {
+            !archive.exists() || archive.delete()
+        } finally {
+            // If deletion fails, release the in-process lease so the next
+            // startup cleanup can safely retry this exact archive.
+            activePaths.remove(path)
+        }
+    }
+
+    fun deleteFromUri(cacheDir: File, uri: Uri): Boolean {
+        if (uri.scheme != "file") return false
+        val path = uri.path?.takeIf { it.isNotBlank() } ?: return false
+        return deleteOwned(cacheDir, File(path))
+    }
+
+    fun cleanupOrphans(cacheDir: File): Int =
+        cleanupMatching(cacheDir, activePaths)
+
+    internal fun cleanupMatching(cacheDir: File, active: Set<String>): Int {
+        val root = runCatching { cacheDir.canonicalFile }.getOrNull() ?: return 0
+        return root.listFiles().orEmpty().count { candidate ->
+            if (!isCandidate(root, candidate)) false
+            else {
+                val path = runCatching { candidate.canonicalPath }.getOrNull()
+                path != null && path !in active && candidate.delete()
+            }
+        }
+    }
+}
+
 @Composable
 internal fun InstalledAppBackupScreen() {
     val context = LocalContext.current
@@ -940,22 +998,31 @@ internal fun VaultInstalledAppsImportPickerContent(
                 exporting = true
                 status = null
                 scope.launch {
-                    val result = runCatching {
-                        withContext(Dispatchers.IO) {
-                            val archive = File.createTempFile("habib-vault-apps-", ".zip", context.cacheDir)
-                            try {
-                                writeInstalledAppArchive(selected, archive)
-                                check(archive.isFile && archive.length() > 0L) { "The app backup archive is empty." }
-                                archive
-                            } catch (failure: Exception) {
-                                archive.delete()
-                                throw failure
+                    var archive: File? = null
+                    var handedOff = false
+                    try {
+                        archive = withContext(Dispatchers.IO) {
+                            val created = VaultInstalledAppArchiveFiles.create(context.cacheDir)
+                            archive = created
+                            writeInstalledAppArchive(selected, created)
+                            check(created.isFile && created.length() > 0L) {
+                                "The app backup archive is empty."
                             }
+                            created
                         }
+                        // Ownership transfers only after the callback accepts the URI.
+                        onSelected(listOf(Uri.fromFile(archive)))
+                        handedOff = true
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        status = failure.message ?: "Could not prepare the selected app backup."
+                    } finally {
+                        if (!handedOff) archive?.let {
+                            VaultInstalledAppArchiveFiles.deleteOwned(context.cacheDir, it)
+                        }
+                        exporting = false
                     }
-                    exporting = false
-                    result.onSuccess { archive -> onSelected(listOf(Uri.fromFile(archive))) }
-                        .onFailure { status = it.message ?: "Could not prepare the selected app backup." }
                 }
             }
         ) {
