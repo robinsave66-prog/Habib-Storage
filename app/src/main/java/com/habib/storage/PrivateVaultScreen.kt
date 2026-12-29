@@ -2088,8 +2088,11 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         previewError = null
         fileToRename = null
         renamedFileName = ""
+        fileRenameDialogError = null
         folderToRename = null
         renamedFolderName = ""
+        folderRenameDialogError = null
+        createFolderDialogError = null
         pendingLocalBackupTreeUri = null
         localBackupReconnectUri = null
     }
@@ -5625,6 +5628,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                 if (selected != null) {
                     fileToRename = selected
                     renamedFileName = selected.encryptedName
+                    fileRenameDialogError = null
                 }
             },
             onDelete = {
@@ -6779,6 +6783,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                                 showFolderActionsMenu = false
                                                 folderToRename = folder
                                                 renamedFolderName = folder.substringAfterLast('/')
+                                                folderRenameDialogError = null
                                             }
                                         )
                                         DropdownMenuItem(
@@ -6848,7 +6853,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                 val visibleVaultFiles = catalog!!.files.filter { file ->
                     file.encryptedFolder == activeFolder || (activeFolder == "Pictures" && file.encryptedFolder == "Photos")
                 }
-                // Slim one-line folder bar; root-only actions live in the menu.
+                // Slim one-line folder bar; the active custom folder can be renamed here.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { currentFolder = parentFolder }) { Text("‹ Back", color = Color.White) }
                     Text(
@@ -6884,6 +6889,18 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                             expanded = showFolderBarMenu,
                             onDismissRequest = { showFolderBarMenu = false }
                         ) {
+                            if (activeFolder !in VaultCatalog.DEFAULT_FOLDERS) {
+                                DropdownMenuItem(
+                                    text = { Text("Rename folder") },
+                                    enabled = !busy,
+                                    onClick = {
+                                        showFolderBarMenu = false
+                                        folderToRename = activeFolder
+                                        renamedFolderName = activeFolder.substringAfterLast('/')
+                                        folderRenameDialogError = null
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("New Folder") },
                                 enabled = !busy,
@@ -6936,6 +6953,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                             showChildFolderActionsMenu = false
                                             folderToRename = child
                                             renamedFolderName = child.substringAfterLast('/')
+                                            folderRenameDialogError = null
                                         }
                                     )
                                     DropdownMenuItem(
@@ -7000,7 +7018,11 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                 }
                             },
                             onDelete = { fileToDelete = file },
-                            onRename = { fileToRename = file; renamedFileName = file.encryptedName }
+                            onRename = {
+                                fileToRename = file
+                                renamedFileName = file.encryptedName
+                                fileRenameDialogError = null
+                            }
                         )
                     }
                     if (childFolders.isEmpty() && visibleVaultFiles.isEmpty()) {
@@ -7022,24 +7044,52 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
 
         if (showCreateFolderDialog && catalog != null) {
             AlertDialog(
-                onDismissRequest = { showCreateFolderDialog = false; newFolderName = "" },
+                onDismissRequest = {
+                    if (!busy) {
+                        showCreateFolderDialog = false
+                        newFolderName = ""
+                        createFolderDialogError = null
+                    }
+                },
                 title = { Text("Create folder") },
                 text = { Column {
                     Text("Create inside ${currentFolder ?: "Vault root"}.")
-                    OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Folder name") }, singleLine = true)
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
-                } },                confirmButton = { TextButton(enabled = newFolderName.isNotBlank() && !busy, onClick = {
-                    try {
+                    OutlinedTextField(
+                        value = newFolderName,
+                        onValueChange = { newFolderName = it; createFolderDialogError = null },
+                        label = { Text("Folder name") },
+                        singleLine = true,
+                        enabled = !busy
+                    )
+                    createFolderDialogError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                    }
+                } },
+                confirmButton = {
+                    TextButton(enabled = newFolderName.trim().isNotEmpty() && !busy, onClick = {
+                        val request = VaultFolderCreateSnapshot(currentFolder, newFolderName.trim())
+                        createFolderDialogError = null
                         persistCatalog(
                             "Folder created.",
-                            mutation = { latest -> VaultCatalogMutations.createFolder(latest, currentFolder, newFolderName) }
+                            mutation = request::apply,
+                            afterSave = {
+                                showCreateFolderDialog = false
+                                newFolderName = ""
+                                createFolderDialogError = null
+                            },
+                            onFailure = { failure ->
+                                createFolderDialogError = failure.message ?: "Could not create folder."
+                            }
                         )
-                        showCreateFolderDialog = false; newFolderName = ""
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (failure: Exception) { error = failure.message ?: "Could not create folder." }
-                }) { Text("Create") } },
-                dismissButton = { TextButton(onClick = { showCreateFolderDialog = false; newFolderName = "" }) { Text("Cancel") } }
+                    }) { Text(if (busy) "Creating…" else "Create") }
+                },
+                dismissButton = {
+                    TextButton(enabled = !busy, onClick = {
+                        showCreateFolderDialog = false
+                        newFolderName = ""
+                        createFolderDialogError = null
+                    }) { Text("Cancel") }
+                }
             )
         }
 
@@ -7185,74 +7235,115 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
 
         fileToRename?.let { selected ->
             AlertDialog(
-                onDismissRequest = { fileToRename = null; renamedFileName = "" },
+                onDismissRequest = {
+                    if (!busy) {
+                        fileToRename = null
+                        renamedFileName = ""
+                        fileRenameDialogError = null
+                    }
+                },
                 title = { Text("Rename file") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                        value = renamedFileName,
-                        onValueChange = { renamedFileName = it },
-                        label = { Text("File name") },
-                        singleLine = true,
-                        enabled = !busy
-                    )
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+                        OutlinedTextField(
+                            value = renamedFileName,
+                            onValueChange = { renamedFileName = it; fileRenameDialogError = null },
+                            label = { Text("File name") },
+                            singleLine = true,
+                            enabled = !busy
+                        )
+                        fileRenameDialogError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                        }
                     }
                 },
-                confirmButton = { TextButton(enabled = !busy && renamedFileName.trim().isNotEmpty(), onClick = {
-                    try {
+                confirmButton = {
+                    TextButton(enabled = !busy && renamedFileName.trim().isNotEmpty(), onClick = {
+                        val request = VaultFileRenameSnapshot(selected.fileId, renamedFileName.trim())
+                        fileRenameDialogError = null
                         persistCatalog(
                             "File renamed.",
-                            mutation = { latest -> VaultCatalogMutations.renameFile(latest, selected.fileId, renamedFileName) }
+                            mutation = request::apply,
+                            afterSave = {
+                                fileToRename = null
+                                renamedFileName = ""
+                                fileRenameDialogError = null
+                            },
+                            onFailure = { failure ->
+                                fileRenameDialogError = failure.message ?: "Could not rename file."
+                            }
                         )
+                    }) { Text(if (busy) "Saving…" else "Save") }
+                },
+                dismissButton = {
+                    TextButton(enabled = !busy, onClick = {
                         fileToRename = null
                         renamedFileName = ""
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (failure: Exception) { error = failure.message ?: "Could not rename file." }
-                }) { Text("Save") } },
-                dismissButton = { TextButton(onClick = { fileToRename = null; renamedFileName = "" }) { Text("Cancel") } }
+                        fileRenameDialogError = null
+                    }) { Text("Cancel") }
+                }
             )
         }
 
         folderToRename?.let { selected ->
             AlertDialog(
-                onDismissRequest = { folderToRename = null; renamedFolderName = "" },
+                onDismissRequest = {
+                    if (!busy) {
+                        folderToRename = null
+                        renamedFolderName = ""
+                        folderRenameDialogError = null
+                    }
+                },
                 title = { Text("Rename folder") },
                 text = {
                     Column {
                         Text("Rename ${selected.substringAfterLast('/')} and keep all files and subfolders inside it.")
                         OutlinedTextField(
                             value = renamedFolderName,
-                            onValueChange = { renamedFolderName = it },
+                            onValueChange = { renamedFolderName = it; folderRenameDialogError = null },
                             label = { Text("Folder name") },
                             singleLine = true,
                             enabled = !busy
                         )
-                        error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
-                    }
-                },
-                confirmButton = { TextButton(
-                    enabled = !busy && renamedFolderName.trim().isNotEmpty(),
-                    onClick = {
-                        try {
-                            persistCatalog(
-                                "Folder renamed.",
-                                mutation = { latest -> VaultCatalogMutations.renameFolder(latest, selected, renamedFolderName) }
-                            )
-                            folderToRename = null
-                            renamedFolderName = ""
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            throw cancelled
-                        } catch (failure: Exception) {
-                            error = failure.message ?: "Could not rename folder."
+                        folderRenameDialogError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                         }
                     }
-                ) { Text("Save") } },
-                dismissButton = { TextButton(onClick = {
-                    folderToRename = null
-                    renamedFolderName = ""
-                }) { Text("Cancel") } }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !busy && renamedFolderName.trim().isNotEmpty(),
+                        onClick = {
+                            val request = VaultFolderRenameSnapshot(selected, renamedFolderName.trim())
+                            folderRenameDialogError = null
+                            persistCatalog(
+                                "Folder renamed.",
+                                mutation = request::apply,
+                                afterSave = {
+                                    val openPath = currentFolder
+                                    if (openPath == request.path || openPath?.startsWith("${request.path}/") == true) {
+                                        val parent = request.path.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+                                        currentFolder = listOfNotNull(parent, request.name).joinToString("/") +
+                                            openPath!!.removePrefix(request.path)
+                                    }
+                                    folderToRename = null
+                                    renamedFolderName = ""
+                                    folderRenameDialogError = null
+                                },
+                                onFailure = { failure ->
+                                    folderRenameDialogError = failure.message ?: "Could not rename folder."
+                                }
+                            )
+                        }
+                    ) { Text(if (busy) "Saving…" else "Save") }
+                },
+                dismissButton = {
+                    TextButton(enabled = !busy, onClick = {
+                        folderToRename = null
+                        renamedFolderName = ""
+                        folderRenameDialogError = null
+                    }) { Text("Cancel") }
+                }
             )
         }
 
