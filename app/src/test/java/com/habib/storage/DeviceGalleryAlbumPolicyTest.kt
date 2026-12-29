@@ -52,6 +52,12 @@ class DeviceGalleryAlbumPolicyTest {
             listOf(photo),
             gallerySelectAllCandidates(listOf(photo), emptyList(), false, null)
         )
+        val visibleNormalAlbum = galleryAlbumMediaForTarget(visibleAlbum, null)
+        assertEquals(listOf(photo, video), visibleNormalAlbum)
+        assertEquals(
+            listOf(photo, video),
+            gallerySelectAllCandidates(visibleNormalAlbum, emptyList(), false, null)
+        )
         // A Vault Recycle Bin view must supply no selection candidates.
         assertEquals(
             emptyList<DeviceMediaItem>(),
