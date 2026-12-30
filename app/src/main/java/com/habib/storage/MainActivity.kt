@@ -855,7 +855,7 @@ private fun AppLockGate(onUnlocked: () -> Unit) {
                         )
                         Text(
                             when {
-                                recoveryMode -> "Enter your recovery code and create a new App Lock password. This does not recover or change Private Vault passwords."
+                                recoveryMode -> "Enter your recovery code and create a new App Lock password. This does not recover or change the Private Vault password."
                                 configured -> "Enter your App Lock password to continue."
                                 else -> "Create a separate password to protect access to this app. Use at least 6 characters."
                             },
@@ -2824,7 +2824,7 @@ private fun BackupScreen(navigate: (String) -> Unit) {
                     } else if (VaultCloudBackupCredentialStore(context).hasCredential()) {
                         "Backup mode and destinations saved. Automatic backup is queued when network is available."
                     } else {
-                        "Settings saved. Unlock the Original Vault once to securely enable background uploads."
+                        "Settings saved. Unlock Private Vault once to securely enable background uploads."
                     },
                     color = Green,
                     fontSize = 12.sp
