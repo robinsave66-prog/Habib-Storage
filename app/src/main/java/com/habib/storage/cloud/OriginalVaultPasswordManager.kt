@@ -109,7 +109,7 @@ internal class OriginalVaultPasswordManager(private val root: File) {
         } catch (_: SecurityException) {
             // Authentication failed: the proposed password does not unlock Fake Vault.
         } catch (failure: Exception) {
-            throw IllegalStateException("Fake Vault credentials could not be safely checked. No password change was made.", failure)
+            throw IllegalStateException("Private Vault credentials could not be safely checked. No data was changed.", failure)
         }
     }
 
