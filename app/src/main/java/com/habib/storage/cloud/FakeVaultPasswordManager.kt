@@ -357,7 +357,7 @@ internal class FakeVaultPasswordManager(
             } catch (_: SecurityException) {
                 // The candidate does not authenticate the Fake Vault catalogue.
             } catch (failure: Exception) {
-                throw IllegalStateException("Fake Vault credentials could not be safely checked. Restore was stopped and no data was changed.", failure)
+                throw IllegalStateException("Private Vault credentials could not be safely checked. No data was changed.", failure)
             }
         } finally {
             candidate.fill('\u0000')
