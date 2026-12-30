@@ -352,7 +352,7 @@ internal class FakeVaultPasswordManager(
                     "This password cannot be used for Private Vault. Choose a different password."
                 )
             } catch (collision: IllegalArgumentException) {
-                if (collision.message.orEmpty().contains("matches your Fake Vault password")) throw collision
+                if (collision.message.orEmpty().contains("This password cannot be used for Private Vault.")) throw collision
                 throw IllegalStateException("Private Vault credentials could not be safely checked. No data was changed.", collision)
             } catch (_: SecurityException) {
                 // The candidate does not authenticate the Fake Vault catalogue.
