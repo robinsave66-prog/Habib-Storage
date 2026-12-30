@@ -93,7 +93,7 @@ internal class OriginalVaultPasswordManager(private val root: File) {
             val fakeDataExists = File(root, FAKE_RECOVERY).exists() ||
                 (fakeStaged.isDirectory && fakeStaged.listFiles().orEmpty().isNotEmpty())
             check(!fakeDataExists) {
-                "Fake Vault data exists but its catalogue is unavailable. The new password cannot be checked safely, so no password change was made."
+                "Private Vault credentials could not be safely checked. No data was changed."
             }
             return
         }
@@ -101,11 +101,11 @@ internal class OriginalVaultPasswordManager(private val root: File) {
             EncryptedVaultCatalogStore(fakeCatalog, crypto, uploadsAllowedIfNew = false)
                 .load(next.copyOf())
             throw IllegalArgumentException(
-                "The new Vault password matches your Fake Vault password. Choose a different password so both Vaults remain separately accessible."
+                "This password cannot be used for Private Vault. Choose a different password."
             )
         } catch (collision: IllegalArgumentException) {
             if (collision.message.orEmpty().contains("matches your Fake Vault password")) throw collision
-            throw IllegalStateException("Fake Vault credentials could not be safely checked. No password change was made.", collision)
+            throw IllegalStateException("Private Vault credentials could not be safely checked. No data was changed.", collision)
         } catch (_: SecurityException) {
             // Authentication failed: the proposed password does not unlock Fake Vault.
         } catch (failure: Exception) {
