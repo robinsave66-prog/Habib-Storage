@@ -104,7 +104,7 @@ internal class VaultCloudBackupWorker(
                     NOTIFICATION_CHANNEL_ID,
                     "Private Vault automatic backup",
                     NotificationManager.IMPORTANCE_LOW
-                ).apply { description = "Progress of encrypted Original Vault cloud backups." }
+                ).apply { description = "Progress of encrypted Private Vault cloud backups." }
             )
         }
     }
