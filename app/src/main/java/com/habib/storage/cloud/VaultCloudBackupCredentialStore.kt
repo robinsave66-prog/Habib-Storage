@@ -16,7 +16,7 @@ class VaultCloudBackupCredentialStore(context: Context) {
 
     @Synchronized
     fun saveOriginalVaultPassword(passphrase: CharArray) {
-        require(passphrase.size in 6..128) { "Original Vault password is invalid." }
+        require(passphrase.size in 6..128) { "Private Vault password is invalid." }
         val encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(passphrase))
         val bytes = ByteArray(encoded.remaining()).also { encoded.get(it) }
         try {
@@ -37,7 +37,7 @@ class VaultCloudBackupCredentialStore(context: Context) {
             decoded = CharArray(buffer.remaining()).also(buffer::get)
             if (buffer.hasArray()) buffer.array().fill('\u0000')
             val result = requireNotNull(decoded)
-            require(result.size in 6..128) { "Saved Original Vault password is invalid." }
+            require(result.size in 6..128) { "Saved Private Vault password is invalid." }
             decoded = null
             return result
         } finally {
