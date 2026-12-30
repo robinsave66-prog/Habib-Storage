@@ -3768,7 +3768,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                     error = if (failedAccounts.isNotEmpty()) {
                         "Could not search the connected Telegram account(s). ${failedAccounts.joinToString("; ")}"
                     } else {
-                        "No Habib Storage encrypted Vault manifest was found in the connected Telegram account(s). Check that you signed in to the original account and that its private Vault channel is still accessible."
+                        "No Habib Storage encrypted Vault manifest was found in the connected Telegram account(s). Check that you signed in to the account containing the backup and that its private Vault channel is still accessible."
                     }
                 } else {
                     if (failedAccounts.isNotEmpty()) {
@@ -4124,7 +4124,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         val activeKind = sessionVaultKind
         if (credential == null || activeKind != VaultKind.ORIGINAL) {
             credential?.fill('\u0000')
-            complete(false, "Unlock the Original Vault before saving Telegram Cloud files to it.")
+            complete(false, "Unlock Private Vault before saving Telegram Cloud files to it.")
             return
         }
         if (busy) {
@@ -4727,11 +4727,11 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
         val credential = sessionPassphrase?.copyOf()
         try {
             require(sessionVaultKind == VaultKind.ORIGINAL) {
-                "Automatic local backup is available only for the Original Vault."
+                "Backup is not available for this Vault."
             }
             val recoveryCode = withContext(Dispatchers.IO) {
                 val configuration = LocalVaultBackupConfiguration(context)
-                val passphrase = credential ?: throw IllegalStateException("Unlock the Original Vault first.")
+                val passphrase = credential ?: throw IllegalStateException("Unlock Private Vault first.")
                 if (localBackupReconnectUri != null) {
                     configuration.configureAfterRestore(
                         treeUri,
@@ -5508,7 +5508,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                         runCatching {
                             val preview = if (selected.localEncryptedObjectId.isNullOrBlank()) {
                                 check(activeKind == VaultKind.ORIGINAL) {
-                                    "Remote Telegram recovery is available only for the Original Vault."
+                                    "Remote Telegram recovery is not available for this Vault."
                                 }
                                 val extension = when {
                                     isPdf -> "pdf"
@@ -5778,7 +5778,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
             title = { Text("Enable Local Backup?") },
             text = {
                 Text(
-                    "Choose a phone folder once. Habib Storage will create its backup folder there and automatically back up your Original Vault. You can skip this and enable it later.",
+                    "Choose a phone folder once. Habib Storage will create its backup folder there and automatically back up your Private Vault. You can skip this and enable it later.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp
                 )
@@ -5983,7 +5983,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                     onClick = {
                         val active = sessionPassphrase
                         if (active == null) {
-                            error = "Unlock the Original Vault before backing up."
+                            error = "Unlock Private Vault before backing up."
                             return@TextButton
                         }
                         val selectedIds = selectedTelegramBackupAccountIds.toSet()
@@ -6021,12 +6021,12 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                                 uploadResult.onSuccess { result ->
                                     val allSelectedVerified = selectedIds.all { it in result.verifiedDestinationIds }
                                     if (allSelectedVerified && result.failedDestinationIds.isEmpty()) {
-                                        message = "Encrypted Telegram backup verified. The Original Vault copy remains safely stored on this phone and available offline."
+                                        message = "Encrypted Telegram backup verified. The Private Vault copy remains safely stored on this phone and available offline."
                                     } else {
-                                        error = "Some Telegram backups could not be verified. The Original Vault local copy remains safely stored on this phone."
+                                        error = "Some Telegram backups could not be verified. The Private Vault local copy remains safely stored on this phone."
                                     }
                                 }.onFailure {
-                                    error = it.message ?: "Telegram backup failed. The local encrypted original was kept."
+                                    error = it.message ?: "Telegram backup failed. The local encrypted copy was kept."
                                 }
                             } finally {
                                 activeTask.close()
@@ -6137,7 +6137,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
             title = { Text("Unlock Telegram Vault Backup") },
             text = {
                 Column {
-                    Text("Enter the previous Original Vault password. Habib Storage will decrypt and validate the manifest before restoring it. Existing non-empty local Vault data will not be overwritten.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    Text("Enter the previous Private Vault password. Habib Storage will decrypt and validate the manifest before restoring it. Existing non-empty local Vault data will not be overwritten.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
@@ -7008,7 +7008,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
                             onMoveToGallery = { fileToMoveToGallery = file },
                             onBackup = {
                                 if (sessionVaultKind != VaultKind.ORIGINAL) {
-                                    error = "Only the Original Vault can be backed up to Telegram."
+                                    error = "Backup is not available for this Vault."
                                 } else if (file.localEncryptedObjectId.isNullOrBlank()) {
                                     error = "Download the encrypted file into this Vault before creating another remote copy."
                                 } else {
