@@ -353,7 +353,7 @@ class AndroidVaultImportServiceFactoryTest {
                 )
                 fail("Restore must reject an Original password that matches Fake Vault.")
             } catch (failure: IllegalArgumentException) {
-                assertTrue(failure.message.orEmpty().contains("matches your Fake Vault password"))
+                assertTrue(failure.message.orEmpty().contains("This password cannot be used for Private Vault."))
             }
 
             assertTrue(factory.openByPassword(originalPassword.toCharArray()).kind == VaultKind.ORIGINAL)
