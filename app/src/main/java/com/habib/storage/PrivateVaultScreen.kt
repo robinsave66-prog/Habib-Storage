@@ -4768,7 +4768,7 @@ fun VaultScreen(onAddMedia: (String, String) -> Unit) {
             scope.launch {
                 try {
                     require(sessionVaultKind == VaultKind.ORIGINAL) {
-                        "Automatic local backup is available only for the Original Vault."
+                        "Backup is not available for this Vault."
                     }
                     require(LocalVaultBackupLocationPolicy.isPhoneLocalTree(treeUri)) {
                         "Choose phone Internal storage or an SD card. Cloud providers are not supported."
