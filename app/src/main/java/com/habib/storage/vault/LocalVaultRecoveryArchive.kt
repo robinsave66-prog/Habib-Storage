@@ -291,7 +291,7 @@ class LocalVaultRecoveryArchive(
                     ?.removePrefix("objects/")?.removeSuffix(".vault")
             }.toSet()
             require(referencedIds == archiveIds) {
-                "Recovery archive does not match the Vault catalogue. Original Vault data remains untouched."
+                "Recovery archive does not match the Vault catalogue. Private Vault data remains untouched."
             }
             referencedIds.forEach { id ->
                 FileInputStream(safeObjectFile(stagedWork, id)).use { encrypted ->

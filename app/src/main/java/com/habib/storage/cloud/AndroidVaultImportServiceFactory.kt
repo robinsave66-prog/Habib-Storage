@@ -924,7 +924,7 @@ class AndroidVaultImportServiceFactory(
         val objectId = file.localEncryptedObjectId
         if (objectId.isNullOrBlank()) {
             require(kind == VaultKind.ORIGINAL) {
-                "This Fake Vault file has no local encrypted copy to save."
+                "This Vault file has no local encrypted copy to save."
             }
             return exportFileFromTelegram(file.fileId, vaultPassphrase, treeUri)
         }
@@ -1408,7 +1408,7 @@ class AndroidVaultImportServiceFactory(
                         existing.recycleBin.isEmpty() &&
                         existing.folders == VaultCatalog.DEFAULT_FOLDERS
                 ) {
-                    "A non-empty local Original Vault already exists. It will not be overwritten by Telegram recovery."
+                    "A non-empty local Private Vault already exists. It will not be overwritten by Telegram recovery."
                 }
             }
 

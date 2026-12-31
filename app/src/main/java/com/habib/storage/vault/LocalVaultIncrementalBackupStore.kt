@@ -92,15 +92,15 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
         }
         val root = File(context.noBackupFilesDir, "private_vault")
         require(root.isDirectory && !java.nio.file.Files.isSymbolicLink(root.toPath())) {
-            "Original Vault storage is unavailable or unsafe."
+            "Private Vault storage is unavailable or unsafe."
         }
         val liveCatalog = File(root, "catalog.enc")
         val staged = File(root, "staged")
         require(liveCatalog.isFile && !java.nio.file.Files.isSymbolicLink(liveCatalog.toPath())) {
-            "Original Vault catalogue was not found or is unsafe."
+            "Private Vault catalogue was not found or is unsafe."
         }
         require(staged.isDirectory && !java.nio.file.Files.isSymbolicLink(staged.toPath()) || !staged.exists()) {
-            "Original Vault encrypted storage is unsafe."
+            "Private Vault encrypted storage is unsafe."
         }
 
         val snapshotDir = File(context.cacheDir, "local-vault-backup-${UUID.randomUUID()}")
@@ -461,7 +461,7 @@ internal class LocalVaultIncrementalBackupStore(private val context: Context) {
                         backupObjectIds = previousObjectIds
                     )
                     require(sameVault) {
-                        "This backup folder contains a different or unverifiable Vault. The current Vault identity does not match its previous backup, so a new generation was blocked and all previous recovery files were preserved. Restore the original Vault from this folder or choose a new empty folder."
+                        "This backup folder contains a different or unverifiable Private Vault. The current Vault identity does not match its previous backup, so a new generation was blocked and all previous recovery files were preserved. Restore the Private Vault from this folder or choose a new empty folder."
                     }
                 } finally {
                     bytes.fill(0)

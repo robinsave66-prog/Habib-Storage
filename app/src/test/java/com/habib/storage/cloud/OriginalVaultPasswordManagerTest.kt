@@ -147,7 +147,7 @@ class OriginalVaultPasswordManagerTest {
                 OriginalVaultPasswordManager(root).change(original.copyOf(), fake.copyOf())
             }
 
-            assertTrue(failure.message.orEmpty().contains("matches your Fake Vault password"))
+            assertTrue(failure.message.orEmpty().contains("This password cannot be used for Private Vault."))
             assertTrue(EncryptedVaultCatalogStore(File(root, "catalog.enc")).load(original.copyOf()).uploadsAllowed)
             assertFalse(EncryptedVaultCatalogStore(File(root, "decoy_catalog.enc"), uploadsAllowedIfNew = false)
                 .load(fake.copyOf()).uploadsAllowed)

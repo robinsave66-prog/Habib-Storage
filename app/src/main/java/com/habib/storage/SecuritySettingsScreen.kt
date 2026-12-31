@@ -141,8 +141,8 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
         Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.fillMaxWidth().padding(14.dp)) {
                 Text("Private Vault", fontWeight = FontWeight.Bold)
-                Text("Vault passwords are separate from App Lock. Fingerprint and face authentication are not used to open either Original or Fake Vault.", fontSize = 12.sp)
-                Text("Change the Original Vault password from inside the unlocked Original Vault. Fake Vault password has its own separate settings.", fontSize = 11.sp)
+                Text("Private Vault uses a password separate from App Lock. Fingerprint and face authentication are not used to open Private Vault.", fontSize = 12.sp)
+                Text("Change the Private Vault password from inside the unlocked Private Vault.", fontSize = 11.sp)
             }
         }
         message?.let { Text(it, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis) }
@@ -168,7 +168,7 @@ internal fun SecuritySettingsScreen(onAppLockDisabled: () -> Unit) {
                         }
                         busy = false
                         if (result.isSuccess) {
-                            message = "App password changed. Private Vault passwords were not changed."
+                            message = "App password changed. The Private Vault password was not changed."
                             showChangeDialog = false; current = ""; next = ""; confirmation = ""
                         } else dialogError = result.exceptionOrNull()?.message ?: "Password change failed."
                     }

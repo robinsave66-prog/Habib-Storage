@@ -225,7 +225,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit, onOpenCloudGall
                         recoveryMessage = if (found.isEmpty()) {
                             "No previous Vault backup was found in this Telegram account. This first check is saved; reconnecting this account will not search again."
                         } else {
-                            "Found ${found.size} encrypted Vault backup(s). Your recovery choices are saved on this device; you can restore later with the original Vault password."
+                            "Found ${found.size} encrypted Vault backup(s). Your recovery choices are saved on this device; you can restore later with the Private Vault password."
                         }
                     } catch (failure: Exception) {
                         recoveryMessage = "Could not complete the first Vault backup check: ${failure.message ?: "Telegram search failed"}. It will retry the next time this account is connected."
@@ -432,7 +432,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit, onOpenCloudGall
                             value = recoveryPassword,
                             onValueChange = { recoveryPassword = it },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Original Vault password") },
+                            label = { Text("Vault password") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation()
                         )
@@ -608,7 +608,7 @@ fun TelegramAccountScreen(accountId: String, onBack: () -> Unit, onOpenCloudGall
                         if (candidate.manifestDateEpochSeconds > 0L) "Backup date: ${java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(candidate.manifestDateEpochSeconds * 1000L))}" else "Backup date: Not available",
                         fontSize = 12.sp
                     )
-                    Text("Warning: verify the name and date carefully. Choosing the wrong backup can restore a different Vault snapshot. An existing non-empty local Original Vault is protected and will not be overwritten; restore will be blocked instead.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    Text("Warning: verify the name and date carefully. Choosing the wrong backup can restore a different Vault snapshot. An existing non-empty local Private Vault is protected and will not be overwritten; restore will be blocked instead.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                 }
             },
